@@ -84,8 +84,11 @@ have little or no OS-specific code.
   Nord's size-optimised release profile. A static link into our own binary
   with unused features off may differ in either direction.
 - Without the `moose` feature, `telio-lana` uses a mock that appends each
-  analytics call to a local file named `events-moose.log`. Nothing is sent
-  anywhere, but whether that file is written in normal use, and where, has
-  not been checked.
+  analytics call to a local file named `events-moose.log`. The mock only
+  starts if the host application configures the `lana` feature
+  (`crates/telio-core/src/device.rs`, `if let Some(lana) = &features.lana`).
+  `FeaturesDefaultsBuilder::new()` leaves it unset and `nordvpnlite` never
+  calls `enable_lana`, so by reading the source the file is not written in
+  our use. Not yet observed at run time.
 - The source inventory is a text search, not a compile. The real error list
   comes only once the Unix-only dependencies are gated out.

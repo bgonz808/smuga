@@ -35,5 +35,5 @@ whether it is the kill switch or the tray menu.
   [server cache](design/server-cache.md),
   [kill switch](design/kill-switch.md),
   [travel mode](design/travel-mode.md)
-- Decisions: [index](decisions/README.md)
+- Decisions: [index](decisions/README.md) (seven records)
 - [Open questions](open-questions.md)

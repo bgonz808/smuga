@@ -10,7 +10,6 @@ it moves to a decision record and is deleted from here.
 | Does a tunnel actually come up from a source-built `libtelio` on Windows? | Experiment: minimal harness that starts the Windows native adapter against one Nord server. Needs the owner's token and administrator rights |
 | What is the idle memory? | Same harness, measured. Target to beat: 336 MB. Disk is answered: the core is 9.2 MB against 799 MB (`experiments/005`) |
 | What does `nordvpnlite`'s own source fail on once Unix-only dependencies are gated out? | Experiment: patch a scratch copy and compile. The source inventory in `experiments/005` points at `interface.rs` and `daemon.rs` |
-| Does the analytics mock write `events-moose.log` in normal use, and where? | Read `telio-lana` and its callers; observe in the harness |
 | Is the 404-crate tree acceptable, or is a lighter engine worth losing ready-made post-quantum? | Owner's call after the measurements above |
 
 ## Owner decisions

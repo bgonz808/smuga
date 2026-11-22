@@ -17,6 +17,7 @@ Status values:
 | [0004](0004-front-ends.md) | Cross-platform command line plus a native menu per OS; no map | Accepted in part |
 | [0005](0005-secrets-in-os-store.md) | Secrets live in the OS store; the access token is not kept | Accepted in part |
 | [0006](0006-experiments-separate.md) | Experiments are isolated from product code | Accepted |
+| [0007](0007-diagnostics-not-telemetry.md) | Dev-only diagnostics behind a compile-time feature; no telemetry | Proposed |
 
 ## Template
 
