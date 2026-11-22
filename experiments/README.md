@@ -9,6 +9,7 @@ and never reused.
 | 002 | What is inside Nord's closed `quench.dll`, and how current is it? | QUIC/HTTP3 tunnel on early-2025 TLS libraries; 18 advisories, all fixed upstream |
 | 003 | Is capa useful on `quench.dll`, and which backend is better? | Modestly useful. Ghidra backend: 6 min versus 19, and far fewer false-positive candidates |
 | 004 | How big is a server-list cache, and does the format matter? | About 250 KB compressed, near the floor set by one random key per server. Field selection matters; compressor barely does |
+| 005 | Does Nord's core build on Windows, and what blocks `nordvpnlite`? | `telio` builds in under 5 min to a 9.2 MB DLL with no analytics linked. `nordvpnlite` needs its network setup and daemon code replaced |
 
 ## Folder shape
 

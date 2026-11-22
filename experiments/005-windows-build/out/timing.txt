@@ -1,0 +1,3 @@
+A start 11:25:12
+A check nordvpnlite exit=101 elapsed_s=77
+B build telio release exit=0 elapsed_s=284
