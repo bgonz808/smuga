@@ -1,0 +1,32 @@
+# Decisions
+
+One short record per decision. Numbers are never reused. An accepted record
+is not edited; a later record supersedes it.
+
+Status values:
+
+- `Accepted`: the project owner stated this.
+- `Proposed`: a recommendation not yet confirmed by the owner.
+- `Superseded by NNNN`.
+
+| # | Decision | Status |
+|---|---|---|
+| [0001](0001-rust.md) | Product code is written in Rust | Accepted |
+| [0002](0002-libtelio-from-source.md) | Use Nord's libtelio as the tunnel core, built from source | Proposed |
+| [0003](0003-windows-first-platform-interfaces.md) | Windows first, with platform code behind interfaces | Accepted |
+| [0004](0004-front-ends.md) | Cross-platform command line plus a native menu per OS; no map | Accepted in part |
+| [0005](0005-secrets-in-os-store.md) | Secrets live in the OS store; the access token is not kept | Accepted in part |
+| [0006](0006-experiments-separate.md) | Experiments are isolated from product code | Accepted |
+
+## Template
+
+```
+# NNNN: Title
+
+Status: Proposed | Accepted | Superseded by NNNN
+Date: YYYY-MM-DD
+
+## Context
+## Decision
+## Consequences
+```

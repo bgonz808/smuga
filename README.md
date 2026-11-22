@@ -13,7 +13,8 @@ may still be named `nord-lite`.
 
 | Path | Holds | Tracked in git |
 |---|---|---|
-| `docs/` | Architecture specs and decisions | Yes |
+| `docs/` | User documentation ([index](docs/README.md)) | Yes |
+| `docs/dev/` | Architecture, design, decision records, open questions ([index](docs/dev/README.md)) | Yes |
 | `experiments/` | Numbered, self-contained feasibility experiments | Yes, except `out/raw/` |
 | `crates/` | Product code (not created yet) | Yes |
 | `third_party/` | Nord's source and binaries, for reference only | No |

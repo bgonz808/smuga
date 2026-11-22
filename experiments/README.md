@@ -27,4 +27,4 @@ NNN-short-name/
 - Inputs come from `third_party/` and tools from `.tools/`; neither is
   committed, so each README states the versions and hashes used.
 - When an experiment's conclusion feeds the design, the decision is recorded
-  in `docs/`, not here.
+  in `docs/dev/decisions/`, not here.
