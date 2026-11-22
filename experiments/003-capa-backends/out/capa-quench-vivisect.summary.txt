@@ -1,0 +1,54 @@
+capa 10.0.0 | format/arch/os: pe amd64 windows
+functions analysed: 12322 | library functions skipped: 502
+capability rules matched: 51
+  anti-analysis/anti-debugging/debugger-detection  check for software breakpoints                             x1    
+  anti-analysis/obfuscation/string/stackstring     contain obfuscated stackstrings                            x2    Obfuscated Files or Information::Indicator Removal
+  communication                                    receive data                                               x1    
+  communication                                    send data                                                  x2    
+  communication/dns                                resolve DNS                                                x2    
+  communication/socket                             get socket information                                     x2    System Network Configuration Discovery
+  communication/socket                             initialize Winsock library                                 x1    
+  communication/socket                             set socket configuration                                   x5    
+  communication/socket/receive                     receive data on socket                                     x1    
+  communication/socket/send                        send data on socket                                        x2    
+  communication/socket/tcp                         create TCP socket                                          x1    
+  compiler/rust                                    compiled with rust                                         x1    
+  data-manipulation/encoding/base64                encode data using Base64                                   x5    Obfuscated Files or Information
+  data-manipulation/encoding/base64                reference Base64 string                                    x1    Obfuscated Files or Information
+  data-manipulation/encoding/xor                   encode data using XOR                                      x150  Obfuscated Files or Information
+  data-manipulation/encryption/aes                 decrypt data using AES via x86 extensions                  x11   Deobfuscate/Decode Files or Information
+  data-manipulation/encryption/aes                 encrypt data using AES via x86 extensions                  x19   Obfuscated Files or Information
+  data-manipulation/encryption/elliptic-curve      encrypt data using Curve25519                              x4    Obfuscated Files or Information
+  data-manipulation/encryption/rc4                 encrypt data using RC4 PRGA                                x12   Obfuscated Files or Information
+  data-manipulation/encryption/rsa                 encrypt data using OpenSSL RSA                             x2    
+  data-manipulation/encryption/salsa20             encrypt data using Salsa20 or ChaCha                       x17   Obfuscated Files or Information
+  data-manipulation/hashing/fnv                    hash data using fnv                                        x3    
+  data-manipulation/hashing/md5                    hash data with MD5                                         x2    
+  data-manipulation/hashing/sha1                   hash data using SHA1                                       x2    
+  data-manipulation/hashing/sha1                   hash data using sha1 via x86 extensions                    x2    
+  data-manipulation/hashing/sha224                 hash data using SHA224                                     x1    
+  data-manipulation/hashing/sha256                 hash data using SHA256                                     x1    
+  data-manipulation/hashing/sha256                 hash data using sha256 via x86 extensions                  x2    
+  data-manipulation/hashing/sha512                 hash data using SHA512                                     x2    
+  host-interaction/environment-variable            query environment variable                                 x3    System Information Discovery
+  host-interaction/file-system                     get common file path                                       x1    File and Directory Discovery
+  host-interaction/file-system/exists              check if file exists                                       x2    File and Directory Discovery
+  host-interaction/file-system/read                read file on Windows                                       x1    
+  host-interaction/file-system/write               write file on Windows                                      x4    
+  host-interaction/hardware/cpu                    get number of processors                                   x1    System Information Discovery
+  host-interaction/mutex                           create or open mutex on Windows                            x1    
+  host-interaction/network/address                 get local IPv4 addresses                                   x2    System Network Configuration Discovery
+  host-interaction/network/routing-table           get routing table                                          x1    System Network Configuration Discovery
+  host-interaction/os/info                         get system information on Windows                          x1    System Information Discovery
+  host-interaction/process                         get process heap flags                                     x7    Process Discovery
+  host-interaction/process                         get thread local storage value                             x2    
+  host-interaction/thread/create                   create thread                                              x1    
+  host-interaction/thread/tls                      allocate thread local storage                              x1    
+  host-interaction/thread/tls                      set thread local storage value                             x1    
+  linking/runtime-linking                          access PEB ldr_data                                        x4    Shared Modules
+  linking/runtime-linking                          link function at runtime on Windows                        x30   Shared Modules
+  linking/runtime-linking                          link many functions at runtime                             x2    Shared Modules
+  linking/static/openssl                           linked against OpenSSL                                     x1    
+  linking/static/wolfssl                           linked against wolfSSL                                     x1    
+  load-code/pe                                     inspect section memory permissions                         x1    
+  load-code/pe                                     resolve function by parsing PE exports                     x25   

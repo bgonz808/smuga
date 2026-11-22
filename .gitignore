@@ -1,0 +1,26 @@
+# Toolchains and downloads fetched per machine (Go, capa, Ghidra)
+/.tools/
+
+# Other people's code and binaries: never committed.
+# libtelio is GPL-3.0 source cloned from NordSecurity; nord-bins are proprietary DLLs.
+/third_party/
+
+# Large or binary-derived raw experiment output; summaries beside it are tracked
+/experiments/*/out/raw/
+
+# Rust build output
+/target/
+**/target/
+
+# Secrets: the Nord access token and NordLynx private key must never be committed
+*.token
+auth.json
+*.conf
+*.conf.dpapi
+.env
+.env.*
+
+# Editor and OS noise
+.vscode/
+.idea/
+Thumbs.db

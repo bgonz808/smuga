@@ -1,0 +1,20 @@
+vivisect rules: 51 | ghidra rules: 52 | common: 49
+ONLY vivisect:
+   encrypt data using OpenSSL RSA                             x2
+   hash data using SHA512                                     x2
+ONLY ghidra:
+   get kernel32 base address                                  x1
+   hash data using RIPEMD128                                  x1
+   parse PE header                                            x2
+count differs:
+   access PEB ldr_data                                        vivisect x4    ghidra x1
+   decrypt data using AES via x86 extensions                  vivisect x11   ghidra x9
+   encode data using XOR                                      vivisect x150  ghidra x138
+   encrypt data using AES via x86 extensions                  vivisect x19   ghidra x16
+   encrypt data using RC4 PRGA                                vivisect x12   ghidra x33
+   encrypt data using Salsa20 or ChaCha                       vivisect x17   ghidra x5
+   get process heap flags                                     vivisect x7    ghidra x1
+   hash data using sha1 via x86 extensions                    vivisect x2    ghidra x1
+   hash data using sha256 via x86 extensions                  vivisect x2    ghidra x1
+   resolve function by parsing PE exports                     vivisect x25   ghidra x1
+   write file on Windows                                      vivisect x4    ghidra x2

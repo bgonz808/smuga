@@ -1,0 +1,30 @@
+# Experiments
+
+Each folder answers one feasibility question. Numbers are assigned in order
+and never reused.
+
+| # | Question | Answer |
+|---|---|---|
+| 001 | How large is the dependency tree of `nordvpnlite` and `libtelio`? | 404 crates on Windows; no known vulnerabilities |
+| 002 | What is inside Nord's closed `quench.dll`, and how current is it? | QUIC/HTTP3 tunnel on early-2025 TLS libraries; 18 advisories, all fixed upstream |
+| 003 | Is capa useful on `quench.dll`, and which backend is better? | Modestly useful. Ghidra backend: 6 min versus 19, and far fewer false-positive candidates |
+| 004 | How big is a server-list cache, and does the format matter? | About 250 KB compressed, near the floor set by one random key per server. Field selection matters; compressor barely does |
+
+## Folder shape
+
+```
+NNN-short-name/
+  README.md    question, method, result, caveats
+  scripts/     anything needed to reproduce
+  out/         small text results (tracked)
+  out/raw/     large or binary-derived output (not tracked)
+```
+
+## Conventions
+
+- Scripts take input paths as arguments and never run from inside
+  `third_party/`. Python that reads untrusted binaries runs with `-I`.
+- Inputs come from `third_party/` and tools from `.tools/`; neither is
+  committed, so each README states the versions and hashes used.
+- When an experiment's conclusion feeds the design, the decision is recorded
+  in `docs/`, not here.

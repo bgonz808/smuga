@@ -1,0 +1,12 @@
+zstd concatenated frames decode as one stream: True
+gzip concatenated members decode as one stream: True
+
+2000 observation records, 147907 bytes raw
+  one frame for all (rewrite on every change):   16133
+  one frame per   1 records (true append):       150797
+  one frame per  10 records (true append):        38241
+  one frame per 100 records (true append):        19533
+  one frame per 500 records (true append):        16602
+
+last 1000 records, one frame each: raw=73963  plain zstd=75547  with 16384-byte trained dictionary=42562
+empty-frame overhead bytes: 9

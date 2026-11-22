@@ -1,0 +1,403 @@
+aead v0.5.2
+aead v0.6.1
+aho-corasick v1.1.5
+anyhow v1.0.104
+arc-swap v1.9.5
+arrayvec v0.7.8
+asn1-rs v0.7.2
+asn1-rs-derive v0.6.0 (proc-macro)
+asn1-rs-impl v0.2.0 (proc-macro)
+async-trait v0.1.92 (proc-macro)
+atomic-waker v1.1.2
+autocfg v1.5.1
+aws-lc-rs v1.18.1
+aws-lc-sys v0.45.0
+backtrace v0.3.77
+base64 v0.22.1
+base64 v0.23.1
+bincode v1.3.3
+bitflags v2.13.2
+blake2 v0.10.6
+blake2 v0.11.0
+blake3 v1.8.7
+block-buffer v0.10.4
+block-buffer v0.12.1
+boot-time v0.1.2 (https://github.com/NordSecurity/boot_time.git?rev=14f9a90d43a601ae50e69044894538c1398120a7#14f9a90d)
+build_const v0.2.2
+bytecodec v0.4.15
+bytecodec v0.5.0
+byteorder v1.5.0
+bytes v1.12.1
+camino v1.2.6
+cargo-platform v0.1.9
+cargo_metadata v0.15.4
+cc v1.11.1
+cfg-if v1.0.5
+cfg_aliases v0.2.2
+chacha20 v0.10.2
+chacha20 v0.9.1
+chacha20poly1305 v0.10.1
+chacha20poly1305 v0.11.0
+cipher v0.4.4
+cipher v0.5.2
+cmake v0.1.58
+cmov v0.5.4
+const-oid v0.10.3
+constant_time_eq v0.4.2
+cpufeatures v0.2.17
+cpufeatures v0.3.1
+crc v1.8.1
+crc v3.4.0
+crc-catalog v2.5.0
+crossbeam-channel v0.5.17
+crossbeam-utils v0.8.23
+crypto-common v0.1.7
+crypto-common v0.2.2
+crypto_box v0.9.1
+crypto_secretbox v0.1.1
+csv v1.4.0
+csv-core v0.1.13
+ctutils v0.4.8
+curve25519-dalek v4.1.3
+curve25519-dalek v5.0.0
+curve25519-dalek-derive v0.1.1 (proc-macro)
+darling v0.12.4
+darling v0.24.1
+darling_core v0.12.4
+darling_core v0.24.1
+darling_macro v0.12.4 (proc-macro)
+darling_macro v0.24.1 (proc-macro)
+data-encoding v2.11.1
+der-parser v10.0.0
+deranged v0.5.9
+derive_builder v0.10.2
+derive_builder_core v0.10.2
+derive_builder_macro v0.10.2 (proc-macro)
+digest v0.10.7
+digest v0.11.3
+displaydoc v0.2.7 (proc-macro)
+dunce v1.0.5
+either v1.19.0
+enum-as-inner v0.6.1 (proc-macro)
+enum-map v3.1.0
+enum-map-derive v1.0.1 (proc-macro)
+equivalent v1.0.3
+erased-serde v0.3.31
+errno v0.3.15
+fastrand v2.5.0
+find-msvc-tools v0.1.15
+findshlibs v0.10.2
+fixedbitset v0.5.9
+fnv v1.0.7
+foldhash v0.1.5
+foldhash v0.2.0
+form_urlencoded v1.2.2
+fs-err v2.11.0
+fs_extra v1.3.0
+futures v0.3.34
+futures-channel v0.3.34
+futures-core v0.3.34
+futures-executor v0.3.34
+futures-io v0.3.34
+futures-macro v0.3.34 (proc-macro)
+futures-sink v0.3.34
+futures-task v0.3.34
+futures-util v0.3.34
+generic-array v0.14.7
+getrandom v0.2.17
+getrandom v0.3.4
+getrandom v0.4.3
+glob v0.3.4
+h2 v0.4.20
+hashbrown v0.15.5
+hashbrown v0.17.1
+hashlink v0.12.2
+heck v0.5.0
+hex v0.4.3
+hickory-proto v0.24.0 (https://github.com/NordSecurity/trust-dns.git?tag=v3.0.3#404e4505)
+hickory-resolver v0.24.0 (https://github.com/NordSecurity/trust-dns.git?tag=v3.0.3#404e4505)
+hickory-server v0.24.0 (https://github.com/NordSecurity/trust-dns.git?tag=v3.0.3#404e4505)
+histogram v0.6.9
+hmac v0.12.1
+hmac v0.13.0
+hmac-sha1 v0.1.3
+home v0.5.12
+http v1.5.0
+http-body v1.1.0
+http-body-util v0.1.5
+httparse v1.10.1
+hybrid-array v0.4.15
+hyper v1.12.0
+hyper-timeout v0.5.2
+hyper-util v0.1.21
+icu_collections v2.4.0
+icu_locale_core v2.4.0
+icu_normalizer v2.4.0
+icu_normalizer_data v2.4.0
+icu_properties v2.4.0
+icu_properties_data v2.4.0
+icu_provider v2.4.0
+ident_case v1.0.1
+idna v1.1.0
+idna_adapter v1.2.2
+if-addrs v0.15.0
+igd v0.13.4 (https://github.com/NordSecurity/rust-igd.git?tag=v0.13.4#e5eef506)
+indexmap v2.14.2
+inout v0.1.4
+inout v0.2.6
+ip_network v0.4.1
+ip_network_table v0.2.0
+ip_network_table-deps-treebitmap v0.5.0
+ipconfig v0.3.4
+ipnet v2.12.2
+itertools v0.15.0
+itoa v1.0.19
+jobserver v0.1.35
+lazy_static v1.5.1
+libc v0.2.189
+libloading v0.9.0
+linked-hash-map v0.5.6
+litemap v0.8.3
+llt-proto v2.0.1 (https://github.com/NordSecurity/llt-proto.git?tag=v2.0.1#b7c40080)
+lock_api v0.4.14
+log v0.4.35
+lru-cache v0.1.2
+matchers v0.2.0
+md5 v0.7.0
+md5 v0.8.1
+memchr v2.8.3
+memoffset v0.9.1
+minimal-lexical v0.2.1
+mio v1.2.4
+mockall_double v0.3.1 (proc-macro)
+modifier v0.1.0
+multimap v0.10.1
+nat-detect v0.1.10 (https://github.com/NordSecurity/nat-detect.git?tag=v0.1.10#5f51f377)
+neptun v2.2.3 (https://github.com/NordSecurity/neptun.git?tag=v3.0.6#ce185155)
+nix v0.31.3
+no-std-net v0.6.0
+nom v7.1.3
+nu-ansi-term v0.50.3
+num-bigint v0.4.8
+num-conv v0.2.2
+num-integer v0.1.47
+num-traits v0.2.19
+num_cpus v1.17.0
+num_enum v0.7.6
+num_enum_derive v0.7.6 (proc-macro)
+oid-registry v0.8.1
+once_cell v1.21.4
+opaque-debug v0.3.1
+parking_lot v0.12.5
+parking_lot_core v0.9.12
+paste v1.0.15 (proc-macro)
+percent-encoding v2.3.2
+petgraph v0.8.3
+pin-project v1.1.13
+pin-project-internal v1.1.13 (proc-macro)
+pin-project-lite v0.2.17
+pnet_base v0.35.0 (https://github.com/NordSecurity/libpnet.git?tag=v0.36.0#d4a4c80b)
+pnet_macros v0.35.0 (proc-macro) (https://github.com/NordSecurity/libpnet.git?tag=v0.36.0#d4a4c80b)
+pnet_macros_support v0.35.0 (https://github.com/NordSecurity/libpnet.git?tag=v0.36.0#d4a4c80b)
+pnet_packet v0.35.0 (https://github.com/NordSecurity/libpnet.git?tag=v0.36.0#d4a4c80b)
+poly1305 v0.8.0
+poly1305 v0.9.1
+potential_utf v0.1.6
+powerfmt v0.2.1
+ppv-lite86 v0.2.21
+prettyplease v0.2.37
+prettyplease v0.3.0
+proc-macro-crate v3.5.0
+proc-macro2 v1.0.107
+prost v0.14.6
+prost-build v0.14.6
+prost-derive v0.14.6 (proc-macro)
+prost-types v0.14.6
+protobuf v3.7.2
+protobuf-codegen v3.7.2
+protobuf-parse v3.7.2
+protobuf-support v3.7.2
+pulldown-cmark v0.13.6
+pulldown-cmark-to-cmark v22.0.3
+quote v1.0.47
+rand v0.10.3
+rand v0.9.5
+rand_chacha v0.9.0
+rand_core v0.10.1
+rand_core v0.6.4
+rand_core v0.9.5
+rand_core_compat v0.1.1
+regex v1.13.1
+regex-automata v0.4.18
+regex-lite v0.1.9
+regex-syntax v0.8.11
+reqwest v0.12.28
+resolv-conf v0.7.6
+ring v0.17.14
+rustc-demangle v0.1.28
+rustc-hash v2.1.3
+rustc_version v0.4.1
+rusticata-macros v4.1.0
+rustix v0.38.44
+rustls v0.23.46
+rustls-pki-types v1.16.0
+rustls-platform-verifier v0.7.1
+rustls-webpki v0.103.17
+rustversion v1.0.23 (proc-macro)
+ryu v1.0.23
+safe_pqc_kyber v0.6.3
+salsa20 v0.10.2
+scopeguard v1.2.0
+semver v1.0.28
+serde v1.0.229
+serde_core v1.0.229
+serde_derive v1.0.229 (proc-macro)
+serde_json v1.0.154
+serde_urlencoded v0.7.1
+serde_with v3.24.0
+serde_with_macros v3.24.0 (proc-macro)
+sha1 v0.10.7
+sha1 v0.2.0
+sha2 v0.11.1
+sharded-slab v0.1.7
+shlex v2.0.1
+siphasher v0.3.11
+slab v0.4.12
+slog v2.8.2
+slog-scope v4.4.1
+slog-stdlog v4.1.1
+smallvec v1.16.5
+smart-default v0.7.1 (proc-macro)
+socket2 v0.6.5
+stable_deref_trait v1.2.1
+static_assertions v1.1.0
+strsim v0.10.0
+strsim v0.11.1
+strum v0.28.0
+strum_macros v0.28.0 (proc-macro)
+stun_codec v0.4.0
+stun_codec_blazh v0.1.13
+subtle v2.6.1
+surge-ping v0.9.0
+syn v1.0.109
+syn v2.0.119
+syn v3.0.10
+sync_wrapper v1.0.2
+synstructure v0.13.2
+synstructure v0.14.0
+take-until v0.1.0
+telio-core v0.1.0 (libtelio/crates/telio-core)
+telio-crypto v0.1.0 (libtelio/crates/telio-crypto)
+telio-dns v0.1.0 (libtelio/crates/telio-dns)
+telio-firewall v0.1.0 (libtelio/crates/telio-firewall)
+telio-lana v0.1.0 (libtelio/crates/telio-lana)
+telio-model v0.1.0 (libtelio/crates/telio-model)
+telio-network-monitors v0.1.0 (libtelio/crates/telio-network-monitors)
+telio-nurse v0.1.0 (libtelio/crates/telio-nurse)
+telio-pinger v0.1.0 (libtelio/crates/telio-pinger)
+telio-pq v0.1.0 (libtelio/crates/telio-pq)
+telio-proto v0.1.0 (libtelio/crates/telio-proto)
+telio-proxy v0.1.0 (libtelio/crates/telio-proxy)
+telio-relay v0.1.0 (libtelio/crates/telio-relay)
+telio-sockets v0.1.0 (libtelio/crates/telio-sockets)
+telio-starcast v0.1.0 (libtelio/crates/telio-starcast)
+telio-task v0.1.0 (libtelio/crates/telio-task)
+telio-traversal v0.1.0 (libtelio/crates/telio-traversal)
+telio-utils v0.1.0 (libtelio/crates/telio-utils)
+telio-wg v0.1.0 (libtelio/crates/telio-wg)
+tempfile v3.27.0
+thiserror v1.0.69
+thiserror v2.0.21
+thiserror-impl v1.0.69 (proc-macro)
+thiserror-impl v2.0.21 (proc-macro)
+thread_local v1.1.10
+time v0.3.55
+time-core v0.1.9
+time-macros v0.2.32 (proc-macro)
+tinystr v0.8.5
+tinyvec v1.13.3
+tokio v1.54.1
+tokio-macros v2.7.2 (proc-macro)
+tokio-rustls v0.26.6
+tokio-stream v0.1.19
+tokio-util v0.7.20
+toml v0.5.11
+toml_datetime v1.1.3+spec-1.1.0
+toml_edit v0.25.19+spec-1.1.0
+toml_parser v1.1.5+spec-1.1.0
+tonic v0.14.9
+tonic-build v0.14.9
+tonic-prost v0.14.9
+tonic-prost-build v0.14.9
+tower v0.5.3
+tower-http v0.6.11
+tower-layer v0.3.3
+tower-service v0.3.3
+tracing v0.1.44
+tracing-attributes v0.1.31 (proc-macro)
+tracing-core v0.1.36
+tracing-log v0.2.0
+tracing-subscriber v0.3.23
+trackable v0.2.24
+trackable v1.3.0
+trackable_derive v1.0.0 (proc-macro)
+try-lock v0.2.5
+typenum v1.20.1
+unicase v2.10.0
+unicode-ident v1.0.27
+uniffi v0.28.3
+uniffi_checksum_derive v0.28.3 (proc-macro)
+uniffi_core v0.28.3
+uniffi_macros v0.28.3 (proc-macro)
+uniffi_meta v0.28.3
+universal-hash v0.5.1
+universal-hash v0.6.1
+untrusted v0.9.0
+url v2.5.8
+utf16_lit v2.0.2
+utf8_iter v1.1.0
+utf_types v1.0.0
+uuid v1.29.2
+version_check v0.9.5
+want v0.3.2
+webpki-roots v1.0.12
+which v4.4.2
+widestring v1.2.1
+winapi v0.3.9
+windows v0.62.2
+windows-collections v0.3.2
+windows-core v0.62.2
+windows-future v0.3.2
+windows-implement v0.60.2 (proc-macro)
+windows-interface v0.59.3 (proc-macro)
+windows-link v0.2.1
+windows-numerics v0.3.1
+windows-registry v0.6.1
+windows-result v0.4.1
+windows-strings v0.5.1
+windows-sys v0.52.0
+windows-sys v0.59.0
+windows-sys v0.61.2
+windows-targets v0.52.6
+windows-threading v0.2.1
+windows_x86_64_msvc v0.52.6
+winnow v1.0.5
+winreg v0.56.0
+wireguard-nt v1.0.0 (https://github.com/NordSecurity/wireguard-nt-rust-wrapper.git?tag=v1.6.0#a798ce68)
+wireguard-uapi v4.0.0 (https://github.com/NordSecurity/wireguard-uapi-rs.git?rev=6ca9ce8b16a308c51d617c7235d602245ce9b7a0#6ca9ce8b)
+writeable v0.6.4
+x25519-dalek v2.0.1
+x509-parser v0.18.1
+xml-rs v0.8.29
+xmltree v0.11.0
+yoke v0.8.4
+yoke-derive v0.8.4 (proc-macro)
+zerocopy v0.8.63
+zerofrom v0.1.8
+zerofrom-derive v0.1.8 (proc-macro)
+zeroize v1.9.1
+zeroize_derive v1.5.0 (proc-macro)
+zerotrie v0.2.5
+zerovec v0.11.9
+zerovec-derive v0.11.7 (proc-macro)
+zmij v1.0.23

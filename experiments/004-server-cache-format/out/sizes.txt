@@ -1,0 +1,11 @@
+servers: 6889 | top-level keys: ['created_at', 'groups', 'hostname', 'id', 'ips', 'ipv6_station', 'load', 'locations', 'name', 'services', 'specifications', 'station', 'status', 'technologies', 'updated_at']
+wireguard-capable: 6823 | distinct public keys: 6822 | servers sharing the most common key: 2
+distinct IPs: 6889 | status values: {'online': 6889}
+
+SIZES (bytes)
+  API response as fetched            raw= 26006794  gzip-9= 1057978  zstd-19=  686964  xz=  718268
+  minimal fields, one JSON array     raw=  1351655  gzip-9=  305273  zstd-19=  272207  xz=  278816
+  minimal fields, JSONL              raw=  1351654  gzip-9=  305274  zstd-19=  272187  xz=  278812
+  minimal fields, columnar JSON      raw=  1110587  gzip-9=  280692  zstd-19=  250498  xz=  251364
+
+sample JSONL line: {"h":"uk765","ip":"89.35.28.131","k":"WBEzmcit5IBYxszAL6nW5wddp2TKnL+nuK2/z2evCWs=","cc":"GB","city":"london","g":["p2p","standard"],"t":["nordwhisper","nordwhisper_udp","openvpn_tcp","wireguard_udp"]}

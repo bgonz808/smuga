@@ -1,0 +1,21 @@
+HIGH      7.5  aws-lc-sys@0.31.0      CVE-2026-3338    fix:0.38.0                       AWS-LC has PKCS7_verify Signature Validation Bypass
+HIGH      7.5  aws-lc-sys@0.31.0      CVE-2026-3336    fix:0.38.0                       AWS-LC has PKCS7_verify Certificate Chain Validation Bypass
+HIGH      7.5  rustls-webpki@0.102.8  CVE-2026-93599   fix:0.103.13,0.104.0-alpha.7     rustls-webpki: Denial of service via panic on malformed CRL BIT STRING
+HIGH      7.4  aws-lc-sys@0.31.0      CVE-2026-4428    fix:0.39.0                       CRL Distribution Point Scope Check Logic Error in AWS-LC
+HIGH      5.9  aws-lc-sys@0.31.0      CVE-2026-3337    fix:0.38.0                       AWS-LC has Timing Side-Channel in AES-CCM Tag Verification
+MODERATE  5.3  rustls@0.23.23         CVE-2026-123613  fix:0.23.45                      Rustls: TLS 1.3 handshake messages incorrectly accepted across encrypt
+MODERATE  4.4  rustls-webpki@0.102.8  CVE-2026-93602   fix:0.103.10,0.104.0-alpha.5     webpki: CRLs not considered authoritative by Distribution Point due to
+MODERATE  4.0  rustls@0.23.23         CVE-2026-123609  fix:0.23.46,0.24.0-dev.2         Rustls: Session Debug formatting exposes TLS master secrets and resump
+LOW       3.7  rustls@0.23.23         CVE-2026-123610  fix:0.23.46,0.24.0-dev.2         Rustls: Brotli certificate decompression can allocate an attacker-cont
+LOW       3.7  rustls@0.23.23         CVE-2026-123611  fix:0.23.46,0.24.0-dev.2         rustls: An unauthenticated ServerHello poisons the per-name key-exchan
+LOW       2.2  rustls-webpki@0.102.8  CVE-2026-93600   fix:0.103.12,0.104.0-alpha.6     webpki: Name constraints for URI names were incorrectly accepted
+LOW       2.2  rustls-webpki@0.102.8  CVE-2026-93601   fix:0.103.12,0.104.0-alpha.6     webpki: Name constraints were accepted for certificates asserting a wi
+INFO(unsound) -    anyhow@1.0.95          RUSTSEC-2026-0190 fix:1.0.103                      Unsoundness in `Error::downcast_mut()`
+MODERATE  -    bytes@1.10.1           CVE-2026-25541   fix:1.11.1                       bytes has integer overflow in BytesMut::reserve
+INFO(unsound) -    rand@0.9.0             GHSA-cq8v-f236-94qc fix:0.10.1,0.8.6,0.9.3           Rand is unsound with a custom logger using rand::rng()
+UNRATED   -    rustls-webpki@0.102.8  CVE-2026-111943  fix:0.103.16,0.104.0-alpha.8     Certificate verification may accept distrusted intermediates
+INFO(unsound) -    tokio@1.43.0           GHSA-rr8g-9fpq-6wmg fix:1.38.2,1.42.1,1.43.1,1.44.2  Tokio broadcast channel calls clone in parallel, but does not require 
+INFO(unsound) -    tokio@1.43.0           RUSTSEC-2026-0386 fix:1.51.6,1.53.3                `AsyncFd::new` and related constructors violate I/O safety
+
+DISTINCT: 18 {'HIGH': 5, 'MODERATE': 4, 'LOW': 4, 'INFO(unsound)': 4, 'UNRATED': 1}
+with a fixed release available: 18 | no fix: []
