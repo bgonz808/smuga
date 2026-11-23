@@ -53,6 +53,26 @@ always a deliberate user action.
 Uninstalling or a failed start must not leave the machine offline. A
 `smuga killswitch off` command removes the rules without needing the service.
 
+## Who decides what
+
+Owner's direction, 2026-11-23: choices that trade privacy against
+convenience are the user's, not fixed at build time.
+
+| Setting | Surfaces |
+|---|---|
+| Kill switch on or off | Tray menu checkbox, CLI |
+| Allow the local network | Tray menu checkbox, CLI |
+| Tailscale coexistence, and which wins if a Tailscale exit node is active | Tray menu or a settings dialog, CLI |
+| Pause for a captive portal | Tray menu, CLI |
+
+- The service owns the settings and applies them. The tray and the CLI
+  only ask it to.
+- Changing a setting is access-controlled, so another program on the
+  machine cannot switch the kill switch off quietly. How (pipe ACL, group
+  membership, elevation prompt) is not designed yet.
+- Defaults fail closed.
+- Protections for secrets are not settings.
+
 ## Open points
 
 - Whether the kill switch or Tailscale wins if they turn out to conflict in

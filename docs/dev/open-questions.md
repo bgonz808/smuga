@@ -7,7 +7,7 @@ it moves to a decision record and is deleted from here.
 
 | Question | How to settle it |
 |---|---|
-| What does `nordvpnlite`'s own source fail on once Unix-only dependencies are gated out? | Experiment: patch a scratch copy and compile. The source inventory in `experiments/005` points at `interface.rs` and `daemon.rs` |
+| `nordvpnlite` builds on Windows with 63 changed lines (`experiments/010`). Carry it as a fork, copy the files we need, or offer the `cfg` gates upstream? | Owner's call; affects licence handling (GPL-3.0) and how updates are tracked |
 | Is the 404-crate tree acceptable, or is a lighter engine worth losing ready-made post-quantum? | Owner's call. The measurements are in: tunnel and post-quantum work, about 22 MB idle (`experiments/007`) |
 
 ## Owner decisions
