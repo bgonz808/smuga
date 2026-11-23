@@ -58,7 +58,7 @@ The patch is Nord's GPL-3.0 code with our edits, so it is kept untracked at
 | File protection | The token and config files get no access control at all | ACLs or DPAPI, per decision 0005 |
 | Command channel security | The named pipe has default security | A pipe ACL, so only permitted users can give commands |
 | Background service | No fork, no signals: `start` runs in the foreground and can only be killed | A Windows service with stop and reload control |
-| Kill switch | `nordvpnlite` has none on any platform beyond its Linux firewall rules | `experiments/008` |
+| Kill switch | Whatever `nordvpnlite` does on Linux is in its `nft` and `uci` calls, which do not exist on Windows. Not examined further | `experiments/008` |
 
 Not tried: `start`, `login`, or any command that talks to the daemon. Tests
 were not compiled or run.
