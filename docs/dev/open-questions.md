@@ -31,7 +31,9 @@ it moves to a decision record and is deleted from here.
 | Is the permit for the VPN server's address needed? One run says yes (no handshake without it), on a link that dropped seconds later | Rerun that variant of `experiments/008` on a stable network |
 | Does a phone hotspot drop a client that the kill switch has made nearly silent? Two drops, 47 to 49 s after engaging | Hold the kill switch on a stationary hotspot with good signal |
 | With the kill switch on, can the machine join a new network (Ethernet to hotspot) and the tunnel recover? In `experiments/008` neither happened within 160 s, cause unknown | Experiment: switch networks on purpose, with and without the kill switch |
-| How do persistent kill-switch filters and the recovery command behave across a crash and a reboot? | Experiment, with a tested way back before the first run |
+| Do static, persistent and boot-time filters behave across a crash and a reboot as [the research](design/kill-switch-wfp-research.md) says, and does the recovery command remove them all? | Experiment in a virtual machine first; it can leave a machine offline |
+| Does adding inbound layers and the IPv6 discovery and DHCP permits fix joining a new network with the kill switch on? | Extend `experiments/008` |
+| Who may change kill-switch settings: any local user with per-request checks, or a named group? | Owner's call; examples in the research note |
 | Travel engine: OpenVPN TCP, `quench.dll`, sing-box, or a VPS relay? | Experiments against Nord for each candidate |
 | Can sing-box provide per-application routing on Windows well enough to skip a kernel driver? | Experiment |
 | Write zstd (C library binding) or only read it (pure Rust)? | Depends on whether the client or a build step produces snapshots |

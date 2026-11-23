@@ -3,6 +3,8 @@
 Fits under: [architecture overview](../architecture/overview.md), the
 `KillSwitch` platform interface.
 
+See also: [what Microsoft's documentation and other clients do](kill-switch-wfp-research.md).
+
 Status: design intent, partly tested. `experiments/008-kill-switch` showed
 that a block-all filter with permits for loopback, the tunnel adapter, the
 server's address, DHCP and Tailscale holds when the tunnel drops. It tested
