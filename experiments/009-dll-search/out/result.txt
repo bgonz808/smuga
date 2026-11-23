@@ -7,8 +7,8 @@
 1a no defence, planted in working directory only | got: PLANTED
 1b no defence, planted on PATH only | got: PLANTED
 --- provenance
-run finished (UTC): 2026-11-23T17:44:16Z
+run finished (UTC): 2026-11-23T17:44:50Z
 loader sha256: bc4a16d29830a9036c7953764c73251dcb1efc8a37623ba501a0895b0b72e7ea
-smuga commit: 9d075fb35317a19bce7625a926eb4b6e0688037c
-source: MODIFIED since that commit
+smuga commit: 306de14497348c1a58855b9096070762a602c42e
+source: clean at that commit
 windows: Microsoft Windows [Version 10.0.26300.10075]
