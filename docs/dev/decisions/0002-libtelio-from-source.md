@@ -26,6 +26,8 @@ commit, and do not ship or load Nord's `telio.dll`.
   are not behind feature flags. Removing them would mean carrying patches.
 - The resulting binary is GPL-3.0. That matters only if it is distributed.
 - The binary is unsigned unless the owner signs it.
-- **Unproven:** `nordvpnlite` has never been built for Windows here. It
-  depends on Unix-only crates. This decision should be confirmed by an
-  experiment before it is accepted.
+- **Evidence since this was written:** `telio` builds on Windows
+  (`experiments/005`), and a harness linking `telio-core` from source
+  brought up classic and post-quantum tunnels at about 22 MB idle
+  (`experiments/007`). `nordvpnlite` itself still does not build for
+  Windows; its network setup and daemon code must be replaced.

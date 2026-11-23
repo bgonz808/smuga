@@ -1,7 +1,6 @@
 # 007: does a source-built libtelio bring up a real tunnel on Windows?
 
-Status: harness built; **not yet run**. The run needs the owner's Nord
-access token and an elevated shell.
+Status: run on 2026-11-22 (local time). Both modes pass.
 
 ## Question
 
@@ -79,7 +78,37 @@ harness source was modified. They do not hold the token, the key, or any
 IP address. `libtelio`'s
 own log goes to `out/raw/`, which is not tracked.
 
-## Result so far
+## Result
+
+Third run, harness SHA-256 `544aea3b…f7ad`, built from a clean tree at
+commit `3c46834`. Full output with provenance is in `out/`.
+
+| | Classic | Post-quantum |
+|---|---|---|
+| Result | PASS | PASS |
+| Server | `us13475.nordvpn.com` | `us13429.nordvpn.com` |
+| Time from connect call to "connected" | 119 ms | 156 ms |
+| Nord reports the probe as protected | Yes, before and after idle | Yes, before and after idle |
+| Idle working set, median of 24 samples | 21.8 MB | 22.1 MB |
+| Idle private bytes, median | 6.2 MB | 6.5 MB |
+| Working set before `libtelio` starts | 16.6 MB | 16.5 MB |
+
+- **The tunnel works.** A source-built `libtelio`, unmodified, completes a
+  NordLynx handshake on Windows and carries traffic.
+- **Post-quantum works.** In the post-quantum run `libtelio`'s log shows the
+  peer with a preshared key (masked) and a peer update exactly 90 s after
+  connect, matching its rekey interval. The classic run shows no preshared
+  key.
+- **Memory:** about 22 MB working set against 336 MB for the official
+  client, roughly a fifteenth. Memory was flat across the two-minute window
+  (0.1 MB spread).
+- **Key cache works.** The first run fetched the key with the token and
+  cached it; the second read it from DPAPI with no token.
+- **Address borrow works.** `10.5.0.2` was taken from the idle `NordLynx`
+  adapter and returned in both runs; the adapter shows it again afterwards
+  and no `smuga007` adapter remains.
+
+## How it got there
 
 - The harness compiles against `telio-core` unmodified: 3 min 6 s, a
   6,536,704-byte executable, 493 packages in its lockfile against 624 in
@@ -104,12 +133,16 @@ own log goes to `out/raw/`, which is not tracked.
   report). `libtelio` opens listening sockets; the product will need its
   own firewall rule at install time.
 - Unit tests pass for the DPAPI round trip, DPAPI tamper rejection and the
-  address-table walk. The address borrow itself needs elevation and is
-  untested.
-- Tunnel, post-quantum and memory: **not yet measured**.
+  address-table walk.
 
 ## Caveats
 
+- One run per mode, one machine, one network, US servers a few
+  milliseconds away. The handshake times are not a benchmark.
+- Two idle minutes show no growth, not the absence of a slow leak.
+- Throughput was not measured.
+- "Connected" is `libtelio`'s own event. The independent evidence is Nord's
+  `protected: true` on the probe.
 - The cached key is protected by DPAPI at user scope: any program running
   as the same user can ask Windows to decrypt it. The product's design is
   machine scope plus a restrictive ACL (decision 0005).

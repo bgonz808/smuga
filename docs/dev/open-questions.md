@@ -7,10 +7,8 @@ it moves to a decision record and is deleted from here.
 
 | Question | How to settle it |
 |---|---|
-| Does a tunnel actually come up from a source-built `libtelio` on Windows? | Experiment: minimal harness that starts the Windows native adapter against one Nord server. Needs the owner's token and administrator rights |
-| What is the idle memory? | Same harness, measured. Target to beat: 336 MB. Disk is answered: the core is 9.2 MB against 799 MB (`experiments/005`) |
 | What does `nordvpnlite`'s own source fail on once Unix-only dependencies are gated out? | Experiment: patch a scratch copy and compile. The source inventory in `experiments/005` points at `interface.rs` and `daemon.rs` |
-| Is the 404-crate tree acceptable, or is a lighter engine worth losing ready-made post-quantum? | Owner's call after the measurements above |
+| Is the 404-crate tree acceptable, or is a lighter engine worth losing ready-made post-quantum? | Owner's call. The measurements are in: tunnel and post-quantum work, about 22 MB idle (`experiments/007`) |
 
 ## Owner decisions
 
@@ -26,6 +24,9 @@ it moves to a decision record and is deleted from here.
 
 | Question | How to settle it |
 |---|---|
+| An installed Nord client keeps `10.5.0.2` on its idle adapter, and Windows allows it on one adapter only. Borrow and return it, as `experiments/007` does, or require Nord's client to be uninstalled? | Owner's call; borrowing is proven to work |
+| `libtelio` loads `wireguard.dll` by bare name. How do we force a full path? | Read the wrapper; may need a small patch or `SetDllDirectory` |
+| Which listening sockets make Windows Firewall prompt, and can they be turned off for a VPN-only client? | Inspect with the harness running |
 | Travel engine: OpenVPN TCP, `quench.dll`, sing-box, or a VPS relay? | Experiments against Nord for each candidate |
 | Can sing-box provide per-application routing on Windows well enough to skip a kernel driver? | Experiment |
 | Write zstd (C library binding) or only read it (pure Rust)? | Depends on whether the client or a build step produces snapshots |
