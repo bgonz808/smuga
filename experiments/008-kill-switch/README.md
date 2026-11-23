@@ -112,11 +112,12 @@ What the result does not show:
 
 ## Follow-up runs (prepared, not yet run)
 
-`scripts/followup.sh` runs four variants to close the gaps above:
+`scripts/followup.sh` runs four variants to close the gaps above, in a
+quick part (the two `engage-first` runs, about 1 minute) and a long part:
 
 | Result file | Variant | Question |
 |---|---|---|
-| `result-hold.txt` | Hold 300 s, probing every 15 s, plus a tailnet device | Does it hold across WireGuard rekeys, with Tailscale traffic flowing? |
+| `result-hold.txt` | Hold 200 s, probing every 15 s, plus a tailnet device | Does it hold across WireGuard rekeys, with Tailscale traffic flowing? |
 | `result-engage-first.txt` | Kill switch on before the tunnel connects | Can the tunnel connect, as it must on reconnect? |
 | `result-engage-first-no-endpoint.txt` | As above, without the server permit | Is that permit needed? A FAIL means yes |
 | `result-no-tailscale-app.txt` | Hold 90 s without the `tailscaled.exe` permit | Is that permit needed? A FAIL means yes |
