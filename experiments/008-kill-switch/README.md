@@ -1,6 +1,7 @@
 # 008: does a WFP kill switch hold when the tunnel drops?
 
-Status: harness built; **not yet run**. Running it needs an elevated shell.
+Status: run on 2026-11-23. **Both modes passed**, with Tailscale connected
+(no exit node).
 
 ## Question
 
@@ -77,17 +78,40 @@ experiments/008-kill-switch/scripts/run.sh --no-tunnel   # kill switch only
 Results go to `out/result-tunnel.txt` or `out/result-no-tunnel.txt`, with
 the same provenance block as 007.
 
-## Result so far
+## Result
 
-- The harness compiles and builds: 6,512,640 bytes.
-- It refuses to run without elevation (tested).
-- No WFP call has run yet: adding filters needs elevation.
+Both runs used the binary built at commit `64a1b9e` (SHA-256 `f0946803...`;
+full provenance in the result files).
+
+| Run | Filters | Result | Evidence |
+|---|---|---|---|
+| Kill switch only | 9 | PASS | `out/result-no-tunnel.txt` |
+| Tunnel and kill switch (`us13774.nordvpn.com`) | 12 | PASS | `out/result-tunnel.txt` |
+
+Every probe at every step matched the table above. In particular:
+
+- **Step 4 held.** With the tunnel dropped and the kill switch on, the Nord
+  probe got no answer; at baseline the same probe answered "not protected".
+- **Step 3 held.** With both on, the tunnel kept working and the outside
+  address was blocked.
+- **Loopback and Tailscale's resolver answered at every step.**
+- All WFP calls succeeded on the first attempt, and the network returned as
+  soon as the filters were released (step 5).
+
+What the result does not show:
+
+- **The engaged window was 1.3 s**, not the 15 s estimated: blocked
+  connections fail at once instead of timing out. Nothing slow (a WireGuard
+  rekey, DHCP renewal, Tailscale reconnecting) happened inside it.
+- **The permit for the VPN server's address is not proven necessary.** The
+  tunnel worked with it in place; no run tested the tunnel without it.
+  WireGuardNT sends from the kernel and may not pass through this layer.
+- **Tailscale is only shown at its resolver**, which answers locally. No
+  tailnet peer was contacted, so the permit for `tailscaled.exe` was
+  installed but not shown to matter.
 
 ## Caveats
 
-- **Tailscale was stopped when this was written**, so its resolver does not
-  answer at baseline and the Tailscale permits will be installed but not
-  exercised. Coexistence needs a run with Tailscale up.
 - Outbound only. Inbound layers are not filtered.
 - IPv6 is blocked outright apart from loopback and permitted adapters. A
   product must also permit neighbour discovery and DHCPv6, or IPv6 breaks

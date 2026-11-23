@@ -14,7 +14,7 @@ it moves to a decision record and is deleted from here.
 
 | Question | Notes |
 |---|---|
-| If the kill switch and Tailscale conflict in testing, which wins? | Expected not to conflict once the permits are in place |
+| If the kill switch and Tailscale conflict in testing, which wins? | No conflict at Tailscale's resolver in `experiments/008`; peer traffic not yet tested |
 | Is loading Nord's closed `quench.dll` acceptable for travel mode? | See [travel mode](design/travel-mode.md) |
 | Which networks must travel mode handle: port filtering only, or national filtering? | "TBD, could be China" as of 2026-11-22 |
 | Should the stale dependencies in `quench.dll` be reported to Nord, and under whose name? | Channels: HackerOne, `security@nordsec.com` |
@@ -27,6 +27,9 @@ it moves to a decision record and is deleted from here.
 | An installed Nord client keeps `10.5.0.2` on its idle adapter, and Windows allows it on one adapter only. Borrow and return it, as `experiments/007` does, or require Nord's client to be uninstalled? | Owner's call; borrowing is proven to work |
 | `libtelio` loads `wireguard.dll` by bare name. How do we force a full path? | Read the wrapper; may need a small patch or `SetDllDirectory` |
 | Which listening sockets make Windows Firewall prompt, and can they be turned off for a VPN-only client? | Inspect with the harness running |
+| Does the kill switch hold over minutes: WireGuard rekey, DHCP renewal, Tailscale peers and relays? | Rerun `experiments/008` with a hold time and a tailnet peer probe |
+| Is the permit for the VPN server's address needed, or do WireGuardNT's kernel sends bypass the connection layer? | Rerun `experiments/008` without it |
+| How do persistent kill-switch filters and the recovery command behave across a crash and a reboot? | Experiment, with a tested way back before the first run |
 | Travel engine: OpenVPN TCP, `quench.dll`, sing-box, or a VPS relay? | Experiments against Nord for each candidate |
 | Can sing-box provide per-application routing on Windows well enough to skip a kernel driver? | Experiment |
 | Write zstd (C library binding) or only read it (pure Rust)? | Depends on whether the client or a build step produces snapshots |

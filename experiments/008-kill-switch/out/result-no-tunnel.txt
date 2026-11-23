@@ -1,0 +1,16 @@
+mode: kill switch only
+tailscale resolver answering at baseline: true
+1 baseline: nord=Some(false) outside=true loopback=true tailscale_dns=true -> as expected
+kill switch engaged: 9 filters
+4 kill switch on, tunnel dropped: nord=None outside=false loopback=true tailscale_dns=true -> as expected
+kill switch released after 0.0 s
+5 kill switch off: nord=Some(false) outside=true loopback=true tailscale_dns=true -> as expected
+result: PASS
+--- provenance
+run finished (UTC): 2026-11-23T16:39:47Z
+harness sha256: f09468036dd50d0c196dab5b9551d9eff79e16bb09df9a3d3587cbbc5e6fa1e3
+wireguard.dll sha256: d2ad6ce25634776f5067fd9d5750a5e3d2add1adde98eb1f56a2df194d0e9cbb
+smuga commit: 64a1b9e28f29aeb3f8788b0419ec4c32652d3b40
+harness source: clean at that commit
+libtelio commit: daa0e4963006b749f17b90abefcce10fe00ddbc6
+windows: Microsoft Windows [Version 10.0.26300.10075]

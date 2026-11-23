@@ -3,7 +3,11 @@
 Fits under: [architecture overview](../architecture/overview.md), the
 `KillSwitch` platform interface.
 
-Status: design intent. Nothing here has been implemented or tested.
+Status: design intent, partly tested. `experiments/008-kill-switch` showed
+that a block-all filter with permits for loopback, the tunnel adapter, the
+server's address, DHCP and Tailscale holds when the tunnel drops. It tested
+outbound connections only, for 1.3 s, with one routed address. DNS rules,
+the local network, persistence and recovery are untested.
 
 ## Purpose
 
