@@ -151,7 +151,18 @@ The block needs a rerun on a network that stays put.
 | Run | Result | What it shows |
 |---|---|---|
 | Kill switch first, then connect (`us13441.nordvpn.com`) | PASS | The tunnel completes a handshake with the kill switch already on, as a reconnect must. Tailnet device reachable at every step |
-| The same without the server permit | Did not start | The server lookup timed out before anything was blocked. Not a finding |
+| The same without the server permit (`us13432.nordvpn.com`) | FAIL, unconfirmed | No handshake in 45 s, which is what "the permit is needed" looks like. But the hotspot dropped one second after the kill switch was released, so a failing link cannot be ruled out. Rerun on a stable network |
+
+The first attempt at the second run did not start (server lookup timed
+out); it is kept as `out/raw/` only.
+
+**A pattern to check, from two events only:** both times the kill switch
+was on over the hotspot for more than a few seconds, Windows logged
+"disconnected by the driver" 47 to 49 s later, then "no connectable access
+point visible". The owner's reading is that the hotspot turned its radio
+off while it had no upstream, in a moving vehicle. Another reading is that
+the hotspot saw an idle client, because the kill switch blocks nearly all
+traffic. The data cannot separate them.
 
 ## Caveats
 

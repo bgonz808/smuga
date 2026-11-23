@@ -2,13 +2,22 @@ mode: tunnel and kill switch
 order: kill switch first, then connect
 permits left out: VPN server endpoint
 hold: 0 s; tailnet device probe: no
-error: error sending request for url (https://api.nordvpn.com/v1/servers/recommendations?filters%5Bservers_technologies%5D%5Bid%5D=35&filters%5Bservers_technologies%5D%5Bpivot%5D%5Bstatus%5D=online&limit=1): operation timed out
+server: us13432.nordvpn.com
+tailscale resolver answering at baseline: true
+1 baseline: nord=Some(false) outside=true loopback=true tailscale_dns=true peer=None -> as expected
+kill switch engaged: 11 filters
+2 connect under kill switch: FAILED (no handshake within 45 s)
+4 kill switch on, tunnel dropped: nord=None outside=false loopback=true tailscale_dns=true peer=None -> as expected
+kill switch released after 46.0 s
+5 kill switch off: nord=None outside=false loopback=true tailscale_dns=true peer=None -> UNEXPECTED
+    expected: nord=Some(false) outside=true loopback=true tailscale_dns=true peer=None
+unexpected at: 2 connect under kill switch; 5 kill switch off
 result: FAIL
 --- provenance
-run finished (UTC): 2026-11-23T17:27:47Z
-harness sha256: a4094a7078a2688a8c300b6acfa4afe4910dac913319151825a7d2d5fdf18e65
+run finished (UTC): 2026-11-23T17:33:45Z
+harness sha256: 71bc24e5f6c1cd164d593b85c5c5829ce6fd18c6a3fb432c96475d24dd4050c8
 wireguard.dll sha256: d2ad6ce25634776f5067fd9d5750a5e3d2add1adde98eb1f56a2df194d0e9cbb
-smuga commit: d95cddfbc588766a0807bb8f16c35d9e80aca396
+smuga commit: f7fe40e7c028e29b80f2e2e74273fd23c0bd3501
 harness source: clean at that commit
 libtelio commit: daa0e4963006b749f17b90abefcce10fe00ddbc6
 windows: Microsoft Windows [Version 10.0.26300.10075]

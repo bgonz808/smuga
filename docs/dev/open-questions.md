@@ -28,7 +28,8 @@ it moves to a decision record and is deleted from here.
 | `libtelio` loads `wireguard.dll` by bare name. How do we force a full path? | Read the wrapper; may need a small patch or `SetDllDirectory` |
 | Which listening sockets make Windows Firewall prompt, and can they be turned off for a VPN-only client? | Inspect with the harness running |
 | Does the kill switch hold over minutes: WireGuard rekey, DHCP renewal, Tailscale peers and relays? | Rerun `experiments/008` with a hold time and a tailnet peer probe |
-| Is the permit for the VPN server's address needed, or do WireGuardNT's kernel sends bypass the connection layer? | Rerun `experiments/008` without it |
+| Is the permit for the VPN server's address needed? One run says yes (no handshake without it), on a link that dropped seconds later | Rerun that variant of `experiments/008` on a stable network |
+| Does a phone hotspot drop a client that the kill switch has made nearly silent? Two drops, 47 to 49 s after engaging | Hold the kill switch on a stationary hotspot with good signal |
 | With the kill switch on, can the machine join a new network (Ethernet to hotspot) and the tunnel recover? In `experiments/008` neither happened within 160 s, cause unknown | Experiment: switch networks on purpose, with and without the kill switch |
 | How do persistent kill-switch filters and the recovery command behave across a crash and a reboot? | Experiment, with a tested way back before the first run |
 | Travel engine: OpenVPN TCP, `quench.dll`, sing-box, or a VPS relay? | Experiments against Nord for each candidate |
