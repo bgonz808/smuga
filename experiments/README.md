@@ -11,6 +11,7 @@ and never reused.
 | 004 | How big is a server-list cache, and does the format matter? | About 250 KB compressed, near the floor set by one random key per server. Field selection matters; compressor barely does |
 | 005 | Does Nord's core build on Windows, and what blocks `nordvpnlite`? | `telio` builds in under 5 min to a 9.2 MB DLL with no analytics linked. `nordvpnlite` needs its network setup and daemon code replaced |
 | 006 | Can a release prove its own dependency and audit claims? | Yes. An embedded manifest costs 5.6 KB and makes the binary fully auditable. Audits expire: a new advisory appeared within a day |
+| 007 | Does a source-built `libtelio` bring up a real tunnel on Windows, and what does it cost in memory? | Harness built (6.5 MB); run pending the owner's token and an elevated shell |
 
 ## Folder shape
 
@@ -18,6 +19,7 @@ and never reused.
 NNN-short-name/
   README.md    question, method, result, caveats
   scripts/     anything needed to reproduce
+  harness/     optional: a standalone crate, when the experiment needs compiled code
   out/         small text results (tracked)
   out/raw/     large or binary-derived output (not tracked)
 ```

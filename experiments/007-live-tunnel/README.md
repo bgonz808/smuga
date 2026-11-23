@@ -1,0 +1,95 @@
+# 007: does a source-built libtelio bring up a real tunnel on Windows?
+
+Status: harness built; **not yet run**. The run needs the owner's Nord
+access token and an elevated shell.
+
+## Question
+
+1. Does `libtelio`, built from source, complete a NordLynx handshake on
+   Windows and carry traffic, classic and post-quantum?
+2. How much memory does the process hold while the tunnel idles? The figure
+   to beat is 336 MB for the official client.
+
+## Inputs
+
+- `third_party/libtelio` at commit `daa0e4963006b749f17b90abefcce10fe00ddbc6`
+- Rust 1.99.1; build environment as in `experiments/005-windows-build`
+- `wireguard.dll` (WireGuardNT) from the installed NordVPN client, SHA-256
+  `d2ad6ce25634776f5067fd9d5750a5e3d2add1adde98eb1f56a2df194d0e9cbb`. The
+  same file the official app already loads, so the kernel driver on the
+  machine is not changed by this test.
+
+## What the harness does
+
+`harness/` is a standalone Cargo workspace that depends on `telio-core` by
+path, with the same features as Nord's `nordvpnlite` (no firewall, no ENS).
+
+1. Reads the access token from `NORD_TOKEN`, removes it from its own
+   environment, and exchanges it for the NordLynx key. Both stay in memory.
+2. Asks Nord's API for one recommended WireGuard server.
+3. Asks Nord's `ips/insights` endpoint what address it sees, over the
+   normal route.
+4. Starts `libtelio` with the Windows native WireGuard adapter, named
+   `smuga007`, and gives it `10.5.0.2/16` as Nord's client does.
+5. Adds one `/32` route: a single address of `api.nordvpn.com` via the
+   adapter. Nothing else is routed through the tunnel.
+6. Connects, waits for the exit node to report connected, and asks
+   `ips/insights` again. Pass means `protected: true` and a different
+   address.
+7. Idles (120 s by default), sampling working set and private bytes every
+   5 s, then probes once more.
+8. Stops the device, which removes the adapter and its routes.
+
+Not touched: the default route, DNS, Tailscale, Nord's own service and
+adapter. There is no kill switch.
+
+## Method
+
+Build (any shell):
+
+```bash
+# environment as in experiments/005-windows-build
+cd experiments/007-live-tunnel/harness
+cargo auditable build --locked --release --target x86_64-pc-windows-msvc
+cp ../../../third_party/nord-bins/wireguard.dll \
+   target/x86_64-pc-windows-msvc/release/
+```
+
+Run (elevated Git Bash, official Nord app disconnected):
+
+```bash
+experiments/007-live-tunnel/scripts/run.sh
+```
+
+The script prompts for the token without echo, runs classic then
+post-quantum, and writes `out/result-classic.txt` and `out/result-pq.txt`.
+Those files hold the server hostname, timings, memory figures and pass or
+fail; they do not hold the token, the key, or any IP address. `libtelio`'s
+own log goes to `out/raw/`, which is not tracked.
+
+## Result so far
+
+- The harness compiles against `telio-core` unmodified: 3 min 6 s, a
+  6,536,704-byte executable, 493 packages in its lockfile against 624 in
+  `libtelio`'s workspace lockfile.
+- `cargo audit bin` on the executable reports the same single advisory as
+  `experiments/006` (`url` 2.5.8).
+- The harness refuses to start without a token, with a malformed token, or
+  without elevation (tested).
+- Tunnel, post-quantum and memory: **not yet measured**.
+
+## Caveats
+
+- Memory figures cover the harness process only. The WireGuardNT kernel
+  driver's memory is not included, and neither is a service wrapper, IPC or
+  a tray front end, which the real client will add.
+- `libtelio` loads `wireguard.dll` by bare name, so Windows searches for
+  it. The harness relies on the copy beside the executable being found
+  first. The product must load it by full path.
+- The probe address is one of several behind `api.nordvpn.com`; the harness
+  pins its requests to that one address for the whole run.
+- If the harness is killed mid-run the adapter may be left behind.
+  `libtelio` removes orphaned adapters of the same name on the next start;
+  this was read in the source, not tested.
+- Whether the official app must be disconnected, or merely idle, was not
+  tested. It was disconnected when the harness was written.

@@ -1,0 +1,420 @@
+//! Experiment 007: bring up one NordLynx tunnel from a source-built libtelio
+//! on Windows, prove traffic leaves through it, and record idle memory.
+//!
+//! Scope is deliberately narrow. Only one address (Nord's own "what is my
+//! IP" endpoint) is routed through the tunnel; the machine's default route,
+//! DNS and other VPNs are not touched. There is no kill switch.
+//!
+//! Secrets: the access token is read from `NORD_TOKEN`, removed from this
+//! process's environment, and exchanged for the NordLynx key, which stays in
+//! memory. Neither is printed, logged by this program, or written to disk.
+
+use std::{
+    fmt::Write as _,
+    net::{IpAddr, Ipv4Addr, SocketAddr, ToSocketAddrs},
+    process::Command,
+    sync::{mpsc, Arc},
+    time::{Duration, Instant},
+};
+
+use anyhow::{anyhow, bail, Context, Result};
+use serde::Deserialize;
+use telio_core::{
+    connection_config::VpnConnectionConfigBuilder,
+    crypto::{PublicKey, SecretKey},
+    defaults_builder::FeaturesDefaultsBuilder,
+    device::{Device, DeviceConfig},
+    telio_model::{
+        constants::LOCAL_TUNNEL_IPV4,
+        event::Event,
+        mesh::NodeState,
+    },
+    telio_wg::AdapterType,
+};
+
+const API_HOST: &str = "api.nordvpn.com";
+const API_BASE: &str = "https://api.nordvpn.com/v1";
+const WIREGUARD_TECH_ID: u64 = 35;
+const WIREGUARD_PORT: u16 = 51820;
+const ADAPTER_NAME: &str = "smuga007";
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(45);
+const SAMPLE_EVERY: Duration = Duration::from_secs(5);
+
+struct Args {
+    post_quantum: bool,
+    idle: Duration,
+    out: Option<String>,
+    log: Option<String>,
+}
+
+fn parse_args() -> Result<Args> {
+    let mut args = Args {
+        post_quantum: false,
+        idle: Duration::from_secs(120),
+        out: None,
+        log: None,
+    };
+    let mut it = std::env::args().skip(1);
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--pq" => args.post_quantum = true,
+            "--idle" => {
+                let v = it.next().context("--idle needs seconds")?;
+                args.idle = Duration::from_secs(v.parse().context("--idle must be a number")?);
+            }
+            "--out" => args.out = Some(it.next().context("--out needs a path")?),
+            "--log" => args.log = Some(it.next().context("--log needs a path")?),
+            other => bail!("unknown argument {other}; use [--pq] [--idle SECS] [--out FILE] [--log FILE]"),
+        }
+    }
+    Ok(args)
+}
+
+#[derive(Deserialize)]
+struct Credentials {
+    nordlynx_private_key: String,
+}
+
+#[derive(Deserialize)]
+struct Server {
+    station: IpAddr,
+    hostname: String,
+    technologies: Vec<Technology>,
+}
+
+#[derive(Deserialize)]
+struct Technology {
+    id: u64,
+    #[serde(default)]
+    metadata: Vec<Metadata>,
+}
+
+#[derive(Deserialize)]
+struct Metadata {
+    name: String,
+    value: String,
+}
+
+#[derive(Deserialize)]
+struct Insights {
+    ip: String,
+    protected: bool,
+}
+
+#[derive(Clone, Copy)]
+struct Mem {
+    working_set: usize,
+    private: usize,
+}
+
+fn mem_now() -> Mem {
+    use windows_sys::Win32::System::{
+        ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX},
+        Threading::GetCurrentProcess,
+    };
+    // SAFETY: plain out-parameter call on our own process handle.
+    unsafe {
+        let mut c: PROCESS_MEMORY_COUNTERS_EX = std::mem::zeroed();
+        let size = std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32;
+        c.cb = size;
+        K32GetProcessMemoryInfo(
+            GetCurrentProcess(),
+            &mut c as *mut _ as *mut PROCESS_MEMORY_COUNTERS,
+            size,
+        );
+        Mem {
+            working_set: c.WorkingSetSize,
+            private: c.PrivateUsage,
+        }
+    }
+}
+
+fn mb(bytes: usize) -> f64 {
+    bytes as f64 / (1024.0 * 1024.0)
+}
+
+fn is_elevated() -> bool {
+    // SAFETY: no arguments, no side effects.
+    unsafe { windows_sys::Win32::UI::Shell::IsUserAnAdmin() != 0 }
+}
+
+/// A client whose connections to the API host all go to `pinned`.
+/// Each call builds a new client so no connection is reused across the
+/// route change.
+fn client(pinned: Option<Ipv4Addr>) -> Result<reqwest::blocking::Client> {
+    let mut b = reqwest::blocking::Client::builder()
+        .timeout(Duration::from_secs(15))
+        .pool_max_idle_per_host(0);
+    if let Some(ip) = pinned {
+        b = b.resolve(API_HOST, SocketAddr::new(ip.into(), 443));
+    }
+    Ok(b.build()?)
+}
+
+fn fetch_key(token: &str) -> Result<SecretKey> {
+    let resp = client(None)?
+        .get(format!("{API_BASE}/users/services/credentials"))
+        .basic_auth("token", Some(token))
+        .send()?;
+    let status = resp.status();
+    if !status.is_success() {
+        // The body is not echoed: on some errors it could repeat credentials.
+        bail!("credentials request failed with HTTP {status}; is the token valid and unexpired?");
+    }
+    let creds: Credentials = resp.json().context("credentials response was not the expected JSON")?;
+    creds
+        .nordlynx_private_key
+        .parse::<SecretKey>()
+        .map_err(|_| anyhow!("could not parse the NordLynx key"))
+}
+
+fn fetch_server() -> Result<(String, IpAddr, PublicKey)> {
+    let servers: Vec<Server> = client(None)?
+        .get(format!("{API_BASE}/servers/recommendations"))
+        .query(&[
+            ("filters[servers_technologies][id]", WIREGUARD_TECH_ID.to_string()),
+            ("filters[servers_technologies][pivot][status]", "online".to_string()),
+            ("limit", "1".to_string()),
+        ])
+        .send()?
+        .error_for_status()?
+        .json()?;
+    let s = servers.into_iter().next().context("no server recommended")?;
+    let key = s
+        .technologies
+        .iter()
+        .filter(|t| t.id == WIREGUARD_TECH_ID)
+        .flat_map(|t| &t.metadata)
+        .find(|m| m.name == "public_key")
+        .context("server has no WireGuard public key")?
+        .value
+        .parse::<PublicKey>()
+        .map_err(|_| anyhow!("could not parse the server public key"))?;
+    Ok((s.hostname, s.station, key))
+}
+
+fn insights(pinned: Ipv4Addr) -> Result<Insights> {
+    Ok(client(Some(pinned))?
+        .get(format!("{API_BASE}/helpers/ips/insights"))
+        .send()?
+        .error_for_status()?
+        .json()?)
+}
+
+fn netsh(args: &[&str]) -> Result<()> {
+    let out = Command::new("netsh").args(args).output().context("could not run netsh")?;
+    if !out.status.success() {
+        bail!(
+            "netsh {} failed: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&out.stdout).trim()
+        );
+    }
+    Ok(())
+}
+
+fn main() {
+    if let Err(e) = run() {
+        eprintln!("FAILED: {e:#}");
+        std::process::exit(1);
+    }
+}
+
+fn run() -> Result<()> {
+    let args = parse_args()?;
+    let mode = if args.post_quantum { "post-quantum" } else { "classic" };
+
+    let token = std::env::var("NORD_TOKEN").context("set NORD_TOKEN to a Nord access token")?;
+    // Child processes (netsh) must not inherit the token.
+    std::env::remove_var("NORD_TOKEN");
+    let token = token.trim().to_owned();
+    if token.len() != 64 || !token.chars().all(|c| c.is_ascii_hexdigit()) {
+        bail!("NORD_TOKEN does not look like a Nord access token (64 hex characters)");
+    }
+    if !is_elevated() {
+        bail!("run from an elevated (administrator) shell: creating a network adapter needs it");
+    }
+
+    if let Some(path) = &args.log {
+        let file = std::fs::File::create(path).with_context(|| format!("cannot create {path}"))?;
+        tracing_subscriber::fmt()
+            .with_writer(std::sync::Mutex::new(file))
+            .with_ansi(false)
+            .with_max_level(tracing::Level::INFO)
+            .init();
+    }
+
+    let mut report = String::new();
+    macro_rules! say {
+        ($($t:tt)*) => {{
+            let line = format!($($t)*);
+            println!("{line}");
+            let _ = writeln!(report, "{line}");
+        }};
+    }
+
+    say!("mode: {mode}");
+    say!("idle window: {} s", args.idle.as_secs());
+
+    println!("fetching NordLynx key and a recommended server...");
+    let private_key = fetch_key(&token)?;
+    drop(token);
+    let (hostname, station, server_key) = fetch_server()?;
+    say!("server: {hostname}");
+
+    // One IPv4 address of Nord's API becomes the only thing routed via the tunnel.
+    let probe_ip = (API_HOST, 443)
+        .to_socket_addrs()?
+        .find_map(|a| match a.ip() {
+            IpAddr::V4(v4) => Some(v4),
+            IpAddr::V6(_) => None,
+        })
+        .context("no IPv4 address for the API host")?;
+
+    let before = insights(probe_ip).context("pre-tunnel probe failed")?;
+    println!("before tunnel: Nord sees {} (protected: {})", before.ip, before.protected);
+    say!("before tunnel: protected = {}", before.protected);
+
+    let mem_baseline = mem_now();
+
+    let (tx, rx) = mpsc::channel::<Box<Event>>();
+    let features = Arc::new(FeaturesDefaultsBuilder::new()).build();
+    let mut device = Device::new(
+        features,
+        move |event: Box<Event>| {
+            let _ = tx.send(event);
+        },
+        None,
+    )
+    .map_err(|e| anyhow!("Device::new failed: {e:?}"))?;
+
+    // From here on the adapter exists; always stop the device before returning.
+    let outcome = (|| -> Result<()> {
+        device
+            .start(DeviceConfig {
+                private_key,
+                name: Some(ADAPTER_NAME.to_owned()),
+                adapter: AdapterType::WindowsNativeWg,
+                ..Default::default()
+            })
+            .map_err(|e| anyhow!("device start failed (is wireguard.dll beside the exe?): {e:?}"))?;
+        let mem_started = mem_now();
+
+        // Same address and prefix Nord's own client gives its adapter.
+        netsh(&[
+            "interface", "ipv4", "set", "address",
+            &format!("name={ADAPTER_NAME}"), "source=static",
+            &format!("address={LOCAL_TUNNEL_IPV4}"), "mask=255.255.0.0",
+            "store=active",
+        ])?;
+        netsh(&[
+            "interface", "ipv4", "add", "route",
+            &format!("prefix={probe_ip}/32"),
+            &format!("interface={ADAPTER_NAME}"),
+            "store=active",
+        ])?;
+
+        let builder = Arc::new(VpnConnectionConfigBuilder::new(
+            server_key,
+            SocketAddr::new(station, WIREGUARD_PORT),
+        ));
+        let started = Instant::now();
+        if args.post_quantum {
+            device
+                .connect_vpn_post_quantum(builder.force_pq().build())
+                .map_err(|e| anyhow!("post-quantum connect failed: {e:?}"))?;
+        } else {
+            device
+                .connect_exit_node(builder.build())
+                .map_err(|e| anyhow!("connect failed: {e:?}"))?;
+        }
+
+        let connected_after = loop {
+            let left = HANDSHAKE_TIMEOUT
+                .checked_sub(started.elapsed())
+                .context("no handshake within the timeout")?;
+            match rx.recv_timeout(left) {
+                Ok(event) => match *event {
+                    Event::Node { body } if body.is_exit && body.state == NodeState::Connected => {
+                        break started.elapsed();
+                    }
+                    Event::Error { body } => println!("telio error event: {}", body.msg),
+                    _ => {}
+                },
+                Err(_) => bail!("no handshake within {} s", HANDSHAKE_TIMEOUT.as_secs()),
+            }
+        };
+        say!("handshake: connected after {} ms", connected_after.as_millis());
+
+        // The route and the first packets can lag the event slightly.
+        let mut after = None;
+        for attempt in 1..=5 {
+            match insights(probe_ip) {
+                Ok(i) => {
+                    after = Some(i);
+                    break;
+                }
+                Err(e) => {
+                    println!("probe attempt {attempt} failed: {e}");
+                    std::thread::sleep(Duration::from_secs(2));
+                }
+            }
+        }
+        let after = after.context("no probe got through the tunnel")?;
+        println!("through tunnel: Nord sees {} (protected: {})", after.ip, after.protected);
+        say!("through tunnel: protected = {}", after.protected);
+        say!("exit address differs from before: {}", after.ip != before.ip);
+
+        let mem_connected = mem_now();
+
+        println!("idling for {} s, sampling memory...", args.idle.as_secs());
+        let mut samples = Vec::new();
+        let idle_start = Instant::now();
+        while idle_start.elapsed() < args.idle {
+            std::thread::sleep(SAMPLE_EVERY);
+            samples.push(mem_now());
+            // Drain events so the channel does not grow during the window.
+            while rx.try_recv().is_ok() {}
+        }
+
+        let end = insights(probe_ip).context("post-idle probe failed")?;
+        say!("after idle: protected = {}", end.protected);
+
+        let stat = |pick: fn(&Mem) -> usize| {
+            let mut v: Vec<usize> = samples.iter().map(pick).collect();
+            v.sort_unstable();
+            (mb(v[0]), mb(v[v.len() / 2]), mb(v[v.len() - 1]))
+        };
+        say!("memory, MB (working set / private bytes):");
+        for (label, m) in [
+            ("  before device", mem_baseline),
+            ("  adapter up", mem_started),
+            ("  connected", mem_connected),
+        ] {
+            say!("{label}: {:.1} / {:.1}", mb(m.working_set), mb(m.private));
+        }
+        if !samples.is_empty() {
+            let (wmin, wmed, wmax) = stat(|m| m.working_set);
+            let (pmin, pmed, pmax) = stat(|m| m.private);
+            say!("  idle working set min/median/max: {wmin:.1} / {wmed:.1} / {wmax:.1}");
+            say!("  idle private bytes min/median/max: {pmin:.1} / {pmed:.1} / {pmax:.1}");
+            say!("  samples: {}", samples.len());
+        }
+
+        let pass = after.protected && end.protected && after.ip != before.ip;
+        say!("result: {}", if pass { "PASS" } else { "FAIL" });
+        if !pass {
+            bail!("traffic to the probe address did not leave through a Nord exit");
+        }
+        Ok(())
+    })();
+
+    let _ = device.disconnect_exit_nodes();
+    device.stop();
+    println!("adapter removed");
+
+    if let Some(path) = &args.out {
+        std::fs::write(path, &report).with_context(|| format!("cannot write {path}"))?;
+    }
+    outcome
+}
