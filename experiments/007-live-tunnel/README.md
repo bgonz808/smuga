@@ -61,7 +61,8 @@ Run (elevated Git Bash, official Nord app disconnected):
 experiments/007-live-tunnel/scripts/run.sh
 ```
 
-The script prompts for the token without echo, runs classic then
+The harness sets the adapter's address and route through the Windows IP
+Helper API, not `netsh`. The script prompts for the token without echo, runs classic then
 post-quantum, and writes `out/result-classic.txt` and `out/result-pq.txt`.
 Those files hold the server hostname, timings, memory figures and pass or
 fail; they do not hold the token, the key, or any IP address. `libtelio`'s
@@ -76,6 +77,12 @@ own log goes to `out/raw/`, which is not tracked.
   `experiments/006` (`url` 2.5.8).
 - The harness refuses to start without a token, with a malformed token, or
   without elevation (tested).
+- First run, 2026-11-22: the token exchange, server lookup and adapter
+  creation all worked, then both modes failed at the `netsh` command that
+  assigned the adapter's address. `netsh` was replaced with direct IP Helper
+  calls (`CreateUnicastIpAddressEntry`, `CreateIpForwardEntry2`). The
+  `netsh` error text was not captured; failures are now written to the
+  result file.
 - Tunnel, post-quantum and memory: **not yet measured**.
 
 ## Caveats

@@ -12,7 +12,6 @@
 use std::{
     fmt::Write as _,
     net::{IpAddr, Ipv4Addr, SocketAddr, ToSocketAddrs},
-    process::Command,
     sync::{mpsc, Arc},
     time::{Duration, Instant},
 };
@@ -201,16 +200,79 @@ fn insights(pinned: Ipv4Addr) -> Result<Insights> {
         .json()?)
 }
 
-fn netsh(args: &[&str]) -> Result<()> {
-    let out = Command::new("netsh").args(args).output().context("could not run netsh")?;
-    if !out.status.success() {
-        bail!(
-            "netsh {} failed: {}",
-            args.join(" "),
-            String::from_utf8_lossy(&out.stdout).trim()
-        );
+fn sockaddr_v4(ip: Ipv4Addr) -> windows_sys::Win32::Networking::WinSock::SOCKADDR_INET {
+    use windows_sys::Win32::Networking::WinSock::{AF_INET, IN_ADDR, IN_ADDR_0, SOCKADDR_IN, SOCKADDR_INET};
+    // SAFETY: SOCKADDR_INET is a plain-data union; all-zero is valid.
+    let mut s: SOCKADDR_INET = unsafe { std::mem::zeroed() };
+    s.Ipv4 = SOCKADDR_IN {
+        sin_family: AF_INET,
+        sin_port: 0,
+        sin_addr: IN_ADDR {
+            S_un: IN_ADDR_0 {
+                S_addr: u32::from_ne_bytes(ip.octets()),
+            },
+        },
+        sin_zero: [0; 8],
+    };
+    s
+}
+
+/// Give the adapter an IPv4 address. Not persisted: it dies with the adapter.
+fn add_address(luid: u64, ip: Ipv4Addr, prefix: u8) -> Result<()> {
+    use windows_sys::Win32::{
+        NetworkManagement::IpHelper::{
+            CreateUnicastIpAddressEntry, InitializeUnicastIpAddressEntry, MIB_UNICASTIPADDRESS_ROW,
+        },
+        Networking::WinSock::IpDadStatePreferred,
+    };
+    // SAFETY: the row is initialised by the API before we fill it in.
+    let status = unsafe {
+        let mut row: MIB_UNICASTIPADDRESS_ROW = std::mem::zeroed();
+        InitializeUnicastIpAddressEntry(&mut row);
+        row.InterfaceLuid.Value = luid;
+        row.Address = sockaddr_v4(ip);
+        row.OnLinkPrefixLength = prefix;
+        row.DadState = IpDadStatePreferred;
+        CreateUnicastIpAddressEntry(&row)
+    };
+    if status != 0 {
+        bail!("CreateUnicastIpAddressEntry({ip}/{prefix}) failed with Windows error {status}");
     }
     Ok(())
+}
+
+/// Add an on-link route through the adapter. Not persisted.
+fn add_route(luid: u64, dest: Ipv4Addr, prefix: u8) -> Result<()> {
+    use windows_sys::Win32::NetworkManagement::IpHelper::{
+        CreateIpForwardEntry2, InitializeIpForwardEntry, MIB_IPFORWARD_ROW2,
+    };
+    // SAFETY: the row is initialised by the API before we fill it in.
+    let status = unsafe {
+        let mut row: MIB_IPFORWARD_ROW2 = std::mem::zeroed();
+        InitializeIpForwardEntry(&mut row);
+        row.InterfaceLuid.Value = luid;
+        row.DestinationPrefix.Prefix = sockaddr_v4(dest);
+        row.DestinationPrefix.PrefixLength = prefix;
+        row.NextHop = sockaddr_v4(Ipv4Addr::UNSPECIFIED);
+        row.Metric = 0;
+        CreateIpForwardEntry2(&row)
+    };
+    if status != 0 {
+        bail!("CreateIpForwardEntry2({dest}/{prefix}) failed with Windows error {status}");
+    }
+    Ok(())
+}
+
+fn retry(f: impl Fn() -> Result<()>) -> Result<()> {
+    let mut last = f();
+    for _ in 0..6 {
+        if last.is_ok() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(500));
+        last = f();
+    }
+    last
 }
 
 fn main() {
@@ -225,7 +287,7 @@ fn run() -> Result<()> {
     let mode = if args.post_quantum { "post-quantum" } else { "classic" };
 
     let token = std::env::var("NORD_TOKEN").context("set NORD_TOKEN to a Nord access token")?;
-    // Child processes (netsh) must not inherit the token.
+    // Nothing spawned or loaded later should be able to read the token.
     std::env::remove_var("NORD_TOKEN");
     let token = token.trim().to_owned();
     if token.len() != 64 || !token.chars().all(|c| c.is_ascii_hexdigit()) {
@@ -289,7 +351,7 @@ fn run() -> Result<()> {
     .map_err(|e| anyhow!("Device::new failed: {e:?}"))?;
 
     // From here on the adapter exists; always stop the device before returning.
-    let outcome = (|| -> Result<()> {
+    let step = || -> Result<()> {
         device
             .start(DeviceConfig {
                 private_key,
@@ -301,18 +363,14 @@ fn run() -> Result<()> {
         let mem_started = mem_now();
 
         // Same address and prefix Nord's own client gives its adapter.
-        netsh(&[
-            "interface", "ipv4", "set", "address",
-            &format!("name={ADAPTER_NAME}"), "source=static",
-            &format!("address={LOCAL_TUNNEL_IPV4}"), "mask=255.255.0.0",
-            "store=active",
-        ])?;
-        netsh(&[
-            "interface", "ipv4", "add", "route",
-            &format!("prefix={probe_ip}/32"),
-            &format!("interface={ADAPTER_NAME}"),
-            "store=active",
-        ])?;
+        let luid = device.get_adapter_luid();
+        if luid == 0 {
+            bail!("could not get the adapter's LUID");
+        }
+        // A freshly created interface can take a moment to accept configuration.
+        retry(|| add_address(luid, LOCAL_TUNNEL_IPV4, 16))?;
+        retry(|| add_route(luid, probe_ip, 32))?;
+        say!("adapter configured");
 
         let builder = Arc::new(VpnConnectionConfigBuilder::new(
             server_key,
@@ -407,7 +465,13 @@ fn run() -> Result<()> {
             bail!("traffic to the probe address did not leave through a Nord exit");
         }
         Ok(())
-    })();
+    };
+    let outcome = step();
+    if let Err(e) = &outcome {
+        // Error text holds API names and status codes, never secrets.
+        let _ = writeln!(report, "error: {e:#}");
+        let _ = writeln!(report, "result: FAIL");
+    }
 
     let _ = device.disconnect_exit_nodes();
     device.stop();
