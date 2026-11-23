@@ -29,6 +29,7 @@ it moves to a decision record and is deleted from here.
 | Which listening sockets make Windows Firewall prompt, and can they be turned off for a VPN-only client? | Inspect with the harness running |
 | Does the kill switch hold over minutes: WireGuard rekey, DHCP renewal, Tailscale peers and relays? | Rerun `experiments/008` with a hold time and a tailnet peer probe |
 | Is the permit for the VPN server's address needed, or do WireGuardNT's kernel sends bypass the connection layer? | Rerun `experiments/008` without it |
+| With the kill switch on, can the machine join a new network (Ethernet to hotspot) and the tunnel recover? In `experiments/008` neither happened within 160 s, cause unknown | Experiment: switch networks on purpose, with and without the kill switch |
 | How do persistent kill-switch filters and the recovery command behave across a crash and a reboot? | Experiment, with a tested way back before the first run |
 | Travel engine: OpenVPN TCP, `quench.dll`, sing-box, or a VPS relay? | Experiments against Nord for each candidate |
 | Can sing-box provide per-application routing on Windows well enough to skip a kernel driver? | Experiment |

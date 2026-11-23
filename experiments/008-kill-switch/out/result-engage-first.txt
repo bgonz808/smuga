@@ -1,0 +1,14 @@
+mode: tunnel and kill switch
+order: kill switch first, then connect
+permits left out: none
+hold: 0 s; tailnet device probe: yes
+error: No such host is known. (os error 11001)
+result: FAIL
+--- provenance
+run finished (UTC): 2026-11-23T17:19:26Z
+harness sha256: a4094a7078a2688a8c300b6acfa4afe4910dac913319151825a7d2d5fdf18e65
+wireguard.dll sha256: d2ad6ce25634776f5067fd9d5750a5e3d2add1adde98eb1f56a2df194d0e9cbb
+smuga commit: 9a419233c00cd64222b7f997f456e0b8695c085b
+harness source: clean at that commit
+libtelio commit: daa0e4963006b749f17b90abefcce10fe00ddbc6
+windows: Microsoft Windows [Version 10.0.26300.10075]

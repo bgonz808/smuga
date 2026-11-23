@@ -121,6 +121,30 @@ What the result does not show:
 | `result-engage-first-no-endpoint.txt` | As above, without the server permit | Is that permit needed? A FAIL means yes |
 | `result-no-tailscale-app.txt` | Hold 90 s without the `tailscaled.exe` permit | Is that permit needed? A FAIL means yes |
 
+### First attempt, 2026-11-23: inconclusive
+
+The machine's uplink changed during run 1: the owner moved from wired
+Ethernet to a mobile hotspot about 155 s into the hold (Windows logged the
+change at 17:16:40 UTC). The four result files are kept as a record.
+
+| Run | Outcome | What it shows |
+|---|---|---|
+| Hold | FAIL from +165 s | The 10 samples up to +150 s were all as expected, including the tailnet device. After the uplink change nothing recovered before the run ended |
+| Other three | Did not start | No network yet: the server lookup failed |
+
+- **Valid:** 150 s of hold with the tunnel, the kill switch and a tailnet
+  device all working. Whether a WireGuard rekey happened in that time was
+  not checked.
+- **Not shown either way:** whether the kill switch slowed the move to the
+  new network. Wi-Fi associated at 17:16:43 but dropped again at 17:17:36,
+  while the kill switch was on; the working lease came at 17:22:17, three
+  minutes after the kill switch was released. This may be the hotspot, or
+  it may be something the filters block (IPv6 neighbour discovery, for
+  one). It needs its own test.
+- **Not a kill-switch leak:** the outside address stayed blocked throughout.
+
+The block needs a rerun on a network that stays put.
+
 ## Caveats
 
 - Outbound only. Inbound layers are not filtered.
