@@ -1,0 +1,102 @@
+# 008: does a WFP kill switch hold when the tunnel drops?
+
+Status: harness built; **not yet run**. Running it needs an elevated shell.
+
+## Question
+
+Using the Windows Filtering Platform (WFP), can we block everything except
+the tunnel, so that when the tunnel drops, traffic stops instead of leaking
+onto the normal network? And do the permits in the
+[kill switch design](../../docs/dev/design/kill-switch.md) work as written?
+
+## Inputs
+
+- As `experiments/007-live-tunnel`: same `libtelio` commit, toolchain and
+  `wireguard.dll`, and the NordLynx key that 007 cached with DPAPI.
+
+## What the harness does
+
+`harness/src/wfp.rs` is the prototype. It adds one WFP sublayer with
+filters at the outbound connection layers (`ALE_AUTH_CONNECT`, IPv4 and
+IPv6):
+
+| Filter | Action |
+|---|---|
+| Everything | Block (low weight) |
+| Loopback | Permit |
+| The tunnel adapter | Permit |
+| UDP to the VPN server's address and port | Permit |
+| DHCP | Permit |
+| The Tailscale adapter and `tailscaled.exe`, if present | Permit |
+
+The sequence, with the same four probes after each step:
+
+| Step | State | Nord probe | Outside address | Loopback |
+|---|---|---|---|---|
+| 1 | Baseline | Reachable, not protected | Reachable | Reachable |
+| 2 | Tunnel up | Protected | Reachable | Reachable |
+| 3 | Kill switch on, tunnel up | Protected | **Blocked** | Reachable |
+| 4 | Kill switch on, tunnel dropped | **Blocked** | **Blocked** | Reachable |
+| 5 | Kill switch off | Reachable, not protected | Reachable | Reachable |
+
+Step 4 is the one that matters. As in 007, only one address (the Nord
+probe) is routed through the tunnel, so when the tunnel drops that address
+falls back to the normal network. Without a kill switch it would answer
+"not protected"; with one it must not answer at all.
+
+The fourth probe is a DNS query to Tailscale's resolver. Whatever it does
+at baseline, it must keep doing at every step.
+
+## Safety
+
+- The filters live in a **dynamic** WFP session. Windows deletes them when
+  the harness exits, crashes or is killed. Nothing is persisted.
+- While engaged (steps 3 and 4, roughly 15 s in total) **all other outbound
+  connections on the machine are blocked**, and existing ones may be reset.
+- The tunnel address is borrowed from Nord's idle adapter and returned, as
+  in 007.
+
+## Method
+
+Build (any shell; environment as in `experiments/005-windows-build`):
+
+```bash
+cd experiments/008-kill-switch/harness
+cargo auditable build --locked --release --target x86_64-pc-windows-msvc
+cp ../../../third_party/nord-bins/wireguard.dll \
+   target/x86_64-pc-windows-msvc/release/
+```
+
+Run (elevated Git Bash, official Nord app disconnected):
+
+```bash
+experiments/008-kill-switch/scripts/run.sh               # tunnel and kill switch
+experiments/008-kill-switch/scripts/run.sh --no-tunnel   # kill switch only
+```
+
+Results go to `out/result-tunnel.txt` or `out/result-no-tunnel.txt`, with
+the same provenance block as 007.
+
+## Result so far
+
+- The harness compiles and builds: 6,512,640 bytes.
+- It refuses to run without elevation (tested).
+- No WFP call has run yet: adding filters needs elevation.
+
+## Caveats
+
+- **Tailscale was stopped when this was written**, so its resolver does not
+  answer at baseline and the Tailscale permits will be installed but not
+  exercised. Coexistence needs a run with Tailscale up.
+- Outbound only. Inbound layers are not filtered.
+- IPv6 is blocked outright apart from loopback and permitted adapters. A
+  product must also permit neighbour discovery and DHCPv6, or IPv6 breaks
+  on return; over 15 s this was judged not to matter, but it is untested.
+- DNS is not handled: with the kill switch on, the system resolver is
+  blocked like everything else. The harness resolves names before engaging.
+- The tunnel carries one routed address, not the default route. Whether
+  WireGuardNT's own packets avoid a default route through the tunnel is a
+  separate question.
+- The product needs persistent filters that survive a service crash and a
+  recovery command that removes them. This prototype deliberately has
+  neither.
