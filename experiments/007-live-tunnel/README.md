@@ -27,8 +27,7 @@ path, with the same features as Nord's `nordvpnlite` (no firewall, no ENS).
 1. Reads the access token from `NORD_TOKEN`, removes it from its own
    environment, and exchanges it for the NordLynx key. The token is never
    stored. The key is cached, encrypted with DPAPI under the current user,
-   at `%LOCALAPPDATA%\smuga\dev
-ordlynx-key.dpapi`; later runs use the
+   at `%LOCALAPPDATA%\smuga\dev\nordlynx-key.dpapi`; later runs use the
    cache and need no token. `--forget` deletes it.
 2. Asks Nord's API for one recommended WireGuard server.
 3. Asks Nord's `ips/insights` endpoint what address it sees, over the
