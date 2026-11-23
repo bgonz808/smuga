@@ -1,0 +1,9 @@
+# Standalone workspace: experiment 009 does not depend on libtelio.
+[workspace]
+members = ["probe", "loader"]
+resolver = "2"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
