@@ -1,0 +1,158 @@
+    Fetching advisory database from `https://github.com/RustSec/advisory-db.git`
+      Loaded 1561 security advisories (from <home>\.cargo\advisory-db)
+    Updating crates.io index
+warning: third_party/nord-bins/quench.dll was not built with 'cargo auditable', the report will be incomplete (37 dependencies recovered)
+Crate:     aws-lc-sys
+Version:   0.31.0
+Title:     Timing Side-Channel in AES-CCM Tag Verification in AWS-LC
+Date:      2026-03-02
+ID:        RUSTSEC-2026-0045
+URL:       https://rustsec.org/advisories/RUSTSEC-2026-0045
+Severity:  5.9 (medium)
+Solution:  Upgrade to >=0.38.0
+
+Crate:     aws-lc-sys
+Version:   0.31.0
+Title:     PKCS7_verify Certificate Chain Validation Bypass in AWS-LC
+Date:      2026-03-02
+ID:        RUSTSEC-2026-0046
+URL:       https://rustsec.org/advisories/RUSTSEC-2026-0046
+Severity:  7.5 (high)
+Solution:  Upgrade to >=0.38.0
+
+Crate:     aws-lc-sys
+Version:   0.31.0
+Title:     PKCS7_verify Signature Validation Bypass in AWS-LC
+Date:      2026-03-02
+ID:        RUSTSEC-2026-0047
+URL:       https://rustsec.org/advisories/RUSTSEC-2026-0047
+Severity:  7.5 (high)
+Solution:  Upgrade to >=0.38.0
+
+Crate:     aws-lc-sys
+Version:   0.31.0
+Title:     CRL Distribution Point Scope Check Logic Error in AWS-LC
+Date:      2026-03-19
+ID:        RUSTSEC-2026-0048
+URL:       https://rustsec.org/advisories/RUSTSEC-2026-0048
+Severity:  7.4 (high)
+Solution:  Upgrade to >=0.39.0
+
+Crate:     bytes
+Version:   1.10.1
+Title:     Integer overflow in `BytesMut::reserve`
+Date:      2026-02-03
+ID:        RUSTSEC-2026-0007
+URL:       https://github.com/tokio-rs/bytes/commit/d0293b0e35838123c51ca5dfdf468ecafee4398f
+Solution:  Upgrade to >=1.11.1
+
+Crate:     rustls
+Version:   0.23.23
+Title:     TLS 1.3 handshake messages incorrectly accepted across encryption level boundaries
+Date:      2026-09-14
+ID:        RUSTSEC-2026-0285
+URL:       https://rustsec.org/advisories/RUSTSEC-2026-0285
+Severity:  5.3 (medium)
+Solution:  Upgrade to >=0.23.45
+
+Crate:     rustls
+Version:   0.23.23
+Title:     `Debug` impls for client session values expose TLS secrets
+Date:      2026-10-14
+ID:        RUSTSEC-2026-0346
+URL:       https://rustsec.org/advisories/RUSTSEC-2026-0346
+Severity:  4 (medium)
+Solution:  Upgrade to >=0.23.46
+
+Crate:     rustls
+Version:   0.23.23
+Title:     Brotli certificate decompression can allocate up to 1 GiB before authentication
+Date:      2026-10-14
+ID:        RUSTSEC-2026-0348
+URL:       https://rustsec.org/advisories/RUSTSEC-2026-0348
+Severity:  3.7 (low)
+Solution:  Upgrade to >=0.23.46
+
+Crate:     rustls
+Version:   0.23.23
+Title:     Unauthenticated ServerHello can downgrade later connections to classical key exchange
+Date:      2026-10-14
+ID:        RUSTSEC-2026-0349
+URL:       https://rustsec.org/advisories/RUSTSEC-2026-0349
+Severity:  3.7 (low)
+Solution:  Upgrade to >=0.23.46
+
+Crate:     rustls-webpki
+Version:   0.102.8
+Title:     CRLs not considered authoritative by Distribution Point due to faulty matching logic
+Date:      2026-03-20
+ID:        RUSTSEC-2026-0049
+URL:       https://rustsec.org/advisories/RUSTSEC-2026-0049
+Solution:  Upgrade to >=0.103.10
+
+Crate:     rustls-webpki
+Version:   0.102.8
+Title:     Name constraints for URI names were incorrectly accepted
+Date:      2026-04-14
+ID:        RUSTSEC-2026-0098
+URL:       https://rustsec.org/advisories/RUSTSEC-2026-0098
+Solution:  Upgrade to >=0.103.12, <0.104.0-alpha.1 OR >=0.104.0-alpha.6
+
+Crate:     rustls-webpki
+Version:   0.102.8
+Title:     Name constraints were accepted for certificates asserting a wildcard name
+Date:      2026-04-14
+ID:        RUSTSEC-2026-0099
+URL:       https://rustsec.org/advisories/RUSTSEC-2026-0099
+Solution:  Upgrade to >=0.103.12, <0.104.0-alpha.1 OR >=0.104.0-alpha.6
+
+Crate:     rustls-webpki
+Version:   0.102.8
+Title:     Reachable panic in certificate revocation list parsing
+Date:      2026-04-22
+ID:        RUSTSEC-2026-0104
+URL:       https://rustsec.org/advisories/RUSTSEC-2026-0104
+Solution:  Upgrade to >=0.103.13, <0.104.0-alpha.1 OR >=0.104.0-alpha.7
+
+Crate:     rustls-webpki
+Version:   0.102.8
+Title:     Certificate verification may accept distrusted intermediates
+Date:      2026-10-20
+ID:        RUSTSEC-2026-0382
+URL:       https://rustsec.org/advisories/RUSTSEC-2026-0382
+Solution:  Upgrade to >=0.103.16, <0.104.0-alpha.1 OR >=0.104.0-alpha.8
+
+Crate:     anyhow
+Version:   1.0.95
+Warning:   unsound
+Title:     Unsoundness in `Error::downcast_mut()`
+Date:      2026-06-25
+ID:        RUSTSEC-2026-0190
+URL:       https://rustsec.org/advisories/RUSTSEC-2026-0190
+
+Crate:     rand
+Version:   0.9.0
+Warning:   unsound
+Title:     Rand is unsound with a custom logger using `rand::rng()`
+Date:      2026-04-09
+ID:        RUSTSEC-2026-0097
+URL:       https://rustsec.org/advisories/RUSTSEC-2026-0097
+
+Crate:     tokio
+Version:   1.43.0
+Warning:   unsound
+Title:     Broadcast channel calls clone in parallel, but does not require `Sync`
+Date:      2025-04-07
+ID:        RUSTSEC-2025-0023
+URL:       https://rustsec.org/advisories/RUSTSEC-2025-0023
+
+Crate:     tokio
+Version:   1.43.0
+Warning:   unsound
+Title:     `AsyncFd::new` and related constructors violate I/O safety
+Date:      2026-10-13
+ID:        RUSTSEC-2026-0386
+URL:       https://rustsec.org/advisories/RUSTSEC-2026-0386
+
+error: 14 vulnerabilities found in third_party/nord-bins/quench.dll
+warning: 4 allowed warnings found in third_party/nord-bins/quench.dll

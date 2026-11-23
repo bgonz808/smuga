@@ -10,6 +10,7 @@ and never reused.
 | 003 | Is capa useful on `quench.dll`, and which backend is better? | Modestly useful. Ghidra backend: 6 min versus 19, and far fewer false-positive candidates |
 | 004 | How big is a server-list cache, and does the format matter? | About 250 KB compressed, near the floor set by one random key per server. Field selection matters; compressor barely does |
 | 005 | Does Nord's core build on Windows, and what blocks `nordvpnlite`? | `telio` builds in under 5 min to a 9.2 MB DLL with no analytics linked. `nordvpnlite` needs its network setup and daemon code replaced |
+| 006 | Can a release prove its own dependency and audit claims? | Yes. An embedded manifest costs 5.6 KB and makes the binary fully auditable. Audits expire: a new advisory appeared within a day |
 
 ## Folder shape
 

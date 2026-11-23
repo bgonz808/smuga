@@ -1,0 +1,15 @@
+    Fetching advisory database from `https://github.com/RustSec/advisory-db.git`
+warning: directory <home>\.cargo\advisory-db is locked, waiting for up to 300 seconds for it to become available
+      Loaded 1561 security advisories (from <home>\.cargo\advisory-db)
+    Updating crates.io index
+warning: directory <home>\.cargo\advisory-db is locked, waiting for up to 300 seconds for it to become available
+warning: third_party/libtelio/target/x86_64-pc-windows-msvc/release/telio.dll was not built with 'cargo auditable', the report will be incomplete (112 dependencies recovered)
+Crate:     url
+Version:   2.5.8
+Title:     Stack overflow in `Url::origin()` on nested `blob:` URLs
+Date:      2026-11-20
+ID:        RUSTSEC-2026-0592
+URL:       https://rustsec.org/advisories/RUSTSEC-2026-0592
+Solution:  Upgrade to >=2.5.9
+
+error: 1 vulnerability found in third_party/libtelio/target/x86_64-pc-windows-msvc/release/telio.dll

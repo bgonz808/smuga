@@ -29,8 +29,10 @@ cargo audit
 | `telio-core` | `x86_64-pc-windows-msvc` | 403 |
 | `telio` | `x86_64-pc-windows-msvc` | 424 |
 
-- `cargo audit`: no vulnerabilities. Four "unmaintained" warnings:
-  `basic-toml`, `bincode`, `daemonize`, `paste`.
+- `cargo audit` on 2026-11-21: no vulnerabilities. Four "unmaintained"
+  warnings: `basic-toml`, `bincode`, `daemonize`, `paste`. This result has
+  since expired: see `experiments/006-release-verification` for an advisory
+  published the day before that reached the database afterwards.
 - Nearly the whole tree comes from `telio-core`. `nordvpnlite` adds about 25
   crates (CLI parsing, daemon plumbing).
 - Seven dependencies are Nord forks pulled from git: `neptun`, `trust-dns`
