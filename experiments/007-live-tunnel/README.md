@@ -25,12 +25,19 @@ access token and an elevated shell.
 path, with the same features as Nord's `nordvpnlite` (no firewall, no ENS).
 
 1. Reads the access token from `NORD_TOKEN`, removes it from its own
-   environment, and exchanges it for the NordLynx key. Both stay in memory.
+   environment, and exchanges it for the NordLynx key. The token is never
+   stored. The key is cached, encrypted with DPAPI under the current user,
+   at `%LOCALAPPDATA%\smuga\dev
+ordlynx-key.dpapi`; later runs use the
+   cache and need no token. `--forget` deletes it.
 2. Asks Nord's API for one recommended WireGuard server.
 3. Asks Nord's `ips/insights` endpoint what address it sees, over the
    normal route.
 4. Starts `libtelio` with the Windows native WireGuard adapter, named
-   `smuga007`, and gives it `10.5.0.2/16` as Nord's client does.
+   `smuga007`, and gives it `10.5.0.2/16` as Nord's client does. If another
+   adapter that is not up already holds that address, the harness removes
+   it there first and adds it back at the end. If the holder is up, it
+   refuses.
 5. Adds one `/32` route: a single address of `api.nordvpn.com` via the
    adapter. Nothing else is routed through the tunnel.
 6. Connects, waits for the exit node to report connected, and asks
@@ -40,8 +47,9 @@ path, with the same features as Nord's `nordvpnlite` (no firewall, no ENS).
    5 s, then probes once more.
 8. Stops the device, which removes the adapter and its routes.
 
-Not touched: the default route, DNS, Tailscale, Nord's own service and
-adapter. There is no kill switch.
+Not touched: the default route, DNS, Tailscale and Nord's service. Nord's
+idle `NordLynx` adapter lends its address for the run. There is no kill
+switch.
 
 ## Method
 
@@ -62,10 +70,14 @@ experiments/007-live-tunnel/scripts/run.sh
 ```
 
 The harness sets the adapter's address and route through the Windows IP
-Helper API, not `netsh`. The script prompts for the token without echo, runs classic then
+Helper API, not `netsh`. The script prompts for the token
+without echo only when no cached key exists, runs classic then
 post-quantum, and writes `out/result-classic.txt` and `out/result-pq.txt`.
 Those files hold the server hostname, timings, memory figures and pass or
-fail; they do not hold the token, the key, or any IP address. `libtelio`'s
+fail, followed by a provenance block: finish time, SHA-256 of the harness
+and of `wireguard.dll`, the smuga and `libtelio` commits, and whether the
+harness source was modified. They do not hold the token, the key, or any
+IP address. `libtelio`'s
 own log goes to `out/raw/`, which is not tracked.
 
 ## Result so far
@@ -83,10 +95,28 @@ own log goes to `out/raw/`, which is not tracked.
   calls (`CreateUnicastIpAddressEntry`, `CreateIpForwardEntry2`). The
   `netsh` error text was not captured; failures are now written to the
   result file.
+- Second run: `CreateUnicastIpAddressEntry` failed with Windows error 5010
+  (object already exists). Cause: Nord's idle `NordLynx` adapter keeps
+  `10.5.0.2/16` assigned permanently, and Windows will not put one address
+  on two adapters. The harness now borrows it (step 4). **This applies to
+  the product too:** smuga and an installed Nord client collide on this
+  address.
+- Windows Firewall prompted for the harness executable on first run (owner's
+  report). `libtelio` opens listening sockets; the product will need its
+  own firewall rule at install time.
+- Unit tests pass for the DPAPI round trip, DPAPI tamper rejection and the
+  address-table walk. The address borrow itself needs elevation and is
+  untested.
 - Tunnel, post-quantum and memory: **not yet measured**.
 
 ## Caveats
 
+- The cached key is protected by DPAPI at user scope: any program running
+  as the same user can ask Windows to decrypt it. The product's design is
+  machine scope plus a restrictive ACL (decision 0005).
+- A borrowed address is added back through the IP Helper API. Whether that
+  matches how Nord's client assigned it (persistent or not) was not
+  checked; Nord's client is expected to set it again on connect.
 - Memory figures cover the harness process only. The WireGuardNT kernel
   driver's memory is not included, and neither is a service wrapper, IPC or
   a tray front end, which the real client will add.

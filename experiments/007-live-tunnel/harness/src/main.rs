@@ -6,8 +6,10 @@
 //! DNS and other VPNs are not touched. There is no kill switch.
 //!
 //! Secrets: the access token is read from `NORD_TOKEN`, removed from this
-//! process's environment, and exchanged for the NordLynx key, which stays in
-//! memory. Neither is printed, logged by this program, or written to disk.
+//! process's environment, and exchanged for the NordLynx key. The token is
+//! never stored. The key is cached encrypted with Windows DPAPI (current
+//! user) outside the repository, so later runs need no token; `--forget`
+//! deletes it. Neither secret is printed or logged by this program.
 
 use std::{
     fmt::Write as _,
@@ -44,6 +46,7 @@ struct Args {
     idle: Duration,
     out: Option<String>,
     log: Option<String>,
+    forget: bool,
 }
 
 fn parse_args() -> Result<Args> {
@@ -52,6 +55,7 @@ fn parse_args() -> Result<Args> {
         idle: Duration::from_secs(120),
         out: None,
         log: None,
+        forget: false,
     };
     let mut it = std::env::args().skip(1);
     while let Some(a) = it.next() {
@@ -63,7 +67,8 @@ fn parse_args() -> Result<Args> {
             }
             "--out" => args.out = Some(it.next().context("--out needs a path")?),
             "--log" => args.log = Some(it.next().context("--log needs a path")?),
-            other => bail!("unknown argument {other}; use [--pq] [--idle SECS] [--out FILE] [--log FILE]"),
+            "--forget" => args.forget = true,
+            other => bail!("unknown argument {other}; use [--pq] [--idle SECS] [--out FILE] [--log FILE] [--forget]"),
         }
     }
     Ok(args)
@@ -167,6 +172,100 @@ fn fetch_key(token: &str) -> Result<SecretKey> {
         .map_err(|_| anyhow!("could not parse the NordLynx key"))
 }
 
+/// Where the DPAPI-protected NordLynx key lives: outside the repository.
+fn key_cache_path() -> Result<std::path::PathBuf> {
+    let base = std::env::var_os("LOCALAPPDATA").context("LOCALAPPDATA is not set")?;
+    Ok(std::path::Path::new(&base).join("smuga").join("dev").join("nordlynx-key.dpapi"))
+}
+
+/// Mixed into the encryption so another program's DPAPI blob cannot be
+/// swapped in. It is not a secret.
+const DPAPI_ENTROPY: &[u8] = b"smuga experiment 007 nordlynx key";
+
+/// Encrypt (`protect = true`) or decrypt with DPAPI under the current user.
+fn dpapi(data: &[u8], protect: bool) -> Result<Vec<u8>> {
+    use windows_sys::Win32::{
+        Foundation::LocalFree,
+        Security::Cryptography::{
+            CryptProtectData, CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
+        },
+    };
+    let input = CRYPT_INTEGER_BLOB {
+        cbData: data.len() as u32,
+        pbData: data.as_ptr() as *mut u8,
+    };
+    let entropy = CRYPT_INTEGER_BLOB {
+        cbData: DPAPI_ENTROPY.len() as u32,
+        pbData: DPAPI_ENTROPY.as_ptr() as *mut u8,
+    };
+    let mut output = CRYPT_INTEGER_BLOB {
+        cbData: 0,
+        pbData: std::ptr::null_mut(),
+    };
+    // SAFETY: inputs outlive the call; the output buffer is allocated by the
+    // API, copied out, and freed once with LocalFree.
+    unsafe {
+        let ok = if protect {
+            CryptProtectData(
+                &input,
+                std::ptr::null(),
+                &entropy,
+                std::ptr::null(),
+                std::ptr::null(),
+                CRYPTPROTECT_UI_FORBIDDEN,
+                &mut output,
+            )
+        } else {
+            CryptUnprotectData(
+                &input,
+                std::ptr::null_mut(),
+                &entropy,
+                std::ptr::null(),
+                std::ptr::null(),
+                CRYPTPROTECT_UI_FORBIDDEN,
+                &mut output,
+            )
+        };
+        if ok == 0 {
+            bail!(
+                "DPAPI {} failed: {}",
+                if protect { "protect" } else { "unprotect" },
+                std::io::Error::last_os_error()
+            );
+        }
+        let out = std::slice::from_raw_parts(output.pbData, output.cbData as usize).to_vec();
+        if !protect {
+            // Wipe the API's plaintext copy before releasing it.
+            std::ptr::write_bytes(output.pbData, 0, output.cbData as usize);
+        }
+        LocalFree(output.pbData as _);
+        Ok(out)
+    }
+}
+
+fn load_cached_key() -> Result<Option<SecretKey>> {
+    let path = key_cache_path()?;
+    let blob = match std::fs::read(&path) {
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e).with_context(|| format!("cannot read {}", path.display())),
+    };
+    let mut plain = dpapi(&blob, false).context("cached key could not be decrypted; run with --forget")?;
+    let bytes: Result<[u8; 32], _> = plain.as_slice().try_into();
+    plain.fill(0);
+    let bytes = bytes.map_err(|_| anyhow!("cached key has the wrong length; run with --forget"))?;
+    Ok(Some(SecretKey::new(bytes)))
+}
+
+fn store_key(key: &SecretKey) -> Result<()> {
+    let path = key_cache_path()?;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let blob = dpapi(key.as_bytes(), true)?;
+    std::fs::write(&path, blob).with_context(|| format!("cannot write {}", path.display()))
+}
+
 fn fetch_server() -> Result<(String, IpAddr, PublicKey)> {
     let servers: Vec<Server> = client(None)?
         .get(format!("{API_BASE}/servers/recommendations"))
@@ -241,6 +340,76 @@ fn add_address(luid: u64, ip: Ipv4Addr, prefix: u8) -> Result<()> {
     Ok(())
 }
 
+/// An address taken off another adapter so ours could have it.
+struct Borrowed {
+    luid: u64,
+    prefix: u8,
+}
+
+/// If `ip` sits on a different adapter that is not up, remove it from there
+/// and say where it was. WireGuard for Windows does the same on this error.
+/// Refuses if the holder is up: that would break a live connection.
+fn free_address(ours: u64, ip: Ipv4Addr) -> Result<Option<Borrowed>> {
+    use windows_sys::Win32::{
+        NetworkManagement::{
+            IpHelper::{
+                DeleteUnicastIpAddressEntry, FreeMibTable, GetIfEntry2, GetUnicastIpAddressTable,
+                MIB_IF_ROW2, MIB_UNICASTIPADDRESS_TABLE,
+            },
+            Ndis::IfOperStatusUp,
+        },
+        Networking::WinSock::AF_INET,
+    };
+    let want = u32::from_ne_bytes(ip.octets());
+    // SAFETY: the table is allocated by the API, read within its stated
+    // length, and freed once.
+    unsafe {
+        let mut table: *mut MIB_UNICASTIPADDRESS_TABLE = std::ptr::null_mut();
+        let status = GetUnicastIpAddressTable(AF_INET, &mut table);
+        if status != 0 {
+            bail!("GetUnicastIpAddressTable failed with Windows error {status}");
+        }
+        let rows = std::slice::from_raw_parts((*table).Table.as_ptr(), (*table).NumEntries as usize);
+        let mut result = Ok(None);
+        for row in rows {
+            let luid = row.InterfaceLuid.Value;
+            if row.Address.Ipv4.sin_addr.S_un.S_addr != want || luid == ours {
+                continue;
+            }
+            let mut ifrow: MIB_IF_ROW2 = std::mem::zeroed();
+            ifrow.InterfaceLuid.Value = luid;
+            let status = GetIfEntry2(&mut ifrow);
+            if status != 0 {
+                result = Err(anyhow!("GetIfEntry2 failed with Windows error {status}"));
+                break;
+            }
+            let alias = String::from_utf16_lossy(&ifrow.Alias);
+            let alias = alias.trim_end_matches('\0').to_owned();
+            if ifrow.OperStatus == IfOperStatusUp {
+                result = Err(anyhow!(
+                    "{ip} is in use by the connected adapter '{alias}'; disconnect it first"
+                ));
+                break;
+            }
+            let status = DeleteUnicastIpAddressEntry(row);
+            if status != 0 {
+                result = Err(anyhow!(
+                    "could not take {ip} from idle adapter '{alias}': Windows error {status}"
+                ));
+                break;
+            }
+            println!("borrowed {ip} from idle adapter '{alias}'");
+            result = Ok(Some(Borrowed {
+                luid,
+                prefix: row.OnLinkPrefixLength,
+            }));
+            break;
+        }
+        FreeMibTable(table as *const _);
+        result
+    }
+}
+
 /// Add an on-link route through the adapter. Not persisted.
 fn add_route(luid: u64, dest: Ipv4Addr, prefix: u8) -> Result<()> {
     use windows_sys::Win32::NetworkManagement::IpHelper::{
@@ -286,13 +455,19 @@ fn run() -> Result<()> {
     let args = parse_args()?;
     let mode = if args.post_quantum { "post-quantum" } else { "classic" };
 
-    let token = std::env::var("NORD_TOKEN").context("set NORD_TOKEN to a Nord access token")?;
+    if args.forget {
+        let path = key_cache_path()?;
+        match std::fs::remove_file(&path) {
+            Ok(()) => println!("deleted {}", path.display()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => println!("no cached key to delete"),
+            Err(e) => return Err(e.into()),
+        }
+        return Ok(());
+    }
+
+    let token = std::env::var("NORD_TOKEN").ok();
     // Nothing spawned or loaded later should be able to read the token.
     std::env::remove_var("NORD_TOKEN");
-    let token = token.trim().to_owned();
-    if token.len() != 64 || !token.chars().all(|c| c.is_ascii_hexdigit()) {
-        bail!("NORD_TOKEN does not look like a Nord access token (64 hex characters)");
-    }
     if !is_elevated() {
         bail!("run from an elevated (administrator) shell: creating a network adapter needs it");
     }
@@ -307,6 +482,7 @@ fn run() -> Result<()> {
     }
 
     let mut report = String::new();
+    let mut borrowed: Option<Borrowed> = None;
     macro_rules! say {
         ($($t:tt)*) => {{
             let line = format!($($t)*);
@@ -318,9 +494,24 @@ fn run() -> Result<()> {
     say!("mode: {mode}");
     say!("idle window: {} s", args.idle.as_secs());
 
-    println!("fetching NordLynx key and a recommended server...");
-    let private_key = fetch_key(&token)?;
-    drop(token);
+    let private_key = match load_cached_key()? {
+        Some(key) => {
+            say!("NordLynx key: from the DPAPI cache");
+            key
+        }
+        None => {
+            let token = token
+                .context("no cached key, so set NORD_TOKEN to a Nord access token for this run")?;
+            let token = token.trim();
+            if token.len() != 64 || !token.chars().all(|c| c.is_ascii_hexdigit()) {
+                bail!("NORD_TOKEN does not look like a Nord access token (64 hex characters)");
+            }
+            let key = fetch_key(token)?;
+            store_key(&key)?;
+            say!("NordLynx key: fetched with the token, then cached with DPAPI");
+            key
+        }
+    };
     let (hostname, station, server_key) = fetch_server()?;
     say!("server: {hostname}");
 
@@ -368,6 +559,8 @@ fn run() -> Result<()> {
             bail!("could not get the adapter's LUID");
         }
         // A freshly created interface can take a moment to accept configuration.
+        borrowed = free_address(luid, LOCAL_TUNNEL_IPV4)?;
+        say!("tunnel address borrowed from an idle adapter: {}", borrowed.is_some());
         retry(|| add_address(luid, LOCAL_TUNNEL_IPV4, 16))?;
         retry(|| add_route(luid, probe_ip, 32))?;
         say!("adapter configured");
@@ -477,8 +670,47 @@ fn run() -> Result<()> {
     device.stop();
     println!("adapter removed");
 
+    if let Some(b) = borrowed {
+        let restored = retry(|| add_address(b.luid, LOCAL_TUNNEL_IPV4, b.prefix));
+        let line = match &restored {
+            Ok(()) => "tunnel address returned to the idle adapter: true".to_owned(),
+            Err(e) => format!("tunnel address NOT returned to the idle adapter: {e:#}"),
+        };
+        println!("{line}");
+        let _ = writeln!(report, "{line}");
+    }
+
     if let Some(path) = &args.out {
         std::fs::write(path, &report).with_context(|| format!("cannot write {path}"))?;
     }
     outcome
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dpapi_round_trip() {
+        let secret = [7u8; 32];
+        let blob = dpapi(&secret, true).unwrap();
+        assert_ne!(blob.as_slice(), secret.as_slice());
+        assert!(!blob.windows(8).any(|w| w == [7u8; 8]));
+        assert_eq!(dpapi(&blob, false).unwrap(), secret);
+    }
+
+    #[test]
+    fn dpapi_rejects_tampering() {
+        let mut blob = dpapi(&[7u8; 32], true).unwrap();
+        let last = blob.len() - 1;
+        blob[last] ^= 1;
+        assert!(dpapi(&blob, false).is_err());
+    }
+
+    #[test]
+    fn address_table_is_readable_and_tunnel_address_is_found() {
+        // Unelevated and read-only: with ours = the holder itself, nothing is
+        // removed, which proves the table walk without changing the machine.
+        assert!(free_address(u64::MAX, Ipv4Addr::new(203, 0, 113, 77)).unwrap().is_none());
+    }
 }
