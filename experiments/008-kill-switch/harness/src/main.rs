@@ -264,7 +264,16 @@ fn run() -> Result<()> {
         } else {
             let key = load_cached_key()?
                 .context("no cached NordLynx key; run experiment 007 once to create it")?;
-            let (hostname, station, server_key) = fetch_server()?;
+            // The lookup can time out on a poor link; nothing is blocked yet.
+            let mut found = fetch_server();
+            for _ in 0..3 {
+                if found.is_ok() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_secs(3));
+                found = fetch_server();
+            }
+            let (hostname, station, server_key) = found?;
             say!("server: {hostname}");
             Some((station, server_key, key))
         };

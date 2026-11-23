@@ -146,6 +146,13 @@ change at 17:16:40 UTC). The four result files are kept as a record.
 
 The block needs a rerun on a network that stays put.
 
+### Quick part, 2026-11-23 (on a mobile hotspot)
+
+| Run | Result | What it shows |
+|---|---|---|
+| Kill switch first, then connect (`us13441.nordvpn.com`) | PASS | The tunnel completes a handshake with the kill switch already on, as a reconnect must. Tailnet device reachable at every step |
+| The same without the server permit | Did not start | The server lookup timed out before anything was blocked. Not a finding |
+
 ## Caveats
 
 - Outbound only. Inbound layers are not filtered.
