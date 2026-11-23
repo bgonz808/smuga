@@ -7,6 +7,9 @@
 #
 #   run.sh              tunnel and kill switch (needs the key cached by 007)
 #   run.sh --no-tunnel  kill switch only
+#   NAME=x run.sh ARGS  any harness variant, written to out/result-x.txt
+#
+# With --hold SECS the block lasts that long. See followup.sh.
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")/.." && pwd)"
@@ -36,6 +39,7 @@ provenance() {
 
 mkdir -p "$here/out/raw"
 name="result-tunnel"; [ "${1:-}" = "--no-tunnel" ] && name="result-no-tunnel"
+[ -n "${NAME:-}" ] && name="result-$NAME"
 status=0
 "$exe" "$@" --out "$here/out/$name.txt" --log "$here/out/raw/telio-$name.log" || status=1
 provenance >> "$here/out/$name.txt"

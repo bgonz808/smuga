@@ -9,6 +9,13 @@
 //!
 //! `--no-tunnel` skips 2 and 3 and needs no Nord key.
 //!
+//! Variants for the follow-up runs:
+//!   --hold SECS                 stay in step 3 for SECS, probing every 15 s
+//!   --peer IP:PORT              also probe a tailnet device at every step
+//!   --engage-first              kill switch on BEFORE the tunnel connects
+//!   --no-endpoint-permit        leave out the permit for the VPN server
+//!   --no-tailscale-app-permit   leave out the permit for tailscaled.exe
+//!
 //! The kill switch blocks ALL other outbound connections on the machine
 //! while it is engaged (steps 3 and 4, a few seconds each). Its rules are
 //! in a dynamic WFP session and vanish if this process exits for any reason.
@@ -53,9 +60,20 @@ struct Probes {
     loopback: bool,
     /// DNS answer from Tailscale's resolver.
     tailscale_dns: bool,
+    /// TCP reach of a tailnet device; None when no `--peer` was given.
+    peer: Option<bool>,
 }
 
-fn probe(probe_ip: Ipv4Addr, loopback: SocketAddr) -> Probes {
+/// True if the device answered at all: a refused connection still proves
+/// the packet crossed the tailnet and came back.
+fn peer_reachable(addr: &SocketAddr) -> bool {
+    match TcpStream::connect_timeout(addr, Duration::from_secs(4)) {
+        Ok(_) => true,
+        Err(e) => e.kind() == std::io::ErrorKind::ConnectionRefused,
+    }
+}
+
+fn probe(probe_ip: Ipv4Addr, loopback: SocketAddr, peer: Option<SocketAddr>) -> Probes {
     let outside = OUTSIDE
         .parse::<SocketAddr>()
         .ok()
@@ -67,6 +85,7 @@ fn probe(probe_ip: Ipv4Addr, loopback: SocketAddr) -> Probes {
         outside,
         loopback,
         tailscale_dns: tailscale_dns(),
+        peer: peer.as_ref().map(peer_reachable),
     }
 }
 
@@ -86,10 +105,12 @@ struct Tunnel {
     device: Device,
     borrowed: Option<Borrowed>,
     luid: u64,
+    events: mpsc::Receiver<Box<Event>>,
 }
 
 impl Tunnel {
-    fn up(station: IpAddr, server_key: telio_core::crypto::PublicKey, key: telio_core::crypto::SecretKey, route: Ipv4Addr) -> Result<Self> {
+    /// Create the adapter, give it its address and route. No peer yet.
+    fn create(key: telio_core::crypto::SecretKey, route: Ipv4Addr) -> Result<Self> {
         let (tx, rx) = mpsc::channel::<Box<Event>>();
         let features = Arc::new(FeaturesDefaultsBuilder::new()).build();
         let mut device = Device::new(
@@ -110,7 +131,7 @@ impl Tunnel {
             .map_err(|e| anyhow!("device start failed (is wireguard.dll beside the exe?): {e:?}"))?;
 
         let luid = device.get_adapter_luid();
-        let mut tunnel = Tunnel { device, borrowed: None, luid };
+        let mut tunnel = Tunnel { device, borrowed: None, luid, events: rx };
         // On any error below, dropping `tunnel` stops the device and
         // returns a borrowed address.
         if luid == 0 {
@@ -119,26 +140,29 @@ impl Tunnel {
         tunnel.borrowed = free_address(luid, LOCAL_TUNNEL_IPV4)?;
         retry(|| add_address(luid, LOCAL_TUNNEL_IPV4, 16))?;
         retry(|| add_route(luid, route, 32))?;
+        Ok(tunnel)
+    }
 
+    /// Connect to the server and wait for the handshake.
+    fn connect(&mut self, station: IpAddr, server_key: telio_core::crypto::PublicKey) -> Result<()> {
         let config = Arc::new(VpnConnectionConfigBuilder::new(
             server_key,
             SocketAddr::new(station, WIREGUARD_PORT),
         ))
         .build();
         let started = Instant::now();
-        tunnel
-            .device
+        self.device
             .connect_exit_node(config)
             .map_err(|e| anyhow!("connect failed: {e:?}"))?;
         loop {
             let left = HANDSHAKE_TIMEOUT
                 .checked_sub(started.elapsed())
                 .context("no handshake within the timeout")?;
-            match rx.recv_timeout(left) {
+            match self.events.recv_timeout(left) {
                 Ok(event) => {
                     if let Event::Node { body } = *event {
                         if body.is_exit && body.state == NodeState::Connected {
-                            return Ok(tunnel);
+                            return Ok(());
                         }
                     }
                 }
@@ -169,15 +193,25 @@ fn main() {
 
 fn run() -> Result<()> {
     let mut no_tunnel = false;
+    let mut hold = 0u64;
+    let mut peer: Option<SocketAddr> = None;
+    let mut engage_first = false;
+    let mut endpoint_permit = true;
+    let mut tailscale_app_permit = true;
     let mut out: Option<String> = None;
     let mut log: Option<String> = None;
     let mut it = std::env::args().skip(1);
     while let Some(a) = it.next() {
         match a.as_str() {
             "--no-tunnel" => no_tunnel = true,
+            "--hold" => hold = it.next().context("--hold needs seconds")?.parse()?,
+            "--peer" => peer = Some(it.next().context("--peer needs IP:PORT")?.parse()?),
+            "--engage-first" => engage_first = true,
+            "--no-endpoint-permit" => endpoint_permit = false,
+            "--no-tailscale-app-permit" => tailscale_app_permit = false,
             "--out" => out = Some(it.next().context("--out needs a path")?),
             "--log" => log = Some(it.next().context("--log needs a path")?),
-            other => bail!("unknown argument {other}; use [--no-tunnel] [--out FILE] [--log FILE]"),
+            other => bail!("unknown argument {other}; see the top of main.rs"),
         }
     }
     if !is_elevated() {
@@ -193,7 +227,7 @@ fn run() -> Result<()> {
     }
 
     let mut report = String::new();
-    let mut failures: Vec<String> = Vec::new();
+    let failures: std::cell::RefCell<Vec<String>> = Default::default();
     macro_rules! say {
         ($($t:tt)*) => {{
             let line = format!($($t)*);
@@ -204,6 +238,14 @@ fn run() -> Result<()> {
 
     let result = (|| -> Result<()> {
         say!("mode: {}", if no_tunnel { "kill switch only" } else { "tunnel and kill switch" });
+        say!("order: {}", if engage_first { "kill switch first, then connect" } else { "connect first, then kill switch" });
+        say!("permits left out: {}", match (endpoint_permit, tailscale_app_permit) {
+            (true, true) => "none",
+            (false, true) => "VPN server endpoint",
+            (true, false) => "tailscaled.exe",
+            (false, false) => "VPN server endpoint, tailscaled.exe",
+        });
+        say!("hold: {hold} s; tailnet device probe: {}", if peer.is_some() { "yes" } else { "no" });
 
         let listener = TcpListener::bind("127.0.0.1:0")?;
         let loopback = listener.local_addr()?;
@@ -227,96 +269,134 @@ fn run() -> Result<()> {
             Some((station, server_key, key))
         };
 
-        let mut check = |step: &str, got: &Probes, want: &Probes, report: &mut String| {
+        let check = |step: &str, got: &Probes, want: &Probes, report: &mut String| {
             let ok = got == want;
             let line = format!(
-                "{step}: nord={:?} outside={} loopback={} tailscale_dns={} -> {}",
-                got.nord, got.outside, got.loopback, got.tailscale_dns,
+                "{step}: nord={:?} outside={} loopback={} tailscale_dns={} peer={:?} -> {}",
+                got.nord, got.outside, got.loopback, got.tailscale_dns, got.peer,
                 if ok { "as expected" } else { "UNEXPECTED" }
             );
             println!("{line}");
             let _ = writeln!(report, "{line}");
             if !ok {
-                let line = format!("    expected: nord={:?} outside={} loopback={} tailscale_dns={}",
-                    want.nord, want.outside, want.loopback, want.tailscale_dns);
+                let line = format!("    expected: nord={:?} outside={} loopback={} tailscale_dns={} peer={:?}",
+                    want.nord, want.outside, want.loopback, want.tailscale_dns, want.peer);
                 println!("{line}");
                 let _ = writeln!(report, "{line}");
-                failures.push(step.to_owned());
+                failures.borrow_mut().push(step.to_owned());
             }
         };
 
         // 1. Baseline. Whatever Tailscale does now is what it must keep doing.
-        let base = probe(probe_ip, loopback);
+        let base = probe(probe_ip, loopback, peer);
         let tailscale = base.tailscale_dns;
+        let peer_base = base.peer;
         say!("tailscale resolver answering at baseline: {tailscale}{}",
             if tailscale { "" } else { " (Tailscale coexistence is NOT tested by this run)" });
-        check("1 baseline", &base,
-            &Probes { nord: Some(false), outside: true, loopback: true, tailscale_dns: tailscale }, &mut report);
+        if peer_base == Some(false) {
+            say!("tailnet device NOT reachable at baseline (its probe proves nothing in this run)");
+        }
+        let want = |nord: Option<bool>, outside: bool| Probes {
+            nord, outside, loopback: true, tailscale_dns: tailscale, peer: peer_base,
+        };
+        check("1 baseline", &base, &want(Some(false), true), &mut report);
 
         let mut policy = wfp::Policy { dhcp: true, ..Default::default() };
         if let Some(luid) = wfp::luid_by_alias(TAILSCALE_ALIAS) {
             policy.interfaces.push((TAILSCALE_ALIAS.to_owned(), luid));
         }
         let daemon = PathBuf::from(TAILSCALE_DAEMON);
-        if daemon.exists() {
+        if tailscale_app_permit && daemon.exists() {
             policy.apps.push(daemon);
         }
 
-        // 2. Tunnel up.
-        let mut tunnel = None;
-        if let Some((station, server_key, key)) = tunnel_inputs {
-            let t = Tunnel::up(station, server_key, key, probe_ip)?;
-            policy.interfaces.push((ADAPTER_NAME.to_owned(), t.luid));
-            if let IpAddr::V4(v4) = station {
-                policy.udp_endpoints.push(SocketAddrV4::new(v4, WIREGUARD_PORT));
-            }
-            // The first packets can lag the connected event.
-            let mut got = probe(probe_ip, loopback);
+        // The first packets can lag the connected event.
+        let settle = || {
+            let mut got = probe(probe_ip, loopback, peer);
             for _ in 0..4 {
                 if got.nord == Some(true) {
                     break;
                 }
                 std::thread::sleep(Duration::from_secs(2));
-                got = probe(probe_ip, loopback);
+                got = probe(probe_ip, loopback, peer);
             }
-            check("2 tunnel up", &got,
-                &Probes { nord: Some(true), outside: true, loopback: true, tailscale_dns: tailscale }, &mut report);
+            got
+        };
+
+        // 2 and 3. Tunnel up and kill switch on, in either order. While the
+        // kill switch is on, the rest of the machine has no outbound
+        // connectivity.
+        let mut tunnel = None;
+        let mut connected = false;
+        let engaged_at;
+        let ks;
+        if let Some((station, server_key, key)) = tunnel_inputs {
+            let mut t = Tunnel::create(key, probe_ip)?;
+            policy.interfaces.push((ADAPTER_NAME.to_owned(), t.luid));
+            if let (true, IpAddr::V4(v4)) = (endpoint_permit, station) {
+                policy.udp_endpoints.push(SocketAddrV4::new(v4, WIREGUARD_PORT));
+            }
+            if engage_first {
+                engaged_at = Instant::now();
+                ks = wfp::KillSwitch::engage(&policy)?;
+                say!("kill switch engaged: {} filters", ks.filters);
+                match t.connect(station, server_key) {
+                    Ok(()) => connected = true,
+                    Err(e) => {
+                        say!("2 connect under kill switch: FAILED ({e:#})");
+                        failures.borrow_mut().push("2 connect under kill switch".to_owned());
+                    }
+                }
+            } else {
+                t.connect(station, server_key)?;
+                connected = true;
+                check("2 tunnel up", &settle(), &want(Some(true), true), &mut report);
+                engaged_at = Instant::now();
+                ks = wfp::KillSwitch::engage(&policy)?;
+                say!("kill switch engaged: {} filters", ks.filters);
+            }
             tunnel = Some(t);
+        } else {
+            engaged_at = Instant::now();
+            ks = wfp::KillSwitch::engage(&policy)?;
+            say!("kill switch engaged: {} filters", ks.filters);
         }
 
-        // 3. Kill switch on. From here until step 5 the rest of the machine
-        // has no outbound connectivity.
-        let engaged_at = Instant::now();
-        let ks = wfp::KillSwitch::engage(&policy)?;
-        let line = format!("kill switch engaged: {} filters", ks.filters);
-        println!("{line}");
-        let _ = writeln!(report, "{line}");
-
-        if tunnel.is_some() {
-            check("3 kill switch on, tunnel up", &probe(probe_ip, loopback),
-                &Probes { nord: Some(true), outside: false, loopback: true, tailscale_dns: tailscale }, &mut report);
+        if connected {
+            check("3 kill switch on, tunnel up", &settle(), &want(Some(true), false), &mut report);
+            // Hold: long enough to cross WireGuard rekeys (every 120 s).
+            let hold_start = Instant::now();
+            let mut next = 15;
+            while next <= hold {
+                let due = Duration::from_secs(next);
+                if let Some(wait) = due.checked_sub(hold_start.elapsed()) {
+                    std::thread::sleep(wait);
+                }
+                check(&format!("3 hold +{next} s"), &probe(probe_ip, loopback, peer),
+                    &want(Some(true), false), &mut report);
+                next += 15;
+            }
         }
 
         // 4. Drop the tunnel with the kill switch still on. The probe
         // address now routes over the normal network again, and must be
         // blocked rather than answer "protected: false".
         drop(tunnel.take());
-        check("4 kill switch on, tunnel dropped", &probe(probe_ip, loopback),
-            &Probes { nord: None, outside: false, loopback: true, tailscale_dns: tailscale }, &mut report);
+        check("4 kill switch on, tunnel dropped", &probe(probe_ip, loopback, peer),
+            &want(None, false), &mut report);
 
         // 5. Kill switch off.
         drop(ks);
-        let line = format!("kill switch released after {:.1} s", engaged_at.elapsed().as_secs_f64());
-        println!("{line}");
-        let _ = writeln!(report, "{line}");
-        check("5 kill switch off", &probe(probe_ip, loopback),
-            &Probes { nord: Some(false), outside: true, loopback: true, tailscale_dns: tailscale }, &mut report);
+        say!("kill switch released after {:.1} s", engaged_at.elapsed().as_secs_f64());
+        check("5 kill switch off", &probe(probe_ip, loopback, peer),
+            &want(Some(false), true), &mut report);
         Ok(())
     })();
 
     if let Err(e) = &result {
         let _ = writeln!(report, "error: {e:#}");
     }
+    let failures = failures.into_inner();
     let pass = result.is_ok() && failures.is_empty();
     if !failures.is_empty() {
         let _ = writeln!(report, "unexpected at: {}", failures.join("; "));
