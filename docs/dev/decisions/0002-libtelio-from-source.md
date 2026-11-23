@@ -1,6 +1,6 @@
 # 0002: Use Nord's libtelio as the tunnel core, built from source
 
-Status: Proposed
+Status: Accepted (2026-11-22, after `experiments/007`)
 Date: 2026-11-22
 
 ## Context
