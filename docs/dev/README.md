@@ -37,5 +37,5 @@ whether it is the kill switch or the tray menu.
   [DNS](design/dns.md),
   [travel mode](design/travel-mode.md),
   [release verification](design/release-verification.md)
-- Decisions: [index](decisions/README.md) (seven records)
+- Decisions: [index](decisions/README.md) (nine records)
 - [Open questions](open-questions.md)
