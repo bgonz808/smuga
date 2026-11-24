@@ -1,7 +1,7 @@
 # 008: does a WFP kill switch hold when the tunnel drops?
 
-Status: run on 2026-11-23 and 2026-11-24. **The kill switch holds**, with
-Tailscale connected (no exit node), for up to 196 s. Outbound only.
+Status: run on 2026-11-23 and 2026-11-24. **The kill switch holds**, inbound
+and outbound, with Tailscale connected (no exit node), for up to 196 s.
 
 ## Question
 
@@ -181,9 +181,7 @@ traffic. The data cannot separate them.
   Tailscale's traffic may have been riding such flows. Retest once the
   inbound layers are blocked.
 
-Still owed: the run without the server permit, on a stable network.
-
-### Extended prototype (built 2026-11-24, not yet run)
+### Extended prototype (2026-11-24)
 
 Following the [research note](../../docs/dev/design/kill-switch-wfp-research.md),
 `wfp.rs` now filters four layers and adds the permits the first version
@@ -198,6 +196,25 @@ lacked. `--outbound-only` reproduces the first version.
 
 Looser than the reference clients: the DHCPv6 and discovery permits have
 no address conditions.
+
+**Run on 2026-11-24, home Wi-Fi, Tailscale connected, no exit node.**
+All four layers, 28 to 32 filters, every filter call succeeded first time.
+
+| Run | Result | What it shows |
+|---|---|---|
+| Kill switch first, then connect | PASS | The tunnel connects with inbound and outbound both blocked |
+| The same without the server permit | FAIL, as a finding | No handshake in 45 s; everything else as expected and the network returned at once. **The server permit is needed.** Confirms the hotspot run |
+| Hold 200 s with a forced DHCP renewal | PASS | 13 of 13 samples as expected; the renewal succeeded under the kill switch; a rekey completed |
+| Hold 240 s without the `tailscaled.exe` permit | FAIL, as a finding | The tailnet device was unreachable from the first sample to the last, and still unreachable seconds after release. Tailscale's resolver kept answering. **The program permit is needed**; the earlier pass was the inbound gap |
+
+- With the permit in place the tailnet device was reachable at every
+  sample of the 200 s hold, so Tailscale coexists with all four layers
+  filtered.
+- Tailscale recovered by itself after the last run; the device answered
+  again within a couple of minutes at most (checked once, afterwards).
+- Not tested here: IPv6 (this network has none, so the discovery and
+  DHCPv6 permits were installed but not exercised), and anything inbound
+  from another machine.
 
 ## Caveats
 

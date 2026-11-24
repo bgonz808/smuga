@@ -5,11 +5,13 @@ Fits under: [architecture overview](../architecture/overview.md), the
 
 See also: [what Microsoft's documentation and other clients do](kill-switch-wfp-research.md).
 
-Status: design intent, partly tested. `experiments/008-kill-switch` showed
-that a block-all filter with permits for loopback, the tunnel adapter, the
-server's address, DHCP and Tailscale holds when the tunnel drops. It tested
-outbound connections only, for 1.3 s, with one routed address. DNS rules,
-the local network, persistence and recovery are untested.
+Status: design intent, partly tested. `experiments/008` showed that a
+block-all filter at the inbound and outbound connection layers, with
+permits for loopback, the tunnel adapter, the server's address, DHCP and
+Tailscale (its adapter and its program), holds when the tunnel drops and
+across a rekey. The server permit and the Tailscale program permit were
+each shown to be needed. DNS rules, the local network, IPv6, roaming,
+persistence and recovery are untested.
 
 ## Purpose
 
