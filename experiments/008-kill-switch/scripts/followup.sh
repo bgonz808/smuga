@@ -5,7 +5,7 @@
 # example PEER=100.x.y.z:22. It is not written to the result files.
 #
 #   followup.sh quick   two short runs, about 1 minute blocked
-#   followup.sh long    two hold runs, about 5 minutes blocked
+#   followup.sh long    two hold runs (200 s and 300 s), about 9 minutes blocked
 #   followup.sh         both
 set -uo pipefail
 
@@ -25,12 +25,12 @@ if [ "$part" != long ]; then
   NAME=engage-first-no-endpoint "$here/run.sh" --engage-first --no-endpoint-permit
 fi
 if [ "$part" != quick ]; then
-  # Long part, about 5 minutes blocked in total.
+  # Long part, about 9 minutes blocked in total.
   # Does it hold past 180 s, when WireGuard must have rekeyed, with a
   # tailnet device reachable?
-  NAME=hold "$here/run.sh" --hold "$hold" --peer "$PEER"
+  NAME=hold "$here/run.sh" --hold "$hold" --peer "$PEER" --renew-dhcp
   # Does Tailscale need its program permit, or is the adapter permit enough?
   # A FAIL here means "yes, it is needed".
-  NAME=no-tailscale-app "$here/run.sh" --hold 90 --peer "$PEER" --no-tailscale-app-permit
+  NAME=no-tailscale-app "$here/run.sh" --hold "${TS_HOLD_SECS:-300}" --peer "$PEER" --no-tailscale-app-permit
 fi
 echo "follow-up block finished"

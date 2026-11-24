@@ -15,6 +15,7 @@
 //!   --engage-first              kill switch on BEFORE the tunnel connects
 //!   --no-endpoint-permit        leave out the permit for the VPN server
 //!   --no-tailscale-app-permit   leave out the permit for tailscaled.exe
+//!   --renew-dhcp                force a DHCP renewal halfway through the hold
 //!   --outbound-only             filter outbound connections only (first version)
 //!
 //! The kill switch blocks ALL other outbound connections on the machine
@@ -49,6 +50,8 @@ const TAILSCALE_DAEMON: &str = r"C:\Program Files\Tailscale\tailscaled.exe";
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(45);
 /// A well-known address that is NOT routed through the tunnel.
 const OUTSIDE: &str = "1.1.1.1:443";
+/// The same over IPv6, to see whether IPv6 survives the kill switch.
+const OUTSIDE6: &str = "[2606:4700:4700::1111]:443";
 
 /// What one round of probes saw.
 #[derive(Debug, Clone, PartialEq)]
@@ -57,6 +60,8 @@ struct Probes {
     nord: Option<bool>,
     /// TCP connect to an address outside the tunnel.
     outside: bool,
+    /// The same over IPv6.
+    outside6: bool,
     /// TCP connect to a listener on 127.0.0.1.
     loopback: bool,
     /// DNS answer from Tailscale's resolver.
@@ -80,10 +85,16 @@ fn probe(probe_ip: Ipv4Addr, loopback: SocketAddr, peer: Option<SocketAddr>) -> 
         .ok()
         .and_then(|a| TcpStream::connect_timeout(&a, Duration::from_secs(3)).ok())
         .is_some();
+    let outside6 = OUTSIDE6
+        .parse::<SocketAddr>()
+        .ok()
+        .and_then(|a| TcpStream::connect_timeout(&a, Duration::from_secs(3)).ok())
+        .is_some();
     let loopback = TcpStream::connect_timeout(&loopback, Duration::from_secs(2)).is_ok();
     Probes {
         nord: insights(probe_ip).ok().map(|i| i.protected),
         outside,
+        outside6,
         loopback,
         tailscale_dns: tailscale_dns(),
         peer: peer.as_ref().map(peer_reachable),
@@ -200,6 +211,7 @@ fn run() -> Result<()> {
     let mut endpoint_permit = true;
     let mut tailscale_app_permit = true;
     let mut outbound_only = false;
+    let mut renew_dhcp = false;
     let mut out: Option<String> = None;
     let mut log: Option<String> = None;
     let mut it = std::env::args().skip(1);
@@ -212,6 +224,7 @@ fn run() -> Result<()> {
             "--no-endpoint-permit" => endpoint_permit = false,
             "--no-tailscale-app-permit" => tailscale_app_permit = false,
             "--outbound-only" => outbound_only = true,
+            "--renew-dhcp" => renew_dhcp = true,
             "--out" => out = Some(it.next().context("--out needs a path")?),
             "--log" => log = Some(it.next().context("--log needs a path")?),
             other => bail!("unknown argument {other}; see the top of main.rs"),
@@ -285,15 +298,15 @@ fn run() -> Result<()> {
         let check = |step: &str, got: &Probes, want: &Probes, report: &mut String| {
             let ok = got == want;
             let line = format!(
-                "{step}: nord={:?} outside={} loopback={} tailscale_dns={} peer={:?} -> {}",
-                got.nord, got.outside, got.loopback, got.tailscale_dns, got.peer,
+                "{step}: nord={:?} outside={} outside6={} loopback={} tailscale_dns={} peer={:?} -> {}",
+                got.nord, got.outside, got.outside6, got.loopback, got.tailscale_dns, got.peer,
                 if ok { "as expected" } else { "UNEXPECTED" }
             );
             println!("{line}");
             let _ = writeln!(report, "{line}");
             if !ok {
-                let line = format!("    expected: nord={:?} outside={} loopback={} tailscale_dns={} peer={:?}",
-                    want.nord, want.outside, want.loopback, want.tailscale_dns, want.peer);
+                let line = format!("    expected: nord={:?} outside={} outside6={} loopback={} tailscale_dns={} peer={:?}",
+                    want.nord, want.outside, want.outside6, want.loopback, want.tailscale_dns, want.peer);
                 println!("{line}");
                 let _ = writeln!(report, "{line}");
                 failures.borrow_mut().push(step.to_owned());
@@ -309,8 +322,12 @@ fn run() -> Result<()> {
         if peer_base == Some(false) {
             say!("tailnet device NOT reachable at baseline (its probe proves nothing in this run)");
         }
+        let ipv6_base = base.outside6;
+        say!("IPv6 reachable at baseline: {ipv6_base}");
+        // IPv6 outside the tunnel is reachable exactly when IPv4 is, if
+        // the network has IPv6 at all.
         let want = |nord: Option<bool>, outside: bool| Probes {
-            nord, outside, loopback: true, tailscale_dns: tailscale, peer: peer_base,
+            nord, outside, outside6: outside && ipv6_base, loopback: true, tailscale_dns: tailscale, peer: peer_base,
         };
         check("1 baseline", &base, &want(Some(false), true), &mut report);
 
@@ -380,7 +397,21 @@ fn run() -> Result<()> {
             // Hold: long enough to cross WireGuard rekeys (every 120 s).
             let hold_start = Instant::now();
             let mut next = 15;
+            let mut renewed = !renew_dhcp;
             while next <= hold {
+                if !renewed && next * 2 > hold {
+                    renewed = true;
+                    // Output is not kept: it contains addresses.
+                    let ok = std::process::Command::new("ipconfig")
+                        .arg("/renew")
+                        .output()
+                        .map(|o| o.status.success())
+                        .unwrap_or(false);
+                    say!("3 forced DHCP renewal under the kill switch: {}", if ok { "succeeded" } else { "FAILED" });
+                    if !ok {
+                        failures.borrow_mut().push("3 DHCP renewal".to_owned());
+                    }
+                }
                 let due = Duration::from_secs(next);
                 if let Some(wait) = due.checked_sub(hold_start.elapsed()) {
                     std::thread::sleep(wait);
