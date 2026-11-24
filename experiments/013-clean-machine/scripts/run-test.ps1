@@ -14,7 +14,11 @@ param(
     [string] $User = 'smuga',
     [string] $DllZip = 'third_party\wireguard-nt-upstream\wireguard-nt-0.10.1.zip',
     [string] $DllSha256 = 'd2ad6ce25634776f5067fd9d5750a5e3d2add1adde98eb1f56a2df194d0e9cbb',
-    [int] $HoldSecs = 60
+    [int] $HoldSecs = 60,
+    # Where each harness was built, under its harness folder. The default is
+    # the build with the C runtime linked in: a clean Windows has no
+    # VCRUNTIME140.dll, and the ordinary build fails there with 0xC0000135.
+    [string] $BuildDir = 'target\static\x86_64-pc-windows-msvc\release'
 )
 $ErrorActionPreference = 'Stop'
 Start-Transcript -Path $Log -Force | Out-Null
@@ -24,7 +28,7 @@ $scratch = Join-Path $env:TEMP ("smuga-013-" + [guid]::NewGuid().ToString('N'))
 
 try {
     Step 'Collect the files'
-    $rel = 'harness\target\x86_64-pc-windows-msvc\release'
+    $rel = Join-Path 'harness' $BuildDir
     $exe007 = Join-Path $Repo "experiments\007-live-tunnel\$rel\smuga-exp-007.exe"
     $exe011 = Join-Path $Repo "experiments\011-full-tunnel-dns\$rel\smuga-exp-011.exe"
     New-Item -ItemType Directory -Path $scratch | Out-Null
