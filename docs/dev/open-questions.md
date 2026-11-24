@@ -25,7 +25,6 @@ it moves to a decision record and is deleted from here.
 | Question | How to settle it |
 |---|---|
 | An installed Nord client keeps `10.5.0.2` on its idle adapter, and Windows allows it on one adapter only. Borrow and return it, as `experiments/007` does, or require Nord's client to be uninstalled? | Owner's call; borrowing is proven to work |
-| Do the two DLL-loading defences from `experiments/009` (restricted search, preload by full path) hold with the real `libtelio` and `wireguard.dll`, and does restricting break any other load? | Add both to the next tunnel harness run |
 | Which sockets make Windows Firewall prompt, and can they be turned off for a VPN-only client? From the source, the candidates are UDP sockets bound to all addresses in `telio-core/src/device.rs` (lines 1598 and 1639, only with meshnet direct connections enabled) and in the STUN, UPnP and post-quantum code. None is confirmed as the cause | List the harness's sockets while it runs, then match them to these |
 | Does a phone hotspot drop a client that the kill switch has made nearly silent? Two drops, 47 to 49 s after engaging | Hold the kill switch on a stationary hotspot with good signal |
 | With the kill switch on, can the machine join a new network (Ethernet to hotspot) and the tunnel recover? In `experiments/008` neither happened within 160 s, cause unknown | Experiment: switch networks on purpose, with and without the kill switch |

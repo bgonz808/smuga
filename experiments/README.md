@@ -15,7 +15,7 @@ and never reused.
 | 008 | Does a WFP kill switch hold when the tunnel drops? | Yes, in a prototype: outbound blocked, loopback and Tailscale's resolver unaffected. Held 196 s across a rekey, inbound and outbound, and the tunnel connects with it already on. The server permit and the Tailscale program permit are both needed |
 | 009 | Can a bare-name DLL load be made safe without patching `libtelio`? | Yes: restrict the search path and preload by full path. Without either, a planted copy loads when the DLL is missing |
 | 010 | What stops `nordvpnlite`'s own source compiling on Windows? | Very little: 63 changed lines and it builds and lists countries. Network setup, file and pipe protection, and the service wrapper remain |
-| 011 | Does the tunnel carry all traffic, and does DNS stay inside it? | Harness built; run pending |
+| 011 | Does the tunnel carry all traffic, and does DNS stay inside it? | Yes to both, in a first run. One DNS leak found with the tunnel down; fixed, rerun pending |
 
 ## Folder shape
 

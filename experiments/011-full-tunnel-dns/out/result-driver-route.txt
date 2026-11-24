@@ -1,0 +1,25 @@
+DLL defences: restricted search and preload by full path
+VPN server route: none (left to the driver)
+server: us13422.nordvpn.com
+1 baseline: nord=Some(false) outside=true dns[system=true nord=true other=true lan=true tailscale=true] peer=Some(true) loopback=true -> as expected
+2 tunnel up, all traffic: nord=Some(true) outside=true dns[system=true nord=true other=true lan=true tailscale=true] peer=Some(true) loopback=true -> as expected
+kill switch engaged: 46 filters
+3 kill switch on: nord=Some(true) outside=true dns[system=true nord=true other=false lan=false tailscale=true] peer=Some(true) loopback=true -> as expected
+3 hold +15 s: nord=Some(true) outside=true dns[system=true nord=true other=false lan=false tailscale=true] peer=Some(true) loopback=true -> as expected
+3 hold +30 s: nord=Some(true) outside=true dns[system=true nord=true other=false lan=false tailscale=true] peer=Some(true) loopback=true -> as expected
+3 hold +45 s: nord=Some(true) outside=true dns[system=true nord=true other=false lan=false tailscale=true] peer=Some(true) loopback=true -> as expected
+3 hold +60 s: nord=Some(true) outside=true dns[system=true nord=true other=false lan=false tailscale=true] peer=Some(true) loopback=true -> as expected
+4 kill switch on, tunnel dropped: nord=None outside=false dns[system=false nord=true other=false lan=false tailscale=true] peer=Some(true) loopback=true -> UNEXPECTED
+    expected: nord=None outside=false dns[system=false nord=false other=false lan=false tailscale=true] peer=Some(true) loopback=true
+kill switch released after 87.4 s
+5 kill switch off: nord=Some(false) outside=true dns[system=true nord=true other=true lan=true tailscale=true] peer=Some(true) loopback=true -> as expected
+unexpected at: 4 kill switch on, tunnel dropped
+result: FAIL
+--- provenance
+run finished (UTC): 2026-11-24T07:05:32Z
+harness sha256: ced5b681440af35d2c34d2ebacadefafe73b3f18fd322f77a623fe21d58483d3
+wireguard.dll sha256: d2ad6ce25634776f5067fd9d5750a5e3d2add1adde98eb1f56a2df194d0e9cbb
+smuga commit: 8f5501186100108f8cb6898d25c734fb19787785
+harness source: clean at that commit
+libtelio commit: daa0e4963006b749f17b90abefcce10fe00ddbc6
+windows: Microsoft Windows [Version 10.0.26300.10075]

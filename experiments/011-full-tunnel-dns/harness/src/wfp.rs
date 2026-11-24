@@ -54,8 +54,11 @@ pub(crate) struct Policy {
     /// filtering this also covers DHCP replies, DHCPv6, and IPv6
     /// neighbour and router discovery.
     pub(crate) dhcp: bool,
-    /// If not empty, port 53 is blocked on every adapter except to these.
-    pub(crate) dns_servers: Vec<Ipv4Addr>,
+    /// If not empty, port 53 is blocked everywhere except to these
+    /// resolvers, each only through the adapter given (its LUID). Without
+    /// the adapter condition a query to the resolver's address leaves by
+    /// the normal network once the tunnel is down: seen in the first run.
+    pub(crate) dns_servers: Vec<(Ipv4Addr, u64)>,
     /// Filter outbound connections only, as the first prototype did.
     pub(crate) outbound_only: bool,
 }
@@ -294,8 +297,15 @@ impl KillSwitch {
                     )?;
                 }
             }
-            for server in &policy.dns_servers {
+            for (server, luid) in &policy.dns_servers {
+                let mut luid = *luid;
                 for proto in [IPPROTO_UDP, IPPROTO_TCP] {
+                    // SAFETY: plain-data struct; all-zero is valid before we fill it in.
+                    let mut on_adapter: FWPM_FILTER_CONDITION0 = unsafe { std::mem::zeroed() };
+                    on_adapter.fieldKey = FWPM_CONDITION_IP_LOCAL_INTERFACE;
+                    on_adapter.matchType = FWP_MATCH_EQUAL;
+                    on_adapter.conditionValue.r#type = FWP_UINT64;
+                    on_adapter.conditionValue.Anonymous.uint64 = &mut luid;
                     self.add(
                         &format!("permit DNS to {server}"),
                         out4,
@@ -305,6 +315,7 @@ impl KillSwitch {
                             cond_u8(FWPM_CONDITION_IP_PROTOCOL, proto),
                             cond_u16(FWPM_CONDITION_IP_REMOTE_PORT, 53),
                             cond_u32(FWPM_CONDITION_IP_REMOTE_ADDRESS, FWP_MATCH_EQUAL, u32::from(*server)),
+                            on_adapter,
                         ],
                     )?;
                 }

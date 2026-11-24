@@ -1,6 +1,7 @@
 # 011: does the tunnel carry all traffic, and does DNS stay inside it?
 
-Status: harness built; **not yet run**.
+Status: first run 2026-11-24. **It works, with one leak found and fixed**;
+the fix is built and awaits a rerun.
 
 ## Question
 
@@ -63,14 +64,41 @@ with Nord's app disconnected:
 PEER=100.x.y.z:22 experiments/011-full-tunnel-dns/scripts/run.sh
 ```
 
+## Result of the first run (2026-11-24, home Wi-Fi, Tailscale connected)
+
+Evidence: `out/first-run/`.
+Both variants behaved identically. 46 filters each.
+
+| Question | Answer |
+|---|---|
+| Do the tunnel's own packets loop back into it? | No. With no route for the server the tunnel carried everything for 87 s. The explicit route made no difference |
+| Do other programs keep working with the kill switch on? | Yes: the outside address stayed reachable, through the tunnel, at every sample |
+| Do names resolve through Windows' resolver? | Yes, at every step with the tunnel up, kill switch on or off |
+| Are other resolvers refused? | Yes: `9.9.9.9` and the local gateway answered before the kill switch and not after |
+| Tailscale's resolver, a tailnet device, loopback | Unaffected at every step |
+| DLL defences with the real `libtelio` and `wireguard.dll` | Both on; the device started and ran normally |
+
+**One step failed, and it is a real leak.** At step 4, with the tunnel
+dropped and the kill switch on, a direct query to Nord's resolver was
+still answered. The DNS permit matched the resolver's address on any
+adapter, so with the tunnel gone the query left by the normal network.
+Windows' own resolver did not use it (that probe failed, as it should),
+but any program that queries that address directly would have leaked.
+
+Fix, built and not yet run: each DNS permit now also requires the adapter
+(Nord's resolvers through the tunnel adapter, Tailscale's through the
+Tailscale adapter), as Mullvad does.
+
+Not shown: which resolver Windows actually used at steps 2 and 3. Names
+resolved, and the only resolvers the rules allow are Nord's and
+Tailscale's, so at step 3 it was one of those.
+
 ## Caveats
 
 - The system-resolver probe uses nip.io, a third-party wildcard DNS
   service, to get names that cannot be cached. If it fails at baseline the
   probe proves nothing; the report says so.
 - "Any response" counts as an answer for the direct DNS probes.
-- The DNS permits match on the resolver's address, not on the adapter.
-  Mullvad's are stricter (resolver and tunnel adapter together).
 - The tunnel adapter's interface metric is left alone, so which resolver
   Windows prefers is observed, not controlled.
 - IPv4 only. IPv6 has no route into the tunnel and is blocked by the kill

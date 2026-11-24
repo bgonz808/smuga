@@ -396,10 +396,10 @@ fn run() -> Result<()> {
         let mut policy = wfp::Policy { dhcp: true, ..Default::default() };
         policy.interfaces.push((ADAPTER_NAME.to_owned(), tunnel.luid));
         policy.udp_endpoints.push(SocketAddrV4::new(station_v4, WIREGUARD_PORT));
-        policy.dns_servers.extend(NORD_DNS);
+        policy.dns_servers.extend(NORD_DNS.map(|s| (s, tunnel.luid)));
         if let Some(luid) = wfp::luid_by_alias(TAILSCALE_ALIAS) {
             policy.interfaces.push((TAILSCALE_ALIAS.to_owned(), luid));
-            policy.dns_servers.push(TAILSCALE_RESOLVER);
+            policy.dns_servers.push((TAILSCALE_RESOLVER, luid));
         }
         let daemon = PathBuf::from(TAILSCALE_DAEMON);
         if daemon.exists() {
