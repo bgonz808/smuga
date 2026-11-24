@@ -183,6 +183,22 @@ traffic. The data cannot separate them.
 
 Still owed: the run without the server permit, on a stable network.
 
+### Extended prototype (built 2026-11-24, not yet run)
+
+Following the [research note](../../docs/dev/design/kill-switch-wfp-research.md),
+`wfp.rs` now filters four layers and adds the permits the first version
+lacked. `--outbound-only` reproduces the first version.
+
+| Added | Detail |
+|---|---|
+| Inbound accept layers, IPv4 and IPv6 | Block all; permit loopback, the permitted adapters and programs |
+| DHCP replies | Inbound UDP, port 67 to 68 |
+| DHCPv6 | UDP 546 and 547, both directions |
+| IPv6 neighbour and router discovery | ICMPv6 types 133, 135, 136 out; 134 to 137 in |
+
+Looser than the reference clients: the DHCPv6 and discovery permits have
+no address conditions.
+
 ## Caveats
 
 - Outbound only. Inbound layers are not filtered.

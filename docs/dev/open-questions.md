@@ -44,6 +44,14 @@ it moves to a decision record and is deleted from here.
 
 ## Not yet looked at
 
+- Hostile local networks. Published attacks to check our design against,
+  recalled from memory and not yet read: TunnelVision (a DHCP server
+  pushes routes that bypass the tunnel) and TunnelCrack (a network claims
+  public address ranges as "local"). Also: connecting automatically on
+  untrusted Wi-Fi, and how far to go in reporting a network's posture
+  (gateway changes, DHCP-supplied routes, open Wi-Fi) without a packet
+  capture driver.
+
 - kivuko's `docs/architecture.md`, for its reconnect rules and crate split.
 - Rouler, the successor to TunnlTo, and how its driver is licensed.
 - Whether a Tailscale subnet route in the owner's tailnet overlaps

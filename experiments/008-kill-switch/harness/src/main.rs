@@ -15,6 +15,7 @@
 //!   --engage-first              kill switch on BEFORE the tunnel connects
 //!   --no-endpoint-permit        leave out the permit for the VPN server
 //!   --no-tailscale-app-permit   leave out the permit for tailscaled.exe
+//!   --outbound-only             filter outbound connections only (first version)
 //!
 //! The kill switch blocks ALL other outbound connections on the machine
 //! while it is engaged (steps 3 and 4, a few seconds each). Its rules are
@@ -198,6 +199,7 @@ fn run() -> Result<()> {
     let mut engage_first = false;
     let mut endpoint_permit = true;
     let mut tailscale_app_permit = true;
+    let mut outbound_only = false;
     let mut out: Option<String> = None;
     let mut log: Option<String> = None;
     let mut it = std::env::args().skip(1);
@@ -209,6 +211,7 @@ fn run() -> Result<()> {
             "--engage-first" => engage_first = true,
             "--no-endpoint-permit" => endpoint_permit = false,
             "--no-tailscale-app-permit" => tailscale_app_permit = false,
+            "--outbound-only" => outbound_only = true,
             "--out" => out = Some(it.next().context("--out needs a path")?),
             "--log" => log = Some(it.next().context("--log needs a path")?),
             other => bail!("unknown argument {other}; see the top of main.rs"),
@@ -245,6 +248,7 @@ fn run() -> Result<()> {
             (true, false) => "tailscaled.exe",
             (false, false) => "VPN server endpoint, tailscaled.exe",
         });
+        say!("layers: {}", if outbound_only { "outbound only" } else { "outbound and inbound" });
         say!("hold: {hold} s; tailnet device probe: {}", if peer.is_some() { "yes" } else { "no" });
 
         let listener = TcpListener::bind("127.0.0.1:0")?;
@@ -310,7 +314,7 @@ fn run() -> Result<()> {
         };
         check("1 baseline", &base, &want(Some(false), true), &mut report);
 
-        let mut policy = wfp::Policy { dhcp: true, ..Default::default() };
+        let mut policy = wfp::Policy { dhcp: true, outbound_only, ..Default::default() };
         if let Some(luid) = wfp::luid_by_alias(TAILSCALE_ALIAS) {
             policy.interfaces.push((TAILSCALE_ALIAS.to_owned(), luid));
         }

@@ -18,6 +18,7 @@ Status values:
 | [0005](0005-secrets-in-os-store.md) | Secrets live in the OS store; the access token is not kept | Accepted in part |
 | [0006](0006-experiments-separate.md) | Experiments are isolated from product code | Accepted |
 | [0007](0007-diagnostics-not-telemetry.md) | Dev-only diagnostics behind a compile-time feature; no telemetry | Proposed |
+| [0008](0008-fail-closed-defaults.md) | Fail-closed defaults for protection settings | Accepted |
 
 ## Template
 

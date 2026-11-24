@@ -1,7 +1,11 @@
 //! Kill-switch prototype on the Windows Filtering Platform (WFP).
 //!
-//! One sublayer, outbound connection layers only (ALE_AUTH_CONNECT v4/v6):
-//! a low-weight "block everything" filter, plus higher-weight permits.
+//! One sublayer at the four layers WireGuard, Mullvad and Tailscale all
+//! use: outbound connect (ALE_AUTH_CONNECT v4/v6) and inbound accept
+//! (ALE_AUTH_RECV_ACCEPT v4/v6). A low-weight "block everything" filter,
+//! plus higher-weight permits. See docs/dev/design/kill-switch-wfp-research.md.
+//!
+//! `Policy::outbound_only` reproduces the first version of this prototype.
 //!
 //! The session is DYNAMIC: Windows removes every object when the engine
 //! handle closes or the process dies. That makes this safe to experiment
@@ -24,6 +28,12 @@ const SUBLAYER: GUID = GUID::from_u128(0x7d0c3a52_91b4_4e0e_a3a8_5d1f6b2c0008);
 const WEIGHT_BLOCK: u8 = 1;
 const WEIGHT_PERMIT: u8 = 10;
 const IPPROTO_UDP: u8 = 17;
+const IPPROTO_ICMPV6: u8 = 58;
+/// At ALE layers the ICMP type is matched through the local-port field
+/// and the code through the remote-port field (FWPM_CONDITION_ICMP_TYPE
+/// and _CODE are aliases of these in the Windows headers).
+const ICMP_TYPE: GUID = FWPM_CONDITION_IP_LOCAL_PORT;
+const ICMP_CODE: GUID = FWPM_CONDITION_IP_REMOTE_PORT;
 const RPC_C_AUTHN_DEFAULT: u32 = 0xFFFF_FFFF;
 
 /// What is allowed out while the kill switch is engaged.
@@ -35,8 +45,12 @@ pub(crate) struct Policy {
     pub(crate) udp_endpoints: Vec<SocketAddrV4>,
     /// Programs permitted on any adapter (the Tailscale daemon).
     pub(crate) apps: Vec<PathBuf>,
-    /// Permit DHCP so the machine keeps its address.
+    /// Permit DHCP so the machine keeps its address. With inbound
+    /// filtering this also covers DHCP replies, DHCPv6, and IPv6
+    /// neighbour and router discovery.
     pub(crate) dhcp: bool,
+    /// Filter outbound connections only, as the first prototype did.
+    pub(crate) outbound_only: bool,
 }
 
 pub(crate) struct KillSwitch {
@@ -136,11 +150,18 @@ impl KillSwitch {
             FwpmSubLayerAdd0(self.engine, &sublayer, std::ptr::null_mut())
         })?;
 
-        let v4 = FWPM_LAYER_ALE_AUTH_CONNECT_V4;
-        let v6 = FWPM_LAYER_ALE_AUTH_CONNECT_V6;
+        let out4 = FWPM_LAYER_ALE_AUTH_CONNECT_V4;
+        let out6 = FWPM_LAYER_ALE_AUTH_CONNECT_V6;
+        let in4 = FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4;
+        let in6 = FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V6;
+        let inbound = !policy.outbound_only;
+        let mut layers = vec![out4, out6];
+        if inbound {
+            layers.extend([in4, in6]);
+        }
 
-        for layer in [v4, v6] {
-            self.add("block all outbound", layer, FWP_ACTION_BLOCK, WEIGHT_BLOCK, &mut [])?;
+        for &layer in &layers {
+            self.add("block all", layer, FWP_ACTION_BLOCK, WEIGHT_BLOCK, &mut [])?;
             self.add(
                 "permit loopback",
                 layer,
@@ -156,7 +177,7 @@ impl KillSwitch {
 
         for (alias, luid) in &policy.interfaces {
             let mut luid = *luid;
-            for layer in [v4, v6] {
+            for &layer in &layers {
                 // SAFETY: plain-data struct; all-zero is valid before we fill it in.
                 let mut c: FWPM_FILTER_CONDITION0 = unsafe { std::mem::zeroed() };
                 c.fieldKey = FWPM_CONDITION_IP_LOCAL_INTERFACE;
@@ -173,10 +194,11 @@ impl KillSwitch {
             }
         }
 
+        // Outbound only: replies belong to the flow this authorises.
         for ep in &policy.udp_endpoints {
             self.add(
                 "permit VPN server endpoint",
-                v4,
+                out4,
                 FWP_ACTION_PERMIT,
                 WEIGHT_PERMIT,
                 &mut [
@@ -188,17 +210,50 @@ impl KillSwitch {
         }
 
         if policy.dhcp {
-            self.add(
-                "permit DHCP",
-                v4,
-                FWP_ACTION_PERMIT,
-                WEIGHT_PERMIT,
-                &mut [
-                    cond_u8(FWPM_CONDITION_IP_PROTOCOL, IPPROTO_UDP),
-                    cond_u16(FWPM_CONDITION_IP_LOCAL_PORT, 68),
-                    cond_u16(FWPM_CONDITION_IP_REMOTE_PORT, 67),
-                ],
-            )?;
+            // (name, layer, local port, remote port)
+            let mut udp = vec![("permit DHCP request", out4, 68, 67)];
+            if inbound {
+                udp.push(("permit DHCP reply", in4, 68, 67));
+                udp.push(("permit DHCPv6 request", out6, 546, 547));
+                udp.push(("permit DHCPv6 reply", in6, 546, 547));
+            }
+            for (name, layer, local, remote) in udp {
+                self.add(
+                    name,
+                    layer,
+                    FWP_ACTION_PERMIT,
+                    WEIGHT_PERMIT,
+                    &mut [
+                        cond_u8(FWPM_CONDITION_IP_PROTOCOL, IPPROTO_UDP),
+                        cond_u16(FWPM_CONDITION_IP_LOCAL_PORT, local),
+                        cond_u16(FWPM_CONDITION_IP_REMOTE_PORT, remote),
+                    ],
+                )?;
+            }
+            // IPv6 neighbour and router discovery, as the three reference
+            // clients permit it. Looser than theirs: no address conditions.
+            // 133 router solicitation, 134 router advertisement,
+            // 135 neighbour solicitation, 136 neighbour advertisement,
+            // 137 redirect.
+            if inbound {
+                let ndp: [(u8, GUID); 7] = [
+                    (133, out6), (135, out6), (136, out6),
+                    (134, in6), (135, in6), (136, in6), (137, in6),
+                ];
+                for (kind, layer) in ndp {
+                    self.add(
+                        &format!("permit IPv6 discovery type {kind}"),
+                        layer,
+                        FWP_ACTION_PERMIT,
+                        WEIGHT_PERMIT,
+                        &mut [
+                            cond_u8(FWPM_CONDITION_IP_PROTOCOL, IPPROTO_ICMPV6),
+                            cond_u16(ICMP_TYPE, kind.into()),
+                            cond_u16(ICMP_CODE, 0),
+                        ],
+                    )?;
+                }
+            }
         }
 
         for app in &policy.apps {
@@ -210,7 +265,7 @@ impl KillSwitch {
                 FwpmGetAppIdFromFileName0(path.as_ptr(), &mut blob)
             })?;
             let mut result = Ok(());
-            for layer in [v4, v6] {
+            for &layer in &layers {
                 // SAFETY: plain-data struct; all-zero is valid before we fill it in.
                 let mut c: FWPM_FILTER_CONDITION0 = unsafe { std::mem::zeroed() };
                 c.fieldKey = FWPM_CONDITION_ALE_APP_ID;
