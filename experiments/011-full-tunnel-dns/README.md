@@ -1,7 +1,7 @@
 # 011: does the tunnel carry all traffic, and does DNS stay inside it?
 
-Status: first run 2026-11-24. **It works, with one leak found and fixed**;
-the fix is built and awaits a rerun.
+Status: run on 2026-11-24. **Yes to both.** One DNS leak was found in the
+first run, fixed, and the rerun passed.
 
 ## Question
 
@@ -85,9 +85,14 @@ adapter, so with the tunnel gone the query left by the normal network.
 Windows' own resolver did not use it (that probe failed, as it should),
 but any program that queries that address directly would have leaked.
 
-Fix, built and not yet run: each DNS permit now also requires the adapter
-(Nord's resolvers through the tunnel adapter, Tailscale's through the
-Tailscale adapter), as Mullvad does.
+Fix: each DNS permit now also requires the adapter (Nord's resolvers
+through the tunnel adapter, Tailscale's through the Tailscale adapter), as
+Mullvad does.
+
+**Rerun with the fix: PASS** (`out/result-driver-route.txt`, server
+`us13439.nordvpn.com`). All 8 probe rounds as expected; at step 4 the
+query to Nord's resolver now gets no answer. Only the first variant was
+rerun, since the two behaved identically.
 
 Not shown: which resolver Windows actually used at steps 2 and 3. Names
 resolved, and the only resolvers the rules allow are Nord's and

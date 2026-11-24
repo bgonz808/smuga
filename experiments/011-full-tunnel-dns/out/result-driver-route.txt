@@ -1,0 +1,23 @@
+DLL defences: restricted search and preload by full path
+VPN server route: none (left to the driver)
+server: us13439.nordvpn.com
+1 baseline: nord=Some(false) outside=true dns[system=true nord=true other=true lan=true tailscale=true] peer=Some(true) loopback=true -> as expected
+2 tunnel up, all traffic: nord=Some(true) outside=true dns[system=true nord=true other=true lan=true tailscale=true] peer=Some(true) loopback=true -> as expected
+kill switch engaged: 46 filters
+3 kill switch on: nord=Some(true) outside=true dns[system=true nord=true other=false lan=false tailscale=true] peer=Some(true) loopback=true -> as expected
+3 hold +15 s: nord=Some(true) outside=true dns[system=true nord=true other=false lan=false tailscale=true] peer=Some(true) loopback=true -> as expected
+3 hold +30 s: nord=Some(true) outside=true dns[system=true nord=true other=false lan=false tailscale=true] peer=Some(true) loopback=true -> as expected
+3 hold +45 s: nord=Some(true) outside=true dns[system=true nord=true other=false lan=false tailscale=true] peer=Some(true) loopback=true -> as expected
+3 hold +60 s: nord=Some(true) outside=true dns[system=true nord=true other=false lan=false tailscale=true] peer=Some(true) loopback=true -> as expected
+4 kill switch on, tunnel dropped: nord=None outside=false dns[system=false nord=false other=false lan=false tailscale=true] peer=Some(true) loopback=true -> as expected
+kill switch released after 89.4 s
+5 kill switch off: nord=Some(false) outside=true dns[system=true nord=true other=true lan=true tailscale=true] peer=Some(true) loopback=true -> as expected
+result: PASS
+--- provenance
+run finished (UTC): 2026-11-24T07:33:48Z
+harness sha256: 17ec9b025a243f86fc3d1d67ea31b5d304c950a1ebafef6f13d39f2978d76924
+wireguard.dll sha256: d2ad6ce25634776f5067fd9d5750a5e3d2add1adde98eb1f56a2df194d0e9cbb
+smuga commit: 38a6a4cff4edc9704f4ee11391d657d6925399c1
+harness source: clean at that commit
+libtelio commit: daa0e4963006b749f17b90abefcce10fe00ddbc6
+windows: Microsoft Windows [Version 10.0.26300.10075]

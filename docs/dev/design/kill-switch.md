@@ -5,13 +5,14 @@ Fits under: [architecture overview](../architecture/overview.md), the
 
 See also: [what Microsoft's documentation and other clients do](kill-switch-wfp-research.md).
 
-Status: design intent, partly tested. `experiments/008` showed that a
-block-all filter at the inbound and outbound connection layers, with
-permits for loopback, the tunnel adapter, the server's address, DHCP and
-Tailscale (its adapter and its program), holds when the tunnel drops and
-across a rekey. The server permit and the Tailscale program permit were
-each shown to be needed. DNS rules, the local network, IPv6, roaming,
-persistence and recovery are untested.
+Status: design intent, partly tested. `experiments/008` and
+`experiments/011` showed that a block-all filter at the inbound and
+outbound connection layers, with permits for loopback, the tunnel adapter,
+the server's address, DHCP and Tailscale (its adapter and its program),
+holds when the tunnel drops and across a rekey, with all traffic routed
+through the tunnel. DNS is confined to the tunnel's resolvers by blocking
+port 53 and permitting each resolver only through its own adapter. The
+local network, IPv6, roaming, persistence and recovery are untested.
 
 ## Purpose
 
