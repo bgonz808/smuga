@@ -35,7 +35,8 @@ Details: [DNS design](../design/dns.md).
   tunnel adapter.
 - The provider's DNS-based features do not apply to a user who picks
   another resolver.
-- If Windows cannot enable encrypted DNS for the tunnel adapter from our
-  service, the encrypted choice does not ship.
+- The encrypted choice is DNS over HTTPS, which `experiments/014` showed
+  can be enabled for the tunnel adapter. Its settings persist in the
+  registry and must be cleaned up.
 - Any list of suggested resolvers must be checked and kept current, since
   listing one is vouching for it.

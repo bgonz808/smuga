@@ -42,9 +42,10 @@ what it learns; it does not hide where traffic goes.
 | Resolver on the local network | Queries leave outside the tunnel. A deliberate hole | Needs elevation |
 
 smuga does not run a resolver or forwarder. The encrypted option relies on
-Windows' own support for encrypted DNS on an adapter. Whether the settings
-call we use can turn that on is **unverified**; if it cannot, the option
-is dropped, not replaced with our own forwarder.
+Windows' own support for encrypted DNS on an adapter. `experiments/014`
+showed our settings call turns on DNS over HTTPS for the tunnel adapter.
+DNS over TLS has no equivalent in that call, and Windows offers no DNS
+over QUIC, so the encrypted option means DoH.
 
 ## Transports
 
@@ -59,8 +60,11 @@ Inside the tunnel the path is already encrypted as far as the provider, so
 the transport matters for two things: keeping names from the provider,
 and protecting the leg from the provider's exit to the resolver.
 
-Windows 11's support, by transport, is **unverified**; DoH is expected,
-DoT and DoQ are not assumed.
+On the Windows build tested: DoH and DoT are offered by the system's own
+DNS settings; only DoH can be set per adapter through the call we use;
+DoQ is not offered at all. A user who wants DoQ can run their own local
+forwarder and point DNS at it: DNS on loopback is permitted, and the
+forwarder's traffic goes through the tunnel.
 
 Encrypted DNS started by other programs (a browser's own DoH, for
 example) is ordinary traffic to our rules: inside the tunnel when it is
@@ -113,8 +117,6 @@ also be possible. It would protect the hop but not hide names from Nord.
   the adapter is removed (`experiments/014`). The service must delete
   them on disconnect and on start, and the uninstaller must too.
 
-- Whether Windows' encrypted DNS can be enabled per adapter from our
-  service.
 - The gap between tunnel up and kill switch on: the product engages the
   kill switch first.
 - IPv6 resolvers.

@@ -1,7 +1,7 @@
 # 014: can Windows' own encrypted DNS be switched on for the tunnel adapter?
 
-Status: first run 2026-11-24. **The setting takes effect, but the control
-was contaminated**, so the proof is incomplete. Fixed; rerun pending.
+Status: run on 2026-11-24. **Yes, for DNS over HTTPS.** The first run's
+control was contaminated; the rerun, with the fix, passed both ways.
 
 ## Question
 
@@ -73,8 +73,26 @@ What this shows:
   plain. Without that, "names resolve with port 53 blocked" is strong
   evidence of DoH, not proof.
 
-Fix, built and not yet run: the harness deletes that registry key when it
-creates the adapter and when it drops it, and the control now runs first.
+Fix: the harness deletes that registry key when it creates the adapter
+and when it drops it, and the control runs first.
+
+## Result of the rerun (2026-11-24)
+
+Evidence: `out/result-plain.txt`, `out/result-doh.txt`. Both PASS.
+
+| Variant | With port 53 blocked to every resolver |
+|---|---|
+| `plain` (control) | Names did **not** resolve, at all three samples |
+| `doh` | Names resolved, at all three samples |
+
+- The only difference between the two is the DoH setting, so the queries
+  in the `doh` variant were not plain DNS. Windows' encrypted DNS can be
+  switched on for the tunnel adapter from our process.
+- The wrongly signed zone was refused throughout the `doh` variant, as
+  expected of Quad9.
+- The harness reported and removed the entry left by the first run, and
+  the key was absent after the block.
+- Tailscale's resolver, a tailnet device and loopback were unaffected.
 
 ## Caveats
 

@@ -1,0 +1,21 @@
+DLL defences: restricted search and preload by full path
+resolver on the tunnel adapter: 9.9.9.9 as DNS over HTTPS only
+server: us13755.nordvpn.com
+1 baseline: nord=Some(false) outside=true dns[system=true plain53=true badsig=false other=true lan=true tailscale=true] peer=Some(true) loopback=true -> as expected
+2 tunnel up, all traffic: nord=Some(true) outside=true dns[system=true plain53=true badsig=false other=true lan=true tailscale=true] peer=Some(true) loopback=true -> as expected
+kill switch engaged: 42 filters
+3 kill switch on: nord=Some(true) outside=true dns[system=true plain53=false badsig=false other=false lan=false tailscale=true] peer=Some(true) loopback=true -> as expected
+3 hold +15 s: nord=Some(true) outside=true dns[system=true plain53=false badsig=false other=false lan=false tailscale=true] peer=Some(true) loopback=true -> as expected
+3 hold +30 s: nord=Some(true) outside=true dns[system=true plain53=false badsig=false other=false lan=false tailscale=true] peer=Some(true) loopback=true -> as expected
+4 kill switch on, tunnel dropped: nord=None outside=false dns[system=false plain53=false badsig=false other=false lan=false tailscale=true] peer=Some(true) loopback=true -> as expected
+kill switch released after 102.0 s
+5 kill switch off: nord=Some(false) outside=true dns[system=true plain53=true badsig=false other=true lan=true tailscale=true] peer=Some(true) loopback=true -> as expected
+result: PASS
+--- provenance
+run finished (UTC): 2026-11-24T08:33:33Z
+harness sha256: 136bd757531d65320adb841f1d10249ce08f54a53d90fc0d0d813707afc6a4f0
+wireguard.dll sha256: d2ad6ce25634776f5067fd9d5750a5e3d2add1adde98eb1f56a2df194d0e9cbb
+smuga commit: e9d06d4600cc32863a5fb2c9ea7d2fc35efcd823
+harness source: clean at that commit
+libtelio commit: daa0e4963006b749f17b90abefcce10fe00ddbc6
+windows: Microsoft Windows [Version 10.0.26300.10075]
