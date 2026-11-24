@@ -41,24 +41,52 @@ Downloaded from `https://download.wireguard.com/wireguard-nt/` into
 ## Plan
 
 Hyper-V is present on the development machine (`vmms` running, `Get-VM`
-available), although it is Windows 11 Home.
+available), although it reports Windows 11 Home, where Microsoft says
+Client Hyper-V is not offered.
 
-1. Owner downloads a Windows 11 installer image from Microsoft.
-2. Create a generation 2 virtual machine with a virtual TPM, on the
-   existing "Default Switch". Needs elevation; does not touch the host's
-   network.
-3. Owner installs Windows in the virtual machine's console with a local
-   account.
-4. Checkpoint "clean".
-5. Copy in the experiment 011 harness and the upstream `wireguard.dll`.
-6. Owner enters the Nord token once inside the virtual machine; the key
+Installer image, verified against the hash on Microsoft's download page:
+`Windows11_Client_x64_en-us_26300_9457.iso`, SHA-256
+`bd4307df32bc8af33b39ccecb1174aeb345386630f89a2b86c7a4e36b55ea650`.
+Build 26300 is Windows 11 version 26H2. Edition: Pro (index 6 of 11;
+24.9 GB uncompressed).
+
+The disk is built directly from the image with Microsoft's own tools; no
+interactive setup and no third-party scripts. Recipe, from research on
+2026-11-24 (sources are Microsoft's documentation unless marked):
+
+| Step | Action | Standing |
+|---|---|---|
+| 1 | Dynamic VHDX, GPT: EFI 200 MB FAT32, MSR 16 MB, NTFS for Windows. No recovery partition | Layout documented; omitting recovery is community practice |
+| 2 | `DISM /Apply-Image ... /Index:6 /Compact` | Documented |
+| 3 | `bcdboot W:\Windows /s S: /f UEFI` | Documented |
+| 4 | Remove consumer apps with `/Remove-ProvisionedAppxPackage` from an explicit list. Keep the Store, App Installer, the Windows Security app and all frameworks. Leave Edge and WebView2 | Commands documented; the list is community practice |
+| 5 | Answer file at `\Windows\Panther\unattend.xml`: locale, one local administrator, hide the EULA, online-account and wireless pages | Documented; full suppression of setup pages on this build is untested |
+| 6 | Offline registry: defer Windows Update by policy; switch off app auto-install in the default user profile | Update policy documented; the rest community practice |
+| 7 | Create the VM: generation 2, Secure Boot, virtual TPM, 4 processors, 8 GB | Documented requirements |
+| 8 | First boot, over PowerShell Direct: `powercfg /h off`, `DISM /Online /Set-ReservedStorageState /State:Disabled` | Documented. Reserved storage cannot be set offline |
+| 9 | Verify the firewall services and Defender are running, then checkpoint "clean" | |
+
+Deliberately not done, because the tests need a normal machine: removing
+or disabling Defender, the firewall, Windows Update's services, Edge or
+WebView2; deleting from the component store; bypassing hardware checks or
+driver signing. That rules out tiny11 Core, MicroWin's removal options and
+AtlasOS-style playbooks. Research found no trojanised official release of
+those projects, but did find impersonation sites and untrustworthy
+prebuilt images; none of their code is used here.
+
+Then:
+
+1. Copy in the experiment 011 harness and the upstream `wireguard.dll`.
+2. Owner enters the Nord token once inside the virtual machine; the key
    is cached there as on the host.
-7. Run the harness through PowerShell Direct, which reaches the guest
+3. Run the harness through PowerShell Direct, which reaches the guest
    from the host without using the guest's network, so a blocked guest
    stays controllable.
-8. Revert to the checkpoint between destructive tests.
+4. Revert to the checkpoint between destructive tests.
 
 ## Not yet decided
 
+- Pro or Pro N: research gave no reason to prefer N beyond about 0.7 GB
+  and fewer media apps to remove, so Pro, as the owner chose.
 - Which version of `wireguard.dll` to ship: 0.10.1 (tested, same as
   Nord's) or 1.1 (current upstream, untested).
