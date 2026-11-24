@@ -1,6 +1,9 @@
 # Experiment 013: build a small, clean Windows 11 Pro virtual machine on
 # Hyper-V directly from Microsoft's installer image. Run elevated.
 #
+# Builds the disk and creates the virtual machine; first-boot.ps1 starts it
+# and finishes the job.
+#
 # Uses only tools that ship with Windows (DISM, bcdboot, reg, the Storage
 # and Hyper-V cmdlets). Nothing is downloaded. The recipe and its sources
 # are in ../README.md.
@@ -188,47 +191,14 @@ try {
     Set-VMProcessor -VMName $VmName -Count 4
     Set-VMMemory -VMName $VmName -DynamicMemoryEnabled $true -MinimumBytes 2GB -MaximumBytes 8GB
     Set-VMFirmware -VMName $VmName -EnableSecureBoot On -SecureBootTemplate MicrosoftWindows
-    Set-VMKeyProtector -VMName $VmName -NewLocalKeyProtector
-    Enable-VMTPM -VMName $VmName
+    # No virtual TPM. On this host (Windows 11 Home, where Hyper-V is not a
+    # supported feature) the TPM's helper process, vmsp.exe, fails code
+    # integrity because its catalog is missing, and a VM with a TPM will
+    # not start. The image is applied directly, so Setup's TPM check does
+    # not run, and nothing under test uses a TPM.
     Set-VM -Name $VmName -AutomaticCheckpointsEnabled $false -CheckpointType Standard -AutomaticStartAction Nothing -AutomaticStopAction ShutDown
     Enable-VMIntegrationService -VMName $VmName -Name 'Guest Service Interface'
-    Start-VM -Name $VmName
-
-    Step 'Wait for first boot to finish (up to 30 minutes)'
-    $cred = New-Object pscredential($User, (ConvertTo-SecureString $password -AsPlainText -Force))
-    $ready = $false
-    $deadline = (Get-Date).AddMinutes(30)
-    while ((Get-Date) -lt $deadline) {
-        try {
-            $who = Invoke-Command -VMName $VmName -Credential $cred -ScriptBlock { whoami } -ErrorAction Stop
-            "guest answered as $who"; $ready = $true; break
-        } catch { Start-Sleep -Seconds 20 }
-    }
-    if (-not $ready) { throw 'the guest did not accept PowerShell Direct within 30 minutes; setup may be waiting on a screen' }
-    # Let first-logon work settle.
-    Start-Sleep -Seconds 90
-
-    Step 'Inside the guest: hibernation and reserved storage off; report state'
-    Invoke-Command -VMName $VmName -Credential $cred -ScriptBlock {
-        powercfg /h off
-        dism /Online /Set-ReservedStorageState /State:Disabled /English | Select-String 'success|Error'
-        'windows: ' + (Get-CimInstance Win32_OperatingSystem).Caption + ' ' + (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').DisplayVersion + ' build ' + [Environment]::OSVersion.Version.Build + '.' + (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').UBR
-        'services: ' + ((Get-Service BFE, mpssvc, WinDefend, vmicvmsession | ForEach-Object { $_.Name + '=' + $_.Status }) -join ', ')
-        'secure boot: ' + (Confirm-SecureBootUEFI)
-        'tpm present: ' + (Get-Tpm).TpmPresent
-        'wireguard driver present: ' + [bool](Get-CimInstance Win32_SystemDriver -Filter "Name='WireGuard'")
-        'wireguard.sys present: ' + (Test-Path "$env:WINDIR\System32\drivers\wireguard.sys")
-        'nord software present: ' + (Test-Path "$env:ProgramFiles\NordVPN")
-        (compact /CompactOS:Query | Select-Object -First 2) -join ' '
-        'used on C: {0:N1} GB' -f ((Get-PSDrive C).Used / 1GB)
-        'answer file still holds a password: ' + [bool](Select-String -Path "$env:WINDIR\Panther\unattend.xml" -Pattern '<PlainText>true' -Quiet -ErrorAction SilentlyContinue)
-    }
-
-    Step 'Shut down and checkpoint'
-    Stop-VM -Name $VmName
-    Checkpoint-VM -Name $VmName -SnapshotName 'clean'
-    "virtual disk file: {0:N1} GB" -f ((Get-Item $vhd).Length / 1GB)
-    "free on C: {0:N1} GB" -f ((Get-PSDrive C).Free / 1GB)
+    "virtual machine created; run first-boot.ps1 next"
     Write-Host "`nBUILD OK"
 }
 catch {
