@@ -6,7 +6,8 @@
 # near the end of each run nothing can leave at all. The firewall rules
 # remove themselves when the harness exits, however it exits.
 #
-#   PEER=100.x.y.z:22 run.sh    both variants, one after the other
+#   PEER=100.x.y.z:22 run.sh        both variants, one after the other
+#   PEER=100.x.y.z:22 run.sh one    the first variant only
 #
 # PEER (optional) is a tailnet device that answers; it is not written to
 # the result files.
@@ -48,6 +49,6 @@ one() {
 # 1. No special route for the VPN server: does the driver keep its own
 #    packets out of the tunnel?
 one driver-route
-# 2. With an explicit host route for the VPN server.
-one endpoint-route --endpoint-route
+# 2. With an explicit host route for the VPN server. Skipped by "run.sh one".
+[ "${1:-both}" = one ] || one endpoint-route --endpoint-route
 echo "experiment 011 block finished"
