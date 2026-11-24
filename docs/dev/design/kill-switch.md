@@ -73,6 +73,11 @@ convenience are the user's, not fixed at build time.
   machine cannot switch the kill switch off quietly. How (pipe ACL, group
   membership, elevation prompt) is not designed yet.
 - Defaults fail closed.
+- "Right" differs by user: a traveller on hostile networks, someone who
+  mainly wants Tailscale to keep working, and someone sharing a home
+  network want different trade-offs. Settings are offered as named choices
+  with their consequence stated, not as raw firewall options. Which
+  classes of user we serve, and their defaults, is not yet decided.
 - Protections for secrets are not settings.
 
 ## Open points

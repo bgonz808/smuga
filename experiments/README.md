@@ -12,7 +12,7 @@ and never reused.
 | 005 | Does Nord's core build on Windows, and what blocks `nordvpnlite`? | `telio` builds in under 5 min to a 9.2 MB DLL with no analytics linked. `nordvpnlite` needs its network setup and daemon code replaced |
 | 006 | Can a release prove its own dependency and audit claims? | Yes. An embedded manifest costs 5.6 KB and makes the binary fully auditable. Audits expire: a new advisory appeared within a day |
 | 007 | Does a source-built `libtelio` bring up a real tunnel on Windows, and what does it cost in memory? | Yes, classic and post-quantum. About 22 MB working set idle, against 336 MB for the official client. Collides with an installed Nord client on `10.5.0.2` |
-| 008 | Does a WFP kill switch hold when the tunnel drops? | Yes, in a prototype: outbound blocked, loopback and Tailscale's resolver unaffected. Held 150 s; a longer run was cut short by a network change |
+| 008 | Does a WFP kill switch hold when the tunnel drops? | Yes, in a prototype: outbound blocked, loopback and Tailscale's resolver unaffected. Held 196 s across a rekey, and the tunnel connects with it already on. Inbound not yet filtered |
 | 009 | Can a bare-name DLL load be made safe without patching `libtelio`? | Yes: restrict the search path and preload by full path. Without either, a planted copy loads when the DLL is missing |
 | 010 | What stops `nordvpnlite`'s own source compiling on Windows? | Very little: 63 changed lines and it builds and lists countries. Network setup, file and pipe protection, and the service wrapper remain |
 

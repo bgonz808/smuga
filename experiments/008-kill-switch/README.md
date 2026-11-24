@@ -1,7 +1,7 @@
 # 008: does a WFP kill switch hold when the tunnel drops?
 
-Status: run on 2026-11-23. **Both modes passed**, with Tailscale connected
-(no exit node).
+Status: run on 2026-11-23 and 2026-11-24. **The kill switch holds**, with
+Tailscale connected (no exit node), for up to 196 s. Outbound only.
 
 ## Question
 
@@ -163,6 +163,25 @@ point visible". The owner's reading is that the hotspot turned its radio
 off while it had no upstream, in a moving vehicle. Another reading is that
 the hotspot saw an idle client, because the kill switch blocks nearly all
 traffic. The data cannot separate them.
+
+### Long part, 2026-11-24 (home Wi-Fi, Tailscale connected, no exit node)
+
+| Run | Result | What it shows |
+|---|---|---|
+| Hold 200 s (`us13421.nordvpn.com`) | PASS | 13 samples, 15 s apart, the last at +195 s: tunnel protected, outside blocked, loopback, Tailscale resolver and a tailnet device all working. WireGuard refuses keys older than 180 s, so a rekey completed under the kill switch |
+| Hold 90 s without the `tailscaled.exe` permit (`us13422.nordvpn.com`) | PASS | The tailnet device stayed reachable for 90 s without that permit |
+
+- Wi-Fi did not drop in either run. The drops seen on the phone hotspot
+  are therefore not something the kill switch does on every network.
+- **The second result does not show the Tailscale program permit is
+  unnecessary.** This prototype does not filter inbound connections, and
+  Microsoft documents that a flow accepted inbound carries outbound
+  packets unchecked
+  ([research note](../../docs/dev/design/kill-switch-wfp-research.md)).
+  Tailscale's traffic may have been riding such flows. Retest once the
+  inbound layers are blocked.
+
+Still owed: the run without the server permit, on a stable network.
 
 ## Caveats
 

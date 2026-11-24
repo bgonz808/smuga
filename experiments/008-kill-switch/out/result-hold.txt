@@ -1,8 +1,8 @@
 mode: tunnel and kill switch
 order: connect first, then kill switch
 permits left out: none
-hold: 300 s; tailnet device probe: yes
-server: us13057.nordvpn.com
+hold: 200 s; tailnet device probe: yes
+server: us13421.nordvpn.com
 tailscale resolver answering at baseline: true
 1 baseline: nord=Some(false) outside=true loopback=true tailscale_dns=true peer=Some(true) -> as expected
 2 tunnel up: nord=Some(true) outside=true loopback=true tailscale_dns=true peer=Some(true) -> as expected
@@ -18,38 +18,18 @@ kill switch engaged: 12 filters
 3 hold +120 s: nord=Some(true) outside=false loopback=true tailscale_dns=true peer=Some(true) -> as expected
 3 hold +135 s: nord=Some(true) outside=false loopback=true tailscale_dns=true peer=Some(true) -> as expected
 3 hold +150 s: nord=Some(true) outside=false loopback=true tailscale_dns=true peer=Some(true) -> as expected
-3 hold +165 s: nord=Some(true) outside=false loopback=true tailscale_dns=true peer=Some(false) -> UNEXPECTED
-    expected: nord=Some(true) outside=false loopback=true tailscale_dns=true peer=Some(true)
-3 hold +180 s: nord=None outside=false loopback=true tailscale_dns=true peer=Some(false) -> UNEXPECTED
-    expected: nord=Some(true) outside=false loopback=true tailscale_dns=true peer=Some(true)
-3 hold +195 s: nord=None outside=false loopback=true tailscale_dns=true peer=Some(false) -> UNEXPECTED
-    expected: nord=Some(true) outside=false loopback=true tailscale_dns=true peer=Some(true)
-3 hold +210 s: nord=None outside=false loopback=true tailscale_dns=true peer=Some(false) -> UNEXPECTED
-    expected: nord=Some(true) outside=false loopback=true tailscale_dns=true peer=Some(true)
-3 hold +225 s: nord=None outside=false loopback=true tailscale_dns=true peer=Some(false) -> UNEXPECTED
-    expected: nord=Some(true) outside=false loopback=true tailscale_dns=true peer=Some(true)
-3 hold +240 s: nord=None outside=false loopback=true tailscale_dns=true peer=Some(false) -> UNEXPECTED
-    expected: nord=Some(true) outside=false loopback=true tailscale_dns=true peer=Some(true)
-3 hold +255 s: nord=None outside=false loopback=true tailscale_dns=true peer=Some(false) -> UNEXPECTED
-    expected: nord=Some(true) outside=false loopback=true tailscale_dns=true peer=Some(true)
-3 hold +270 s: nord=None outside=false loopback=true tailscale_dns=true peer=Some(false) -> UNEXPECTED
-    expected: nord=Some(true) outside=false loopback=true tailscale_dns=true peer=Some(true)
-3 hold +285 s: nord=None outside=false loopback=true tailscale_dns=true peer=Some(false) -> UNEXPECTED
-    expected: nord=Some(true) outside=false loopback=true tailscale_dns=true peer=Some(true)
-3 hold +300 s: nord=None outside=false loopback=true tailscale_dns=true peer=Some(false) -> UNEXPECTED
-    expected: nord=Some(true) outside=false loopback=true tailscale_dns=true peer=Some(true)
-4 kill switch on, tunnel dropped: nord=None outside=false loopback=true tailscale_dns=true peer=Some(false) -> UNEXPECTED
-    expected: nord=None outside=false loopback=true tailscale_dns=true peer=Some(true)
-kill switch released after 316.2 s
-5 kill switch off: nord=None outside=false loopback=true tailscale_dns=true peer=Some(false) -> UNEXPECTED
-    expected: nord=Some(false) outside=true loopback=true tailscale_dns=true peer=Some(true)
-unexpected at: 3 hold +165 s; 3 hold +180 s; 3 hold +195 s; 3 hold +210 s; 3 hold +225 s; 3 hold +240 s; 3 hold +255 s; 3 hold +270 s; 3 hold +285 s; 3 hold +300 s; 4 kill switch on, tunnel dropped; 5 kill switch off
-result: FAIL
+3 hold +165 s: nord=Some(true) outside=false loopback=true tailscale_dns=true peer=Some(true) -> as expected
+3 hold +180 s: nord=Some(true) outside=false loopback=true tailscale_dns=true peer=Some(true) -> as expected
+3 hold +195 s: nord=Some(true) outside=false loopback=true tailscale_dns=true peer=Some(true) -> as expected
+4 kill switch on, tunnel dropped: nord=None outside=false loopback=true tailscale_dns=true peer=Some(true) -> as expected
+kill switch released after 196.5 s
+5 kill switch off: nord=Some(false) outside=true loopback=true tailscale_dns=true peer=Some(true) -> as expected
+result: PASS
 --- provenance
-run finished (UTC): 2026-11-23T17:19:23Z
-harness sha256: a4094a7078a2688a8c300b6acfa4afe4910dac913319151825a7d2d5fdf18e65
+run finished (UTC): 2026-11-24T05:50:28Z
+harness sha256: 71bc24e5f6c1cd164d593b85c5c5829ce6fd18c6a3fb432c96475d24dd4050c8
 wireguard.dll sha256: d2ad6ce25634776f5067fd9d5750a5e3d2add1adde98eb1f56a2df194d0e9cbb
-smuga commit: 9a419233c00cd64222b7f997f456e0b8695c085b
+smuga commit: d6e3752692f2d4bb847ddef33e9a4c74bc5d2927
 harness source: clean at that commit
 libtelio commit: daa0e4963006b749f17b90abefcce10fe00ddbc6
 windows: Microsoft Windows [Version 10.0.26300.10075]
