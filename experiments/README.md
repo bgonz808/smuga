@@ -18,7 +18,7 @@ and never reused.
 | 011 | Does the tunnel carry all traffic, and does DNS stay inside it? | Yes to both. The driver keeps its own packets out of the tunnel. A DNS permit must name its adapter, or queries leak when the tunnel is down |
 | 012 | What do Nord's resolvers do? | They do not validate DNSSEC. They offer TLS on ports 853 and 443 as `dns1.nordvpn.com`. Probed from outside the VPN only |
 | 013 | Does the tunnel work on a machine that never had Nord's client? | Planned. Checked so far: Nord's `wireguard.dll` is byte-for-byte the WireGuard project's 0.10.1 release, whose licence allows shipping it beside our program |
-| 014 | Can Windows' own encrypted DNS be switched on for the tunnel adapter? | Harness built; run pending. Groundwork: this Windows does DoH and DoT, and has a per-adapter API for DoH |
+| 014 | Can Windows' own encrypted DNS be switched on for the tunnel adapter? | Probably yes for DoH: names resolved with port 53 blocked. The control was contaminated by settings Windows keeps after the adapter is gone; fixed, rerun pending |
 
 ## Folder shape
 

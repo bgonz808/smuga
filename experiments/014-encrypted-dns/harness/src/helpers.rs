@@ -505,6 +505,38 @@ pub(crate) fn set_dns_doh(luid: u64, server: Ipv4Addr, template: &str) -> Result
     Ok(())
 }
 
+/// Registry key where Windows keeps per-adapter encrypted-DNS settings.
+/// It outlives the adapter: the first run of this experiment left its DoH
+/// entry behind, and the next adapter with the same GUID inherited it.
+pub(crate) fn dns_settings_key(luid: u64) -> Result<String> {
+    use windows_sys::Win32::NetworkManagement::{IpHelper::ConvertInterfaceLuidToGuid, Ndis::NET_LUID_LH};
+    // SAFETY: plain-data structs.
+    let guid = unsafe {
+        let mut l: NET_LUID_LH = std::mem::zeroed();
+        l.Value = luid;
+        let mut guid: windows_sys::core::GUID = std::mem::zeroed();
+        let status = ConvertInterfaceLuidToGuid(&l, &mut guid);
+        if status != 0 {
+            bail!("ConvertInterfaceLuidToGuid failed with Windows error {status}");
+        }
+        guid
+    };
+    let d4 = guid.data4;
+    Ok(format!(
+        r"HKLM\SYSTEM\CurrentControlSet\Services\Dnscache\InterfaceSpecificParameters\{{{:08x}-{:04x}-{:04x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}}}",
+        guid.data1, guid.data2, guid.data3, d4[0], d4[1], d4[2], d4[3], d4[4], d4[5], d4[6], d4[7]
+    ).replace(r"\\", r"\"))
+}
+
+/// Delete that key. True if it existed and was removed.
+pub(crate) fn clear_dns_settings(key: &str) -> bool {
+    std::process::Command::new("reg")
+        .args(["delete", key, "/f"])
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false)
+}
+
 pub(crate) fn retry(f: impl Fn() -> Result<()>) -> Result<()> {
     let mut last = f();
     for _ in 0..6 {

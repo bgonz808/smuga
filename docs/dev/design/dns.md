@@ -109,6 +109,10 @@ also be possible. It would protect the hop but not hide names from Nord.
 
 ## Open points
 
+- Windows keeps per-adapter encrypted-DNS settings in the registry after
+  the adapter is removed (`experiments/014`). The service must delete
+  them on disconnect and on start, and the uninstaller must too.
+
 - Whether Windows' encrypted DNS can be enabled per adapter from our
   service.
 - The gap between tunnel up and kill switch on: the product engages the

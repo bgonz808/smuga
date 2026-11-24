@@ -1,6 +1,7 @@
 # 014: can Windows' own encrypted DNS be switched on for the tunnel adapter?
 
-Status: harness built; **not yet run**.
+Status: first run 2026-11-24. **The setting takes effect, but the control
+was contaminated**, so the proof is incomplete. Fixed; rerun pending.
 
 ## Question
 
@@ -42,6 +43,38 @@ before every probe round.
 ```bash
 PEER=100.x.y.z:22 experiments/014-encrypted-dns/scripts/run.sh
 ```
+
+## Result of the first run (2026-11-24)
+
+Evidence: `out/first-run/`. The DoH variant ran first, then the control.
+
+| Variant | Result | What happened |
+|---|---|---|
+| `doh` | PASS | With port 53 blocked to every resolver, names resolved at all three samples. The wrongly signed zone did not resolve. A direct plain query to the resolver was refused |
+| `plain` (control) | FAIL | Names resolved here too, where they should not have |
+
+**Why the control failed.** Windows stores per-adapter encrypted-DNS
+settings in the registry, under
+`Dnscache\InterfaceSpecificParameters\{adapter GUID}`, and keeps them
+after the adapter is gone. `libtelio` gives its adapter the same GUID each
+time. The DoH entry from the first variant was still there afterwards
+(`DohTemplate https://dns.quad9.net/dns-query`, `DohFlags 0x2`), so the
+control's adapter inherited it.
+
+What this shows:
+
+- **Our settings call works**: Windows recorded the DoH configuration for
+  the tunnel adapter.
+- **The settings outlive the adapter.** A product must remove them when
+  it disconnects and check for leftovers when it starts, or a later
+  choice of "plain" silently stays encrypted, and uninstalling leaves
+  residue.
+- Not yet shown: that names stop resolving when the resolver really is
+  plain. Without that, "names resolve with port 53 blocked" is strong
+  evidence of DoH, not proof.
+
+Fix, built and not yet run: the harness deletes that registry key when it
+creates the adapter and when it drops it, and the control now runs first.
 
 ## Caveats
 

@@ -176,6 +176,8 @@ struct Tunnel {
     borrowed: Option<Borrowed>,
     luid: u64,
     events: mpsc::Receiver<Box<Event>>,
+    /// Where Windows keeps this adapter's encrypted-DNS settings.
+    dns_key: Option<String>,
     /// Host route for the VPN server, if we added one: (adapter, server, gateway).
     endpoint_route: Option<(u64, Ipv4Addr, Ipv4Addr)>,
 }
@@ -202,10 +204,17 @@ impl Tunnel {
             .map_err(|e| anyhow!("device start failed (is wireguard.dll beside the exe?): {e:?}"))?;
 
         let luid = device.get_adapter_luid();
-        let mut tunnel = Tunnel { device, borrowed: None, luid, events: rx, endpoint_route: None };
+        let mut tunnel = Tunnel { device, borrowed: None, luid, events: rx, endpoint_route: None, dns_key: None };
         if luid == 0 {
             bail!("could not get the adapter's LUID");
         }
+        // Start from a clean slate: settings left by an earlier adapter
+        // with the same GUID would otherwise apply to this one.
+        let key = dns_settings_key(luid)?;
+        if clear_dns_settings(&key) {
+            println!("note: removed encrypted-DNS settings left on this adapter by an earlier run");
+        }
+        tunnel.dns_key = Some(key);
         tunnel.borrowed = free_address(luid, LOCAL_TUNNEL_IPV4)?;
         retry(|| add_address(luid, LOCAL_TUNNEL_IPV4, 16))?;
         Ok(tunnel)
@@ -260,6 +269,9 @@ impl Drop for Tunnel {
     fn drop(&mut self) {
         let _ = self.device.disconnect_exit_nodes();
         self.device.stop();
+        if let Some(key) = self.dns_key.take() {
+            clear_dns_settings(&key);
+        }
         if let Some((luid, server, gateway)) = self.endpoint_route.take() {
             delete_route_via(luid, server, 32, gateway);
         }

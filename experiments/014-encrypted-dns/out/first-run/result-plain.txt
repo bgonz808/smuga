@@ -1,0 +1,25 @@
+DLL defences: restricted search and preload by full path
+resolver on the tunnel adapter: 9.9.9.9 as plain DNS (control)
+server: us13943.nordvpn.com
+1 baseline: nord=Some(false) outside=true dns[system=true plain53=true badsig=false other=true lan=true tailscale=true] peer=Some(true) loopback=true -> as expected
+2 tunnel up, all traffic: nord=Some(true) outside=true dns[system=true plain53=true badsig=false other=true lan=true tailscale=true] peer=Some(true) loopback=true -> as expected
+kill switch engaged: 42 filters
+3 kill switch on: nord=Some(true) outside=true dns[system=true plain53=false badsig=false other=false lan=false tailscale=true] peer=Some(true) loopback=true -> UNEXPECTED
+    expected: nord=Some(true) outside=true dns[system=false plain53=false badsig=false other=false lan=false tailscale=true] peer=Some(true) loopback=true
+3 hold +15 s: nord=Some(true) outside=true dns[system=true plain53=false badsig=false other=false lan=false tailscale=true] peer=Some(true) loopback=true -> UNEXPECTED
+    expected: nord=Some(true) outside=true dns[system=false plain53=false badsig=false other=false lan=false tailscale=true] peer=Some(true) loopback=true
+3 hold +30 s: nord=Some(true) outside=true dns[system=true plain53=false badsig=false other=false lan=false tailscale=true] peer=Some(true) loopback=true -> UNEXPECTED
+    expected: nord=Some(true) outside=true dns[system=false plain53=false badsig=false other=false lan=false tailscale=true] peer=Some(true) loopback=true
+4 kill switch on, tunnel dropped: nord=None outside=false dns[system=false plain53=false badsig=false other=false lan=false tailscale=true] peer=Some(true) loopback=true -> as expected
+kill switch released after 103.2 s
+5 kill switch off: nord=Some(false) outside=true dns[system=true plain53=true badsig=false other=true lan=true tailscale=true] peer=Some(true) loopback=true -> as expected
+unexpected at: 3 kill switch on; 3 hold +15 s; 3 hold +30 s
+result: FAIL
+--- provenance
+run finished (UTC): 2026-11-24T08:19:31Z
+harness sha256: 72128510a4983c876d6e8c0055873ecf02330cd71c506a19d9a5c78d4c325541
+wireguard.dll sha256: d2ad6ce25634776f5067fd9d5750a5e3d2add1adde98eb1f56a2df194d0e9cbb
+smuga commit: 4c465cec60df86b900bd8a9ca8a30de78e282b4d
+harness source: clean at that commit
+libtelio commit: daa0e4963006b749f17b90abefcce10fe00ddbc6
+windows: Microsoft Windows [Version 10.0.26300.10075]

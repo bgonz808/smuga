@@ -45,10 +45,11 @@ one() {
   provenance >> "$here/out/result-$name.txt"
 }
 
-# 1. Resolver set with a DNS-over-HTTPS template: names should resolve
+# 1. Control first: the resolver as plain DNS. Names should NOT resolve
+#    once port 53 is blocked. A FAIL would mean the test cannot tell the
+#    two apart.
+one plain --resolver plain
+# 2. Resolver set with a DNS-over-HTTPS template: names should resolve
 #    although port 53 is blocked.
 one doh --resolver doh
-# 2. Control: the same resolver as plain DNS. Names should NOT resolve.
-#    A FAIL here would mean the test cannot tell the two apart.
-one plain --resolver plain
 echo "experiment 014 block finished"
