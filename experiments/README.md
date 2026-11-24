@@ -16,6 +16,7 @@ and never reused.
 | 009 | Can a bare-name DLL load be made safe without patching `libtelio`? | Yes: restrict the search path and preload by full path. Without either, a planted copy loads when the DLL is missing |
 | 010 | What stops `nordvpnlite`'s own source compiling on Windows? | Very little: 63 changed lines and it builds and lists countries. Network setup, file and pipe protection, and the service wrapper remain |
 | 011 | Does the tunnel carry all traffic, and does DNS stay inside it? | Yes to both. The driver keeps its own packets out of the tunnel. A DNS permit must name its adapter, or queries leak when the tunnel is down |
+| 012 | What do Nord's resolvers do? | They do not validate DNSSEC. They offer TLS on ports 853 and 443 as `dns1.nordvpn.com`. Probed from outside the VPN only |
 
 ## Folder shape
 

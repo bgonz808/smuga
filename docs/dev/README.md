@@ -34,6 +34,7 @@ whether it is the kill switch or the tray menu.
 - Design: [connection model and selector](design/connection-model-and-selector.md),
   [server cache](design/server-cache.md),
   [kill switch](design/kill-switch.md),
+  [DNS](design/dns.md),
   [travel mode](design/travel-mode.md),
   [release verification](design/release-verification.md)
 - Decisions: [index](decisions/README.md) (seven records)

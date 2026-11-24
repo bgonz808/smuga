@@ -32,7 +32,8 @@ it moves to a decision record and is deleted from here.
 | Do the IPv6 discovery and DHCPv6 permits work, and can the machine join a new network with the kill switch on? The extended prototype has them, but the test network had no IPv6 and nothing roamed | Run `experiments/008` on a network with IPv6, and switch networks during a hold |
 | Who may change kill-switch settings: any local user with per-request checks, or a named group? | Owner's call; examples in the research note |
 | If a tailnet sets global resolvers ("override local DNS"), Windows sends every query to Tailscale's resolver, and `tailscaled.exe` forwards them from its own sockets, which our rules permit on any adapter. Do those queries leave outside the tunnel? On the owner's machine Tailscale handles only `ts.net` names, so `experiments/011` did not exercise this | Experiment with a tailnet that overrides DNS; if they leak, narrow the Tailscale program permit |
-| Encrypted DNS (DoH, DoT, DoQ) from browsers and other programs is ordinary traffic to our rules: inside the tunnel when it is up, blocked when it is down. Do we offer to steer it to the tunnel's resolver, and how? | Owner's call on policy; see the kill switch design |
+| Can Windows' own encrypted DNS be switched on for the tunnel adapter from our service, and for which transports? | Experiment; needs elevation, no outage |
+| What does Nord's official Windows app do with DNS: which resolvers, plain or encrypted, and how it prevents leaks? | Inspect the installed client while connected |
 | Travel engine: OpenVPN TCP, `quench.dll`, sing-box, or a VPS relay? | Experiments against Nord for each candidate |
 | Can sing-box provide per-application routing on Windows well enough to skip a kernel driver? | Experiment |
 | Write zstd (C library binding) or only read it (pure Rust)? | Depends on whether the client or a build step produces snapshots |

@@ -19,6 +19,7 @@ Status values:
 | [0006](0006-experiments-separate.md) | Experiments are isolated from product code | Accepted |
 | [0007](0007-diagnostics-not-telemetry.md) | Dev-only diagnostics behind a compile-time feature; no telemetry | Proposed |
 | [0008](0008-fail-closed-defaults.md) | Fail-closed defaults for protection settings | Accepted |
+| [0009](0009-dns-choices.md) | DNS is the user's choice, kept inside the tunnel, with no resolver of our own | Proposed |
 
 ## Template
 

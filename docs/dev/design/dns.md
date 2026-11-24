@@ -1,0 +1,116 @@
+# DNS
+
+Fits under: [architecture overview](../architecture/overview.md), the
+`Tunnel` and `KillSwitch` platform interfaces.
+Measurements: `experiments/011-full-tunnel-dns`, `experiments/012-nord-resolvers`.
+Decision: [0009](../decisions/0009-dns-choices.md) (Proposed).
+
+Status: design intent. The default path is tested; the rest is not built.
+
+## Purpose
+
+Names are resolved only where the user has chosen, and never outside the
+tunnel unless the user has deliberately allowed it.
+
+## What is tested
+
+- Nord's resolvers set on the tunnel adapter; Windows resolves through them.
+- Port 53 blocked on every adapter, then permitted to each allowed
+  resolver through its own adapter only. Without the adapter condition,
+  queries leak when the tunnel is down (`experiments/011`).
+- Tailscale's resolver stays reachable on the Tailscale adapter.
+
+## Who sees what
+
+| | VPN's resolver | Other resolver, plain, in the tunnel | Other resolver, encrypted, in the tunnel |
+|---|---|---|---|
+| The VPN provider sees the names | Yes | Yes | No |
+| The resolver knows who is asking | Yes | No, it sees the VPN's address | No |
+| Parties who see the names | One | Two | One, and not the one carrying the traffic |
+
+The provider still sees destination addresses. A separate resolver narrows
+what it learns; it does not hide where traffic goes.
+
+## Choices offered
+
+| Setting | What it does | Who may choose it |
+|---|---|---|
+| VPN's resolver (default) | The provider's resolvers, through the tunnel | Any user |
+| Separate resolver, encrypted | A chosen resolver over an encrypted transport, through the tunnel | Any user |
+| Separate resolver, plain | Addresses the user types in, port 53, through the tunnel. Shown with a warning that the provider can read it | Any user |
+| Leave DNS alone | We set nothing. Safe only while the kill switch is on | Any user; advanced |
+| Resolver on the local network | Queries leave outside the tunnel. A deliberate hole | Needs elevation |
+
+smuga does not run a resolver or forwarder. The encrypted option relies on
+Windows' own support for encrypted DNS on an adapter. Whether the settings
+call we use can turn that on is **unverified**; if it cannot, the option
+is dropped, not replaced with our own forwarder.
+
+## Transports
+
+| Transport | Port | Hides names from the path | Notes |
+|---|---|---|---|
+| Plain DNS | 53, UDP and TCP | No | Can be read and altered by anyone on the path |
+| DNS over TLS (DoT) | 853, TCP | Yes | Its own port, so easy for a network to block |
+| DNS over HTTPS (DoH) | 443, TCP | Yes | Looks like web traffic |
+| DNS over QUIC (DoQ) | 853, UDP | Yes | Newer; fewer resolvers and clients support it |
+
+Inside the tunnel the path is already encrypted as far as the provider, so
+the transport matters for two things: keeping names from the provider,
+and protecting the leg from the provider's exit to the resolver.
+
+Windows 11's support, by transport, is **unverified**; DoH is expected,
+DoT and DoQ are not assumed.
+
+Encrypted DNS started by other programs (a browser's own DoH, for
+example) is ordinary traffic to our rules: inside the tunnel when it is
+up, blocked when it is down. We do not try to block or redirect it.
+
+## DNSSEC
+
+DNSSEC and encrypted transports solve different problems.
+
+| | Protects | Does not protect |
+|---|---|---|
+| Encrypted transport | The hop from this machine to the resolver: nobody on the path reads or alters it | Against a resolver that lies |
+| DNSSEC | The answer itself, for signed zones: a forged answer fails validation | Privacy; unsigned zones |
+
+- Validation is normally done by the resolver. Windows does not validate
+  by itself (**unverified** in detail), so DNSSEC is a property of the
+  resolver the user picks, and it only reaches this machine intact over an
+  encrypted transport.
+- **Nord's resolvers did not validate** when probed (`experiments/012`).
+  Quad9 and Cloudflare did.
+- smuga can test any configured resolver the same way and show the
+  result. It cannot enforce validation without running a validator, which
+  is out of scope.
+
+So "defence in depth" in practice is: a separate resolver that validates,
+reached over an encrypted transport, through the tunnel.
+
+## Suggested resolvers
+
+None is listed until each claim about it is checked. Candidates, from
+memory: Quad9, Cloudflare, Mullvad DNS, AdGuard DNS, NextDNS. A custom
+entry is always allowed. Each listing states who runs it, whether it
+filters, whether it validates DNSSEC, and which transports it offers.
+
+Nord's own resolvers offer TLS on ports 853 and 443 under the name
+`dns1.nordvpn.com` (`experiments/012`), so "VPN's resolver, encrypted" may
+also be possible. It would protect the hop but not hide names from Nord.
+
+## Tailscale
+
+- A tailnet that only resolves its own names (as the owner's does) needs
+  nothing from us.
+- A tailnet that sets resolvers for everything sends every query through
+  Tailscale's service. Whether those leave outside the tunnel is an
+  [open question](../open-questions.md).
+
+## Open points
+
+- Whether Windows' encrypted DNS can be enabled per adapter from our
+  service.
+- The gap between tunnel up and kill switch on: the product engages the
+  kill switch first.
+- IPv6 resolvers.
