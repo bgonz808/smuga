@@ -9,7 +9,8 @@ param(
     [string] $Checkpoint = 'clean',
     # When given, the guest is started first to report what occupies its disk.
     [string] $PasswordFile,
-    [string] $User = 'smuga'
+    [string] $User = 'smuga',
+    [int] $PageFileMB = 1024
 )
 $ErrorActionPreference = 'Stop'
 Start-Transcript -Path $Log -Force | Out-Null
@@ -28,14 +29,16 @@ try {
         Step 'Inside the guest: what occupies the disk'
         $password = (Get-Content -Path $PasswordFile -Raw).Trim()
         $cred = New-Object pscredential($User, (ConvertTo-SecureString $password -AsPlainText -Force))
-        Start-VM -Name $VmName
-        $ready = $false
-        $deadline = (Get-Date).AddMinutes(10)
-        while ((Get-Date) -lt $deadline) {
-            try { Invoke-Command -VMName $VmName -Credential $cred -ScriptBlock { $true } -ErrorAction Stop | Out-Null; $ready = $true; break }
-            catch { Start-Sleep -Seconds 15 }
+        function StartAndWait {
+            Start-VM -Name $VmName
+            $deadline = (Get-Date).AddMinutes(10)
+            while ((Get-Date) -lt $deadline) {
+                try { Invoke-Command -VMName $VmName -Credential $cred -ScriptBlock { $true } -ErrorAction Stop | Out-Null; return }
+                catch { Start-Sleep -Seconds 15 }
+            }
+            throw 'the guest did not answer within 10 minutes'
         }
-        if (-not $ready) { throw 'the guest did not answer within 10 minutes' }
+        StartAndWait
         Invoke-Command -VMName $VmName -Credential $cred -ScriptBlock {
             'used on C: {0:N1} GB' -f ((Get-PSDrive C).Used / 1GB)
             foreach ($f in 'pagefile.sys', 'swapfile.sys', 'hiberfil.sys') {
@@ -48,6 +51,25 @@ try {
                 $sum = (Get-ChildItem "C:/$d" -Recurse -Force -File -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum
                 '{0}: {1:N1} GB (apparent size)' -f $d, ($sum / 1GB)
             }
+        }
+
+        Step "Inside the guest: fixed $PageFileMB MB page file, hibernation off"
+        Invoke-Command -VMName $VmName -Credential $cred -ArgumentList $PageFileMB -ScriptBlock {
+            param($mb)
+            powercfg /h off
+            Get-CimInstance Win32_ComputerSystem | Set-CimInstance -Property @{ AutomaticManagedPagefile = $false }
+            Set-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management' -Name PagingFiles -Type MultiString -Value "C:\pagefile.sys $mb $mb"
+            'page file setting: ' + ((Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management').PagingFiles -join '; ')
+        }
+        # The page file is resized at the next boot.
+        Stop-VM -Name $VmName
+        StartAndWait
+        Invoke-Command -VMName $VmName -Credential $cred -ScriptBlock {
+            foreach ($f in 'pagefile.sys', 'hiberfil.sys') {
+                $i = Get-Item "C:/$f" -Force -ErrorAction SilentlyContinue
+                if ($i) { '{0}: {1:N1} GB' -f $f, ($i.Length / 1GB) } else { "${f}: absent" }
+            }
+            'used on C: {0:N1} GB' -f ((Get-PSDrive C).Used / 1GB)
         }
         Stop-VM -Name $VmName
     }
