@@ -186,9 +186,22 @@ tray, no UAC prompt (service log, 2026-11-25):
 | Memory afterwards | service 19 MB working set (5 MB private), tray 22 MB (4 MB private) |
 
 The owner also switched server; the log has no second connection, so
-that click did not reach the service. Not yet explained.
+that click did not reach the service. Not explained, and not seen
+again.
 
-Not yet done: a switch through the service, the kill switch from
+Second run, with the tray's own log beside the service's: three
+requests sent, the same three received.
+
+| Step | Result |
+|---|---|
+| Connect to Mauritius | 2.2 s |
+| Switch to Italy, by clicking the country (it has several cities) | 1.9 s on the same adapter; Nord chose Palermo |
+| Disconnect | 2.3 s |
+
+The switch line says the kill switch was held throughout; as in
+experiment 016 that is the program's own report, not a packet capture.
+
+Not yet done: "Start at sign-in" across a real sign-in, the kill switch from
 the menu, the fake-pipe case, a second user, low-integrity and
 app-container callers, killing the service. They are listed in
 `docs/dev/design/hardening.md` with the work and decisions filed for
