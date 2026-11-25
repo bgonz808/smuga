@@ -35,6 +35,7 @@ whether it is the kill switch or the tray menu.
   [server cache](design/server-cache.md),
   [kill switch](design/kill-switch.md),
   [Safe Mode and who the settings are for](design/kill-switch-safe-mode.md),
+  [protection settings](design/protection-settings.md),
   [DNS](design/dns.md),
   [travel mode](design/travel-mode.md),
   [release verification](design/release-verification.md)

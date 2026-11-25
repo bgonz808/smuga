@@ -146,7 +146,6 @@ Two things follow for the strict end that the other two do not need:
 - The notice in point 3 above matters most here.
 
 Owner, 2026-11-25: both the notice and the pause that cannot be invoked
-are to be supported, and every setting above is to be implemented. How
-they are laid out (named presets, separate switches, or both) is open
-until the owner has seen layouts. Whether the notice appears in every
-blocking mode or only the strictest, and how it is worded, is also open.
+are to be supported, and every setting above is to be implemented. The
+layout, the preset values and the notice's wording are in
+[protection settings](protection-settings.md).
