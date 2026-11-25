@@ -1,0 +1,57 @@
+tool sha256: c759bbb28938f7fb033bf82c16e97225babd4d74c9e251f8b31606a875751b31
+
+== What Windows starts in Safe Mode (registry, before any change)
+  BFE: minimal=False network=True
+  mpssvc: minimal=False network=True
+  Dhcp: minimal=False network=True
+  Tcpip: minimal=False network=True
+  vmicvmsession: minimal=False network=False
+  WinDefend: minimal=True network=True
+
+== Register the probe service and allow it in Safe Mode
+  [SC] CreateService SUCCESS
+
+== Variant: networking-no-filters
+  off: 0 filters deleted; sublayer delete 0x80320007; provider delete 0x80320005
+  bcdedit: The operation completed successfully.
+  PowerShell Direct answered while in Safe Mode: False
+  start uptime_ms=1390 target=1.1.1.1:443 safeboot=2
+  from   1390 ms: bfe=stopped connect=error-10051  x2
+  from   1625 ms: bfe=starting connect=connected  x1
+  from   1718 ms: bfe=running connect=connected  x97
+  from  12515 ms: bfe=running connect=timedout  x1
+  from  12625 ms: bfe=running connect=connected  x100
+  from  23796 ms: bfe=running connect=timedout  x1
+  from  23906 ms: bfe=running connect=connected  x100
+  from  35218 ms: bfe=running connect=timedout  x1
+  from  35328 ms: bfe=running connect=connected  x60
+  in Safe Mode: filters=0
+
+== Variant: networking-persistent-and-boot
+  off: 0 filters deleted; sublayer delete 0x80320007; provider delete 0x80320005
+  engaged persistent+boot: 12 filters added
+  bcdedit: The operation completed successfully.
+  PowerShell Direct answered while in Safe Mode: False
+  start uptime_ms=1421 target=1.1.1.1:443 safeboot=2
+  from   1421 ms: bfe=stopped connect=error-10051  x2
+  from   1625 ms: bfe=starting connect=error-10051  x1
+  from   1750 ms: bfe=running connect=error-10051  x348
+  in Safe Mode: filters=12
+
+== Variant: minimal-persistent-and-boot
+  off: 12 filters deleted; sublayer delete 0x00000000; provider delete 0x00000000
+  engaged persistent+boot: 12 filters added
+  bcdedit: The operation completed successfully.
+  PowerShell Direct answered while in Safe Mode: False
+  start uptime_ms=1390 target=1.1.1.1:443 safeboot=1
+  from   1390 ms: bfe=stopped connect=error-10050  x1181
+  in Safe Mode: filters=unavailable (FwpmEngineOpen0 failed with WFP error 0x000006D9)
+
+RUN COMPLETE
+
+== Clean up: filters off, probe removed, Safe Mode option cleared
+  off: 12 filters deleted; sublayer delete 0x00000000; provider delete 0x00000000
+  filters: 0 (persistent flag 0, boot-time flag 0, neither 0)
+  network after clean-up and a reboot: working
+
+run finished (UTC): 2026-11-25T08:20:09Z

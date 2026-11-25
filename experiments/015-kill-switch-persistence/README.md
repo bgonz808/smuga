@@ -4,7 +4,10 @@ Status: run on 2026-11-24 in the experiment 013 virtual machine. The
 filters behaved as [the research](../../docs/dev/design/kill-switch-wfp-research.md)
 said, and a separate process removed them. A second run looked at early
 boot: in this virtual machine nothing could leave before the persistent
-filters were loaded, with or without boot-time filters.
+filters were loaded, with or without boot-time filters. A third run, on
+2026-11-25, booted into Safe Mode: with networking the persistent filters
+were loaded and nothing connected; without networking there was no
+network, and no filtering service for the recovery command to use.
 
 ## Question
 
@@ -95,6 +98,58 @@ unreachable"; 10013 is "refused by a firewall filter".
 This is one virtual machine with Hyper-V's network adapter. A physical
 machine whose adapter is ready sooner, or whose BFE starts later, could
 differ; that is not tested.
+
+## Safe Mode (third run, 2026-11-25)
+
+The probe service was allowed to start in Safe Mode by adding it under
+`SafeBoot\Minimal` and `SafeBoot\Network`. `scripts/run-safemode.ps1`
+set the guest to boot into Safe Mode once per variant; the probe sampled
+for 40 s (120 s when the filtering service never ran), counted our
+filters, cleared the Safe Mode option and restarted the guest. Its log
+was read once the guest was back in normal mode. The guest's address
+came from DHCP in this run. Output: `out/result-safemode.txt`.
+
+What Windows lists to start in Safe Mode, before we changed anything:
+
+| Service | Safe Mode | Safe Mode with Networking |
+|---|---|---|
+| BFE (filtering service), mpssvc (Windows Firewall), Dhcp, Tcpip | No | Yes |
+| WinDefend | Yes | Yes |
+| vmicvmsession (PowerShell Direct) | No | No |
+
+Error 10051 is "network unreachable"; 10050 is "network down".
+
+| Variant | BFE | Connection attempts | Our filters, counted in Safe Mode |
+|---|---|---|---|
+| With Networking, no filters | Running from 1.7 s | Connected from 1.6 s; 358 of 363 connected | 0 |
+| With Networking, persistent and boot-time | Running from 1.75 s | None of 351 connected (10051) | 12 |
+| Minimal, persistent and boot-time | Never started (120 s) | None of 1181 connected (10050) | Engine could not be opened (`0x6D9`) |
+
+- **Safe Mode with Networking does not open a blocked machine.** The
+  filtering service ran, our 12 filters were in it, and no attempt
+  connected in 40 s. Without the filters the same boot connected at
+  1.6 s. Nothing of ours ran apart from the probe: the filters loaded
+  because the provider names no service.
+- **The failures there were "network unreachable", not "refused by a
+  filter"** as in the early-boot run. Our reading: this policy also
+  blocks DHCP, so the guest never got an address; in the early-boot run
+  the address was fixed. Not checked.
+- **Minimal Safe Mode has no network and no filtering service.** Nothing
+  can leave, filters or not. The recovery command cannot work there: it
+  needs the filtering service. The filters stayed in the store and were
+  deleted later in normal mode.
+- With no filters, three isolated attempts timed out, about 11 s apart.
+  Not explained.
+- PowerShell Direct did not answer in either Safe Mode, as the registry
+  listing predicts.
+- WinDefend is listed for both modes. Whether it runs there was not
+  checked.
+
+Not tested: running `off` inside Safe Mode with Networking (the probe
+opened the engine and listed the filters there, so it should work);
+whether the WireGuard driver and a tunnel can run in Safe Mode; whether
+boot-time filters act in minimal Safe Mode, where no network exists to
+show it; how Safe Mode is reached from the lock screen.
 
 ## Not covered
 

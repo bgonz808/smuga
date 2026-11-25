@@ -82,12 +82,20 @@ and none happens by itself.
 | The uninstaller removes the rules, the driver and the settings | An administrator | Required; not built |
 | Captive-portal pause: time-limited, tunnel down while paused, re-blocks by itself (decision 0008) | The signed-in user, with elevation | Design only |
 | Changing the mode | An administrator | Design only |
-| Safe Mode | Anyone at the machine | Unknown whether persistent rules apply there: to test |
+| Safe Mode with Networking, then the recovery command | An administrator at the machine | Not a way out by itself: `experiments/015` showed the rules load there and nothing connects. The recovery command there is untested |
+| Safe Mode without networking | Nobody | Not a way out: no network, and the recovery command cannot run (`experiments/015`) |
 | Restoring from another system (recovery environment, another disk) | Anyone with physical access | Inherent; the rules live in the registry |
 
 Not offered: opening automatically after a timeout, or when the tunnel
 fails. That would let whoever controls the network wait the protection
 out.
+
+### Who chooses what
+
+The three modes are not offered as "user types". A suggested mapping
+from kinds of user to these settings, with sources, is in
+[Safe Mode and who the settings are for](../design/kill-switch-safe-mode.md);
+it is a proposal for the owner.
 
 ## Consequences
 
