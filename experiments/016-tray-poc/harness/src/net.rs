@@ -1,0 +1,233 @@
+//! Nord's public server API and the tunnel itself. The tunnel code is
+//! experiment 011's, unchanged in substance.
+
+use std::{
+    net::{IpAddr, Ipv4Addr, SocketAddr},
+    sync::{mpsc, Arc},
+    time::{Duration, Instant},
+};
+
+use anyhow::{anyhow, bail, Context, Result};
+use serde::Deserialize;
+use telio_core::{
+    connection_config::VpnConnectionConfigBuilder,
+    crypto::{PublicKey, SecretKey},
+    defaults_builder::FeaturesDefaultsBuilder,
+    device::{Device, DeviceConfig},
+    telio_model::{constants::LOCAL_TUNNEL_IPV4, event::Event, mesh::NodeState},
+    telio_wg::AdapterType,
+};
+
+use crate::helpers::*;
+
+pub(crate) const ADAPTER_NAME: &str = "smuga";
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(45);
+/// Nord's resolvers, as hard-coded in nordvpnlite's `config.rs`.
+pub(crate) const NORD_DNS: [Ipv4Addr; 2] = [Ipv4Addr::new(103, 86, 96, 100), Ipv4Addr::new(103, 86, 99, 100)];
+
+#[derive(Deserialize, Clone)]
+pub(crate) struct Country {
+    pub(crate) id: u64,
+    pub(crate) name: String,
+}
+
+pub(crate) fn fetch_countries() -> Result<Vec<Country>> {
+    let mut list: Vec<Country> = client(None)?
+        .get(format!("{API_BASE}/servers/countries"))
+        .send()?
+        .error_for_status()?
+        .json()?;
+    list.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(list)
+}
+
+#[derive(Deserialize)]
+struct Recommended {
+    station: IpAddr,
+    hostname: String,
+    #[serde(default)]
+    load: u32,
+    technologies: Vec<Technology>,
+    #[serde(default)]
+    locations: Vec<Location>,
+}
+#[derive(Deserialize)]
+struct Location {
+    country: LocationCountry,
+}
+#[derive(Deserialize)]
+struct LocationCountry {
+    name: String,
+    city: City,
+}
+#[derive(Deserialize)]
+struct City {
+    name: String,
+}
+
+pub(crate) struct Pick {
+    pub(crate) hostname: String,
+    pub(crate) station: Ipv4Addr,
+    pub(crate) key: PublicKey,
+    /// "Country, City".
+    pub(crate) place: String,
+    pub(crate) load: u32,
+    /// The API server's clock minus ours, in seconds, from its `Date` header.
+    pub(crate) clock_offset: Option<i64>,
+}
+
+/// "Wed, 25 Nov 2026 09:12:33 GMT" as seconds since 1970.
+fn http_date(s: &str) -> Option<i64> {
+    let p: Vec<&str> = s.split_whitespace().collect();
+    let [_, day, month, year, time, "GMT"] = p.as_slice() else { return None };
+    let month = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+        .iter()
+        .position(|m| m == month)? as i64
+        + 1;
+    let t: Vec<i64> = time.split(':').filter_map(|x| x.parse().ok()).collect();
+    let [h, m, sec] = t.as_slice() else { return None };
+    Some(crate::log::days_from_civil(year.parse().ok()?, month, day.parse().ok()?) * 86_400 + h * 3600 + m * 60 + sec)
+}
+
+/// The server Nord recommends, in one country or anywhere.
+pub(crate) fn fetch_server(country: Option<u64>) -> Result<Pick> {
+    let mut query = vec![
+        ("filters[servers_technologies][id]", WIREGUARD_TECH_ID.to_string()),
+        ("filters[servers_technologies][pivot][status]", "online".to_string()),
+        ("limit", "1".to_string()),
+    ];
+    if let Some(id) = country {
+        query.push(("filters[country_id]", id.to_string()));
+    }
+    let resp = client(None)?
+        .get(format!("{API_BASE}/servers/recommendations"))
+        .query(&query)
+        .send()?
+        .error_for_status()?;
+    let clock_offset = resp
+        .headers()
+        .get("date")
+        .and_then(|d| d.to_str().ok())
+        .and_then(http_date)
+        .map(|server| server - crate::log::unix_now());
+    let servers: Vec<Recommended> = resp.json()?;
+    let s = servers.into_iter().next().context("no server recommended")?;
+    let key = s
+        .technologies
+        .iter()
+        .filter(|t| t.id == WIREGUARD_TECH_ID)
+        .flat_map(|t| &t.metadata)
+        .find(|m| m.name == "public_key")
+        .context("server has no WireGuard public key")?
+        .value
+        .parse::<PublicKey>()
+        .map_err(|_| anyhow!("could not parse the server public key"))?;
+    let IpAddr::V4(station) = s.station else { bail!("server has no IPv4 address") };
+    let place = s
+        .locations
+        .first()
+        .map(|l| format!("{}, {}", l.country.name, l.country.city.name))
+        .unwrap_or_else(|| s.hostname.clone());
+    Ok(Pick { hostname: s.hostname, station, key, place, load: s.load, clock_offset })
+}
+
+pub(crate) struct Tunnel {
+    device: Device,
+    borrowed: Option<Borrowed>,
+    pub(crate) luid: u64,
+    pub(crate) events: mpsc::Receiver<Box<Event>>,
+}
+
+impl Tunnel {
+    pub(crate) fn create(key: SecretKey) -> Result<Self> {
+        let (tx, rx) = mpsc::channel::<Box<Event>>();
+        let features = Arc::new(FeaturesDefaultsBuilder::new()).build();
+        let mut device = Device::new(
+            features,
+            move |event: Box<Event>| {
+                let _ = tx.send(event);
+            },
+            None,
+        )
+        .map_err(|e| anyhow!("Device::new failed: {e:?}"))?;
+        device
+            .start(DeviceConfig {
+                private_key: key,
+                name: Some(ADAPTER_NAME.to_owned()),
+                adapter: AdapterType::WindowsNativeWg,
+                ..Default::default()
+            })
+            .map_err(|e| anyhow!("device start failed (is wireguard.dll beside the exe?): {e:?}"))?;
+
+        let luid = device.get_adapter_luid();
+        let mut tunnel = Tunnel { device, borrowed: None, luid, events: rx };
+        if luid == 0 {
+            bail!("could not get the adapter's LUID");
+        }
+        tunnel.borrowed = free_address(luid, LOCAL_TUNNEL_IPV4)?;
+        retry(|| add_address(luid, LOCAL_TUNNEL_IPV4, 16))?;
+        Ok(tunnel)
+    }
+
+    pub(crate) fn connect(&mut self, station: Ipv4Addr, server_key: PublicKey) -> Result<()> {
+        let config = Arc::new(VpnConnectionConfigBuilder::new(
+            server_key,
+            SocketAddr::new(station.into(), WIREGUARD_PORT),
+        ))
+        .build();
+        let started = Instant::now();
+        self.device
+            .connect_exit_node(config)
+            .map_err(|e| anyhow!("connect failed: {e:?}"))?;
+        loop {
+            let left = HANDSHAKE_TIMEOUT
+                .checked_sub(started.elapsed())
+                .context("no handshake within the timeout")?;
+            match self.events.recv_timeout(left) {
+                Ok(event) => {
+                    if let Event::Node { body } = *event {
+                        if body.is_exit && body.state == NodeState::Connected {
+                            return Ok(());
+                        }
+                    }
+                }
+                Err(_) => bail!("no handshake within {} s", HANDSHAKE_TIMEOUT.as_secs()),
+            }
+        }
+    }
+
+    /// Send everything through the tunnel: two half-default routes, which
+    /// outrank the normal default route without replacing it.
+    pub(crate) fn take_all_traffic(&mut self) -> Result<()> {
+        let luid = self.luid;
+        retry(|| add_route(luid, Ipv4Addr::new(0, 0, 0, 0), 1))?;
+        retry(|| add_route(luid, Ipv4Addr::new(128, 0, 0, 0), 1))?;
+        set_dns(luid, &NORD_DNS)
+    }
+
+    /// Changes of the exit node's state since the last call:
+    /// Some(true) connected, Some(false) not, None no news.
+    pub(crate) fn poll(&self) -> Option<bool> {
+        let mut latest = None;
+        while let Ok(event) = self.events.try_recv() {
+            if let Event::Node { body } = *event {
+                if body.is_exit {
+                    latest = Some(body.state == NodeState::Connected);
+                }
+            }
+        }
+        latest
+    }
+}
+
+impl Drop for Tunnel {
+    fn drop(&mut self) {
+        let _ = self.device.disconnect_exit_nodes();
+        self.device.stop();
+        if let Some(b) = self.borrowed.take() {
+            if let Err(e) = retry(|| add_address(b.luid, LOCAL_TUNNEL_IPV4, b.prefix)) {
+                crate::log::event("warning", &format!("tunnel address not returned to the idle adapter: {e:#}"));
+            }
+        }
+    }
+}

@@ -47,6 +47,8 @@ it moves to a decision record and is deleted from here.
 | Which of the remaining capa matches in `quench.dll` are real? | Inspect about five sites in Ghidra |
 | Are the AWS-LC advisories reachable in `quench.dll`? | Match a reference build's function signatures in Ghidra |
 | Signing and updates for our own binaries | Not yet explored |
+| What does the product log? Owner, 2026-11-25: every network event we cause (adapter, routes, firewall rules, tunnel state) and those that affect us (network change, another tunnel taking routes, our rules removed). Each entry needs a clock the user cannot set beside the computer's clock, the boot it belongs to, and a way to tell a new boot from the previous one. `experiments/016` logs a first version. Open: where the log lives, how long it is kept, who may read it, and that it must never hold keys, tokens or other programs' traffic | Design note, then owner decision |
+| How do we get time we can trust, to place log entries and to notice a wrong clock (which also breaks TLS)? Owner wants several independent sources, authenticated, agreeing by quorum, refreshed when stale or after a restart. Candidates named by the owner, none researched yet: NTS (authenticated NTP), a recent secure-time RFC (to identify), signed timestamps from timestamping authorities; a full chrony-style daemon is probably too heavy. `experiments/016` reads one HTTPS `Date` header from Nord's API as a placeholder | Research, then an experiment |
 
 ## Not yet looked at
 

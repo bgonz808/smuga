@@ -1,0 +1,296 @@
+//! The notification-area icon and its menu, drawn by Windows. No GUI
+//! library: a hidden window, Shell_NotifyIconW and a popup menu.
+
+use std::sync::{
+    atomic::{AtomicPtr, AtomicU32, Ordering},
+    mpsc::Sender,
+    Arc, Mutex, OnceLock,
+};
+
+use windows_sys::Win32::{
+    Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM},
+    System::LibraryLoader::GetModuleHandleW,
+    UI::{
+        Shell::{
+            ShellExecuteW, Shell_NotifyIconW, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_WARNING, NIM_ADD,
+            NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW,
+        },
+        WindowsAndMessaging::*,
+    },
+};
+
+use crate::{Command, Phase, Shared};
+
+const WM_TRAY: u32 = WM_APP + 1;
+/// Posted by the worker thread when the shared state changed.
+const WM_STATE: u32 = WM_APP + 2;
+
+const ID_QUICK: usize = 1;
+const ID_DISCONNECT: usize = 2;
+const ID_KILL_SWITCH: usize = 3;
+const ID_LOG: usize = 4;
+const ID_QUIT: usize = 5;
+const ID_COUNTRY: usize = 1000;
+const COUNTRIES_PER_COLUMN: usize = 30;
+
+struct App {
+    commands: Mutex<Sender<Command>>,
+    shared: Arc<Mutex<Shared>>,
+}
+static APP: OnceLock<App> = OnceLock::new();
+static WINDOW: AtomicPtr<core::ffi::c_void> = AtomicPtr::new(std::ptr::null_mut());
+static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
+
+fn wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+fn copy_into(dest: &mut [u16], text: &str) {
+    let w: Vec<u16> = text.encode_utf16().take(dest.len() - 1).collect();
+    dest[..w.len()].copy_from_slice(&w);
+    dest[w.len()] = 0;
+}
+
+/// Tell the window that the shared state changed. Any thread.
+pub(crate) fn state_changed() {
+    let hwnd = WINDOW.load(Ordering::Relaxed);
+    if !hwnd.is_null() {
+        // SAFETY: posting to our own window; a stale handle only fails.
+        unsafe { PostMessageW(hwnd, WM_STATE, 0, 0) };
+    }
+}
+
+/// A filled circle, 32 by 32, in the given colour.
+fn dot(rgb: (u8, u8, u8)) -> HICON {
+    const N: usize = 32;
+    let mut colour = vec![0u8; N * N * 4];
+    let mut mask = vec![0xFFu8; N * N / 8];
+    for y in 0..N {
+        for x in 0..N {
+            let (dx, dy) = (x as f32 - 15.5, y as f32 - 15.5);
+            if dx * dx + dy * dy <= 13.0 * 13.0 {
+                let i = (y * N + x) * 4;
+                colour[i..i + 4].copy_from_slice(&[rgb.2, rgb.1, rgb.0, 0xFF]);
+                mask[y * N / 8 + x / 8] &= !(0x80 >> (x % 8));
+            }
+        }
+    }
+    // SAFETY: both buffers have the sizes CreateIcon expects for 32x32,
+    // 1 plane, 32 bits; it copies them.
+    unsafe { CreateIcon(GetModuleHandleW(std::ptr::null()), 32, 32, 1, 32, mask.as_ptr(), colour.as_ptr()) }
+}
+
+fn icon_for(phase: &Phase) -> HICON {
+    static ICONS: OnceLock<[usize; 4]> = OnceLock::new();
+    let icons = ICONS.get_or_init(|| {
+        [(130, 130, 130), (230, 170, 0), (40, 170, 70), (210, 50, 50)].map(|c| dot(c) as usize)
+    });
+    let i = match phase {
+        Phase::Disconnected => 0,
+        Phase::Connecting(_) | Phase::Reconnecting(_) => 1,
+        Phase::Connected(_) => 2,
+        Phase::Failed(_) => 3,
+    };
+    icons[i] as HICON
+}
+
+fn notify(hwnd: HWND, action: u32, balloon: Option<&str>) {
+    let Some(app) = APP.get() else { return };
+    let Ok(shared) = app.shared.lock() else { return };
+    // SAFETY: zeroed is a valid NOTIFYICONDATAW; fields set below.
+    let mut data: NOTIFYICONDATAW = unsafe { std::mem::zeroed() };
+    data.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
+    data.hWnd = hwnd;
+    data.uID = 1;
+    data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+    data.uCallbackMessage = WM_TRAY;
+    data.hIcon = icon_for(&shared.phase);
+    copy_into(&mut data.szTip, &format!("smuga: {}", shared.phase.text()));
+    if let Some(text) = balloon {
+        data.uFlags |= NIF_INFO;
+        data.dwInfoFlags = NIIF_WARNING;
+        copy_into(&mut data.szInfoTitle, "smuga");
+        copy_into(&mut data.szInfo, text);
+    }
+    // SAFETY: the struct is fully initialised and outlives the call.
+    unsafe { Shell_NotifyIconW(action, &data) };
+}
+
+fn send(command: Command) {
+    if let Some(app) = APP.get() {
+        if let Ok(tx) = app.commands.lock() {
+            let _ = tx.send(command);
+        }
+    }
+}
+
+fn show_menu(hwnd: HWND) {
+    let Some(app) = APP.get() else { return };
+    let (status, connected, kill_switch, engaged, countries) = {
+        let Ok(s) = app.shared.lock() else { return };
+        (
+            s.phase.text(),
+            !matches!(s.phase, Phase::Disconnected | Phase::Failed(_)),
+            s.kill_switch,
+            s.kill_switch_engaged,
+            s.countries.clone(),
+        )
+    };
+    // SAFETY: menu handles are created and destroyed here; strings are
+    // NUL-terminated and outlive each call; the window is ours.
+    let chosen = unsafe {
+        let menu = CreatePopupMenu();
+        let add = |m, flags, id: usize, text: &str| {
+            AppendMenuW(m, flags, id, wide(text).as_ptr());
+        };
+        add(menu, MF_STRING | MF_GRAYED, 0, &status);
+        if kill_switch {
+            let note = if engaged { "Kill switch: holding" } else { "Kill switch: on when connected" };
+            add(menu, MF_STRING | MF_GRAYED, 0, note);
+        }
+        AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
+        add(menu, MF_STRING, ID_QUICK, "Quick connect (fastest)");
+        let sub = CreatePopupMenu();
+        if countries.is_empty() {
+            add(sub, MF_STRING | MF_GRAYED, 0, "(list not loaded yet)");
+        }
+        for (i, c) in countries.iter().enumerate() {
+            let column = if i > 0 && i % COUNTRIES_PER_COLUMN == 0 { MF_MENUBARBREAK } else { 0 };
+            add(sub, MF_STRING | column, ID_COUNTRY + c.id as usize, &c.name);
+        }
+        add(menu, MF_POPUP, sub as usize, "Countries");
+        AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
+        add(menu, MF_STRING | if kill_switch { MF_CHECKED } else { 0 }, ID_KILL_SWITCH, "Kill switch");
+        add(menu, MF_STRING | if connected { 0 } else { MF_GRAYED }, ID_DISCONNECT, "Disconnect");
+        AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
+        add(menu, MF_STRING, ID_LOG, "Open log");
+        add(menu, MF_STRING, ID_QUIT, "Quit");
+
+        let mut at = POINT { x: 0, y: 0 };
+        GetCursorPos(&mut at);
+        // Without this the menu does not close when the user clicks away.
+        SetForegroundWindow(hwnd);
+        let chosen = TrackPopupMenu(
+            menu,
+            TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY,
+            at.x,
+            at.y,
+            0,
+            hwnd,
+            std::ptr::null(),
+        );
+        PostMessageW(hwnd, WM_NULL, 0, 0);
+        DestroyMenu(menu);
+        chosen as usize
+    };
+    match chosen {
+        ID_QUICK => send(Command::Connect(None)),
+        ID_DISCONNECT => send(Command::Disconnect),
+        ID_KILL_SWITCH => send(Command::KillSwitch(!kill_switch)),
+        ID_LOG => {
+            // We are elevated, so the viewer is too. Use Windows' own
+            // Notepad by full path, never the user's file association,
+            // which any program running as the user can change.
+            let mut system = [0u16; 260];
+            // SAFETY: the buffer length is passed; the result is NUL-terminated.
+            let n = unsafe {
+                windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW(system.as_mut_ptr(), system.len() as u32)
+            } as usize;
+            if n > 0 && n < system.len() {
+                let notepad = wide(&format!("{}\\notepad.exe", String::from_utf16_lossy(&system[..n])));
+                let argument = wide(&format!("\"{}\"", crate::log::path().to_string_lossy()));
+                // SAFETY: NUL-terminated strings that outlive the call.
+                unsafe {
+                    ShellExecuteW(hwnd, wide("open").as_ptr(), notepad.as_ptr(), argument.as_ptr(), std::ptr::null(), SW_SHOWNORMAL)
+                };
+            }
+        }
+        ID_QUIT => {
+            send(Command::Quit);
+        }
+        id if id >= ID_COUNTRY => send(Command::Connect(Some((id - ID_COUNTRY) as u64))),
+        _ => {}
+    }
+}
+
+unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    match message {
+        WM_TRAY => {
+            let event = (lparam & 0xFFFF) as u32;
+            if event == WM_RBUTTONUP || event == WM_LBUTTONUP {
+                show_menu(hwnd);
+            }
+            0
+        }
+        WM_STATE => {
+            // The worker leaves a message for the user in `notice`.
+            let notice = APP.get().and_then(|a| a.shared.lock().ok()?.notice.take());
+            let quit = APP.get().and_then(|a| Some(a.shared.lock().ok()?.quit)).unwrap_or(false);
+            notify(hwnd, NIM_MODIFY, notice.as_deref());
+            if quit {
+                // SAFETY: our own window.
+                unsafe { DestroyWindow(hwnd) };
+            }
+            0
+        }
+        WM_DESTROY => {
+            notify(hwnd, NIM_DELETE, None);
+            // SAFETY: ends this thread's message loop.
+            unsafe { PostQuitMessage(0) };
+            0
+        }
+        // Explorer restarted: the icon has to be added again.
+        m if m != 0 && m == TASKBAR_CREATED.load(Ordering::Relaxed) => {
+            notify(hwnd, NIM_ADD, None);
+            0
+        }
+        // SAFETY: default handling for everything else.
+        _ => unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },
+    }
+}
+
+/// Create the icon and run the message loop until Quit.
+pub(crate) fn run(commands: Sender<Command>, shared: Arc<Mutex<Shared>>) -> anyhow::Result<()> {
+    let _ = APP.set(App { commands: Mutex::new(commands), shared });
+    let class = wide("smuga-tray-poc");
+    // SAFETY: standard window-class registration and message loop; every
+    // pointer passed outlives its call.
+    unsafe {
+        let instance = GetModuleHandleW(std::ptr::null());
+        let mut wc: WNDCLASSW = std::mem::zeroed();
+        wc.lpfnWndProc = Some(window_proc);
+        wc.hInstance = instance;
+        wc.lpszClassName = class.as_ptr();
+        if RegisterClassW(&wc) == 0 {
+            anyhow::bail!("could not register the window class");
+        }
+        TASKBAR_CREATED.store(RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()), Ordering::Relaxed);
+        // A hidden top-level window: it is never shown.
+        let hwnd = CreateWindowExW(
+            0,
+            class.as_ptr(),
+            class.as_ptr(),
+            0,
+            0,
+            0,
+            0,
+            0,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            instance,
+            std::ptr::null(),
+        );
+        if hwnd.is_null() {
+            anyhow::bail!("could not create the window");
+        }
+        WINDOW.store(hwnd, Ordering::Relaxed);
+        notify(hwnd, NIM_ADD, None);
+        let mut msg: MSG = std::mem::zeroed();
+        while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+        WINDOW.store(std::ptr::null_mut(), Ordering::Relaxed);
+    }
+    Ok(())
+}
