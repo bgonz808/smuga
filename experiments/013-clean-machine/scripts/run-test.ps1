@@ -71,8 +71,24 @@ try {
     foreach ($f in $exe007, $exe011, $dll) { '{0}  {1}' -f (Get-FileHash $f -Algorithm SHA256).Hash.ToLower(), (Split-Path $f -Leaf) }
 
     Step 'Ask for the Nord access token'
-    $token = Read-Token
-    'token received'
+    # Checked with Nord now, from this machine, so a mistyped or expired token
+    # fails in seconds rather than after the guest has booted. It is the same
+    # request the harness makes; the response holds the key and is discarded.
+    $token = $null
+    foreach ($try in 1..3) {
+        $candidate = Read-Token
+        $auth = 'Basic ' + [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes("token:$candidate"))
+        try {
+            $null = Invoke-WebRequest -UseBasicParsing -Uri 'https://api.nordvpn.com/v1/users/services/credentials' -Headers @{ Authorization = $auth } -TimeoutSec 20
+            $token = $candidate; break
+        } catch {
+            $status = [int]$_.Exception.Response.StatusCode
+            if ($status) { Write-Host "Nord refused the token (HTTP $status); asking again" }
+            else { throw "could not reach Nord to check the token: $($_.Exception.GetType().Name)" }
+        } finally { $auth = $null; $candidate = $null }
+    }
+    if (-not $token) { throw 'Nord refused the token three times' }
+    'token accepted by Nord'
 
     Step 'Start the virtual machine'
     $password = (Get-Content -Path $PasswordFile -Raw).Trim()
