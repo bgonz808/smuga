@@ -1,6 +1,6 @@
 # Experiment 017: service and tray, split by privilege
 
-Status: built, not yet run.
+Status: installed and running on the owner's machine; pipe checks pass; no connection made through it yet.
 
 ## Question
 
@@ -136,6 +136,31 @@ entries that need it.
 
 ## Result
 
-None yet. The checks to run are listed in
-`docs/dev/design/hardening.md`, with the work and decisions filed for
+Installed 2026-11-25 with one UAC prompt. The service started as
+LocalSystem and reached Nord's API; the tray started with no prompt.
+
+`scripts/pipe_checks.py`, run as the owner without elevation, 12 of 12
+as expected (`out/pipe-checks.txt`):
+
+| Check | Result |
+|---|---|
+| Status request | Answered |
+| Open the ordinary pipe with generic read/write | Access denied |
+| Open the administrators' pipe | Access denied |
+| Create an instance of either pipe | Access denied, both |
+| Kill switch off | Refused, and logged as refused |
+| Unknown server group; an extra field naming a server; not JSON | Refused, all three |
+| 5,000 bytes with no newline | No reply |
+| Connect and send nothing | Cut after 5.0 s |
+| Third connection from one program | Cut without a reply |
+| Read the key file | Not readable |
+
+Memory at idle, not connected: service 16 MB working set (3 MB
+private), tray 18 MB (4 MB private). Experiment 016's single program
+was 20 MB.
+
+Not yet done: a connection through the service, the kill switch from
+the menu, the fake-pipe case, a second user, low-integrity and
+app-container callers, killing the service. They are listed in
+`docs/dev/design/hardening.md` with the work and decisions filed for
 later.

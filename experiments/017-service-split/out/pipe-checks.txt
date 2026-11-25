@@ -1,0 +1,38 @@
+PASS  status request
+      expected: a Status reply
+      got:      {"Status":{"phase":"Disconnected","session":false,"at":null,"current":null,"kill_switch":true,"kill_switch_engaged":false,"recover":true,"notice":null
+PASS  open with generic read/write
+      expected: error 5 (access denied)
+      got:      error 5
+PASS  open the administrators' pipe
+      expected: error 5
+      got:      error 5
+PASS  create an instance of \\.\pipe\smuga-poc
+      expected: error 5
+      got:      error 5
+PASS  create an instance of \\.\pipe\smuga-poc-admin
+      expected: error 5
+      got:      error 5
+PASS  kill switch off, not elevated
+      expected: Refused
+      got:      {"Refused":"Changing the kill switch needs an administrator."}
+PASS  unknown server group
+      expected: Refused
+      got:      {"Refused":"unknown server group"}
+PASS  extra field naming a server
+      expected: Refused
+      got:      {"Refused":"request not understood"}
+PASS  not JSON
+      expected: Refused
+      got:      {"Refused":"request not understood"}
+PASS  5,000 bytes with no newline
+      expected: no reply
+      got:      (nothing)
+PASS  connect and send nothing
+      expected: cut after about 5 s
+      got:      closed after 5.0 s
+      held: ['open', 'open']
+PASS  third connection from one program
+      expected: cut without a reply
+      got:      third opened, then cut without a reply
+status now: Disconnected kill switch setting: True service: 1547617+dirty

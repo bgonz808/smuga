@@ -29,6 +29,38 @@ These cost nothing to decide; they only need the service installed.
 | Service killed while connected | Restarts in five seconds; what traffic does meanwhile is recorded |
 | Memory of both programs, idle and connected | Recorded beside experiment 016's figures |
 
+Done 2026-11-25 (experiment 017, `out/pipe-checks.txt`): the refusal
+of the kill switch, of instance creation, of the administrators' pipe,
+of malformed and oversized requests, the five-second cut and the
+per-program limit. The rest are open.
+
+## Finding and removing what we add
+
+Everything smuga creates has to be findable later without remembering
+what was created, so that uninstall, a change of setting, or a start
+after a crash can remove exactly ours and nothing else.
+
+| What we add | How it is marked today | How it should be marked |
+|---|---|---|
+| Firewall filters | Experiments 016 and 017: one sublayer with a fixed GUID in a dynamic session, so Windows deletes them when the session closes. No provider. Experiment 015: a provider GUID on every filter, found again by enumerating on it | A persistent provider with a fixed GUID, named "smuga", set on the sublayer and on every filter. Each filter also gets a fixed key (GUID) derived from what it is for, so adding twice is harmless and one rule can be replaced by name |
+| Firewall sublayer | Fixed GUID | Same, with the provider set |
+| Adapter | Named `smuga`, created through `wireguard.dll` | Same, plus a fixed adapter GUID so a leftover is recognisable after a rename |
+| Routes, resolvers, address | On our adapter, so they go with it. One exception: if another idle adapter held the tunnel address we move it aside and put it back (experiment 011); a crash in between leaves it moved | Record the borrowed address before moving it, restore at next start |
+| Service, files, key copy | Service name, one folder | Same; uninstall removes all three |
+| Settings in the user's folder | Recent places | Left on uninstall unless asked |
+
+Removal is then one routine, used by uninstall, by "repair", and at
+every service start before anything is added: in one transaction,
+enumerate filters by our provider and delete them, delete our
+sublayer, and (uninstall only) delete the provider; then remove an
+adapter with our GUID if one is left. Because it goes by the provider
+and not by a list we kept, it also clears rules from an older version
+whose rule set was different. `netsh wfp show filters` lists the
+provider on each filter, so the owner can check by hand.
+
+Not built: 016 and 017 rely on the dynamic session instead. It comes
+with the persistent rules below.
+
 ## Work
 
 | Item | Why | Size |
