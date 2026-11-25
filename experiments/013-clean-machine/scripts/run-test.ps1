@@ -3,7 +3,7 @@
 # PowerShell Direct, which reaches the guest without using its network, so
 # a guest whose traffic is blocked stays controllable.
 #
-# The Nord access token is read from the owner's clipboard. It is held
+# The Nord access token is entered by the owner in a small window. It is held
 # in memory, handed to the guest process as an environment variable, and
 # never written to disk, to the log or to the result files. Run elevated.
 param(
@@ -25,6 +25,37 @@ Start-Transcript -Path $Log -Force | Out-Null
 function Step($text) { Write-Host ("`n=== {0:HH:mm:ss} {1}" -f (Get-Date), $text) }
 $session = $null
 $passed = $false
+# A small window with a masked box. Ctrl+V works in it, unlike in a console,
+# and the clipboard is left alone. Asked for first, so the slow steps that
+# follow need nobody at the keyboard.
+function Read-Token {
+    Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+    $form = New-Object Windows.Forms.Form -Property @{
+        Text = 'smuga experiment 013'; ClientSize = New-Object Drawing.Size(460, 150); TopMost = $true
+        StartPosition = 'CenterScreen'; FormBorderStyle = 'FixedDialog'; MaximizeBox = $false; MinimizeBox = $false }
+    $label = New-Object Windows.Forms.Label -Property @{
+        Text = 'Nord access token (64 hex characters). It is kept in memory only.'
+        Location = New-Object Drawing.Point(12, 12); Size = New-Object Drawing.Size(436, 20) }
+    $box = New-Object Windows.Forms.TextBox -Property @{
+        UseSystemPasswordChar = $true; Location = New-Object Drawing.Point(12, 40); Size = New-Object Drawing.Size(436, 24) }
+    $note = New-Object Windows.Forms.Label -Property @{
+        ForeColor = 'Firebrick'; Location = New-Object Drawing.Point(12, 72); Size = New-Object Drawing.Size(436, 20) }
+    $ok = New-Object Windows.Forms.Button -Property @{ Text = 'Run the test'; Location = New-Object Drawing.Point(240, 104); Size = New-Object Drawing.Size(110, 30) }
+    $cancel = New-Object Windows.Forms.Button -Property @{ Text = 'Cancel'; Location = New-Object Drawing.Point(358, 104); Size = New-Object Drawing.Size(90, 30); DialogResult = 'Cancel' }
+    $ok.Add_Click({
+        $t = $box.Text.Trim()
+        if ($t -match '^[0-9a-fA-F]{64}$') { $form.Tag = $t; $form.DialogResult = 'OK' }
+        else { $note.Text = "That is $($t.Length) characters, not 64 hex characters. Try again." }
+    })
+    $form.Controls.AddRange(@($label, $box, $note, $ok, $cancel))
+    $form.AcceptButton = $ok; $form.CancelButton = $cancel
+    $form.Add_Shown({ $form.Activate(); $box.Focus() })
+    try {
+        if ($form.ShowDialog() -ne 'OK') { throw 'no token was given' }
+        return [string]$form.Tag
+    } finally { $box.Text = ''; $form.Dispose() }
+}
+
 $scratch = Join-Path $env:TEMP ("smuga-013-" + [guid]::NewGuid().ToString('N'))
 
 try {
@@ -38,6 +69,10 @@ try {
     $hash = (Get-FileHash $dll -Algorithm SHA256).Hash.ToLower()
     if ($hash -ne $DllSha256) { throw "wireguard.dll from the upstream archive has hash $hash, not the expected one" }
     foreach ($f in $exe007, $exe011, $dll) { '{0}  {1}' -f (Get-FileHash $f -Algorithm SHA256).Hash.ToLower(), (Split-Path $f -Leaf) }
+
+    Step 'Ask for the Nord access token'
+    $token = Read-Token
+    'token received'
 
     Step 'Start the virtual machine'
     $password = (Get-Content -Path $PasswordFile -Raw).Trim()
@@ -59,20 +94,7 @@ try {
     }
 
     Step 'Experiment 007 harness: exchange the token for the key, bring a tunnel up'
-    # Pasting a secret into a console is unreliable, so the token is taken
-    # from the clipboard, which is cleared straight afterwards.
-    $token = $null
     try {
-        foreach ($try in 1..5) {
-            Write-Host 'Copy the Nord access token to the clipboard, then press Enter in this window:'
-            [void](Read-Host)
-            $token = "$(Get-Clipboard -Raw)".Trim()
-            if ($token -match '^[0-9a-fA-F]{64}$') { break }
-            Write-Host "the clipboard holds $($token.Length) characters, not a Nord access token (64 hex characters); try again"
-            $token = $null
-        }
-        if (-not $token) { throw 'no usable token on the clipboard' }
-        Set-Clipboard -Value ' '
         $run007 = Invoke-Command -Session $session -ArgumentList $token {
             param($t)
             $env:NORD_TOKEN = $t
