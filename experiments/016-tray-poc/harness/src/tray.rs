@@ -19,19 +19,21 @@ use windows_sys::Win32::{
     },
 };
 
-use crate::{Command, Phase, Shared};
+use crate::{net::Target, Command, Phase, Shared};
 
 const WM_TRAY: u32 = WM_APP + 1;
 /// Posted by the worker thread when the shared state changed.
 const WM_STATE: u32 = WM_APP + 2;
 
-const ID_QUICK: usize = 1;
 const ID_DISCONNECT: usize = 2;
 const ID_KILL_SWITCH: usize = 3;
 const ID_LOG: usize = 4;
 const ID_QUIT: usize = 5;
-const ID_COUNTRY: usize = 1000;
-const COUNTRIES_PER_COLUMN: usize = 30;
+const ID_MAP: usize = 6;
+/// Entries that connect somewhere: this plus an index into a table built
+/// each time the menu opens.
+const ID_TARGET: usize = 100;
+const ROWS_PER_COLUMN: usize = 30;
 
 struct App {
     commands: Mutex<Sender<Command>>,
@@ -41,7 +43,7 @@ static APP: OnceLock<App> = OnceLock::new();
 static WINDOW: AtomicPtr<core::ffi::c_void> = AtomicPtr::new(std::ptr::null_mut());
 static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
 
-fn wide(s: &str) -> Vec<u16> {
+pub(crate) fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
@@ -116,7 +118,7 @@ fn notify(hwnd: HWND, action: u32, balloon: Option<&str>) {
     unsafe { Shell_NotifyIconW(action, &data) };
 }
 
-fn send(command: Command) {
+pub(crate) fn send(command: Command) {
     if let Some(app) = APP.get() {
         if let Ok(tx) = app.commands.lock() {
             let _ = tx.send(command);
@@ -124,18 +126,18 @@ fn send(command: Command) {
     }
 }
 
+pub(crate) fn shared() -> Option<Arc<Mutex<Shared>>> {
+    APP.get().map(|a| a.shared.clone())
+}
+
 fn show_menu(hwnd: HWND) {
     let Some(app) = APP.get() else { return };
-    let (status, connected, kill_switch, engaged, countries) = {
+    let (status, session, kill_switch, engaged, countries, recent) = {
         let Ok(s) = app.shared.lock() else { return };
-        (
-            s.phase.text(),
-            !matches!(s.phase, Phase::Disconnected | Phase::Failed(_)),
-            s.kill_switch,
-            s.kill_switch_engaged,
-            s.countries.clone(),
-        )
+        (s.phase.text(), s.session, s.kill_switch, s.kill_switch_engaged, s.countries.clone(), s.recent.clone())
     };
+    // What each dynamic menu entry connects to; its id is ID_TARGET + index.
+    let mut targets: Vec<(Target, String)> = Vec::new();
     // SAFETY: menu handles are created and destroyed here; strings are
     // NUL-terminated and outlive each call; the window is ours.
     let chosen = unsafe {
@@ -143,25 +145,61 @@ fn show_menu(hwnd: HWND) {
         let add = |m, flags, id: usize, text: &str| {
             AppendMenuW(m, flags, id, wide(text).as_ptr());
         };
+        let mut target = |m, flags, text: &str, target: Target, label: String| {
+            targets.push((target, label));
+            AppendMenuW(m, MF_STRING | flags, ID_TARGET + targets.len() - 1, wide(text).as_ptr());
+        };
         add(menu, MF_STRING | MF_GRAYED, 0, &status);
         if kill_switch {
             let note = if engaged { "Kill switch: holding" } else { "Kill switch: on when connected" };
             add(menu, MF_STRING | MF_GRAYED, 0, note);
         }
         AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
-        add(menu, MF_STRING, ID_QUICK, "Quick connect (fastest)");
-        let sub = CreatePopupMenu();
+        target(menu, 0, "Quick connect (fastest)", Target::Fastest, "fastest server".into());
+        if !recent.is_empty() {
+            let sub = CreatePopupMenu();
+            for (t, label) in &recent {
+                target(sub, 0, label, t.clone(), label.clone());
+            }
+            add(menu, MF_POPUP, sub as usize, "Recent");
+        }
+        AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
         if countries.is_empty() {
-            add(sub, MF_STRING | MF_GRAYED, 0, "(list not loaded yet)");
+            add(menu, MF_STRING | MF_GRAYED, 0, "(server list not loaded)");
         }
-        for (i, c) in countries.iter().enumerate() {
-            let column = if i > 0 && i % COUNTRIES_PER_COLUMN == 0 { MF_MENUBARBREAK } else { 0 };
-            add(sub, MF_STRING | column, ID_COUNTRY + c.id as usize, &c.name);
+        for (index, region) in crate::net::REGIONS.iter().enumerate() {
+            let sub = CreatePopupMenu();
+            let mut n = 0;
+            for c in countries.iter().filter(|c| c.region == index) {
+                let column = if n > 0 && n % ROWS_PER_COLUMN == 0 { MF_MENUBARBREAK } else { 0 };
+                n += 1;
+                if c.cities.len() > 1 {
+                    // A country with a choice of cities: best first, then each city.
+                    let cities = CreatePopupMenu();
+                    target(cities, 0, &format!("Best in {}", c.name), Target::Country(c.id), c.name.clone());
+                    AppendMenuW(cities, MF_SEPARATOR, 0, std::ptr::null());
+                    for city in &c.cities {
+                        target(cities, 0, &city.name, Target::City(city.id), format!("{}, {}", c.name, city.name));
+                    }
+                    AppendMenuW(sub, MF_POPUP | column, cities as usize, wide(&c.name).as_ptr());
+                } else {
+                    target(sub, column, &c.name, Target::Country(c.id), c.name.clone());
+                }
+            }
+            if n > 0 {
+                add(menu, MF_POPUP, sub as usize, region);
+            } else {
+                DestroyMenu(sub);
+            }
         }
-        add(menu, MF_POPUP, sub as usize, "Countries");
+        let specialty = CreatePopupMenu();
+        target(specialty, 0, "Double VPN", Target::Group("legacy_double_vpn".into()), "Double VPN".into());
+        target(specialty, 0, "Onion over VPN", Target::Group("legacy_onion_over_vpn".into()), "Onion over VPN".into());
+        add(menu, MF_POPUP, specialty as usize, "Specialty");
+        add(menu, MF_STRING, ID_MAP, "Map...");
         AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
         add(menu, MF_STRING | if kill_switch { MF_CHECKED } else { 0 }, ID_KILL_SWITCH, "Kill switch");
-        add(menu, MF_STRING | if connected { 0 } else { MF_GRAYED }, ID_DISCONNECT, "Disconnect");
+        add(menu, MF_STRING | if session { 0 } else { MF_GRAYED }, ID_DISCONNECT, "Disconnect");
         AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
         add(menu, MF_STRING, ID_LOG, "Open log");
         add(menu, MF_STRING, ID_QUIT, "Quit");
@@ -184,9 +222,9 @@ fn show_menu(hwnd: HWND) {
         chosen as usize
     };
     match chosen {
-        ID_QUICK => send(Command::Connect(None)),
         ID_DISCONNECT => send(Command::Disconnect),
         ID_KILL_SWITCH => send(Command::KillSwitch(!kill_switch)),
+        ID_MAP => crate::map::show(),
         ID_LOG => {
             // We are elevated, so the viewer is too. Use Windows' own
             // Notepad by full path, never the user's file association,
@@ -205,10 +243,12 @@ fn show_menu(hwnd: HWND) {
                 };
             }
         }
-        ID_QUIT => {
-            send(Command::Quit);
+        ID_QUIT => send(Command::Quit),
+        id if id >= ID_TARGET => {
+            if let Some((target, label)) = targets.into_iter().nth(id - ID_TARGET) {
+                send(Command::Connect(target, label));
+            }
         }
-        id if id >= ID_COUNTRY => send(Command::Connect(Some((id - ID_COUNTRY) as u64))),
         _ => {}
     }
 }
@@ -227,6 +267,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, wparam: WPARAM, 
             let notice = APP.get().and_then(|a| a.shared.lock().ok()?.notice.take());
             let quit = APP.get().and_then(|a| Some(a.shared.lock().ok()?.quit)).unwrap_or(false);
             notify(hwnd, NIM_MODIFY, notice.as_deref());
+            crate::map::refresh();
             if quit {
                 // SAFETY: our own window.
                 unsafe { DestroyWindow(hwnd) };

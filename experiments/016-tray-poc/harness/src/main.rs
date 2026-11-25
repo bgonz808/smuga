@@ -14,6 +14,7 @@
 #[allow(dead_code)]
 mod helpers;
 mod log;
+mod map;
 mod net;
 mod tray;
 #[allow(dead_code)]
@@ -23,7 +24,7 @@ use std::{
     net::{Ipv4Addr, SocketAddrV4},
     path::PathBuf,
     sync::{mpsc, Arc, Mutex},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use anyhow::{bail, Context, Result};
@@ -33,8 +34,8 @@ const TAILSCALE_DAEMON: &str = r"C:\Program Files\Tailscale\tailscaled.exe";
 const TAILSCALE_RESOLVER: Ipv4Addr = Ipv4Addr::new(100, 100, 100, 100);
 
 pub(crate) enum Command {
-    /// Connect to the recommended server, in this country if given.
-    Connect(Option<u64>),
+    /// Connect to Nord's recommendation for the target; the label is for display.
+    Connect(net::Target, String),
     Disconnect,
     KillSwitch(bool),
     Quit,
@@ -65,11 +66,17 @@ impl Phase {
 /// What the tray shows; written by the worker thread.
 pub(crate) struct Shared {
     pub(crate) phase: Phase,
+    /// A tunnel adapter exists (connected, reconnecting, or a failed switch).
+    pub(crate) session: bool,
+    /// Where the current server is: latitude, longitude.
+    pub(crate) at: Option<(f64, f64)>,
     /// The user's setting.
     pub(crate) kill_switch: bool,
     /// Whether filters are installed right now.
     pub(crate) kill_switch_engaged: bool,
     pub(crate) countries: Vec<net::Country>,
+    /// Most recent first, at most five.
+    pub(crate) recent: Vec<(net::Target, String)>,
     /// A message to show once as a notification.
     pub(crate) notice: Option<String>,
     pub(crate) quit: bool,
@@ -102,16 +109,28 @@ fn engage(tunnel: &net::Tunnel, station: Ipv4Addr) -> Result<wfp::KillSwitch> {
     Ok(ks)
 }
 
-fn connect(pick: net::Pick, kill_switch: bool) -> Result<Session> {
+/// A first connection: new adapter, routes, then the kill switch.
+fn connect(conn: u32, pick: &net::Pick, kill_switch: bool) -> Result<Session> {
     let key = helpers::load_cached_key()?.context("no cached NordLynx key; run experiment 007 once to create it")?;
     let mut tunnel = net::Tunnel::create(key)?;
-    log::event("adapter", &format!("created '{}'", net::ADAPTER_NAME));
+    log::event("adapter", &format!("conn={conn} created '{}'", net::ADAPTER_NAME));
     tunnel.connect(pick.station, pick.key)?;
-    log::event("tunnel", &format!("handshake with {}", pick.hostname));
     tunnel.take_all_traffic()?;
-    log::event("route", "0.0.0.0/1 and 128.0.0.0/1 through the tunnel; Nord's resolvers set on it");
+    log::event("route", &format!("conn={conn} 0.0.0.0/1 and 128.0.0.0/1 through the tunnel; Nord's resolvers set on it"));
     let kill_switch = if kill_switch { Some(engage(&tunnel, pick.station)?) } else { None };
-    Ok(Session { tunnel, kill_switch, station: pick.station, place: pick.place })
+    Ok(Session { tunnel, kill_switch, station: pick.station, place: pick.place.clone() })
+}
+
+/// Move a live session to another server. The adapter, its routes and the
+/// kill switch stay in place, so nothing leaves outside the tunnel.
+fn switch(session: &mut Session, pick: &net::Pick) -> Result<()> {
+    if let Some(ks) = session.kill_switch.as_mut() {
+        ks.permit_endpoint(SocketAddrV4::new(pick.station, helpers::WIREGUARD_PORT))?;
+    }
+    session.tunnel.switch(pick.station, pick.key)?;
+    session.station = pick.station;
+    session.place = pick.place.clone();
+    Ok(())
 }
 
 fn disconnect(session: Option<Session>) {
@@ -125,19 +144,52 @@ fn disconnect(session: Option<Session>) {
     }
 }
 
-/// Read an outside clock if the last reading is stale or from another boot.
-fn refresh_time_reference() {
-    let Some(why) = log::reference_due() else { return };
-    match net::fetch_server(None) {
-        Ok(pick) => match pick.clock_offset {
-            Some(offset) => {
-                log::event("time-ref", &format!("refreshing: {why}"));
-                log::reference_taken("Nord API", offset);
-            }
-            None => log::event("time-ref", "the API sent no usable Date header"),
-        },
-        Err(e) => log::event("time-ref", &format!("refresh failed ({why}): {e:#}")),
+/// Log an outside clock reading only when it tells us something: the last
+/// one is stale or from another boot, or the clocks disagree.
+fn note_clock(offset: Option<i64>) {
+    let Some(offset) = offset else { return };
+    if let Some(why) = log::reference_due() {
+        log::event("time-ref", &format!("refreshing: {why}"));
+        log::reference_taken("Nord API", offset);
+    } else if offset.abs() > 2 {
+        log::reference_taken("Nord API", offset);
     }
+}
+
+fn recent_path() -> PathBuf {
+    log::path().with_extension("recent")
+}
+
+/// One line each: kind, id or identifier, label; tab-separated.
+fn load_recent() -> Vec<(net::Target, String)> {
+    let text = std::fs::read_to_string(recent_path()).unwrap_or_default();
+    text.lines()
+        .filter_map(|line| {
+            let mut parts = line.splitn(3, '\t');
+            let (kind, value, label) = (parts.next()?, parts.next()?, parts.next()?);
+            let target = match kind {
+                "country" => net::Target::Country(value.parse().ok()?),
+                "city" => net::Target::City(value.parse().ok()?),
+                "group" if value.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') => net::Target::Group(value.to_owned()),
+                _ => return None,
+            };
+            Some((target, label.chars().take(80).collect()))
+        })
+        .take(5)
+        .collect()
+}
+
+fn save_recent(list: &[(net::Target, String)]) {
+    let text: String = list
+        .iter()
+        .filter_map(|(target, label)| match target {
+            net::Target::Fastest => None,
+            net::Target::Country(id) => Some(format!("country\t{id}\t{label}\n")),
+            net::Target::City(id) => Some(format!("city\t{id}\t{label}\n")),
+            net::Target::Group(g) => Some(format!("group\t{g}\t{label}\n")),
+        })
+        .collect();
+    let _ = std::fs::write(recent_path(), text);
 }
 
 fn worker(commands: mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>) {
@@ -149,13 +201,15 @@ fn worker(commands: mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>) {
     };
     match net::fetch_countries() {
         Ok(list) => {
-            log::event("api", &format!("{} countries listed", list.len()));
+            let cities: usize = list.iter().map(|c| c.cities.len()).sum();
+            log::event("api", &format!("{} countries and {cities} cities listed", list.len()));
             update(&|s| s.countries = list.clone());
         }
         Err(e) => log::event("api", &format!("country list failed: {e:#}")),
     }
     let mut session: Option<Session> = None;
-    let mut last_reference_check = std::time::Instant::now() - Duration::from_secs(3600);
+    let mut conn = 0u32;
+    let mut last_reference_check = Instant::now() - Duration::from_secs(3600);
     loop {
         let command = match commands.recv_timeout(Duration::from_millis(500)) {
             Ok(c) => Some(c),
@@ -163,46 +217,73 @@ fn worker(commands: mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>) {
             Err(mpsc::RecvTimeoutError::Disconnected) => Some(Command::Quit),
         };
         match command {
-            Some(Command::Connect(country)) => {
-                let what = match country {
-                    Some(id) => shared
-                        .lock()
-                        .ok()
-                        .and_then(|s| s.countries.iter().find(|c| c.id == id).map(|c| c.name.clone()))
-                        .unwrap_or_else(|| format!("country {id}")),
-                    None => "fastest server".to_owned(),
-                };
-                log::event("user", &format!("connect: {what}"));
-                update(&|s| s.phase = Phase::Connecting(what.clone()));
-                // Choose the server first, through the old tunnel if there
-                // is one, so the gap between tunnels is as short as we can make it.
+            Some(Command::Connect(target, label)) => {
+                conn += 1;
+                let started = Instant::now();
+                let switching = session.is_some();
+                log::event("user", &format!("conn={conn} connect: {label}"));
+                update(&|s| s.phase = Phase::Connecting(label.clone()));
                 let wanted = shared.lock().map(|s| s.kill_switch).unwrap_or(true);
-                let result = net::fetch_server(country).and_then(|pick| {
-                    log::event("api", &format!("recommended {} ({}), load {}%", pick.hostname, pick.place, pick.load));
-                    if let Some(offset) = pick.clock_offset {
-                        log::reference_taken("Nord API", offset);
+                // With a tunnel up, this request goes through it.
+                let result = net::fetch_server(&target).and_then(|pick| {
+                    note_clock(pick.clock_offset);
+                    match session.as_mut() {
+                        Some(s) => switch(s, &pick)?,
+                        None => session = Some(connect(conn, &pick, wanted)?),
                     }
-                    disconnect(session.take());
-                    connect(pick, wanted)
+                    Ok(pick)
                 });
                 match result {
-                    Ok(s) => {
-                        let (place, engaged) = (s.place.clone(), s.kill_switch.is_some());
-                        session = Some(s);
+                    Ok(pick) => {
+                        let engaged = session.as_ref().is_some_and(|s| s.kill_switch.is_some());
+                        log::event(
+                            "connected",
+                            &format!(
+                                "conn={conn} host={} ip={} key={} place=\"{}\" load={}% took_ms={} {}",
+                                pick.hostname,
+                                pick.station,
+                                pick.key,
+                                pick.place,
+                                pick.load,
+                                started.elapsed().as_millis(),
+                                match (switching, engaged) {
+                                    (true, true) => "switched on the same adapter; kill switch held throughout",
+                                    (true, false) => "switched on the same adapter; kill switch off",
+                                    (false, true) => "kill switch engaged after the tunnel came up",
+                                    (false, false) => "kill switch off",
+                                }
+                            ),
+                        );
                         update(&|s| {
-                            s.phase = Phase::Connected(place.clone());
+                            s.phase = Phase::Connected(pick.place.clone());
+                            s.session = true;
+                            s.at = pick.at;
                             s.kill_switch_engaged = engaged;
+                            if target != net::Target::Fastest {
+                                s.recent.retain(|(t, _)| *t != target);
+                                s.recent.insert(0, (target.clone(), label.clone()));
+                                s.recent.truncate(5);
+                                save_recent(&s.recent);
+                            }
                         });
                     }
                     Err(e) => {
-                        // A failed attempt leaves nothing behind: no tunnel, no filters.
-                        disconnect(session.take());
                         let why = format!("{e:#}");
-                        log::event("error", &format!("connect failed: {why}"));
+                        // A failed switch keeps the adapter and the rules: with
+                        // the kill switch on, the internet stays paused.
+                        let holding = session.as_ref().is_some_and(|s| s.kill_switch.is_some());
+                        let kept = session.is_some();
+                        log::event("error", &format!("conn={conn} connect failed after {} ms: {why}", started.elapsed().as_millis()));
                         update(&|s| {
                             s.phase = Phase::Failed(why.clone());
-                            s.kill_switch_engaged = false;
-                            s.notice = Some(format!("Could not connect: {why}"));
+                            s.session = kept;
+                            s.at = None;
+                            s.kill_switch_engaged = holding;
+                            s.notice = Some(if holding {
+                                format!("Could not connect: {why}. Internet is paused; choose a server or Disconnect.")
+                            } else {
+                                format!("Could not connect: {why}")
+                            });
                         });
                     }
                 }
@@ -212,6 +293,8 @@ fn worker(commands: mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>) {
                 disconnect(session.take());
                 update(&|s| {
                     s.phase = Phase::Disconnected;
+                    s.session = false;
+                    s.at = None;
                     s.kill_switch_engaged = false;
                 });
             }
@@ -267,8 +350,13 @@ fn worker(commands: mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>) {
             }
         }
         if last_reference_check.elapsed() > Duration::from_secs(600) {
-            last_reference_check = std::time::Instant::now();
-            refresh_time_reference();
+            last_reference_check = Instant::now();
+            if log::reference_due().is_some() {
+                match net::fetch_server(&net::Target::Fastest) {
+                    Ok(pick) => note_clock(pick.clock_offset),
+                    Err(e) => log::event("time-ref", &format!("refresh failed: {e:#}")),
+                }
+            }
         }
     }
 }
@@ -335,14 +423,23 @@ fn run() -> Result<()> {
     }
     log::event(
         "start",
-        &format!("version {} pid {} boot {}", env!("CARGO_PKG_VERSION"), std::process::id(), log::boot_id()),
+        &format!(
+            "version {} commit {} pid {} boot {}",
+            env!("CARGO_PKG_VERSION"),
+            option_env!("SMUGA_COMMIT").unwrap_or("unknown"),
+            std::process::id(),
+            log::boot_id()
+        ),
     );
     dll_defences()?;
     let shared = Arc::new(Mutex::new(Shared {
         phase: Phase::Disconnected,
+        session: false,
+        at: None,
         kill_switch: true,
         kill_switch_engaged: false,
         countries: Vec::new(),
+        recent: load_recent(),
         notice: None,
         quit: false,
     }));

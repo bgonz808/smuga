@@ -356,6 +356,21 @@ impl KillSwitch {
         Ok(())
     }
 
+    /// Also permit UDP to one more VPN server, in the same session.
+    pub(crate) fn permit_endpoint(&mut self, ep: SocketAddrV4) -> Result<()> {
+        self.add(
+            "permit VPN server endpoint",
+            FWPM_LAYER_ALE_AUTH_CONNECT_V4,
+            FWP_ACTION_PERMIT,
+            WEIGHT_PERMIT,
+            &mut [
+                cond_u8(FWPM_CONDITION_IP_PROTOCOL, IPPROTO_UDP),
+                cond_u32(FWPM_CONDITION_IP_REMOTE_ADDRESS, FWP_MATCH_EQUAL, u32::from(*ep.ip())),
+                cond_u16(FWPM_CONDITION_IP_REMOTE_PORT, ep.port()),
+            ],
+        )
+    }
+
     fn add(
         &mut self,
         name: &str,

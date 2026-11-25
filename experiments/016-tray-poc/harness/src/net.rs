@@ -26,17 +26,77 @@ const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(45);
 pub(crate) const NORD_DNS: [Ipv4Addr; 2] = [Ipv4Addr::new(103, 86, 96, 100), Ipv4Addr::new(103, 86, 99, 100)];
 
 #[derive(Deserialize, Clone)]
+pub(crate) struct CityInfo {
+    pub(crate) id: u64,
+    pub(crate) name: String,
+    #[serde(default)]
+    pub(crate) latitude: f64,
+    #[serde(default)]
+    pub(crate) longitude: f64,
+}
+
+#[derive(Deserialize, Clone)]
 pub(crate) struct Country {
     pub(crate) id: u64,
     pub(crate) name: String,
+    pub(crate) code: String,
+    #[serde(default)]
+    pub(crate) cities: Vec<CityInfo>,
+    /// Index into `REGIONS`; ours, not Nord's (see `fetch_countries`).
+    #[serde(skip)]
+    pub(crate) region: usize,
 }
 
+/// The four regions Nord's API names.
+pub(crate) const REGIONS: [&str; 4] = ["Europe", "The Americas", "Asia Pacific", "Africa, the Middle East and India"];
+const GROUP_ASIA_PACIFIC: u64 = 23;
+const GROUP_AFRICA_MIDDLE_EAST_INDIA: u64 = 25;
+
+/// What the user asked to connect to.
+#[derive(Clone, PartialEq)]
+pub(crate) enum Target {
+    Fastest,
+    /// Nord's recommendation within a country (its id).
+    Country(u64),
+    /// Nord's recommendation within a city (its id).
+    City(u64),
+    /// Nord's recommendation within a server category (its identifier).
+    Group(String),
+}
+
+fn countries(group: Option<u64>) -> Result<Vec<Country>> {
+    let mut request = client(None)?.get(format!("{API_BASE}/servers/countries"));
+    if let Some(id) = group {
+        request = request.query(&[("filters[servers_groups][id]", id.to_string())]);
+    }
+    Ok(request.send()?.error_for_status()?.json()?)
+}
+
+/// Nord's country list, sorted by name, each country placed in a region.
+///
+/// Nord tags servers with regions, not countries, and the tags overlap
+/// (Canada appears under Europe). So: anything west of 25 degrees west is
+/// the Americas; otherwise Nord's "Africa, the Middle East and India" tag
+/// wins, then "Asia Pacific", and the rest is Europe. A heuristic.
 pub(crate) fn fetch_countries() -> Result<Vec<Country>> {
-    let mut list: Vec<Country> = client(None)?
-        .get(format!("{API_BASE}/servers/countries"))
-        .send()?
-        .error_for_status()?
-        .json()?;
+    let mut list = countries(None)?;
+    let codes = |group| -> Result<std::collections::HashSet<String>> {
+        Ok(countries(Some(group))?.into_iter().map(|c| c.code).collect())
+    };
+    let (amei, apac) = (codes(GROUP_AFRICA_MIDDLE_EAST_INDIA)?, codes(GROUP_ASIA_PACIFIC)?);
+    for c in &mut list {
+        let west = c.cities.first().is_some_and(|city| city.longitude < -25.0);
+        c.region = if west {
+            1
+        } else if amei.contains(&c.code) {
+            3
+        } else if apac.contains(&c.code) {
+            2
+        } else {
+            0
+        };
+        c.cities.sort_by(|a, b| a.name.cmp(&b.name));
+    }
     list.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(list)
 }
@@ -53,6 +113,10 @@ struct Recommended {
 }
 #[derive(Deserialize)]
 struct Location {
+    #[serde(default)]
+    latitude: f64,
+    #[serde(default)]
+    longitude: f64,
     country: LocationCountry,
 }
 #[derive(Deserialize)]
@@ -72,6 +136,8 @@ pub(crate) struct Pick {
     /// "Country, City".
     pub(crate) place: String,
     pub(crate) load: u32,
+    /// Latitude and longitude of the server's city.
+    pub(crate) at: Option<(f64, f64)>,
     /// The API server's clock minus ours, in seconds, from its `Date` header.
     pub(crate) clock_offset: Option<i64>,
 }
@@ -89,15 +155,18 @@ fn http_date(s: &str) -> Option<i64> {
     Some(crate::log::days_from_civil(year.parse().ok()?, month, day.parse().ok()?) * 86_400 + h * 3600 + m * 60 + sec)
 }
 
-/// The server Nord recommends, in one country or anywhere.
-pub(crate) fn fetch_server(country: Option<u64>) -> Result<Pick> {
+/// The server Nord recommends for the target.
+pub(crate) fn fetch_server(target: &Target) -> Result<Pick> {
     let mut query = vec![
         ("filters[servers_technologies][id]", WIREGUARD_TECH_ID.to_string()),
         ("filters[servers_technologies][pivot][status]", "online".to_string()),
         ("limit", "1".to_string()),
     ];
-    if let Some(id) = country {
-        query.push(("filters[country_id]", id.to_string()));
+    match target {
+        Target::Fastest => {}
+        Target::Country(id) => query.push(("filters[country_id]", id.to_string())),
+        Target::City(id) => query.push(("filters[country_city_id]", id.to_string())),
+        Target::Group(identifier) => query.push(("filters[servers_groups][identifier]", identifier.clone())),
     }
     let resp = client(None)?
         .get(format!("{API_BASE}/servers/recommendations"))
@@ -128,7 +197,8 @@ pub(crate) fn fetch_server(country: Option<u64>) -> Result<Pick> {
         .first()
         .map(|l| format!("{}, {}", l.country.name, l.country.city.name))
         .unwrap_or_else(|| s.hostname.clone());
-    Ok(Pick { hostname: s.hostname, station, key, place, load: s.load, clock_offset })
+    let at = s.locations.first().map(|l| (l.latitude, l.longitude));
+    Ok(Pick { hostname: s.hostname, station, key, place, load: s.load, at, clock_offset })
 }
 
 pub(crate) struct Tunnel {
@@ -194,6 +264,15 @@ impl Tunnel {
                 Err(_) => bail!("no handshake within {} s", HANDSHAKE_TIMEOUT.as_secs()),
             }
         }
+    }
+
+    /// Move to another server on the same adapter, so routes and firewall
+    /// rules stay in place throughout.
+    pub(crate) fn switch(&mut self, station: Ipv4Addr, server_key: PublicKey) -> Result<()> {
+        let _ = self.device.disconnect_exit_nodes();
+        // Forget news about the old server.
+        while self.events.try_recv().is_ok() {}
+        self.connect(station, server_key)
     }
 
     /// Send everything through the tunnel: two half-default routes, which

@@ -1,6 +1,9 @@
 # 016: can the proven pieces be assembled into a usable tray program?
 
-Status: built on 2026-11-25 (6.3 MB, C runtime linked in; `wireguard.dll` is another 1.3 MB). Not yet run by anyone.
+Status: first version run by the owner on 2026-11-25: it connected and
+switched server. A second version (regions, cities, map, held kill
+switch on switching) is built and not yet run. 6.4 MB with the C runtime
+linked in; `wireguard.dll` is another 1.3 MB.
 
 ## Question
 
@@ -16,9 +19,23 @@ it.
 
 - An icon in the notification area: grey not connected, amber
   connecting or reconnecting, green connected, red failed.
-- A menu drawn by Windows: status, Quick connect, Countries (Nord's
-  list, fetched at start), Kill switch (checked by default), Disconnect,
-  Open log, Quit.
+- A menu drawn by Windows: status, Quick connect, Recent (last five),
+  the four regions, each listing its countries, Specialty (Double VPN,
+  Onion over VPN), Map, Kill switch (checked by default), Disconnect,
+  Open log, Quit. A country with more than one city opens a list:
+  "Best in <country>", then its cities.
+- Regions are ours: Nord tags servers with regions, not countries, and
+  the tags overlap. The rule is in `net.rs`, `fetch_countries`.
+- A map window (`map.rs`): a dot per city. A click offers the cities
+  within 400 km, nearest first; the radius doubles up to 3,200 km until
+  it holds one. Distances are great-circle, so the 180th meridian and
+  the poles need no special case, and the radius is drawn in its true
+  shape on the map.
+- The land outline is 2,438 bytes, made by `scripts/make_map.py` from
+  Natural Earth's public-domain 1:110m land file (138 KB, SHA-256
+  `9e0729ee...2835d9`), kept in `third_party/natural-earth/`.
+- Changing server keeps the adapter, its routes and the kill switch: a
+  permit for the new server is added and libtelio is pointed at it.
 - Connecting asks Nord's API for its recommended server, brings the
   tunnel up with libtelio, sends all traffic and DNS through it
   (experiment 011), then engages the kill switch with the Tailscale
@@ -37,8 +54,8 @@ it.
 | Sign-in | It uses the NordLynx key that experiment 007 cached for this Windows user. Without that file it cannot connect |
 | A service | The whole program is elevated. The product's tray is not (decision 0004) |
 | Persistent rules | The kill switch is a dynamic session: if the program is killed, the rules go and the network opens. Decision 0010's modes need the service |
-| Protection while switching server | The old tunnel and its rules are removed before the new one is up |
-| Cities, recents, favourites, profiles, specialty servers, post-quantum | Menu and selection logic not written |
+| Favourites, profiles, Dedicated IP, post-quantum | Not written |
+| Sharp drawing on high-resolution screens | The program does not declare itself DPI-aware, so Windows scales the map |
 | IPv6 | As in experiment 011 |
 | Detection of other VPN clients | Design only |
 | A protected log | The log and its state file sit in the user's own folder while the program writing them is elevated, so any program running as the user can alter or redirect them. The product's log belongs to the service, in a folder only administrators can write. "Open log" starts Windows' Notepad by full path, elevated |
@@ -74,4 +91,16 @@ Copy upstream `wireguard.dll` 0.10.1 beside the exe and start it.
 
 ## Result
 
-Not run yet.
+First version, from the owner's log (`conn` numbers did not exist yet):
+
+| Step | Time |
+|---|---|
+| Quick connect: click to kill switch engaged | 0.9 s |
+| Switch to another country | 2.5 s, of which about 1.5 s with no kill switch |
+| Memory before connecting | 23 MB working set |
+
+The 1.5 s without rules is what the second version removes; that has
+not been measured yet.
+
+Each connection now writes one summary line: server name, address,
+WireGuard public key, place, load and how long it took.
