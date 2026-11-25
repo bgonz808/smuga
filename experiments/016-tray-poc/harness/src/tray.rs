@@ -2,14 +2,14 @@
 //! library: a hidden window, Shell_NotifyIconW and a popup menu.
 
 use std::sync::{
-    atomic::{AtomicPtr, AtomicU32, Ordering},
+    atomic::{AtomicPtr, AtomicU32, AtomicUsize, Ordering},
     mpsc::Sender,
     Arc, Mutex, OnceLock,
 };
 
 use windows_sys::Win32::{
     Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM},
-    System::LibraryLoader::GetModuleHandleW,
+    System::{LibraryLoader::GetModuleHandleW, Threading::GetCurrentThreadId},
     UI::{
         Shell::{
             ShellExecuteW, Shell_NotifyIconW, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_WARNING, NIM_ADD,
@@ -118,6 +118,37 @@ fn notify(hwnd: HWND, action: u32, balloon: Option<&str>) {
     unsafe { Shell_NotifyIconW(action, &data) };
 }
 
+/// While the menu is open: where the entries that open a list of cities
+/// are, as (menu handle, position). Index matches `country_clicks`.
+static SUBMENU_ENTRIES: Mutex<Vec<(usize, i32)>> = Mutex::new(Vec::new());
+/// Which of them the user clicked, or usize::MAX.
+static CLICKED_ENTRY: AtomicUsize = AtomicUsize::new(usize::MAX);
+
+/// Windows gives no command for a click on an entry that opens a submenu.
+/// This sees mouse clicks while our menu is open; a click that lands on
+/// one of the country entries is recorded and the menu closed.
+unsafe extern "system" fn menu_filter(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    if code == MSGF_MENU as i32 {
+        // SAFETY: for this hook, lparam points to the message being handled.
+        let msg = unsafe { &*(lparam as *const MSG) };
+        if msg.message == WM_LBUTTONUP {
+            if let Ok(spots) = SUBMENU_ENTRIES.lock() {
+                for (index, (menu, position)) in spots.iter().enumerate() {
+                    // SAFETY: the handle belongs to the menu being shown.
+                    if unsafe { MenuItemFromPoint(std::ptr::null_mut(), *menu as HMENU, msg.pt) } == *position {
+                        CLICKED_ENTRY.store(index, Ordering::Relaxed);
+                        // SAFETY: closes the menu this thread is showing.
+                        unsafe { EndMenu() };
+                        return 1;
+                    }
+                }
+            }
+        }
+    }
+    // SAFETY: pass everything else on.
+    unsafe { CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam) }
+}
+
 pub(crate) fn send(command: Command) {
     if let Some(app) = APP.get() {
         if let Ok(tx) = app.commands.lock() {
@@ -138,6 +169,8 @@ fn show_menu(hwnd: HWND) {
     };
     // What each dynamic menu entry connects to; its id is ID_TARGET + index.
     let mut targets: Vec<(Target, String)> = Vec::new();
+    // Countries that are submenus: (menu holding the entry, its position, target, label).
+    let mut country_clicks: Vec<(usize, i32, Target, String)> = Vec::new();
     // SAFETY: menu handles are created and destroyed here; strings are
     // NUL-terminated and outlive each call; the window is ours.
     let chosen = unsafe {
@@ -155,7 +188,7 @@ fn show_menu(hwnd: HWND) {
             add(menu, MF_STRING | MF_GRAYED, 0, note);
         }
         AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
-        target(menu, 0, "Quick connect (fastest)", Target::Fastest, "fastest server".into());
+        target(menu, 0, "Quick connect", Target::Fastest, "fastest server".into());
         if !recent.is_empty() {
             let sub = CreatePopupMenu();
             for (t, label) in &recent {
@@ -174,10 +207,11 @@ fn show_menu(hwnd: HWND) {
                 let column = if n > 0 && n % ROWS_PER_COLUMN == 0 { MF_MENUBARBREAK } else { 0 };
                 n += 1;
                 if c.cities.len() > 1 {
-                    // A country with a choice of cities: best first, then each city.
+                    // A country with a choice of cities: hovering opens the
+                    // cities; clicking the country itself connects to Nord's
+                    // recommendation in it (see `menu_filter`).
                     let cities = CreatePopupMenu();
-                    target(cities, 0, &format!("Best in {}", c.name), Target::Country(c.id), c.name.clone());
-                    AppendMenuW(cities, MF_SEPARATOR, 0, std::ptr::null());
+                    country_clicks.push((sub as usize, n as i32 - 1, Target::Country(c.id), c.name.clone()));
                     for city in &c.cities {
                         target(cities, 0, &city.name, Target::City(city.id), format!("{}, {}", c.name, city.name));
                     }
@@ -192,6 +226,7 @@ fn show_menu(hwnd: HWND) {
                 DestroyMenu(sub);
             }
         }
+        AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
         let specialty = CreatePopupMenu();
         target(specialty, 0, "Double VPN", Target::Group("legacy_double_vpn".into()), "Double VPN".into());
         target(specialty, 0, "Onion over VPN", Target::Group("legacy_onion_over_vpn".into()), "Onion over VPN".into());
@@ -208,6 +243,11 @@ fn show_menu(hwnd: HWND) {
         GetCursorPos(&mut at);
         // Without this the menu does not close when the user clicks away.
         SetForegroundWindow(hwnd);
+        if let Ok(mut spots) = SUBMENU_ENTRIES.lock() {
+            *spots = country_clicks.iter().map(|(menu, position, _, _)| (*menu, *position)).collect();
+        }
+        CLICKED_ENTRY.store(usize::MAX, Ordering::Relaxed);
+        let hook = SetWindowsHookExW(WH_MSGFILTER, Some(menu_filter), std::ptr::null_mut(), GetCurrentThreadId());
         let chosen = TrackPopupMenu(
             menu,
             TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY,
@@ -217,10 +257,19 @@ fn show_menu(hwnd: HWND) {
             hwnd,
             std::ptr::null(),
         );
+        if !hook.is_null() {
+            UnhookWindowsHookEx(hook);
+        }
         PostMessageW(hwnd, WM_NULL, 0, 0);
         DestroyMenu(menu);
         chosen as usize
     };
+    // A click on a country that has a list of cities.
+    let clicked = CLICKED_ENTRY.swap(usize::MAX, Ordering::Relaxed);
+    if let Some((_, _, target, label)) = country_clicks.into_iter().nth(clicked) {
+        send(Command::Connect(target, label));
+        return;
+    }
     match chosen {
         ID_DISCONNECT => send(Command::Disconnect),
         ID_KILL_SWITCH => send(Command::KillSwitch(!kill_switch)),

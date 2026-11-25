@@ -48,7 +48,12 @@ pub(crate) struct Country {
 }
 
 /// The four regions Nord's API names.
-pub(crate) const REGIONS: [&str; 4] = ["Europe", "The Americas", "Asia Pacific", "Africa, the Middle East and India"];
+pub(crate) const REGIONS: [&str; 4] = ["Europe", "Americas", "Asia Pacific", "Africa, Middle East, India"];
+/// Countries the rule in `fetch_countries` misplaces, by Nord's own tags:
+/// Seychelles (tagged Europe), Bahrain and Kuwait (tagged Asia Pacific).
+const REGION_FIXES: [(&str, usize); 3] = [("SC", 3), ("BH", 3), ("KW", 3)];
+/// Shorter names than the API's formal ones.
+const NAME_FIXES: [(&str, &str); 3] = [("LY", "Libya"), ("LA", "Laos"), ("BN", "Brunei")];
 const GROUP_ASIA_PACIFIC: u64 = 23;
 const GROUP_AFRICA_MIDDLE_EAST_INDIA: u64 = 25;
 
@@ -77,7 +82,8 @@ fn countries(group: Option<u64>) -> Result<Vec<Country>> {
 /// Nord tags servers with regions, not countries, and the tags overlap
 /// (Canada appears under Europe). So: anything west of 25 degrees west is
 /// the Americas; otherwise Nord's "Africa, the Middle East and India" tag
-/// wins, then "Asia Pacific", and the rest is Europe. A heuristic.
+/// wins, then "Asia Pacific", and the rest is Europe. A heuristic, with
+/// the exceptions in `REGION_FIXES`.
 pub(crate) fn fetch_countries() -> Result<Vec<Country>> {
     let mut list = countries(None)?;
     let codes = |group| -> Result<std::collections::HashSet<String>> {
@@ -95,6 +101,12 @@ pub(crate) fn fetch_countries() -> Result<Vec<Country>> {
         } else {
             0
         };
+        if let Some((_, region)) = REGION_FIXES.iter().find(|(code, _)| *code == c.code) {
+            c.region = *region;
+        }
+        if let Some((_, name)) = NAME_FIXES.iter().find(|(code, _)| *code == c.code) {
+            c.name = (*name).to_owned();
+        }
         c.cities.sort_by(|a, b| a.name.cmp(&b.name));
     }
     list.sort_by(|a, b| a.name.cmp(&b.name));
