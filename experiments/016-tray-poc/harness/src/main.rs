@@ -38,6 +38,8 @@ pub(crate) enum Command {
     Connect(net::Target, String),
     Disconnect,
     KillSwitch(bool),
+    /// Whether to move to a similar server when this one stops answering.
+    Recover(bool),
     Quit,
 }
 
@@ -82,6 +84,9 @@ pub(crate) struct Shared {
     pub(crate) current: Option<Current>,
     /// The user's setting.
     pub(crate) kill_switch: bool,
+    /// The user's setting: move to a similar server when this one stops
+    /// answering, instead of only retrying it.
+    pub(crate) recover: bool,
     /// Whether filters are installed right now.
     pub(crate) kill_switch_engaged: bool,
     pub(crate) countries: Vec<net::Country>,
@@ -99,6 +104,110 @@ struct Session {
     kill_switch: Option<wfp::KillSwitch>,
     station: Ipv4Addr,
     place: String,
+    host: String,
+    country_id: u64,
+    city_id: u64,
+    /// The specialty group, when that is how the server was chosen.
+    group: Option<String>,
+    since: Instant,
+    /// When the server stopped answering, if it has.
+    down_since: Option<Instant>,
+    /// Similar servers from the last sample, best first; never this one.
+    alternatives: Vec<net::Pick>,
+    /// Servers recovery has already tried since the last good connection.
+    tried: Vec<String>,
+    gave_up: bool,
+    sampled: Option<Instant>,
+}
+
+/// How long a server may stay silent before recovery moves on.
+const RECOVER_AFTER: Duration = Duration::from_secs(30);
+/// How long recovery waits for each candidate's handshake.
+const RECOVER_HANDSHAKE: Duration = Duration::from_secs(10);
+const SAMPLE_EVERY: Duration = Duration::from_secs(300);
+const FIRST_SAMPLE_AFTER: Duration = Duration::from_secs(5);
+
+impl Session {
+    /// Record which server the tunnel is pointed at.
+    fn adopt(&mut self, pick: &net::Pick) {
+        self.station = pick.station;
+        self.place = pick.place.clone();
+        self.host = pick.hostname.clone();
+        self.country_id = pick.country_id;
+        self.city_id = pick.city_id;
+        self.since = Instant::now();
+        self.sampled = None;
+    }
+
+    /// Start afresh after a good connection.
+    fn settled(&mut self) {
+        self.down_since = None;
+        self.tried.clear();
+        self.gave_up = false;
+    }
+}
+
+/// Servers like the current one, best first, the current one included
+/// when Nord lists it: the same city, topped up from the same country,
+/// and never another country. Asked through the tunnel.
+fn similar(s: &Session) -> Result<Vec<net::Pick>> {
+    let mut list = match (&s.group, s.city_id) {
+        (Some(group), _) => net::fetch_servers(&net::Target::Group(group.clone()), 20)?,
+        (None, 0) => net::fetch_servers(&net::Target::Country(s.country_id), 10)?,
+        (None, city) => {
+            let mut list = net::fetch_servers(&net::Target::City(city), 10)?;
+            if list.len() < 4 {
+                list.extend(net::fetch_servers(&net::Target::Country(s.country_id), 10)?);
+            }
+            list
+        }
+    };
+    list.retain(|p| p.country_id == s.country_id);
+    let mut seen = Vec::new();
+    list.retain(|p| {
+        let new = !seen.contains(&p.hostname);
+        seen.push(p.hostname.clone());
+        new
+    });
+    Ok(list)
+}
+
+/// Every few minutes while the server answers: its load as Nord reports
+/// it, a round trip through the tunnel, and the similar servers recovery
+/// would use. Logged only; nothing acts on the numbers yet.
+fn sample(conn: u32, s: &mut Session) {
+    s.sampled = Some(Instant::now());
+    let round_trip = match net::tunnel_round_trip() {
+        Some(d) => format!("{}", d.as_millis()),
+        None => "none".to_owned(),
+    };
+    match similar(s) {
+        Ok(mut list) => {
+            let load = match list.iter().find(|p| p.hostname == s.host) {
+                Some(p) => format!("{}%", p.load),
+                None => "unlisted".to_owned(),
+            };
+            list.retain(|p| p.hostname != s.host);
+            let lowest = match list.iter().min_by_key(|p| p.load) {
+                Some(p) => format!("{} {}%", p.hostname, p.load),
+                None => "none".to_owned(),
+            };
+            log::event(
+                "sample",
+                &format!(
+                    "conn={conn} host={} up_s={} load={load} round_trip_ms={round_trip} similar={} lowest_load={lowest}",
+                    s.host,
+                    s.since.elapsed().as_secs(),
+                    list.len()
+                ),
+            );
+            s.alternatives = list;
+        }
+        Err(e) => log::event(
+            "sample",
+            &format!("conn={conn} host={} round_trip_ms={round_trip} server list failed: {e:#}", s.host),
+        ),
+    }
 }
 
 fn engage(tunnel: &net::Tunnel, station: Ipv4Addr) -> Result<wfp::KillSwitch> {
@@ -124,23 +233,38 @@ fn connect(conn: u32, pick: &net::Pick, kill_switch: bool) -> Result<Session> {
     let key = helpers::load_cached_key()?.context("no cached NordLynx key; run experiment 007 once to create it")?;
     let mut tunnel = net::Tunnel::create(key)?;
     log::event("adapter", &format!("conn={conn} created '{}'", net::ADAPTER_NAME));
-    tunnel.connect(pick.station, pick.key)?;
+    tunnel.connect(pick.station, pick.key, net::HANDSHAKE_TIMEOUT)?;
     tunnel.take_all_traffic()?;
     log::event("route", &format!("conn={conn} 0.0.0.0/1 and 128.0.0.0/1 through the tunnel; Nord's resolvers set on it"));
     let kill_switch = if kill_switch { Some(engage(&tunnel, pick.station)?) } else { None };
-    Ok(Session { tunnel, kill_switch, station: pick.station, place: pick.place.clone() })
+    Ok(Session {
+        tunnel,
+        kill_switch,
+        station: pick.station,
+        place: pick.place.clone(),
+        host: pick.hostname.clone(),
+        country_id: pick.country_id,
+        city_id: pick.city_id,
+        group: None,
+        since: Instant::now(),
+        down_since: None,
+        alternatives: Vec::new(),
+        tried: Vec::new(),
+        gave_up: false,
+        sampled: None,
+    })
 }
 
 /// Move a live session to another server. The adapter, its routes and the
 /// kill switch stay in place, so nothing leaves outside the tunnel.
-fn switch(session: &mut Session, pick: &net::Pick) -> Result<()> {
+fn switch(session: &mut Session, pick: &net::Pick, limit: Duration) -> Result<()> {
     if let Some(ks) = session.kill_switch.as_mut() {
         ks.permit_endpoint(SocketAddrV4::new(pick.station, helpers::WIREGUARD_PORT))?;
     }
-    session.tunnel.switch(pick.station, pick.key)?;
-    session.station = pick.station;
-    session.place = pick.place.clone();
-    Ok(())
+    // From here libtelio is pointed at the new server, whether or not it
+    // answers, so the session says so.
+    session.adopt(pick);
+    session.tunnel.switch(pick.station, pick.key, limit)
 }
 
 fn disconnect(session: Option<Session>) {
@@ -238,13 +362,21 @@ fn worker(commands: mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>) {
                 let result = net::fetch_server(&target).and_then(|pick| {
                     note_clock(pick.clock_offset);
                     match session.as_mut() {
-                        Some(s) => switch(s, &pick)?,
+                        Some(s) => switch(s, &pick, net::HANDSHAKE_TIMEOUT)?,
                         None => session = Some(connect(conn, &pick, wanted)?),
                     }
                     Ok(pick)
                 });
                 match result {
                     Ok(pick) => {
+                        if let Some(s) = session.as_mut() {
+                            s.settled();
+                            s.alternatives.clear();
+                            s.group = match &target {
+                                net::Target::Group(g) => Some(g.clone()),
+                                _ => None,
+                            };
+                        }
                         let engaged = session.as_ref().is_some_and(|s| s.kill_switch.is_some());
                         log::event(
                             "connected",
@@ -343,6 +475,13 @@ fn worker(commands: mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>) {
                     }
                 });
             }
+            Some(Command::Recover(on)) => {
+                log::event("user", if on { "if the server stops: move to a similar one" } else { "if the server stops: keep trying it" });
+                if let Some(s) = session.as_mut() {
+                    s.gave_up = false;
+                }
+                update(&|s| s.recover = on);
+            }
             Some(Command::Quit) => {
                 log::event("user", "quit");
                 disconnect(session.take());
@@ -352,8 +491,13 @@ fn worker(commands: mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>) {
             None => {}
         }
         // News from the tunnel since the last pass.
-        if let Some(s) = &session {
+        if let Some(s) = session.as_mut() {
             if let Some(up) = s.tunnel.poll() {
+                if up {
+                    s.settled();
+                } else if s.down_since.is_none() {
+                    s.down_since = Some(Instant::now());
+                }
                 let place = s.place.clone();
                 let holding = s.kill_switch.is_some();
                 log::event("tunnel", if up { "exit node connected" } else { "exit node not answering" });
@@ -367,6 +511,74 @@ fn worker(commands: mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>) {
                         });
                     }
                 });
+            }
+        }
+        // Recover: the server has been silent long enough, so try the next
+        // similar one. One candidate per pass, so the menu stays usable.
+        let recover = shared.lock().map(|s| s.recover).unwrap_or(false);
+        if let Some(s) = session.as_mut() {
+            let silent = s.down_since.map(|t| t.elapsed()).unwrap_or_default();
+            if recover && !s.gave_up && silent >= RECOVER_AFTER {
+                let next = s.alternatives.iter().find(|p| !s.tried.contains(&p.hostname)).cloned();
+                match next {
+                    None => {
+                        s.gave_up = true;
+                        log::event("recover", &format!("no similar server left to try; still retrying {}", s.host));
+                        update(&|sh| {
+                            sh.notice = Some("No similar server to move to. Still retrying; choose another server or Disconnect.".to_owned());
+                        });
+                    }
+                    Some(pick) => {
+                        conn += 1;
+                        let started = Instant::now();
+                        s.tried.push(pick.hostname.clone());
+                        log::event(
+                            "recover",
+                            &format!("conn={conn} {} silent for {} s; trying {} ({})", s.host, silent.as_secs(), pick.hostname, pick.place),
+                        );
+                        update(&|sh| sh.phase = Phase::Connecting(format!("{} (similar server)", pick.place)));
+                        let result = switch(s, &pick, RECOVER_HANDSHAKE);
+                        let engaged = s.kill_switch.is_some();
+                        match result {
+                            Ok(()) => {
+                                s.settled();
+                                log::event(
+                                    "connected",
+                                    &format!(
+                                        "conn={conn} host={} ip={} key={} place=\"{}\" load={}% took_ms={} moved by recovery on the same adapter; {}",
+                                        pick.hostname,
+                                        pick.station,
+                                        pick.key,
+                                        pick.place,
+                                        pick.load,
+                                        started.elapsed().as_millis(),
+                                        if engaged { "kill switch held throughout" } else { "kill switch off" }
+                                    ),
+                                );
+                                let group = s.group.clone();
+                                update(&|sh| {
+                                    sh.phase = Phase::Connected(pick.place.clone());
+                                    sh.at = pick.at;
+                                    sh.current = Some(Current { country: pick.country_id, city: pick.city_id, group: group.clone() });
+                                    sh.notice = Some(format!("The server stopped answering. Moved to {} ({}).", pick.place, pick.hostname));
+                                });
+                            }
+                            Err(e) => {
+                                log::event("recover", &format!("conn={conn} {} did not answer: {e:#}", pick.hostname));
+                                update(&|sh| sh.phase = Phase::Reconnecting(pick.place.clone()));
+                            }
+                        }
+                    }
+                }
+            }
+            // Sample only while the server answers: the request goes
+            // through the tunnel.
+            let due = match s.sampled {
+                None => s.since.elapsed() >= FIRST_SAMPLE_AFTER,
+                Some(t) => t.elapsed() >= SAMPLE_EVERY,
+            };
+            if due && s.down_since.is_none() {
+                sample(conn, s);
             }
         }
         if last_reference_check.elapsed() > Duration::from_secs(600) {
@@ -487,6 +699,7 @@ fn run() -> Result<()> {
         at: None,
         current: None,
         kill_switch: true,
+        recover: true,
         kill_switch_engaged: false,
         countries: Vec::new(),
         recent: load_recent(),

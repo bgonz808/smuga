@@ -30,6 +30,8 @@ const ID_KILL_SWITCH: usize = 3;
 const ID_LOG: usize = 4;
 const ID_QUIT: usize = 5;
 const ID_MAP: usize = 6;
+const ID_STAY: usize = 7;
+const ID_RECOVER: usize = 8;
 /// Entries that connect somewhere: this plus an index into a table built
 /// each time the menu opens.
 const ID_TARGET: usize = 100;
@@ -163,9 +165,9 @@ pub(crate) fn shared() -> Option<Arc<Mutex<Shared>>> {
 
 fn show_menu(hwnd: HWND) {
     let Some(app) = APP.get() else { return };
-    let (status, session, kill_switch, engaged, countries, recent, current) = {
+    let (status, session, kill_switch, engaged, countries, recent, current, recover) = {
         let Ok(s) = app.shared.lock() else { return };
-        (s.phase.text(), s.session, s.kill_switch, s.kill_switch_engaged, s.countries.clone(), s.recent.clone(), s.current.clone())
+        (s.phase.text(), s.session, s.kill_switch, s.kill_switch_engaged, s.countries.clone(), s.recent.clone(), s.current.clone(), s.recover)
     };
     // What each dynamic menu entry connects to; its id is ID_TARGET + index.
     let mut targets: Vec<(Target, String)> = Vec::new();
@@ -244,6 +246,11 @@ fn show_menu(hwnd: HWND) {
         add(menu, MF_STRING, ID_MAP, "Map...");
         AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
         add(menu, MF_STRING | if kill_switch { MF_CHECKED } else { 0 }, ID_KILL_SWITCH, "Kill switch");
+        let stops = CreatePopupMenu();
+        add(stops, MF_STRING | if recover { 0 } else { MF_CHECKED }, ID_STAY, "Keep trying the same server");
+        add(stops, MF_STRING | if recover { MF_CHECKED } else { 0 }, ID_RECOVER, "Move to a similar server after 30 s");
+        CheckMenuRadioItem(stops, 0, 1, if recover { 1 } else { 0 }, MF_BYPOSITION);
+        add(menu, MF_POPUP, stops as usize, "If the server stops answering");
         add(menu, MF_STRING | if session { 0 } else { MF_GRAYED }, ID_DISCONNECT, "Disconnect");
         AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
         add(menu, MF_STRING, ID_LOG, "Open log");
@@ -283,6 +290,8 @@ fn show_menu(hwnd: HWND) {
     match chosen {
         ID_DISCONNECT => send(Command::Disconnect),
         ID_KILL_SWITCH => send(Command::KillSwitch(!kill_switch)),
+        ID_STAY => send(Command::Recover(false)),
+        ID_RECOVER => send(Command::Recover(true)),
         ID_MAP => crate::map::show(),
         ID_LOG => {
             // We are elevated, so the viewer is too. Use Windows' own

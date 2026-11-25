@@ -50,6 +50,23 @@ it.
   permits of experiment 011.
 - If the tunnel stops answering, the kill switch stays and a
   notification says the internet is paused; libtelio keeps retrying.
+- "If the server stops answering" has two settings. "Keep trying the
+  same server" does only the above. "Move to a similar server after
+  30 s" (the default) then tries the similar servers from the last
+  sample, one at a time, 10 s each, on the same adapter with the kill
+  switch held. Similar means the same city, topped up from the same
+  country, and never another country. The list has to be fetched in
+  advance: once the server is silent, Nord's API cannot be reached
+  without leaving the tunnel.
+- A sample every five minutes while connected (first one after 5 s):
+  the server's load as Nord's recommendations report it, the time to
+  open a TCP connection to Nord's resolver through the tunnel, and the
+  similar servers. It is logged as `sample:` and nothing acts on it; it
+  is there to learn how load and round trip move before any rule for
+  moving off a working server is written.
+- Everything runs in one elevated process: menu, map, web requests and
+  JSON parsing beside the adapter and firewall work. That is a shortcut
+  of this experiment, not the design; see "What it is not".
 - It asks for elevation at start (one UAC prompt): creating the adapter
   and the firewall rules need it.
 - No GUI library and no new dependencies: the tray is about 250 lines
@@ -98,6 +115,23 @@ BYPASS_LLT_SECRETS=1 LIBCLANG_PATH=<llvm bin> PATH=<protoc and go>:$PATH \
 Copy upstream `wireguard.dll` 0.10.1 beside the exe and start it.
 
 ## Result
+
+Size beside the official client on the owner's machine, 2026-11-25
+(NordVPN 8.16.1 installed, its window closed, not connected):
+
+| | Official client | This experiment |
+|---|---|---|
+| Installed files | 796 MB in `Program Files\NordVPN` (1,276 files), 908 MB with its updater and data folders | 7.4 MB: the program 6.1 MB, `wireguard.dll` 1.3 MB |
+| Of which | Threat Protection 296 MB; two versions kept, 212 MB and 211 MB; diagnostics 59 MB | |
+| Background processes | `nordvpn-service` 272 MB working set (131 MB private), `NordUpdateService` 67 MB (77 MB private) | 20 MB working set before connecting |
+| Services running as LocalSystem | two running at boot, one more installed | none; one process, elevated, started by the user |
+
+Not like for like: the official client does far more (Threat
+Protection, meshnet, updater, a full window), and its figures are with
+its window closed. Ours while connected has not been measured.
+
+Recovery and sampling are built and have not been seen working: no
+server has gone silent yet.
 
 First version, from the owner's log (`conn` numbers did not exist yet):
 

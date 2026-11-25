@@ -21,7 +21,7 @@ use telio_core::{
 use crate::helpers::*;
 
 pub(crate) const ADAPTER_NAME: &str = "smuga";
-const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(45);
+pub(crate) const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(45);
 /// Nord's resolvers, as hard-coded in nordvpnlite's `config.rs`.
 pub(crate) const NORD_DNS: [Ipv4Addr; 2] = [Ipv4Addr::new(103, 86, 96, 100), Ipv4Addr::new(103, 86, 99, 100)];
 
@@ -145,6 +145,7 @@ struct City {
     name: String,
 }
 
+#[derive(Clone)]
 pub(crate) struct Pick {
     pub(crate) hostname: String,
     pub(crate) station: Ipv4Addr,
@@ -176,10 +177,24 @@ fn http_date(s: &str) -> Option<i64> {
 
 /// The server Nord recommends for the target.
 pub(crate) fn fetch_server(target: &Target) -> Result<Pick> {
+    fetch_servers(target, 1)?.into_iter().next().context("no server recommended")
+}
+
+/// Round trip through the tunnel, roughly: how long a TCP connection to
+/// Nord's resolver takes to open. None when it does not open in 2 s.
+pub(crate) fn tunnel_round_trip() -> Option<Duration> {
+    let started = Instant::now();
+    std::net::TcpStream::connect_timeout(&SocketAddr::new(NORD_DNS[0].into(), 53), Duration::from_secs(2)).ok()?;
+    Some(started.elapsed())
+}
+
+/// Nord's recommendations for the target, best first. Servers the tunnel
+/// cannot use (no WireGuard key, no IPv4 address) are left out.
+pub(crate) fn fetch_servers(target: &Target, limit: u32) -> Result<Vec<Pick>> {
     let mut query = vec![
         ("filters[servers_technologies][id]", WIREGUARD_TECH_ID.to_string()),
         ("filters[servers_technologies][pivot][status]", "online".to_string()),
-        ("limit", "1".to_string()),
+        ("limit", limit.to_string()),
     ];
     match target {
         Target::Fastest => {}
@@ -199,26 +214,26 @@ pub(crate) fn fetch_server(target: &Target) -> Result<Pick> {
         .and_then(http_date)
         .map(|server| server - crate::log::unix_now());
     let servers: Vec<Recommended> = resp.json()?;
-    let s = servers.into_iter().next().context("no server recommended")?;
-    let key = s
-        .technologies
-        .iter()
-        .filter(|t| t.id == WIREGUARD_TECH_ID)
-        .flat_map(|t| &t.metadata)
-        .find(|m| m.name == "public_key")
-        .context("server has no WireGuard public key")?
-        .value
-        .parse::<PublicKey>()
-        .map_err(|_| anyhow!("could not parse the server public key"))?;
-    let IpAddr::V4(station) = s.station else { bail!("server has no IPv4 address") };
-    let place = s
-        .locations
-        .first()
-        .map(|l| format!("{}, {}", l.country.name, l.country.city.name))
-        .unwrap_or_else(|| s.hostname.clone());
-    let at = s.locations.first().map(|l| (l.latitude, l.longitude));
-    let (country_id, city_id) = s.locations.first().map(|l| (l.country.id, l.country.city.id)).unwrap_or((0, 0));
-    Ok(Pick { hostname: s.hostname, station, key, place, country_id, city_id, load: s.load, at, clock_offset })
+    let mut picks = Vec::new();
+    for s in servers {
+        let key = s
+            .technologies
+            .iter()
+            .filter(|t| t.id == WIREGUARD_TECH_ID)
+            .flat_map(|t| &t.metadata)
+            .find(|m| m.name == "public_key")
+            .and_then(|m| m.value.parse::<PublicKey>().ok());
+        let (Some(key), IpAddr::V4(station)) = (key, s.station) else { continue };
+        let place = s
+            .locations
+            .first()
+            .map(|l| format!("{}, {}", l.country.name, l.country.city.name))
+            .unwrap_or_else(|| s.hostname.clone());
+        let at = s.locations.first().map(|l| (l.latitude, l.longitude));
+        let (country_id, city_id) = s.locations.first().map(|l| (l.country.id, l.country.city.id)).unwrap_or((0, 0));
+        picks.push(Pick { hostname: s.hostname, station, key, place, country_id, city_id, load: s.load, at, clock_offset });
+    }
+    Ok(picks)
 }
 
 pub(crate) struct Tunnel {
@@ -259,7 +274,7 @@ impl Tunnel {
         Ok(tunnel)
     }
 
-    pub(crate) fn connect(&mut self, station: Ipv4Addr, server_key: PublicKey) -> Result<()> {
+    pub(crate) fn connect(&mut self, station: Ipv4Addr, server_key: PublicKey, limit: Duration) -> Result<()> {
         let config = Arc::new(VpnConnectionConfigBuilder::new(
             server_key,
             SocketAddr::new(station.into(), WIREGUARD_PORT),
@@ -270,7 +285,7 @@ impl Tunnel {
             .connect_exit_node(config)
             .map_err(|e| anyhow!("connect failed: {e:?}"))?;
         loop {
-            let left = HANDSHAKE_TIMEOUT
+            let left = limit
                 .checked_sub(started.elapsed())
                 .context("no handshake within the timeout")?;
             match self.events.recv_timeout(left) {
@@ -281,18 +296,18 @@ impl Tunnel {
                         }
                     }
                 }
-                Err(_) => bail!("no handshake within {} s", HANDSHAKE_TIMEOUT.as_secs()),
+                Err(_) => bail!("no handshake within {} s", limit.as_secs()),
             }
         }
     }
 
     /// Move to another server on the same adapter, so routes and firewall
     /// rules stay in place throughout.
-    pub(crate) fn switch(&mut self, station: Ipv4Addr, server_key: PublicKey) -> Result<()> {
+    pub(crate) fn switch(&mut self, station: Ipv4Addr, server_key: PublicKey, limit: Duration) -> Result<()> {
         let _ = self.device.disconnect_exit_nodes();
         // Forget news about the old server.
         while self.events.try_recv().is_ok() {}
-        self.connect(station, server_key)
+        self.connect(station, server_key, limit)
     }
 
     /// Send everything through the tunnel: two half-default routes, which
