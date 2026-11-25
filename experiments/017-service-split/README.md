@@ -169,7 +169,20 @@ through the service manager, and `smuga-tray --check` runs the tray's
 own path (exit 0 when the service answers and is believed); it returns
 0 from an unelevated shell against the installed service.
 
-Not yet done: a connection through the service, the kill switch from
+First connection through the service, by the owner from the unelevated
+tray, no UAC prompt (service log, 2026-11-25):
+
+| Step | Result |
+|---|---|
+| Connect to Luxembourg: click to kill switch engaged | 1.8 s, 46 filters |
+| First sample, 6 s in | load 8%, round trip 148 ms, 9 similar servers known |
+| Disconnect | 1.2 s; adapter, routes and rules removed |
+| Memory afterwards | service 19 MB working set (5 MB private), tray 22 MB (4 MB private) |
+
+The owner also switched server; the log has no second connection, so
+that click did not reach the service. Not yet explained.
+
+Not yet done: a switch through the service, the kill switch from
 the menu, the fake-pipe case, a second user, low-integrity and
 app-container callers, killing the service. They are listed in
 `docs/dev/design/hardening.md` with the work and decisions filed for
