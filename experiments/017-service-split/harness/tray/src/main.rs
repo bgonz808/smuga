@@ -1,0 +1,242 @@
+//! Experiment 017: the unprivileged half. The notification-area icon,
+//! its menu and the map, running as the signed-in user with no
+//! elevation. It reads Nord's public country list itself and asks the
+//! service, over a named pipe, for everything else.
+//!
+//!   smuga-tray                       the icon
+//!   smuga-tray --kill-switch on|off  send that one request and exit;
+//!                                    the tray starts this elevated
+#![windows_subsystem = "windows"]
+
+mod link;
+mod log;
+mod map;
+mod net;
+#[path = "../../shared/proto.rs"]
+#[allow(dead_code)]
+mod proto;
+mod tray;
+
+use std::{
+    path::PathBuf,
+    sync::{mpsc, Arc, Mutex},
+    time::Duration,
+};
+
+pub(crate) use proto::{Current, Phase};
+use proto::{Request, Response};
+
+pub(crate) enum Command {
+    /// Connect to Nord's recommendation for the target; the label is for display.
+    Connect(net::Target, String),
+    Disconnect,
+    /// Needs an administrator: the tray starts an elevated copy of itself.
+    KillSwitch(bool),
+    Recover(bool),
+    /// Close the icon. The service, and any connection, stay as they are.
+    Quit,
+}
+
+/// What the menu and map show: the service's status plus what the tray
+/// keeps itself.
+pub(crate) struct Shared {
+    pub(crate) phase: Phase,
+    pub(crate) session: bool,
+    pub(crate) at: Option<(f64, f64)>,
+    pub(crate) current: Option<Current>,
+    pub(crate) kill_switch: bool,
+    pub(crate) kill_switch_engaged: bool,
+    pub(crate) recover: bool,
+    pub(crate) countries: Vec<net::Country>,
+    /// Most recent first, at most five. The user's own list, kept in the
+    /// user's own folder.
+    pub(crate) recent: Vec<(net::Target, String)>,
+    /// A message to show once as a notification.
+    pub(crate) notice: Option<String>,
+    pub(crate) quit: bool,
+}
+
+fn recent_path() -> PathBuf {
+    PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_else(|| ".".into())).join("smuga").join("tray.recent")
+}
+
+/// One line each: kind, id or identifier, label; tab-separated.
+fn load_recent() -> Vec<(net::Target, String)> {
+    let text = std::fs::read_to_string(recent_path()).unwrap_or_default();
+    text.lines()
+        .filter_map(|line| {
+            let mut parts = line.splitn(3, '\t');
+            let (kind, value, label) = (parts.next()?, parts.next()?, parts.next()?);
+            let target = match kind {
+                "country" => net::Target::Country(value.parse().ok()?),
+                "city" => net::Target::City(value.parse().ok()?),
+                "group" if proto::GROUPS.contains(&value) => net::Target::Group(value.to_owned()),
+                _ => return None,
+            };
+            Some((target, proto::tidy(label, 80)))
+        })
+        .take(5)
+        .collect()
+}
+
+fn save_recent(list: &[(net::Target, String)]) {
+    let text: String = list
+        .iter()
+        .filter_map(|(target, label)| match target {
+            net::Target::Fastest => None,
+            net::Target::Country(id) => Some(format!("country\t{id}\t{label}\n")),
+            net::Target::City(id) => Some(format!("city\t{id}\t{label}\n")),
+            net::Target::Group(g) => Some(format!("group\t{g}\t{label}\n")),
+        })
+        .collect();
+    let path = recent_path();
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let _ = std::fs::write(path, text);
+}
+
+/// Start an elevated copy of this program to change the kill switch.
+/// Windows asks the user; the service checks the caller for itself.
+fn ask_elevated(on: bool) {
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    let Ok(exe) = std::env::current_exe() else { return };
+    let (verb, exe) = (tray::wide("runas"), tray::wide(&exe.to_string_lossy()));
+    let arguments = tray::wide(if on { "--kill-switch on" } else { "--kill-switch off" });
+    // SAFETY: NUL-terminated strings that outlive the call.
+    unsafe { ShellExecuteW(std::ptr::null_mut(), verb.as_ptr(), exe.as_ptr(), arguments.as_ptr(), std::ptr::null(), 1) };
+}
+
+/// Sends the menu's commands to the service and keeps `shared` in step
+/// with the service's status.
+fn link(commands: mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>) {
+    let update = |f: &dyn Fn(&mut Shared)| {
+        if let Ok(mut s) = shared.lock() {
+            f(&mut s);
+        }
+        tray::state_changed();
+    };
+    let ask = |request: Request| match link::request(&request) {
+        Ok(Response::Refused(why)) => update(&|s| s.notice = Some(why.clone())),
+        Ok(_) => {}
+        Err(e) => update(&|s| s.notice = Some(format!("The service did not answer: {e:#}"))),
+    };
+    // The number of the last message shown; None until the first status,
+    // so a message from before the tray started is not shown again.
+    let mut seen: Option<u64> = None;
+    loop {
+        match commands.recv_timeout(Duration::from_millis(1000)) {
+            Ok(Command::Connect(target, label)) => {
+                if target != net::Target::Fastest {
+                    update(&|s| {
+                        s.recent.retain(|(t, _)| *t != target);
+                        s.recent.insert(0, (target.clone(), label.clone()));
+                        s.recent.truncate(5);
+                        save_recent(&s.recent);
+                    });
+                }
+                ask(Request::Connect { target, label });
+            }
+            Ok(Command::Disconnect) => ask(Request::Disconnect),
+            Ok(Command::Recover(on)) => ask(Request::Recover { on }),
+            Ok(Command::KillSwitch(on)) => ask_elevated(on),
+            Ok(Command::Quit) | Err(mpsc::RecvTimeoutError::Disconnected) => {
+                update(&|s| s.quit = true);
+                return;
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+        }
+        match link::request(&Request::Status) {
+            Ok(Response::Status(status)) => {
+                let number = status.notice.as_ref().map(|(n, _)| *n).unwrap_or(0);
+                let fresh = seen.is_some_and(|s| number > s);
+                seen = Some(number);
+                update(&|s| {
+                    s.phase = status.phase.clone();
+                    s.session = status.session;
+                    s.at = status.at;
+                    s.current = status.current.clone();
+                    s.kill_switch = status.kill_switch;
+                    s.kill_switch_engaged = status.kill_switch_engaged;
+                    s.recover = status.recover;
+                    if fresh {
+                        s.notice = status.notice.as_ref().map(|(_, text)| text.clone());
+                    }
+                });
+            }
+            Ok(_) => {}
+            Err(e) => {
+                let why = proto::tidy(&format!("{e:#}"), 120);
+                let changed = shared.lock().map(|s| s.phase != Phase::NoService(why.clone())).unwrap_or(false);
+                if changed {
+                    update(&|s| {
+                        s.phase = Phase::NoService(why.clone());
+                        s.session = false;
+                        s.at = None;
+                        s.current = None;
+                        s.kill_switch_engaged = false;
+                    });
+                }
+            }
+        }
+    }
+}
+
+fn already_running() -> bool {
+    use windows_sys::Win32::{
+        Foundation::{GetLastError, ERROR_ALREADY_EXISTS},
+        System::Threading::CreateMutexW,
+    };
+    // "Local": one tray per signed-in session.
+    let name = tray::wide("Local\\smuga-tray-poc-017");
+    // SAFETY: NUL-terminated name; the handle is kept until the process ends.
+    unsafe {
+        let handle = CreateMutexW(std::ptr::null(), 0, name.as_ptr());
+        handle.is_null() || GetLastError() == ERROR_ALREADY_EXISTS
+    }
+}
+
+fn main() {
+    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    if let [flag, value] = arguments.as_slice() {
+        if flag == "--kill-switch" && (value == "on" || value == "off") {
+            let ok = matches!(link::request(&Request::KillSwitch { on: value == "on" }), Ok(Response::Accepted));
+            std::process::exit(if ok { 0 } else { 1 });
+        }
+    }
+    if already_running() {
+        return;
+    }
+    let shared = Arc::new(Mutex::new(Shared {
+        phase: Phase::NoService("not asked yet".into()),
+        session: false,
+        at: None,
+        current: None,
+        kill_switch: true,
+        kill_switch_engaged: false,
+        recover: true,
+        countries: Vec::new(),
+        recent: load_recent(),
+        notice: None,
+        quit: false,
+    }));
+    // The country list: public, fetched and parsed here. Tried again
+    // until it arrives; with the kill switch holding and no tunnel, it
+    // cannot.
+    let for_list = shared.clone();
+    std::thread::spawn(move || loop {
+        if let Ok(list) = net::fetch_countries() {
+            if let Ok(mut s) = for_list.lock() {
+                s.countries = list;
+            }
+            tray::state_changed();
+            return;
+        }
+        std::thread::sleep(Duration::from_secs(30));
+    });
+    let (tx, rx) = mpsc::channel();
+    let for_link = shared.clone();
+    let worker = std::thread::spawn(move || link(rx, for_link));
+    let _ = tray::run(tx, shared);
+    let _ = worker.join();
+}

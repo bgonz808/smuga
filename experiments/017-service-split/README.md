@@ -1,0 +1,120 @@
+# Experiment 017: service and tray, split by privilege
+
+Status: built, not yet run.
+
+## Question
+
+Experiment 016 is one elevated program: the menu, the map, the web
+requests and the JSON parsing run with the same rights as the adapter
+and firewall work. Can the same features run as two programs, a
+privileged service that does only the privileged work and a tray with
+no elevation, with no UAC prompt in daily use?
+
+## What it is
+
+`harness/` is one workspace that builds two programs.
+
+| Program | Runs as | Size | Does |
+|---|---|---|---|
+| `smuga-service.exe` | LocalSystem, a Windows service that starts with Windows | 6.1 MB | Tunnel (libtelio), routes, firewall rules, the key, recovery, sampling, the log |
+| `smuga-tray.exe` | The signed-in user, not elevated | 2.9 MB | Icon, menu, map, the country list, recent places |
+
+They talk over a named pipe, `\\.\pipe\smuga-poc`: one line of JSON
+each way per connection. The messages are in `harness/shared/proto.rs`,
+compiled into both.
+
+### What the unprivileged side can ask
+
+| Request | Who may send it |
+|---|---|
+| Status | Any signed-in user |
+| Connect to: fastest, a country number, a city number, Double VPN or Onion over VPN | Any signed-in user |
+| Disconnect | Any signed-in user |
+| Move to a similar server when this one stops, on or off | Any signed-in user |
+| Kill switch on or off | An elevated administrator only |
+
+The tray can name a place, never a server. The service asks Nord which
+server that is and what its key is. A program running as the user
+therefore cannot point the computer's traffic at a server of its own
+choosing; it can choose among Nord's.
+
+The kill switch entry starts an elevated copy of the tray (one UAC
+prompt) that sends the one request. The service does not take the
+tray's word for it: it checks the caller's token itself.
+
+Disconnect is open to any signed-in user and it releases the kill
+switch, as the Standard preset in `docs/dev/design/protection-settings.md`
+has it. The stricter presets are not built here.
+
+### How each side checks the other
+
+- **Service checks client.** The pipe admits SYSTEM, administrators and
+  interactive users, and refuses network clients. Users get read and
+  write of data only. The permission is spelled out bit by bit because
+  the usual "generic write" also grants creating further instances of
+  the pipe, with which a user's program could answer in the service's
+  place. For the kill switch request the service identifies the caller
+  (the client allows identification, not impersonation) and tests for
+  the enabled Administrators group.
+- **Client checks service.** If the service is not running, any program
+  can create a pipe of that name and report "Connected". Before
+  believing a reply the tray asks Windows which process owns the pipe
+  and compares its path with the installed service, a file only
+  administrators can replace.
+- **A stuck client** is cut after five seconds, and at most eight
+  connections are open at once.
+
+### Where things live
+
+Everything is under `C:\Program Files\smuga-poc`, which only
+administrators can change:
+
+| Path | Who can read it |
+|---|---|
+| `smuga-service.exe`, `smuga-tray.exe`, `wireguard.dll` | Everyone |
+| `data\service.log`, `data\settings` | Everyone (the log names servers and addresses) |
+| `data\secret\nordlynx-key.dpapi` | SYSTEM and administrators only |
+
+The key is encrypted to the machine, not to a user, so that SYSTEM can
+read it. Any program on the computer could decrypt that file if it
+could read it, so the folder's permissions are the protection.
+`install` makes it from the user-encrypted key experiment 007 cached.
+
+The tray's recent places stay in the user's own folder: they are the
+user's, and the service never reads them.
+
+## What it is not
+
+| Missing | Note |
+|---|---|
+| A least-privilege service account | LocalSystem. The product should drop what it does not need |
+| Web requests outside the privileged process | The service still fetches and parses Nord's recommendations as SYSTEM. A separate low-privilege fetcher is the next step if we want it |
+| Persistent firewall rules | Still a dynamic session: if the service dies, the rules go |
+| The stricter presets | Disconnect and Recover are open to any user |
+| Per-user separation | Any signed-in user controls the one connection |
+| Push | The tray asks for status once a second; each ask is a new pipe connection and two short-lived threads in the service |
+| A log only administrators can read | Users can read the service log |
+| An installer | `smuga-service install` copies files and registers the service |
+| Sign-in | The key comes from experiment 007's cache |
+
+## Reproduce
+
+Build, in `harness/` (as experiment 016, without a package name):
+
+```
+cargo auditable build --locked --offline --release --target x86_64-pc-windows-msvc
+```
+
+Put `wireguard.dll` (experiment 013) beside the two programs, then:
+
+```
+smuga-service.exe install      # one UAC prompt
+"C:\Program Files\smuga-poc\smuga-tray.exe"
+smuga-service.exe uninstall    # one UAC prompt; removes the folder and the key copy
+```
+
+Quit experiment 016's tray first: both name their adapter `smuga`.
+
+## Result
+
+None yet.

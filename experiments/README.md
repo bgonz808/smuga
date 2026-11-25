@@ -20,7 +20,8 @@ and never reused.
 | 013 | Does the tunnel work on a machine that never had Nord's client? | Yes, on a clean Windows 11 Pro virtual machine with the WireGuard project's own `wireguard.dll`, once the harness is built with the C runtime linked in; a clean Windows lacks `VCRUNTIME140.dll`. The driver stays installed after the adapter is removed |
 | 014 | Can Windows' own encrypted DNS be switched on for the tunnel adapter? | Yes, for DoH: with port 53 blocked, names resolve when the resolver is set as DoH and fail when it is set as plain. Windows keeps the settings after the adapter is gone, so they must be cleaned up |
 | 015 | Which kill-switch filters outlive the process and a reboot, and can another process remove them? | In a virtual machine: static filters survive the process but not a reboot; persistent ones survive both; boot-time ones do nothing once the filtering service runs. A separate process removed everything by provider. In that machine the network was not usable until about 1.5 s after the filtering service was running, so persistent filters alone left no gap; boot-time filters were never seen to act. Safe Mode with Networking loaded the persistent filters and nothing connected; minimal Safe Mode had no network and no filtering service |
-| 016 | Can the proven pieces be assembled into a usable tray program? | Yes for the first version: 6.4 MB, connects in 0.9 s from a native menu. A second version (regions, cities, a 2.4 KB world map, kill switch held while switching) is built, not yet run |
+| 016 | Can the proven pieces be assembled into a usable tray program? | Yes: 6.1 MB, connects in 1 to 2 s from a native menu, switches server in 1.1 s on the same adapter. Regions, cities, a 2.4 KB world map, recovery and sampling (the last two not yet seen working). One elevated process, which 017 splits |
+| 017 | Can the same features run as a SYSTEM service plus a tray with no elevation? | Built, not yet run |
 
 ## Folder shape
 
