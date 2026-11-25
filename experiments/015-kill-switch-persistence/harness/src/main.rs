@@ -5,6 +5,7 @@
 //!   smuga-exp-015 status
 //!   smuga-exp-015 off
 //!   smuga-exp-015 probe
+//!   smuga-exp-015 bootprobe IP:PORT LOGFILE   (as a service; see bootprobe.rs)
 //!
 //! `engage` installs a "block everything but loopback" policy at the four
 //! layers used since experiment 008 and EXITS, leaving it in place. Unlike
@@ -13,6 +14,8 @@
 //!
 //! This can leave a machine without a network across reboots. Run it in
 //! the virtual machine from experiment 013, not on a machine you need.
+
+mod bootprobe;
 
 use std::{
     net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream},
@@ -278,6 +281,7 @@ fn main() -> Result<()> {
         ["status"] => status(),
         ["off"] => off(),
         ["probe"] => probe(),
+        ["bootprobe", target, log] => bootprobe::run(target.parse().context("target must be IP:PORT")?, (*log).to_owned()),
         _ => bail!("use: engage static|persistent|boot|persistent+boot, status, off, probe"),
     }
 }
