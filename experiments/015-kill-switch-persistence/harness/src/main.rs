@@ -5,7 +5,7 @@
 //!   smuga-exp-015 status
 //!   smuga-exp-015 off
 //!   smuga-exp-015 probe
-//!   smuga-exp-015 bootprobe IP:PORT LOGFILE   (as a service; see bootprobe.rs)
+//!   smuga-exp-015 bootprobe IP:PORT LOGFILE [SECS] [leave-safe-mode]   (as a service; see bootprobe.rs)
 //!
 //! `engage` installs a "block everything but loopback" policy at the four
 //! layers used since experiment 008 and EXITS, leaving it in place. Unlike
@@ -281,7 +281,12 @@ fn main() -> Result<()> {
         ["status"] => status(),
         ["off"] => off(),
         ["probe"] => probe(),
-        ["bootprobe", target, log] => bootprobe::run(target.parse().context("target must be IP:PORT")?, (*log).to_owned()),
+        ["bootprobe", target, log, rest @ ..] => bootprobe::run(bootprobe::Args {
+            target: target.parse().context("target must be IP:PORT")?,
+            log: (*log).to_owned(),
+            hold: Duration::from_secs(rest.iter().find_map(|a| a.parse().ok()).unwrap_or(15)),
+            leave_safe_mode: rest.contains(&"leave-safe-mode"),
+        }),
         _ => bail!("use: engage static|persistent|boot|persistent+boot, status, off, probe"),
     }
 }
