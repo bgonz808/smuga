@@ -5,7 +5,7 @@
 //! are loaded, and do boot-time filters close it?
 //!
 //! Registered by scripts/run-boot.ps1 with:
-//!   smuga-exp-015.exe bootprobe <IP:PORT> <LOG FILE> [HOLD SECONDS] [leave-safe-mode]
+//!   smuga-exp-015.exe bootprobe <IP:PORT> <LOG FILE> [HOLD SECONDS] [leave-safe-mode] [wg=DLL]
 //!
 //! With `leave-safe-mode`, a run that finds itself in Safe Mode ends by
 //! clearing the Safe Mode boot option and restarting, so an unattended
@@ -31,6 +31,8 @@ pub(crate) struct Args {
     /// Keep sampling until the filtering service has run this long.
     pub(crate) hold: Duration,
     pub(crate) leave_safe_mode: bool,
+    /// In Safe Mode, also try the WireGuard driver with this wireguard.dll.
+    pub(crate) wg_dll: Option<String>,
 }
 static ARGS: OnceLock<Args> = OnceLock::new();
 
@@ -165,6 +167,21 @@ fn sample(args: &Args, safe: &str) -> std::io::Result<()> {
     match crate::Engine::open().and_then(|e| e.our_filters()) {
         Ok(f) => writeln!(file, "filters={}", f.len())?,
         Err(e) => writeln!(file, "filters=unavailable ({e})")?,
+    }
+    if let (Some(dll), true) = (&args.wg_dll, safe != "none") {
+        // On another thread with a limit: if creating the adapter hangs,
+        // the machine must still leave Safe Mode.
+        let (tx, rx) = std::sync::mpsc::channel();
+        let dll = dll.clone();
+        std::thread::spawn(move || tx.send(crate::wg::test(&dll)));
+        match rx.recv_timeout(Duration::from_secs(90)) {
+            Ok(lines) => {
+                for line in lines {
+                    writeln!(file, "{line}")?;
+                }
+            }
+            Err(_) => writeln!(file, "wg timed-out after 90 s")?,
+        }
     }
     writeln!(file, "done")?;
     Ok(())

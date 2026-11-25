@@ -143,6 +143,8 @@ Two things follow for the strict end that the other two do not need:
   strict setting would remove it entirely until the mode is changed.
 - The notice in point 3 above matters most here.
 
-Open, for the owner: whether these become three named presets in the
-settings screen, or stay as the separate switches with the first row as
-the default.
+Owner, 2026-11-25: both the notice and the pause that cannot be invoked
+are to be supported, and every setting above is to be implemented. How
+they are laid out (named presets, separate switches, or both) is open
+until the owner has seen layouts. Whether the notice appears in every
+blocking mode or only the strictest, and how it is worded, is also open.

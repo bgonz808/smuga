@@ -5,7 +5,7 @@
 //!   smuga-exp-015 status
 //!   smuga-exp-015 off
 //!   smuga-exp-015 probe
-//!   smuga-exp-015 bootprobe IP:PORT LOGFILE [SECS] [leave-safe-mode]   (as a service; see bootprobe.rs)
+//!   smuga-exp-015 bootprobe IP:PORT LOGFILE [SECS] [leave-safe-mode] [wg=DLL]   (as a service; see bootprobe.rs)
 //!
 //! `engage` installs a "block everything but loopback" policy at the four
 //! layers used since experiment 008 and EXITS, leaving it in place. Unlike
@@ -16,6 +16,7 @@
 //! the virtual machine from experiment 013, not on a machine you need.
 
 mod bootprobe;
+mod wg;
 
 use std::{
     net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream},
@@ -286,7 +287,12 @@ fn main() -> Result<()> {
             log: (*log).to_owned(),
             hold: Duration::from_secs(rest.iter().find_map(|a| a.parse().ok()).unwrap_or(15)),
             leave_safe_mode: rest.contains(&"leave-safe-mode"),
+            wg_dll: rest.iter().find_map(|a| a.strip_prefix("wg=")).map(str::to_owned),
         }),
+        ["wgtest", dll] => {
+            wg::test(dll).iter().for_each(|l| println!("{l}"));
+            Ok(())
+        }
         _ => bail!("use: engage static|persistent|boot|persistent+boot, status, off, probe"),
     }
 }
