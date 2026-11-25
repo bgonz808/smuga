@@ -1,0 +1,24 @@
+[package]
+name = "smuga-exp-015"
+version = "0.0.0"
+edition = "2021"
+license = "GPL-3.0-only"
+publish = false
+
+# Standalone workspace: an experiment, never a dependency of the product.
+# No libtelio here: this experiment is about firewall objects only.
+[workspace]
+
+[dependencies]
+anyhow = "1"
+windows-sys = { version = "0.61", features = [
+  "Win32_Foundation",
+  "Win32_NetworkManagement_WindowsFilteringPlatform",
+  "Win32_Security",
+  "Win32_System_Rpc",
+] }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
