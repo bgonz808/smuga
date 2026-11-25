@@ -118,10 +118,19 @@ fn link(commands: mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>) {
         }
         tray::state_changed();
     };
-    let ask = |request: Request| match link::request(&request) {
-        Ok(Response::Refused(why)) => update(&|s| s.notice = Some(why.clone())),
-        Ok(_) => {}
-        Err(e) => update(&|s| s.notice = Some(format!("The service did not answer: {e:#}"))),
+    let ask = |request: Request| {
+        let what = format!("{request:?}");
+        match link::request(&request) {
+            Ok(Response::Refused(why)) => {
+                log::event("refused", &format!("{what}: {why}"));
+                update(&|s| s.notice = Some(why.clone()));
+            }
+            Ok(_) => log::event("sent", &what),
+            Err(e) => {
+                log::event("failed", &format!("{what}: {e:#}"));
+                update(&|s| s.notice = Some(format!("The service did not answer: {e:#}")));
+            }
+        }
     };
     // The number of the last message shown; None until the first status,
     // so a message from before the tray started is not shown again.
@@ -182,6 +191,54 @@ fn link(commands: mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>) {
             }
         }
     }
+}
+
+// The registry calls, declared here so the build needs no further
+// Windows feature. The "Run" key of the signed-in user: Windows starts
+// what it lists at sign-in. It is the user's own, so no elevation.
+#[link(name = "advapi32")]
+extern "system" {
+    fn RegSetKeyValueW(key: isize, subkey: *const u16, value: *const u16, kind: u32, data: *const core::ffi::c_void, bytes: u32) -> i32;
+    fn RegDeleteKeyValueW(key: isize, subkey: *const u16, value: *const u16) -> i32;
+    fn RegGetValueW(key: isize, subkey: *const u16, value: *const u16, flags: u32, kind: *mut u32, data: *mut core::ffi::c_void, bytes: *mut u32) -> i32;
+}
+const CURRENT_USER: isize = 0x8000_0001u32 as i32 as isize;
+const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+const RUN_VALUE: &str = "smuga-tray";
+
+/// What the Run entry should say: this program, quoted.
+fn run_command() -> Option<String> {
+    Some(format!("\"{}\"", std::env::current_exe().ok()?.to_string_lossy()))
+}
+
+/// Whether Windows starts this very program at sign-in.
+pub(crate) fn starts_at_sign_in() -> bool {
+    let Some(wanted) = run_command() else { return false };
+    let mut text = [0u16; 600];
+    let mut bytes = (text.len() * 2) as u32;
+    // SAFETY: NUL-terminated names; the buffer and its size in bytes are
+    // passed together. 2 = accept only a string value.
+    let found = unsafe {
+        RegGetValueW(CURRENT_USER, tray::wide(RUN_KEY).as_ptr(), tray::wide(RUN_VALUE).as_ptr(), 2, std::ptr::null_mut(), text.as_mut_ptr().cast(), &mut bytes)
+    } == 0;
+    let length = text.iter().position(|c| *c == 0).unwrap_or(0);
+    found && String::from_utf16_lossy(&text[..length]).eq_ignore_ascii_case(&wanted)
+}
+
+pub(crate) fn set_start_at_sign_in(on: bool) {
+    let (key, value) = (tray::wide(RUN_KEY), tray::wide(RUN_VALUE));
+    // SAFETY: NUL-terminated strings; the data length is in bytes and
+    // includes the terminator. 1 = a string value.
+    let status = unsafe {
+        match (on, run_command()) {
+            (true, Some(command)) => {
+                let data = tray::wide(&command);
+                RegSetKeyValueW(CURRENT_USER, key.as_ptr(), value.as_ptr(), 1, data.as_ptr().cast(), (data.len() * 2) as u32)
+            }
+            _ => RegDeleteKeyValueW(CURRENT_USER, key.as_ptr(), value.as_ptr()),
+        }
+    };
+    log::event("setting", &format!("start at sign-in {}: {}", if on { "on" } else { "off" }, if status == 0 { "done".to_owned() } else { format!("error {status}") }));
 }
 
 fn already_running() -> bool {

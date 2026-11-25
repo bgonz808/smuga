@@ -33,6 +33,7 @@ const ID_QUIT: usize = 5;
 const ID_MAP: usize = 6;
 const ID_STAY: usize = 7;
 const ID_RECOVER: usize = 8;
+const ID_AUTOSTART: usize = 9;
 /// Entries that connect somewhere: this plus an index into a table built
 /// each time the menu opens.
 const ID_TARGET: usize = 100;
@@ -153,10 +154,9 @@ unsafe extern "system" fn menu_filter(code: i32, wparam: WPARAM, lparam: LPARAM)
 }
 
 pub(crate) fn send(command: Command) {
-    if let Some(app) = APP.get() {
-        if let Ok(tx) = app.commands.lock() {
-            let _ = tx.send(command);
-        }
+    let queued = APP.get().and_then(|app| app.commands.lock().ok().map(|tx| tx.send(command).is_ok())).unwrap_or(false);
+    if !queued {
+        crate::log::event("lost", "a menu choice could not be passed on");
     }
 }
 
@@ -267,6 +267,8 @@ fn show_menu(hwnd: HWND) {
         add(menu, MF_POPUP | offline, stops as usize, "If the server stops");
         add(menu, MF_STRING | if session { 0 } else { MF_GRAYED }, ID_DISCONNECT, "Disconnect");
         AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
+        let autostart = crate::starts_at_sign_in();
+        add(menu, MF_STRING | if autostart { MF_CHECKED } else { 0 }, ID_AUTOSTART, "Start at sign-in");
         add(menu, MF_STRING, ID_LOG, "Open log");
         add(menu, MF_STRING, ID_QUIT, "Close icon (VPN stays)");
 
@@ -304,6 +306,7 @@ fn show_menu(hwnd: HWND) {
     match chosen {
         ID_DISCONNECT => send(Command::Disconnect),
         ID_KILL_SWITCH => send(Command::KillSwitch(!kill_switch)),
+        ID_AUTOSTART => crate::set_start_at_sign_in(!crate::starts_at_sign_in()),
         ID_STAY => send(Command::Recover(false)),
         ID_RECOVER => send(Command::Recover(true)),
         ID_MAP => crate::map::show(),

@@ -97,7 +97,13 @@ could read it, so the folder's permissions are the protection.
 `install` makes it from the user-encrypted key experiment 007 cached.
 
 The tray's recent places stay in the user's own folder: they are the
-user's, and the service never reads them.
+user's, and the service never reads them. So does `tray.log`, a short
+note of each request the tray sent and what came back, kept so that a
+click that never reached the service can be told from one it refused.
+
+"Start at sign-in" in the menu adds or removes this program in the
+signed-in user's own Run key. It is that user's setting alone, so it
+asks for no elevation. Built, not yet installed or tried.
 
 ## What it is not
 

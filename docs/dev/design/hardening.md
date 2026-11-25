@@ -74,7 +74,7 @@ with the persistent rules below.
 | Data under ProgramData with owner and permissions set explicitly | Program Files was used because users cannot create folders there; ProgramData is the conventional place but any user can pre-create a folder in it | Small |
 | Call `netsh.exe` by full path, or replace it | libtelio starts it by bare name. Safe only while our folder is administrator-only | Small, upstream or patch |
 | An installer, signed, with uninstall | `smuga-service install` copies files | Medium |
-| Tray starts at sign-in | Today it is started by hand or from the Start menu | Small |
+| Tray starts at sign-in | A menu option, per user, no elevation: built in experiment 017, not yet tried. Connecting at boot is separate and not built | Small |
 | Command-line client | Same pipe, same requests | Small |
 | Packet capture during a server switch | "Kill switch held throughout" is the program's own report | Small |
 | IPv6, DPI awareness, sign-in | Carried over from experiment 016 | Varies |
