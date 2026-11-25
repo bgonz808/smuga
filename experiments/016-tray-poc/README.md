@@ -20,10 +20,18 @@ it.
 - An icon in the notification area: grey not connected, amber
   connecting or reconnecting, green connected, red failed.
 - A menu drawn by Windows: status, Quick connect, Recent (last five),
-  the four regions, each listing its countries, Specialty (Double VPN,
-  Onion over VPN), Map, Kill switch (checked by default), Disconnect,
-  Open log, Quit. A country with more than one city opens a list:
-  "Best in <country>", then its cities.
+  the four regions, each listing its countries, Double VPN, Onion over
+  VPN, Map, Kill switch (checked by default), Disconnect, Open log,
+  Quit. A country with more than one city opens a list of its cities;
+  a mouse click on the country itself connects to Nord's recommended
+  server there (the keyboard only opens the list).
+- The region, country and city in use are ticked. A Double VPN or Onion
+  connection ticks its own entry instead.
+- libtelio runs `netsh.exe` to set and clear the adapter's resolvers. A
+  program without a console gets a console window for each run, which
+  flashed on Disconnect. At start we now ask Windows for a console with
+  no window (`AllocConsoleWithOptions`, Windows 11 24H2 and later) for
+  those runs to inherit; the start of the log says whether that worked.
 - Regions are ours: Nord tags servers with regions, not countries, and
   the tags overlap. The rule is in `net.rs`, `fetch_countries`.
 - A map window (`map.rs`): a dot per city. A click offers the cities
@@ -99,8 +107,16 @@ First version, from the owner's log (`conn` numbers did not exist yet):
 | Switch to another country | 2.5 s, of which about 1.5 s with no kill switch |
 | Memory before connecting | 23 MB working set |
 
-The 1.5 s without rules is what the second version removes; that has
-not been measured yet.
+Later versions, from the owner's log of 2026-11-25:
+
+| Step | Time |
+|---|---|
+| Connect (Mongolia, Tokyo, Osaka): click to kill switch engaged | 1.9 s, 1.9 s, 1.0 s |
+| Switch Tokyo to San Juan on the same adapter | 1.1 s |
+
+The switch line reads "kill switch held throughout". That is the
+program reporting that it never removed its rules, not a measurement of
+traffic: nobody has captured packets during a switch yet.
 
 Each connection now writes one summary line: server name, address,
 WireGuard public key, place, load and how long it took.

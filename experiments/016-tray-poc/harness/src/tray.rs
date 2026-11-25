@@ -163,9 +163,9 @@ pub(crate) fn shared() -> Option<Arc<Mutex<Shared>>> {
 
 fn show_menu(hwnd: HWND) {
     let Some(app) = APP.get() else { return };
-    let (status, session, kill_switch, engaged, countries, recent) = {
+    let (status, session, kill_switch, engaged, countries, recent, current) = {
         let Ok(s) = app.shared.lock() else { return };
-        (s.phase.text(), s.session, s.kill_switch, s.kill_switch_engaged, s.countries.clone(), s.recent.clone())
+        (s.phase.text(), s.session, s.kill_switch, s.kill_switch_engaged, s.countries.clone(), s.recent.clone(), s.current.clone())
     };
     // What each dynamic menu entry connects to; its id is ID_TARGET + index.
     let mut targets: Vec<(Target, String)> = Vec::new();
@@ -200,12 +200,23 @@ fn show_menu(hwnd: HWND) {
         if countries.is_empty() {
             add(menu, MF_STRING | MF_GRAYED, 0, "(server list not loaded)");
         }
+        // A tick on the region, country and city in use; a specialty
+        // connection ticks its own entry instead.
+        let (here_country, here_city, here_group) = match &current {
+            Some(c) if c.group.is_none() => (c.country, c.city, None),
+            Some(c) => (0, 0, c.group.clone()),
+            None => (0, 0, None),
+        };
+        let tick = |on: bool| if on { MF_CHECKED } else { 0 };
         for (index, region) in crate::net::REGIONS.iter().enumerate() {
             let sub = CreatePopupMenu();
             let mut n = 0;
+            let mut region_in_use = false;
             for c in countries.iter().filter(|c| c.region == index) {
                 let column = if n > 0 && n % ROWS_PER_COLUMN == 0 { MF_MENUBARBREAK } else { 0 };
                 n += 1;
+                let in_use = here_country != 0 && c.id == here_country;
+                region_in_use |= in_use;
                 if c.cities.len() > 1 {
                     // A country with a choice of cities: hovering opens the
                     // cities; clicking the country itself connects to Nord's
@@ -213,24 +224,23 @@ fn show_menu(hwnd: HWND) {
                     let cities = CreatePopupMenu();
                     country_clicks.push((sub as usize, n as i32 - 1, Target::Country(c.id), c.name.clone()));
                     for city in &c.cities {
-                        target(cities, 0, &city.name, Target::City(city.id), format!("{}, {}", c.name, city.name));
+                        target(cities, tick(in_use && city.id == here_city), &city.name, Target::City(city.id), format!("{}, {}", c.name, city.name));
                     }
-                    AppendMenuW(sub, MF_POPUP | column, cities as usize, wide(&c.name).as_ptr());
+                    AppendMenuW(sub, MF_POPUP | column | tick(in_use), cities as usize, wide(&c.name).as_ptr());
                 } else {
-                    target(sub, column, &c.name, Target::Country(c.id), c.name.clone());
+                    target(sub, column | tick(in_use), &c.name, Target::Country(c.id), c.name.clone());
                 }
             }
             if n > 0 {
-                add(menu, MF_POPUP, sub as usize, region);
+                add(menu, MF_POPUP | tick(region_in_use), sub as usize, region);
             } else {
                 DestroyMenu(sub);
             }
         }
         AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
-        let specialty = CreatePopupMenu();
-        target(specialty, 0, "Double VPN", Target::Group("legacy_double_vpn".into()), "Double VPN".into());
-        target(specialty, 0, "Onion over VPN", Target::Group("legacy_onion_over_vpn".into()), "Onion over VPN".into());
-        add(menu, MF_POPUP, specialty as usize, "Specialty");
+        for (text, group) in [("Double VPN", "legacy_double_vpn"), ("Onion over VPN", "legacy_onion_over_vpn")] {
+            target(menu, tick(here_group.as_deref() == Some(group)), text, Target::Group(group.into()), text.into());
+        }
         add(menu, MF_STRING, ID_MAP, "Map...");
         AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
         add(menu, MF_STRING | if kill_switch { MF_CHECKED } else { 0 }, ID_KILL_SWITCH, "Kill switch");

@@ -133,11 +133,15 @@ struct Location {
 }
 #[derive(Deserialize)]
 struct LocationCountry {
+    #[serde(default)]
+    id: u64,
     name: String,
     city: City,
 }
 #[derive(Deserialize)]
 struct City {
+    #[serde(default)]
+    id: u64,
     name: String,
 }
 
@@ -147,6 +151,9 @@ pub(crate) struct Pick {
     pub(crate) key: PublicKey,
     /// "Country, City".
     pub(crate) place: String,
+    /// Nord's ids for the server's country and city; 0 when not given.
+    pub(crate) country_id: u64,
+    pub(crate) city_id: u64,
     pub(crate) load: u32,
     /// Latitude and longitude of the server's city.
     pub(crate) at: Option<(f64, f64)>,
@@ -210,7 +217,8 @@ pub(crate) fn fetch_server(target: &Target) -> Result<Pick> {
         .map(|l| format!("{}, {}", l.country.name, l.country.city.name))
         .unwrap_or_else(|| s.hostname.clone());
     let at = s.locations.first().map(|l| (l.latitude, l.longitude));
-    Ok(Pick { hostname: s.hostname, station, key, place, load: s.load, at, clock_offset })
+    let (country_id, city_id) = s.locations.first().map(|l| (l.country.id, l.country.city.id)).unwrap_or((0, 0));
+    Ok(Pick { hostname: s.hostname, station, key, place, country_id, city_id, load: s.load, at, clock_offset })
 }
 
 pub(crate) struct Tunnel {

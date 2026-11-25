@@ -63,6 +63,13 @@ impl Phase {
     }
 }
 
+#[derive(Clone, PartialEq)]
+pub(crate) struct Current {
+    pub(crate) country: u64,
+    pub(crate) city: u64,
+    pub(crate) group: Option<String>,
+}
+
 /// What the tray shows; written by the worker thread.
 pub(crate) struct Shared {
     pub(crate) phase: Phase,
@@ -70,6 +77,9 @@ pub(crate) struct Shared {
     pub(crate) session: bool,
     /// Where the current server is: latitude, longitude.
     pub(crate) at: Option<(f64, f64)>,
+    /// What the menu ticks: the server's country and city ids, and the
+    /// specialty group when that is how it was chosen.
+    pub(crate) current: Option<Current>,
     /// The user's setting.
     pub(crate) kill_switch: bool,
     /// Whether filters are installed right now.
@@ -258,6 +268,14 @@ fn worker(commands: mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>) {
                             s.phase = Phase::Connected(pick.place.clone());
                             s.session = true;
                             s.at = pick.at;
+                            s.current = Some(Current {
+                                country: pick.country_id,
+                                city: pick.city_id,
+                                group: match &target {
+                                    net::Target::Group(g) => Some(g.clone()),
+                                    _ => None,
+                                },
+                            });
                             s.kill_switch_engaged = engaged;
                             if target != net::Target::Fastest {
                                 s.recent.retain(|(t, _)| *t != target);
@@ -278,6 +296,7 @@ fn worker(commands: mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>) {
                             s.phase = Phase::Failed(why.clone());
                             s.session = kept;
                             s.at = None;
+                            s.current = None;
                             s.kill_switch_engaged = holding;
                             s.notice = Some(if holding {
                                 format!("Could not connect: {why}. Internet is paused; choose a server or Disconnect.")
@@ -295,6 +314,7 @@ fn worker(commands: mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>) {
                     s.phase = Phase::Disconnected;
                     s.session = false;
                     s.at = None;
+                    s.current = None;
                     s.kill_switch_engaged = false;
                 });
             }
@@ -414,6 +434,34 @@ fn already_running() -> bool {
     }
 }
 
+/// libtelio runs netsh.exe when it sets or clears the adapter's resolvers.
+/// We have no console, so Windows would open a console window for each
+/// run. Give this process a console with no window for them to inherit.
+/// The call exists from Windows 11 24H2; older systems keep the flash.
+fn hidden_console() -> bool {
+    use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+    #[repr(C)]
+    struct Options {
+        mode: i32,
+        use_show_window: i32,
+        show_window: u16,
+    }
+    const NO_WINDOW: i32 = 2;
+    type AllocConsoleWithOptions = unsafe extern "system" fn(*const Options, *mut i32) -> i32;
+    let kernel32: Vec<u16> = "kernel32.dll\0".encode_utf16().collect();
+    // SAFETY: kernel32 is always loaded; the name is NUL-terminated; the
+    // signature is the documented one, and both pointers outlive the call.
+    unsafe {
+        let Some(entry) = GetProcAddress(GetModuleHandleW(kernel32.as_ptr()), c"AllocConsoleWithOptions".as_ptr().cast()) else {
+            return false;
+        };
+        let call: AllocConsoleWithOptions = std::mem::transmute(entry);
+        let options = Options { mode: NO_WINDOW, use_show_window: 0, show_window: 0 };
+        let mut result = 0i32;
+        call(&options, &mut result) >= 0
+    }
+}
+
 fn run() -> Result<()> {
     if !helpers::is_elevated() {
         return relaunch_elevated();
@@ -432,10 +480,12 @@ fn run() -> Result<()> {
         ),
     );
     dll_defences()?;
+    log::event("start", if hidden_console() { "hidden console for helper programs" } else { "no hidden console; helper programs may flash a window" });
     let shared = Arc::new(Mutex::new(Shared {
         phase: Phase::Disconnected,
         session: false,
         at: None,
+        current: None,
         kill_switch: true,
         kill_switch_engaged: false,
         countries: Vec::new(),
