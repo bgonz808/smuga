@@ -6,6 +6,8 @@
 //!   smuga-tray                       the icon
 //!   smuga-tray --kill-switch on|off  send that one request and exit;
 //!                                    the tray starts this elevated
+//!   smuga-tray --check               exit 0 if the service answers and
+//!                                    is believed, 1 if not
 #![windows_subsystem = "windows"]
 
 mod link;
@@ -203,6 +205,15 @@ fn main() {
             let ok = matches!(link::request(&Request::KillSwitch { on: value == "on" }), Ok(Response::Accepted));
             std::process::exit(if ok { 0 } else { 1 });
         }
+    }
+    // For tests: ask for the status exactly as the tray does, owner
+    // check included, and say by exit code whether it was believed.
+    if arguments.first().is_some_and(|a| a == "--check") {
+        std::process::exit(match link::request(&Request::Status) {
+            Ok(Response::Status(_)) => 0,
+            Ok(_) => 2,
+            Err(_) => 1,
+        });
     }
     if already_running() {
         return;

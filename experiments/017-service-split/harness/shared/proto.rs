@@ -64,7 +64,7 @@ impl Phase {
             Phase::Connected(place) => format!("Connected: {place}"),
             Phase::Reconnecting(place) => format!("Reconnecting: {place}"),
             Phase::Failed(why) => format!("Failed: {why}"),
-            Phase::NoService(why) => format!("Service not reachable: {why}"),
+            Phase::NoService(why) => format!("No service: {why}"),
         }
     }
 }

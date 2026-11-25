@@ -60,8 +60,9 @@ has it. The stricter presets are not built here.
 - **Client checks service.** If the service is not running, any program
   can create a pipe of that name and report "Connected". Before
   believing a reply the tray asks Windows which process owns the pipe
-  and compares its path with the installed service, a file only
-  administrators can replace.
+  and compares it with the process the service manager is running as
+  our service. Any user may ask the service manager that, and only
+  administrators can register or change a service.
 - **A stuck client** is cut after five seconds, and at most eight
   connections are open at once on each pipe.
 - **Crowding.** On the ordinary pipe one program may hold two
@@ -158,6 +159,15 @@ as expected (`out/pipe-checks.txt`):
 Memory at idle, not connected: service 16 MB working set (3 MB
 private), tray 18 MB (4 MB private). Experiment 016's single program
 was 20 MB.
+
+One fault found by the owner on first use: the tray reported "cannot
+look at the program that owns the pipe". The first owner check opened
+the service's process to read its path, and Windows does not let an
+unelevated program open a SYSTEM process. The pipe checks had passed
+because the script did not use the tray's own code. The check now goes
+through the service manager, and `smuga-tray --check` runs the tray's
+own path (exit 0 when the service answers and is believed); it returns
+0 from an unelevated shell against the installed service.
 
 Not yet done: a connection through the service, the kill switch from
 the menu, the fake-pipe case, a second user, low-integrity and

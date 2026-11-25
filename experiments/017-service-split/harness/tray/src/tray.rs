@@ -164,6 +164,16 @@ pub(crate) fn shared() -> Option<Arc<Mutex<Shared>>> {
     APP.get().map(|a| a.shared.clone())
 }
 
+/// At most `max` characters, the last an ellipsis if anything was cut.
+fn shorten(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_owned();
+    }
+    let mut short: String = text.chars().take(max - 1).collect();
+    short.push(char::from_u32(0x2026).unwrap_or('.'));
+    short
+}
+
 fn show_menu(hwnd: HWND) {
     let Some(app) = APP.get() else { return };
     let (offline, status, session, kill_switch, engaged, countries, recent, current, recover) = {
@@ -186,8 +196,10 @@ fn show_menu(hwnd: HWND) {
             targets.push((target, label));
             AppendMenuW(m, MF_STRING | flags | offline, ID_TARGET + targets.len() - 1, wide(text).as_ptr());
         };
-        add(menu, MF_STRING | MF_GRAYED, 0, &status);
-        if kill_switch {
+        // The menu is as wide as its longest line, so the status is kept
+        // short here; the icon's tooltip has the whole of it.
+        add(menu, MF_STRING | MF_GRAYED, 0, &shorten(&status, 40));
+        if kill_switch && offline == 0 {
             let note = if engaged { "Kill switch: holding" } else { "Kill switch: on when connected" };
             add(menu, MF_STRING | MF_GRAYED, 0, note);
         }
@@ -247,16 +259,16 @@ fn show_menu(hwnd: HWND) {
         }
         add(menu, MF_STRING, ID_MAP, "Map...");
         AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
-        add(menu, MF_STRING | offline | if kill_switch { MF_CHECKED } else { 0 }, ID_KILL_SWITCH, "Kill switch (asks for administrator)");
+        add(menu, MF_STRING | offline | if kill_switch { MF_CHECKED } else { 0 }, ID_KILL_SWITCH, "Kill switch (admin)");
         let stops = CreatePopupMenu();
-        add(stops, MF_STRING | if recover { 0 } else { MF_CHECKED }, ID_STAY, "Keep trying the same server");
-        add(stops, MF_STRING | if recover { MF_CHECKED } else { 0 }, ID_RECOVER, "Move to a similar server after 30 s");
+        add(stops, MF_STRING | if recover { 0 } else { MF_CHECKED }, ID_STAY, "Keep trying it");
+        add(stops, MF_STRING | if recover { MF_CHECKED } else { 0 }, ID_RECOVER, "Move to a similar one (30 s)");
         CheckMenuRadioItem(stops, 0, 1, if recover { 1 } else { 0 }, MF_BYPOSITION);
-        add(menu, MF_POPUP | offline, stops as usize, "If the server stops answering");
+        add(menu, MF_POPUP | offline, stops as usize, "If the server stops");
         add(menu, MF_STRING | if session { 0 } else { MF_GRAYED }, ID_DISCONNECT, "Disconnect");
         AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
         add(menu, MF_STRING, ID_LOG, "Open log");
-        add(menu, MF_STRING, ID_QUIT, "Close this icon (the VPN stays as it is)");
+        add(menu, MF_STRING, ID_QUIT, "Close icon (VPN stays)");
 
         let mut at = POINT { x: 0, y: 0 };
         GetCursorPos(&mut at);
