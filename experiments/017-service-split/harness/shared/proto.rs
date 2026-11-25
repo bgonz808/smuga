@@ -9,6 +9,9 @@
 use serde::{Deserialize, Serialize};
 
 pub(crate) const PIPE: &str = r"\\.\pipe\smuga-poc";
+/// A second pipe only administrators and SYSTEM can open, so requests
+/// that need an administrator cannot be crowded out by other programs.
+pub(crate) const PIPE_ADMIN: &str = r"\\.\pipe\smuga-poc-admin";
 /// Longest request line the service reads.
 pub(crate) const MAX_REQUEST: usize = 1024;
 /// Longest reply line the tray reads.

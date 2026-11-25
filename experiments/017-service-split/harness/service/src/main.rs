@@ -167,11 +167,15 @@ fn start() -> Result<(mpsc::Sender<Command>, std::thread::JoinHandle<()>)> {
             }
         }
     };
-    std::thread::spawn(move || {
-        if let Err(e) = pipe::serve(Arc::new(handler)) {
-            log::event("error", &format!("pipe: {e:#}"));
-        }
-    });
+    let handler: Arc<dyn Fn(Request, pipe::Caller) -> Response + Send + Sync> = Arc::new(handler);
+    for (name, sddl, limits) in [(proto::PIPE, pipe::USER_SDDL, true), (proto::PIPE_ADMIN, pipe::ADMIN_SDDL, false)] {
+        let handler = handler.clone();
+        std::thread::spawn(move || {
+            if let Err(e) = pipe::serve(name, sddl, limits, handler) {
+                log::event("error", &format!("pipe {name}: {e:#}"));
+            }
+        });
+    }
     Ok((tx, worker))
 }
 

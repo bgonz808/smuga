@@ -20,7 +20,8 @@ no elevation, with no UAC prompt in daily use?
 | `smuga-tray.exe` | The signed-in user, not elevated | 2.9 MB | Icon, menu, map, the country list, recent places |
 
 They talk over a named pipe, `\\.\pipe\smuga-poc`: one line of JSON
-each way per connection. The messages are in `harness/shared/proto.rs`,
+each way per connection. A second pipe, `\\.\pipe\smuga-poc-admin`,
+takes the same requests from administrators and SYSTEM only. The messages are in `harness/shared/proto.rs`,
 compiled into both.
 
 ### What the unprivileged side can ask
@@ -62,7 +63,21 @@ has it. The stricter presets are not built here.
   and compares its path with the installed service, a file only
   administrators can replace.
 - **A stuck client** is cut after five seconds, and at most eight
-  connections are open at once.
+  connections are open at once on each pipe.
+- **Crowding.** On the ordinary pipe one program may hold two
+  connections and one sign-in session four; more are turned away at
+  once. So one program cannot take all eight, and one user's session
+  cannot shut out another's. Programs running as the same user can
+  still crowd each other, the tray included.
+- **A way in for administrators.** The kill switch request goes by the
+  administrators' pipe, which users cannot open at all, so nothing a
+  user's program does to the ordinary pipe can block it.
+- **Network logons** are denied in both pipes' permissions, on top of
+  the pipes rejecting remote clients themselves.
+- **Not done: checking which program is calling.** Worth doing once the
+  programs are signed, when Windows can vouch for the file; a path
+  check alone says little. It would not stop code injected into the
+  tray.
 
 ### Where things live
 

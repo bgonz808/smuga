@@ -12,7 +12,7 @@ use windows_sys::Win32::{
     },
 };
 
-use crate::proto::{Request, Response, MAX_REPLY, PIPE};
+use crate::proto::{Request, Response, MAX_REPLY, PIPE, PIPE_ADMIN};
 
 /// Read and write data, nothing more: the pipe grants users no more.
 const ACCESS: u32 = 0x1 | 0x2 | 0x80 | 0x0010_0000;
@@ -35,8 +35,8 @@ fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
-fn open() -> Result<Pipe> {
-    let name = wide(PIPE);
+fn open(admin: bool) -> Result<Pipe> {
+    let name = wide(if admin { PIPE_ADMIN } else { PIPE });
     for _ in 0..3 {
         // SAFETY: NUL-terminated name; no template or security attributes.
         let handle = unsafe {
@@ -87,7 +87,8 @@ fn check_server(pipe: &Pipe) -> Result<()> {
 }
 
 pub(crate) fn request(request: &Request) -> Result<Response> {
-    let pipe = open()?;
+    // What needs an administrator goes by the administrators' pipe.
+    let pipe = open(matches!(request, Request::KillSwitch { .. }))?;
     check_server(&pipe)?;
     let mut line = serde_json::to_string(request)?;
     line.push('\n');

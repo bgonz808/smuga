@@ -1,13 +1,18 @@
 //! The named pipe the tray and CLI talk to.
 //!
-//! Who may connect: programs of a user signed in at this computer, and
-//! administrators. Nobody over the network. Each connection carries one
-//! request and one reply. A connection that sends nothing is cut after
-//! five seconds, and at most eight are open at once, so a stuck or
-//! hostile client cannot hold the pipe.
+//! Two pipes, same requests. The ordinary one admits programs of a user
+//! signed in at this computer, and administrators. The other admits
+//! administrators and SYSTEM only, so that requests needing an
+//! administrator have a way in that other programs cannot crowd.
+//! Nobody over the network reaches either.
+//!
+//! Each connection carries one request and one reply. A connection that
+//! sends nothing is cut after five seconds. Each pipe has at most eight
+//! connections at once; on the ordinary one a single program may hold
+//! two of them and a single sign-in session four.
 
 use std::{
-    sync::{mpsc, Arc},
+    sync::{mpsc, Arc, Mutex},
     time::Duration,
 };
 
@@ -25,6 +30,7 @@ use windows_sys::Win32::{
     },
     System::{
         Pipes::{
+            GetNamedPipeClientProcessId, GetNamedPipeClientSessionId,
             ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, ImpersonateNamedPipeClient, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS,
             PIPE_TYPE_BYTE, PIPE_WAIT,
         },
@@ -33,16 +39,21 @@ use windows_sys::Win32::{
     },
 };
 
-use crate::proto::{Request, Response, MAX_REPLY, MAX_REQUEST, PIPE};
+use crate::proto::{Request, Response, MAX_REPLY, MAX_REQUEST};
 
-/// SYSTEM and administrators: everything. Interactive users (IU): read
-/// and write data only. The mask is spelled out because the usual
+/// Network logons (NU): refused, ahead of everything else; the pipe
+/// also rejects remote clients by itself. SYSTEM and administrators:
+/// everything. Interactive users (IU): read and write data only. The mask is spelled out because the usual
 /// "generic write" includes the right to create further instances of the
 /// pipe, which would let a user's program pose as the service.
 ///   0x1 read data, 0x2 write data, 0x8 read extended attributes,
 ///   0x80 read attributes, 0x100 write attributes,
 ///   0x20000 read permissions, 0x100000 synchronize.
-const PIPE_SDDL: &str = "D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;0x12018b;;;IU)";
+pub(crate) const USER_SDDL: &str = "D:P(D;;GA;;;NU)(A;;GA;;;SY)(A;;GA;;;BA)(A;;0x12018b;;;IU)";
+/// The administrators' pipe: no entry for users at all.
+pub(crate) const ADMIN_SDDL: &str = "D:P(D;;GA;;;NU)(A;;GA;;;SY)(A;;GA;;;BA)";
+const PER_PROGRAM: usize = 2;
+const PER_SESSION: usize = 4;
 const MAX_INSTANCES: u32 = 8;
 const REQUEST_TIME_LIMIT: Duration = Duration::from_secs(5);
 
@@ -61,12 +72,12 @@ fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
-fn create(first: bool) -> Result<HANDLE> {
+fn create(name: &str, sddl: &str, first: bool) -> Result<HANDLE> {
     let mut descriptor = std::ptr::null_mut();
     // SAFETY: NUL-terminated SDDL; the descriptor is freed below, after
     // the pipe that copies it is created.
     unsafe {
-        if ConvertStringSecurityDescriptorToSecurityDescriptorW(wide(PIPE_SDDL).as_ptr(), 1, &mut descriptor, std::ptr::null_mut())
+        if ConvertStringSecurityDescriptorToSecurityDescriptorW(wide(sddl).as_ptr(), 1, &mut descriptor, std::ptr::null_mut())
             == 0
         {
             bail!("pipe permissions could not be built: {}", std::io::Error::last_os_error());
@@ -77,7 +88,7 @@ fn create(first: bool) -> Result<HANDLE> {
             bInheritHandle: 0,
         };
         let handle = CreateNamedPipeW(
-            wide(PIPE).as_ptr(),
+            wide(name).as_ptr(),
             // "First instance" fails if the name is already taken, so we
             // never join a pipe some other program created.
             PIPE_ACCESS_DUPLEX | if first { FILE_FLAG_FIRST_PIPE_INSTANCE } else { 0 },
@@ -166,11 +177,31 @@ fn handle(pipe: &Pipe, handler: &(dyn Fn(Request, Caller) -> Response + Send + S
     }
 }
 
-/// Serve requests until the process ends.
-pub(crate) fn serve(handler: Arc<dyn Fn(Request, Caller) -> Response + Send + Sync>) -> Result<()> {
+/// The process and sign-in session at the other end; zeros if Windows
+/// will not say.
+fn client_of(pipe: HANDLE) -> (u32, u32) {
+    let (mut process, mut session) = (0u32, 0u32);
+    // SAFETY: plain out-parameters.
+    unsafe {
+        GetNamedPipeClientProcessId(pipe, &mut process);
+        GetNamedPipeClientSessionId(pipe, &mut session);
+    }
+    (process, session)
+}
+
+/// Serve requests on one pipe until the process ends. With `limits`, a
+/// program or session already holding its share is turned away at once.
+pub(crate) fn serve(
+    name: &str,
+    sddl: &str,
+    limits: bool,
+    handler: Arc<dyn Fn(Request, Caller) -> Response + Send + Sync>,
+) -> Result<()> {
     let mut first = true;
+    // (process, session) of each open connection.
+    let open: Arc<Mutex<Vec<(u32, u32)>>> = Arc::new(Mutex::new(Vec::new()));
     loop {
-        let handle_value = create(first)?;
+        let handle_value = create(name, sddl, first)?;
         if handle_value == INVALID_HANDLE_VALUE {
             // All instances busy: wait for one to finish.
             std::thread::sleep(Duration::from_millis(100));
@@ -186,6 +217,24 @@ pub(crate) fn serve(handler: Arc<dyn Fn(Request, Caller) -> Response + Send + Sy
             unsafe { CloseHandle(pipe.0) };
             continue;
         }
+        let who = client_of(pipe.0);
+        let over = limits
+            && open.lock().is_ok_and(|list| {
+                list.iter().filter(|c| c.0 == who.0).count() >= PER_PROGRAM
+                    || list.iter().filter(|c| c.1 == who.1).count() >= PER_SESSION
+            });
+        if over {
+            // SAFETY: nobody else has the handle.
+            unsafe {
+                DisconnectNamedPipe(pipe.0);
+                CloseHandle(pipe.0);
+            }
+            continue;
+        }
+        if let Ok(mut list) = open.lock() {
+            list.push(who);
+        }
+        let open_list = open.clone();
         let (done, finished) = mpsc::channel::<()>();
         let (for_work, handler) = (pipe.clone(), handler.clone());
         std::thread::spawn(move || {
@@ -203,6 +252,11 @@ pub(crate) fn serve(handler: Arc<dyn Fn(Request, Caller) -> Response + Send + Sy
             unsafe {
                 DisconnectNamedPipe(pipe.0);
                 CloseHandle(pipe.0);
+            }
+            if let Ok(mut list) = open_list.lock() {
+                if let Some(at) = list.iter().position(|c| *c == who) {
+                    list.swap_remove(at);
+                }
             }
         });
     }
