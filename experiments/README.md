@@ -19,7 +19,7 @@ and never reused.
 | 012 | What do Nord's resolvers do? | They do not validate DNSSEC. They offer TLS on ports 853 and 443 as `dns1.nordvpn.com`. Probed from outside the VPN only |
 | 013 | Does the tunnel work on a machine that never had Nord's client? | Yes, on a clean Windows 11 Pro virtual machine with the WireGuard project's own `wireguard.dll`, once the harness is built with the C runtime linked in; a clean Windows lacks `VCRUNTIME140.dll`. The driver stays installed after the adapter is removed |
 | 014 | Can Windows' own encrypted DNS be switched on for the tunnel adapter? | Yes, for DoH: with port 53 blocked, names resolve when the resolver is set as DoH and fail when it is set as plain. Windows keeps the settings after the adapter is gone, so they must be cleaned up |
-| 015 | Which kill-switch filters outlive the process and a reboot, and can another process remove them? | In a virtual machine: static filters survive the process but not a reboot; persistent ones survive both; boot-time ones do nothing once the filtering service runs. A separate process removed everything by provider. The early-boot window was not measured |
+| 015 | Which kill-switch filters outlive the process and a reboot, and can another process remove them? | In a virtual machine: static filters survive the process but not a reboot; persistent ones survive both; boot-time ones do nothing once the filtering service runs. A separate process removed everything by provider. In that machine the network was not usable until about 1.5 s after the filtering service was running, so persistent filters alone left no gap; boot-time filters were never seen to act |
 
 ## Folder shape
 

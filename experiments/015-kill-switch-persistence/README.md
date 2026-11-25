@@ -2,8 +2,9 @@
 
 Status: run on 2026-11-24 in the experiment 013 virtual machine. The
 filters behaved as [the research](../../docs/dev/design/kill-switch-wfp-research.md)
-said, and a separate process removed them. Coverage of the early part of
-boot was not measured.
+said, and a separate process removed them. A second run looked at early
+boot: in this virtual machine nothing could leave before the persistent
+filters were loaded, with or without boot-time filters.
 
 ## Question
 
@@ -59,10 +60,46 @@ Full output: `out/result.txt`.
   reported the sublayer and provider as not found.
 - After recovery and one more reboot: no filters, network open.
 
+## Early boot (second run, same day)
+
+`harness/src/bootprobe.rs` is a service registered in the first
+load-order group, so it starts before the filtering service (BFE, in
+group 63 of 70). About ten times a second it records BFE's state and the
+result of a connection to `1.1.1.1:443`. The guest was given a fixed
+address so that it had one as early as possible. `scripts/run-boot.ps1`
+rebooted the guest once per variant. Output: `out/result-boot.txt`; raw
+logs in `out/raw/`.
+
+Times are milliseconds since the kernel started. Error 10065 is "host
+unreachable"; 10013 is "refused by a firewall filter".
+
+| Filters | Probe starts | BFE running | First reachable sample | What it showed |
+|---|---|---|---|---|
+| None | 2093 | 2515 | 4093 | connected |
+| Boot-time only | 2109 | 2640 | 4000 | connected |
+| Persistent only | 2140 | 2578 | 4093 | refused (10013) |
+| Persistent and boot-time | 1578 | 2093 | 4031 | refused (10013) |
+
+- **The network became usable about 1.5 s after BFE was running**, in
+  all four boots. Until then every attempt failed as unreachable, fixed
+  address or not.
+- **With persistent filters alone, the first attempt that could have
+  left was refused.** No sample connected. Within the probe's resolution
+  (about 100 ms) there was no gap for boot-time filters to close.
+- **Boot-time filters were never seen to act.** Before BFE ran, attempts
+  failed as unreachable whether or not they were installed, so this run
+  cannot say whether they work.
+- Before the probe started (the first 1.6 to 2.1 s) nothing was
+  observed. The network was unreachable when the probe began.
+
+This is one virtual machine with Hyper-V's network adapter. A physical
+machine whose adapter is ready sooner, or whose BFE starts later, could
+differ; that is not tested.
+
 ## Not covered
 
-- The window before the filtering service starts, which is the whole
-  purpose of boot-time filters. It needs a probe that runs that early.
+- Early boot on physical hardware, and any evidence that boot-time
+  filters work.
 - A crash as distinct from an exit. Neither closes a non-dynamic
   session's objects, so the difference should not matter; not shown.
 - A provider that names a service (the research found Microsoft's pages

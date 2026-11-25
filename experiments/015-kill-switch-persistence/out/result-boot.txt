@@ -1,0 +1,63 @@
+tool sha256: 0801d933db5564f0919015ea258b2b5a8e07848111fcc93fc88f1d3635284fe0
+
+== How the filtering service is started
+  BFE: start type 2, group 'NetworkProvider', depends on: RpcSs
+  position of that group in the load order: 63 of 70
+  probe service group: 'System Reserved' (position 0)
+
+== Give the guest a fixed address
+  fixed address set on interface 6 (a private address on the host's virtual switch)
+  probe: outside=true loopback=true
+
+== Register the probe service
+  [SC] CreateService SUCCESS
+
+== Variant: no-filters
+  off: 0 filters deleted; sublayer delete 0x80320007; provider delete 0x80320005
+  start uptime_ms=2093 target=1.1.1.1:443
+  from   2093 ms: bfe=stopped connect=error-10065  x4
+  from   2515 ms: bfe=running connect=error-10065  x15
+  from   4093 ms: bfe=running connect=connected  x89
+  from  14015 ms: bfe=running connect=timedout  x1
+  from  14109 ms: bfe=running connect=connected  x32
+  filters: 0 (persistent flag 0, boot-time flag 0, neither 0)
+
+== Variant: boot-only
+  off: 0 filters deleted; sublayer delete 0x80320007; provider delete 0x80320005
+  engaged boot: 4 filters added
+  start uptime_ms=2109 target=1.1.1.1:443
+  from   2109 ms: bfe=stopped connect=error-10065  x4
+  from   2531 ms: bfe=starting connect=error-10065  x1
+  from   2640 ms: bfe=running connect=error-10065  x13
+  from   4000 ms: bfe=running connect=connected  x128
+  filters: 4 (persistent flag 0, boot-time flag 4, neither 0)
+
+== Variant: persistent-only
+  off: 4 filters deleted; sublayer delete 0x00000000; provider delete 0x00000000
+  engaged persistent: 8 filters added
+  start uptime_ms=2140 target=1.1.1.1:443
+  from   2140 ms: bfe=stopped connect=error-10065  x3
+  from   2468 ms: bfe=starting connect=error-10065  x1
+  from   2578 ms: bfe=running connect=error-10065  x14
+  from   4093 ms: bfe=running connect=error-10013  x120
+  filters: 8 (persistent flag 8, boot-time flag 0, neither 0)
+
+== Variant: persistent-and-boot
+  off: 8 filters deleted; sublayer delete 0x00000000; provider delete 0x00000000
+  engaged persistent+boot: 12 filters added
+  start uptime_ms=1578 target=1.1.1.1:443
+  from   1578 ms: bfe=stopped connect=error-10065  x4
+  from   1984 ms: bfe=starting connect=error-10065  x1
+  from   2093 ms: bfe=running connect=error-10065  x18
+  from   4031 ms: bfe=running connect=error-10013  x116
+  filters: 12 (persistent flag 8, boot-time flag 4, neither 0)
+
+RUN COMPLETE
+
+== Clean up: filters off, probe removed, address back to automatic
+  off: 12 filters deleted; sublayer delete 0x00000000; provider delete 0x00000000
+  [SC] DeleteService SUCCESS
+  filters: 0 (persistent flag 0, boot-time flag 0, neither 0)
+  network after clean-up and a reboot: working
+
+run finished (UTC): 2026-11-25T06:02:52Z
