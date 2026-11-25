@@ -145,9 +145,32 @@ Error 10051 is "network unreachable"; 10050 is "network down".
 - WinDefend is listed for both modes. Whether it runs there was not
   checked.
 
+### The WireGuard driver in Safe Mode with Networking (fourth run)
+
+`harness/src/wg.rs` loads upstream `wireguard.dll` 0.10.1, creates an
+adapter, brings it up and removes it. No keys and no peer: it tests the
+driver, not a tunnel. `scripts/run-safemode-wg.ps1` ran it in normal
+mode as a control, then from the probe service (as SYSTEM) in two Safe
+Mode boots. No kill-switch filters were installed. Output:
+`out/result-safemode-wg.txt`.
+
+| Where | Driver loaded before | Create adapter | Bring up | Driver version after |
+|---|---|---|---|---|
+| Normal mode (control) | No | ok | ok | 0.10 |
+| Safe Mode with Networking, as Windows is | No | ok | ok | 0.10 |
+| Safe Mode with Networking, driver added to the Safe Mode list | No | ok | ok | 0.10 |
+
+- **The driver loads and an adapter comes up in Safe Mode with
+  Networking, with no change to the Safe Mode list.** The network
+  adapter class is already in that list, which may be why; not checked.
+- Adding the driver's own entry made no visible difference. The driver
+  is start-on-demand, so it was not loaded before the test in any boot.
+- Not shown: a handshake or traffic through the adapter in Safe Mode.
+  That needs a key the service can read with nobody signed in.
+
 Not tested: running `off` inside Safe Mode with Networking (the probe
 opened the engine and listed the filters there, so it should work);
-whether the WireGuard driver and a tunnel can run in Safe Mode; whether
+a full tunnel in Safe Mode; whether
 boot-time filters act in minimal Safe Mode, where no network exists to
 show it; how Safe Mode is reached from the lock screen.
 

@@ -120,8 +120,10 @@ Guidance and research on users:
    a locked-out user to try it; with Networking they stay blocked,
    without it the recovery command cannot run.
 5. **Whether our service should run in Safe Mode with Networking is
-   open.** Without it a blocked machine cannot connect there at all. It
-   needs the WireGuard driver to load in Safe Mode, which is untested.
+   open.** Without it a blocked machine cannot connect there at all.
+   The WireGuard driver is not the obstacle: it loaded and an adapter
+   came up in Safe Mode with Networking, with nothing added to the Safe
+   Mode list (`experiments/015`). A full tunnel there is untested.
 
 ## Proposal: who the settings are for
 

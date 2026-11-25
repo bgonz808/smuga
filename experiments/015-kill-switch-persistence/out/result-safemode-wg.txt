@@ -1,0 +1,57 @@
+tool sha256: 7bf5cb291902b8a4fc30c0b51ff9bdd3abe0bfa1ad183e88ba91b39ddbd12a27
+wireguard.dll sha256: d2ad6ce25634776f5067fd9d5750a5e3d2add1adde98eb1f56a2df194d0e9cbb
+  off: 0 filters deleted; sublayer delete 0x80320007; provider delete 0x80320005
+
+== The driver before the test
+  driver service WireGuard: state=Stopped start=Manual; in the Safe Mode with Networking list: False
+  network adapter class in the Safe Mode with Networking list: True
+  wireguard.sys present: True
+
+== Control: the same test in normal mode
+  wg dll=loaded
+  wg driver_before=not-loaded (error-2)
+  wg create=ok
+  wg up=ok
+  wg driver_after=0x0000000a
+  driver service WireGuard: state=Stopped start=Manual; in the Safe Mode with Networking list: False
+  network adapter class in the Safe Mode with Networking list: True
+  wireguard.sys present: True
+
+== Register the probe service for Safe Mode with Networking
+  [SC] CreateService SUCCESS
+
+== Variant: driver-not-listed
+  bcdedit: The operation completed successfully.
+  start uptime_ms=1875 target=1.1.1.1:443 safeboot=2
+  in Safe Mode: wg dll=loaded
+  in Safe Mode: wg driver_before=not-loaded (error-2)
+  in Safe Mode: wg create=ok
+  in Safe Mode: wg up=ok
+  in Safe Mode: wg driver_after=0x0000000a
+  back in normal mode:
+  driver service WireGuard: state=Stopped start=Manual; in the Safe Mode with Networking list: False
+  network adapter class in the Safe Mode with Networking list: True
+  wireguard.sys present: True
+
+== Add the WireGuard driver to the Safe Mode with Networking list
+  listed: WireGuard
+
+== Variant: driver-listed
+  bcdedit: The operation completed successfully.
+  start uptime_ms=1968 target=1.1.1.1:443 safeboot=2
+  in Safe Mode: wg dll=loaded
+  in Safe Mode: wg driver_before=not-loaded (error-2)
+  in Safe Mode: wg create=ok
+  in Safe Mode: wg up=ok
+  in Safe Mode: wg driver_after=0x0000000a
+  back in normal mode:
+  driver service WireGuard: state=Stopped start=Manual; in the Safe Mode with Networking list: True
+  network adapter class in the Safe Mode with Networking list: True
+  wireguard.sys present: True
+
+RUN COMPLETE
+
+== Clean up: probe removed, Safe Mode list and option restored
+  network after clean-up and a reboot: working
+
+run finished (UTC): 2026-11-25T08:39:24Z
