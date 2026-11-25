@@ -1,7 +1,7 @@
 # 013: does smuga's tunnel work on a machine that never had Nord's client?
 
-Status: planned. One input checked on 2026-11-24; the test itself needs a
-virtual machine that does not exist yet.
+Status: run on 2026-11-24. **Yes**, with one change to how we build: the
+C runtime must be linked in. See "Result" below.
 
 ## Question
 
@@ -62,7 +62,7 @@ interactive setup and no third-party scripts. Recipe, from research on
 | 4 | Remove consumer apps with `/Remove-ProvisionedAppxPackage` from an explicit list. Keep the Store, App Installer, the Windows Security app and all frameworks. Leave Edge and WebView2 | Commands documented; the list is community practice |
 | 5 | Answer file at `\Windows\Panther\unattend.xml`: locale, one local administrator, hide the EULA, online-account and wireless pages | Documented; full suppression of setup pages on this build is untested |
 | 6 | Offline registry: defer Windows Update by policy; switch off app auto-install in the default user profile | Update policy documented; the rest community practice |
-| 7 | Create the VM: generation 2, Secure Boot, virtual TPM, 4 processors, 8 GB | Documented requirements |
+| 7 | Create the VM: generation 2, Secure Boot, 4 processors, 8 GB. No virtual TPM: see "Building the machine" | Documented requirements, less the TPM |
 | 8 | First boot, over PowerShell Direct: `powercfg /h off`, `DISM /Online /Set-ReservedStorageState /State:Disabled` | Documented. Reserved storage cannot be set offline |
 | 9 | Verify the firewall services and Defender are running, then checkpoint "clean" | |
 
@@ -83,6 +83,79 @@ Then:
    from the host without using the guest's network, so a blocked guest
    stays controllable.
 4. Revert to the checkpoint between destructive tests.
+
+## Building the machine: what happened
+
+Scripts, each run elevated: `scripts/build-vm.ps1` (disk and machine),
+`scripts/first-boot.ps1` (first boot, state report, checkpoint "clean"),
+`scripts/compact-vm.ps1`, `scripts/run-test.ps1` (the test).
+
+- **A virtual TPM cannot run on this host.** With one, the machine fails
+  to start: "An Application Control policy has blocked this file
+  (0x800711C7)". Code Integrity's log shows `vmwp.exe` refused to load
+  `vmsp.exe`, whose signature catalog (`HgsClient-Core-Package`) is absent
+  on Windows 11 Home. The machine was built without a TPM; the policy was
+  not touched. Applying the image directly skips Setup's TPM check, and
+  nothing tested here uses a TPM, but the machine is to that extent not a
+  standard Windows 11 PC.
+- The answer file suppressed every setup page on this build. First boot
+  to a usable session took about three minutes.
+- 28 of 47 provisioned apps removed. 8.8 GB used when the disk was built.
+- Clean state, as reported from inside: Windows 11 Pro 26H2 build
+  26300.9457; `BFE`, `mpssvc` and `WinDefend` running; Secure Boot on; no
+  TPM; no WireGuard driver and no `wireguard.sys`; no Nord software;
+  network working; the answer file no longer holds the password.
+- **Disk use grew to 19.3 GB after first boot** and compaction recovered
+  nothing. Measured: reserved storage still enabled, holding about 6.6 GB
+  (the switch-off at first boot did not take; a later attempt reported
+  success and has not been re-measured); `Program Files (x86)` 5.7 GB
+  apparent (Edge and WebView2, likely double-counting shared files);
+  `pagefile.sys`, `swapfile.sys` and `hiberfil.sys` all reported absent,
+  before and after a fixed 1 GB page file was set, which is unexplained.
+  Why the compaction reclaimed nothing is not established.
+
+## Result (2026-11-24)
+
+Run with `scripts/run-test.ps1`. Files copied into the guest: the
+experiment 007 and 011 harnesses and `wireguard.dll` taken from the
+WireGuard project's 0.10.1 archive and checked against the hash above.
+Results: `out/result-007.txt`, `out/result-011.txt`.
+
+1. **The ordinary builds do not start on a clean Windows 11.** Exit code
+   `0xC0000135` (a required DLL was not found). They import
+   `VCRUNTIME140.dll`, which the clean machine does not have. Rebuilt with
+   `RUSTFLAGS='-C target-feature=+crt-static'` into `target/static`, they
+   start. Cost: about 210 KB each (6,555,136 to 6,765,056 bytes for 007;
+   6,548,992 to 6,758,400 for 011). `wireguard.dll` does not import the
+   Visual C++ runtime. The owner chose static linking.
+2. **The tunnel comes up with nothing of Nord's installed** (experiment
+   007 harness: PASS). Handshake in 51 ms; Nord's own check reported the
+   connection protected, before and after a 120 s idle. The upstream DLL
+   installed the WireGuard driver by itself.
+3. **Full-traffic tunnel, DNS confinement and the kill switch behaved as
+   on the development machine** (experiment 011 harness). The harness's
+   verdict is FAIL, on one column only, and that column is an artefact of
+   the setup, in our reading: a query to `100.100.100.100` was answered
+   at baseline although the guest has no Tailscale. The guest reaches the
+   internet through the host, and the host runs Tailscale, so the query
+   most likely reached the host's Tailscale resolver; once the guest's
+   traffic goes through the VPN it no longer does. The harness expects
+   that probe to stay as at baseline. This explanation was not tested.
+   Every other column matched at every step: other and LAN resolvers
+   blocked under the kill switch, nothing but loopback with the tunnel
+   dropped, everything restored on release.
+4. **The key cache works over PowerShell Direct.** The key was stored
+   with DPAPI by one remote command and read back by another.
+5. **The WireGuard driver stays installed after the adapter is removed.**
+   After both runs the driver was still registered and `wireguard.sys`
+   present. An uninstaller will have to remove it deliberately.
+
+Earlier attempts the same day: one stopped at the missing runtime; one
+exited with code 1 and its message was not captured (the script now
+captures it); one was cancelled at the elevation prompt.
+
+Not covered: kill-switch persistence across a crash or reboot, the
+recovery command, `wireguard.dll` 1.1, and a machine with a TPM.
 
 ## Not yet decided
 

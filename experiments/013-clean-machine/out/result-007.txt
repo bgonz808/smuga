@@ -1,0 +1,19 @@
+mode: classic
+idle window: 120 s
+NordLynx key: fetched with the token, then cached with DPAPI
+server: us13049.nordvpn.com
+before tunnel: protected = false
+tunnel address borrowed from an idle adapter: false
+adapter configured
+handshake: connected after 51 ms
+through tunnel: protected = true
+exit address differs from before: true
+after idle: protected = true
+memory, MB (working set / private bytes):
+  before device: 19.0 / 3.2
+  adapter up: 23.6 / 5.0
+  connected: 23.9 / 5.3
+  idle working set min/median/max: 22.5 / 23.8 / 23.9
+  idle private bytes min/median/max: 5.2 / 5.2 / 5.3
+  samples: 24
+result: PASS
