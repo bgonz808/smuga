@@ -37,6 +37,7 @@ whether it is the kill switch or the tray menu.
   [Safe Mode and who the settings are for](design/kill-switch-safe-mode.md),
   [protection settings](design/protection-settings.md),
   [other VPN clients and detecting them](design/other-vpn-detection.md),
+  [hardening filed for later](design/hardening.md),
   [DNS](design/dns.md),
   [travel mode](design/travel-mode.md),
   [release verification](design/release-verification.md)

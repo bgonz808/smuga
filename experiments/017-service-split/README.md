@@ -130,6 +130,12 @@ smuga-service.exe uninstall    # one UAC prompt; removes the folder and the key 
 
 Quit experiment 016's tray first: both name their adapter `smuga`.
 
+The service is registered to restart itself five seconds after dying,
+twice a day at most. With the service unreachable the tray greys the
+entries that need it.
+
 ## Result
 
-None yet.
+None yet. The checks to run are listed in
+`docs/dev/design/hardening.md`, with the work and decisions filed for
+later.

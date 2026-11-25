@@ -354,6 +354,31 @@ fn make_dir(path: &Path, sddl: Option<&str>) -> Result<()> {
     Ok(())
 }
 
+/// A description for the Services list, and: if the service dies, start
+/// it again after five seconds, up to the third time in a day.
+fn describe(service: &Handle) {
+    let mut text = wide("smuga proof of concept (experiment 017): VPN tunnel and kill switch. Remove with: smuga-service uninstall");
+    let description = SERVICE_DESCRIPTIONW { lpDescription: text.as_mut_ptr() };
+    let mut actions = [
+        SC_ACTION { Type: SC_ACTION_RESTART, Delay: 5_000 },
+        SC_ACTION { Type: SC_ACTION_RESTART, Delay: 5_000 },
+        SC_ACTION { Type: SC_ACTION_NONE, Delay: 0 },
+    ];
+    let failure = SERVICE_FAILURE_ACTIONSW {
+        dwResetPeriod: 86_400,
+        lpRebootMsg: std::ptr::null_mut(),
+        lpCommand: std::ptr::null_mut(),
+        cActions: actions.len() as u32,
+        lpsaActions: actions.as_mut_ptr(),
+    };
+    // SAFETY: both structs and what they point to outlive the calls.
+    let ok = unsafe {
+        ChangeServiceConfig2W(service.0, SERVICE_CONFIG_DESCRIPTION, (&description as *const SERVICE_DESCRIPTIONW).cast()) != 0
+            && ChangeServiceConfig2W(service.0, SERVICE_CONFIG_FAILURE_ACTIONS, (&failure as *const SERVICE_FAILURE_ACTIONSW).cast()) != 0
+    };
+    log::event("install", if ok { "restarts itself if it dies (twice a day at most)" } else { "restart-on-failure could not be set" });
+}
+
 fn install() -> Result<()> {
     let target = install_dir()?;
     let source = std::env::current_exe()?.parent().context("exe has no folder")?.to_path_buf();
@@ -415,6 +440,7 @@ fn install() -> Result<()> {
         log::event("install", "service registered: starts with Windows, runs as LocalSystem");
         Handle(created)
     };
+    describe(&service);
     // SAFETY: no arguments passed to the service.
     if unsafe { StartServiceW(service.0, 0, std::ptr::null()) } == 0 {
         bail!("the service did not start: {}", std::io::Error::last_os_error());

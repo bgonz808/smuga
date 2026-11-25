@@ -166,9 +166,10 @@ pub(crate) fn shared() -> Option<Arc<Mutex<Shared>>> {
 
 fn show_menu(hwnd: HWND) {
     let Some(app) = APP.get() else { return };
-    let (status, session, kill_switch, engaged, countries, recent, current, recover) = {
+    let (offline, status, session, kill_switch, engaged, countries, recent, current, recover) = {
         let Ok(s) = app.shared.lock() else { return };
-        (s.phase.text(), s.session, s.kill_switch, s.kill_switch_engaged, s.countries.clone(), s.recent.clone(), s.current.clone(), s.recover)
+        // With no service to ask, the entries that need it are greyed.
+        (if matches!(s.phase, Phase::NoService(_)) { MF_GRAYED } else { 0 }, s.phase.text(), s.session, s.kill_switch, s.kill_switch_engaged, s.countries.clone(), s.recent.clone(), s.current.clone(), s.recover)
     };
     // What each dynamic menu entry connects to; its id is ID_TARGET + index.
     let mut targets: Vec<(Target, String)> = Vec::new();
@@ -183,7 +184,7 @@ fn show_menu(hwnd: HWND) {
         };
         let mut target = |m, flags, text: &str, target: Target, label: String| {
             targets.push((target, label));
-            AppendMenuW(m, MF_STRING | flags, ID_TARGET + targets.len() - 1, wide(text).as_ptr());
+            AppendMenuW(m, MF_STRING | flags | offline, ID_TARGET + targets.len() - 1, wide(text).as_ptr());
         };
         add(menu, MF_STRING | MF_GRAYED, 0, &status);
         if kill_switch {
@@ -246,12 +247,12 @@ fn show_menu(hwnd: HWND) {
         }
         add(menu, MF_STRING, ID_MAP, "Map...");
         AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
-        add(menu, MF_STRING | if kill_switch { MF_CHECKED } else { 0 }, ID_KILL_SWITCH, "Kill switch (asks for administrator)");
+        add(menu, MF_STRING | offline | if kill_switch { MF_CHECKED } else { 0 }, ID_KILL_SWITCH, "Kill switch (asks for administrator)");
         let stops = CreatePopupMenu();
         add(stops, MF_STRING | if recover { 0 } else { MF_CHECKED }, ID_STAY, "Keep trying the same server");
         add(stops, MF_STRING | if recover { MF_CHECKED } else { 0 }, ID_RECOVER, "Move to a similar server after 30 s");
         CheckMenuRadioItem(stops, 0, 1, if recover { 1 } else { 0 }, MF_BYPOSITION);
-        add(menu, MF_POPUP, stops as usize, "If the server stops answering");
+        add(menu, MF_POPUP | offline, stops as usize, "If the server stops answering");
         add(menu, MF_STRING | if session { 0 } else { MF_GRAYED }, ID_DISCONNECT, "Disconnect");
         AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
         add(menu, MF_STRING, ID_LOG, "Open log");
