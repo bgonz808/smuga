@@ -11,8 +11,10 @@ outbound connection layers, with permits for loopback, the tunnel adapter,
 the server's address, DHCP and Tailscale (its adapter and its program),
 holds when the tunnel drops and across a rekey, with all traffic routed
 through the tunnel. DNS is confined to the tunnel's resolvers by blocking
-port 53 and permitting each resolver only through its own adapter. The
-local network, IPv6, roaming, persistence and recovery are untested.
+port 53 and permitting each resolver only through its own adapter. `experiments/015` showed, with a minimal policy in a virtual machine, that
+persistent filters hold across a reboot and that a separate process can
+remove them. The local network, IPv6, roaming, the early part of boot, and
+persistence of the full policy are untested.
 
 ## Purpose
 

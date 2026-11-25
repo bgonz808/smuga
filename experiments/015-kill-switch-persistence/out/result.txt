@@ -1,0 +1,59 @@
+tool sha256: 0fc094cd07f848b290615097f1a104cf54d64ef617c695cc32cb7c348187b141
+checkpoint 'before-015' taken
+guest: Microsoft Windows 11 Pro build 26300
+
+== A. Baseline
+  filters: 0 (persistent flag 0, boot-time flag 0, neither 0)
+  probe: outside=true loopback=true
+
+== B. Static filters: added, then the process exits
+  engaged static: 8 filters added
+  filters: 8 (persistent flag 0, boot-time flag 0, neither 8)
+  probe: outside=false loopback=true
+
+== B. Static filters after a reboot
+  rebooted; guest answered after 39 s
+  filters: 0 (persistent flag 0, boot-time flag 0, neither 0)
+  probe: outside=true loopback=true
+  off: 0 filters deleted; sublayer delete 0x80320007; provider delete 0x80320005
+  filters: 0 (persistent flag 0, boot-time flag 0, neither 0)
+
+== C. Boot-time filters only: added, then the process exits
+  engaged boot: 4 filters added
+  filters: 4 (persistent flag 0, boot-time flag 4, neither 0)
+  probe: outside=true loopback=true
+
+== C. Boot-time filters only, after a reboot
+  rebooted; guest answered after 38 s
+  filters: 4 (persistent flag 0, boot-time flag 4, neither 0)
+  probe: outside=true loopback=true
+  off: 4 filters deleted; sublayer delete 0x00000000; provider delete 0x00000000
+  filters: 0 (persistent flag 0, boot-time flag 0, neither 0)
+  network back after 1 s
+
+== D. Persistent and boot-time filters: added, then the process exits
+  engaged persistent+boot: 12 filters added
+  filters: 12 (persistent flag 8, boot-time flag 4, neither 0)
+  probe: outside=false loopback=true
+
+== D. Persistent and boot-time filters after a reboot
+  rebooted; guest answered after 44 s
+  filters: 12 (persistent flag 8, boot-time flag 4, neither 0)
+  probe: outside=false loopback=true
+
+== D. Recovery: off, from a separate process
+  off: 12 filters deleted; sublayer delete 0x00000000; provider delete 0x00000000
+  filters: 0 (persistent flag 0, boot-time flag 0, neither 0)
+  network back after 27 s
+
+== D. Recovery: off a second time
+  off: 0 filters deleted; sublayer delete 0x80320007; provider delete 0x80320005
+
+== D. After recovery and another reboot
+  rebooted; guest answered after 41 s
+  filters: 0 (persistent flag 0, boot-time flag 0, neither 0)
+  network back after 1 s
+
+RUN COMPLETE
+
+run finished (UTC): 2026-11-25T04:44:05Z
