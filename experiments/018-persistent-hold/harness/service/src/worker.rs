@@ -523,6 +523,10 @@ pub(crate) fn run(commands: mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>)
                 None => continue,
             };
             conn += 1;
+            // Post-quantum on the first attempt and every other one after:
+            // a server that does not offer it must not keep us offline.
+            let quantum = net::option("post_quantum") && attempt % 2 == 1;
+            net::post_quantum(quantum);
             let started = Instant::now();
             let switching = session.is_some();
             log::event("attempt", &format!("conn={conn} {label}, attempt {attempt}"));
@@ -587,13 +591,14 @@ pub(crate) fn run(commands: mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>)
                     log::event(
                         "connected",
                         &format!(
-                            "conn={conn} host={} ip={} key={} place=\"{}\" load={}% took_ms={} attempt={attempt} {}",
+                            "conn={conn} host={} ip={} key={} place=\"{}\" load={}% took_ms={} attempt={attempt} post_quantum={} {}",
                             pick.hostname,
                             pick.station,
                             pick.key,
                             pick.place,
                             pick.load,
                             started.elapsed().as_millis(),
+                            if quantum { "yes" } else { "no" },
                             match (switching, engaged, held_first) {
                                 (true, true, _) => "switched on the same adapter; kill switch held throughout",
                                 (true, false, _) => "switched on the same adapter; kill switch off",

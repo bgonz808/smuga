@@ -17,7 +17,7 @@ use telio_core::{
     crypto::{PublicKey, SecretKey},
     defaults_builder::FeaturesDefaultsBuilder,
     device::{Device, DeviceConfig},
-    telio_model::{constants::LOCAL_TUNNEL_IPV4, event::Event, mesh::NodeState},
+    telio_model::{constants::LOCAL_TUNNEL_IPV4, event::Event, mesh::{LinkState, NodeState}},
     telio_wg::AdapterType,
 };
 
@@ -237,10 +237,34 @@ pub(crate) struct Tunnel {
     pub(crate) events: mpsc::Receiver<Box<Event>>,
 }
 
+/// An option from `data\options`, a file only administrators can write.
+/// Everything is on unless the file has a line `name=0`.
+pub(crate) fn option(name: &str) -> bool {
+    let text = std::fs::read_to_string(crate::data_dir().join("options")).unwrap_or_default();
+    !text.lines().any(|l| l.trim() == format!("{name}=0"))
+}
+
+/// Whether the next `connect` asks for the post-quantum exchange.
+static POST_QUANTUM: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn post_quantum(on: bool) {
+    POST_QUANTUM.store(on, Ordering::Relaxed);
+}
+
+pub(crate) fn post_quantum_asked() -> bool {
+    POST_QUANTUM.load(Ordering::Relaxed)
+}
+
 impl Tunnel {
     pub(crate) fn create(key: SecretKey) -> Result<Self> {
         let (tx, rx) = mpsc::channel::<Box<Event>>();
-        let features = Arc::new(FeaturesDefaultsBuilder::new()).build();
+        let mut builder = Arc::new(FeaturesDefaultsBuilder::new());
+        if option("link_detection") {
+            // libtelio watches the tunnel's byte counters and reports the
+            // link down after about 15 s of sending with nothing back.
+            builder = builder.enable_link_detection();
+        }
+        let features = builder.build();
         let mut device = Device::new(
             features,
             move |event: Box<Event>| {
@@ -275,9 +299,15 @@ impl Tunnel {
         ))
         .build();
         let started = Instant::now();
-        self.device
-            .connect_exit_node(config)
-            .map_err(|e| anyhow!("connect failed: {e:?}"))?;
+        // Post-quantum: libtelio does a second key exchange (Kyber768)
+        // with the server and adds the result to WireGuard as a
+        // preshared key, renewed on a timer.
+        let asked = if post_quantum_asked() {
+            self.device.connect_vpn_post_quantum(config)
+        } else {
+            self.device.connect_exit_node(config)
+        };
+        asked.map_err(|e| anyhow!("connect failed: {e:?}"))?;
         loop {
             let left = limit
                 .checked_sub(started.elapsed())
@@ -320,7 +350,10 @@ impl Tunnel {
         while let Ok(event) = self.events.try_recv() {
             if let Event::Node { body } = *event {
                 if body.is_exit {
-                    latest = Some(body.state == NodeState::Connected);
+                    // With link detection on, "connected but nothing
+                    // coming back" counts as not connected.
+                    let silent = body.link_state == Some(LinkState::Down);
+                    latest = Some(body.state == NodeState::Connected && !silent);
                 }
             }
         }

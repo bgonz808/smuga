@@ -110,6 +110,23 @@ Not run: Disconnect after a resume leaving nothing behind (checked
 elevated), kill switch off, `unblock`, uninstall, power loss, a second
 tray message after restart.
 
+## Link detection and post-quantum (built 2026-11-26, not installed)
+
+Two libtelio features that were off, because the service used
+libtelio's defaults. Both are now on unless `data\options` (writable by
+administrators only) has a line `link_detection=0` or `post_quantum=0`.
+
+| Feature | What changes | Not known yet |
+|---|---|---|
+| Link detection | libtelio reports the link down after about 15 s of sending with nothing coming back. The service now counts that as "not connected", which starts the 30 s recovery clock sooner | How much sooner than WireGuard's own handshake ageing; whether it reports false downs on an idle tunnel |
+| Post-quantum | `connect_vpn_post_quantum` instead of `connect_exit_node`: a second key exchange (Round-3 Kyber768) whose result becomes WireGuard's preshared key, renewed every 90 s by default | Connect time; whether every server accepts it; whether "connected" proves the exchange happened (libtelio has no call to ask) |
+
+Post-quantum is asked for on the first attempt and every other one
+after, so a server that does not offer it costs one failed attempt (up
+to the 45 s handshake limit) and not the connection. The log's
+`connected:` line says `post_quantum=yes` or `no`, meaning what was
+asked for on that attempt.
+
 ## Known gaps
 
 - The tray does not show the "service restarted" message if it was
