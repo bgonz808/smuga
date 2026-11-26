@@ -328,3 +328,92 @@ impl Drop for Tunnel {
         }
     }
 }
+
+// ---- Noticing that the network changed ----
+
+static NETWORK_CHANGED: AtomicBool = AtomicBool::new(false);
+
+unsafe extern "system" fn address_changed(
+    _context: *const core::ffi::c_void,
+    _row: *const windows_sys::Win32::NetworkManagement::IpHelper::MIB_UNICASTIPADDRESS_ROW,
+    _kind: windows_sys::Win32::NetworkManagement::IpHelper::MIB_NOTIFICATION_TYPE,
+) {
+    NETWORK_CHANGED.store(true, Ordering::Relaxed);
+}
+
+/// Ask Windows to tell us when any adapter gains or loses an address:
+/// Wi-Fi joining a network, a cable plugged in, a lease renewed. Called
+/// once; the registration lasts as long as the process.
+pub(crate) fn watch_network() -> bool {
+    use windows_sys::Win32::{NetworkManagement::IpHelper::NotifyUnicastIpAddressChange, Networking::WinSock::AF_UNSPEC};
+    let mut handle = std::ptr::null_mut();
+    // SAFETY: the callback is a plain function that lives for the
+    // process; the handle is deliberately never released.
+    unsafe { NotifyUnicastIpAddressChange(AF_UNSPEC, Some(address_changed), std::ptr::null(), false, &mut handle) == 0 }
+}
+
+/// Whether an address changed since the last call.
+pub(crate) fn network_changed() -> bool {
+    NETWORK_CHANGED.swap(false, Ordering::Relaxed)
+}
+
+// ---- The server that worked last time ----
+//
+// For each place the user has connected to, the last server that worked:
+// its address and public key. If Nord's API cannot be reached, we can
+// still connect there. This is safe to trust from a file because
+// WireGuard proves the server holds that key; a stale entry (a server
+// retired or re-keyed) simply does not answer.
+
+fn servers_path() -> std::path::PathBuf {
+    crate::data_dir().join("last-servers")
+}
+
+fn target_key(target: &Target) -> String {
+    match target {
+        Target::Fastest => "fastest".to_owned(),
+        Target::Country(id) => format!("country:{id}"),
+        Target::City(id) => format!("city:{id}"),
+        Target::Group(name) => format!("group:{name}"),
+    }
+}
+
+/// Tab-separated: place key, host, address, public key, country id,
+/// city id, latitude, longitude, place name. Newest first, thirty kept.
+pub(crate) fn remember_server(target: &Target, pick: &Pick) {
+    let key = target_key(target);
+    let (lat, lon) = pick.at.unwrap_or((0.0, 0.0));
+    let line = format!(
+        "{key}\t{}\t{}\t{}\t{}\t{}\t{lat}\t{lon}\t{}",
+        crate::proto::tidy(&pick.hostname, 80),
+        pick.station,
+        pick.key,
+        pick.country_id,
+        pick.city_id,
+        crate::proto::tidy(&pick.place, 80)
+    );
+    let old = std::fs::read_to_string(servers_path()).unwrap_or_default();
+    let mut lines = vec![line];
+    lines.extend(old.lines().filter(|l| l.split('\t').next() != Some(key.as_str())).take(29).map(str::to_owned));
+    let _ = std::fs::write(servers_path(), lines.join("\n") + "\n");
+}
+
+pub(crate) fn remembered_server(target: &Target) -> Option<Pick> {
+    let key = target_key(target);
+    let text = std::fs::read_to_string(servers_path()).ok()?;
+    let line = text.lines().find(|l| l.split('\t').next() == Some(key.as_str()))?;
+    let f: Vec<&str> = line.split('\t').collect();
+    let [_, host, station, server_key, country, city, lat, lon, place] = f.as_slice() else { return None };
+    let at = (lat.parse::<f64>().ok()?, lon.parse::<f64>().ok()?);
+    Some(Pick {
+        hostname: (*host).to_owned(),
+        station: station.parse().ok()?,
+        key: server_key.parse::<PublicKey>().ok()?,
+        place: (*place).to_owned(),
+        country_id: country.parse().ok()?,
+        city_id: city.parse().ok()?,
+        load: 0,
+        at: (at != (0.0, 0.0)).then_some(at),
+        clock_offset: None,
+    })
+}

@@ -257,7 +257,16 @@ fn already_running() -> bool {
     }
 }
 
+#[link(name = "user32")]
+extern "system" {
+    fn SetProcessDpiAwarenessContext(context: isize) -> i32;
+}
+
 fn main() {
+    // Tell Windows we draw at the screen's real resolution (-4 is "per
+    // monitor, version 2"), so the map is sharp instead of stretched.
+    // SAFETY: a documented constant; failure leaves the default.
+    unsafe { SetProcessDpiAwarenessContext(-4) };
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     if let [flag, value] = arguments.as_slice() {
         if flag == "--kill-switch" && (value == "on" || value == "off") {

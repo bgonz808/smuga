@@ -304,6 +304,37 @@ half a second is taken as "no network" and tried again every 3 s.
 Still a timer; reacting to Windows' network-change notice is the
 proper fix.
 
+### Quicker to come back, and the map (built 2026-11-26, not installed)
+
+Service:
+
+- **Told when the network changes.** Windows notifies the service when
+  any adapter gains or loses an address; a waiting connect then tries
+  again within a second. The timer is only the fallback: every 3 s with
+  no network, and 3, 5, 10, 20, 30 s when a network is there but Nord or
+  the server does not answer.
+- **The server that worked last time.** For each place connected to,
+  the service keeps the last good server's address and public key
+  (`data\last-servers`, thirty places). If Nord's API does not answer
+  but a route to that server exists, it connects there, waiting 10 s
+  for the handshake. Trusting the file is safe: WireGuard proves the
+  server holds that key, and a retired or re-keyed server simply does
+  not answer.
+
+Tray map:
+
+- The list of nearby cities opens beside the radius, not over it.
+- Scroll to zoom about the pointer, up to 4x (a touchpad pinch arrives
+  as Ctrl plus scroll); drag to move, wrapping east and west.
+- Double-click on or near a dot connects to that city. A single click
+  near a dot waits up to 0.35 s to see whether a second follows.
+- City names from 2.5x zoom, skipping any that would overlap; a ring
+  round recent places.
+- Drawn at the screen's real resolution (the tray declares itself
+  DPI-aware; sizes follow the system scale).
+
+None of this has been run.
+
 Not yet done: a packet capture during the hold, the kill switch from
 the menu, the fake-pipe case, a second user, low-integrity and
 app-container callers, killing the service. They are listed in

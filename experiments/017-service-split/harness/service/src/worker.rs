@@ -101,10 +101,15 @@ struct Intent {
     next: Instant,
 }
 
-/// Seconds between attempts while there is plainly no network.
+/// Seconds between attempts while there is plainly no network. A change
+/// of address on any adapter brings the next attempt forward to at once;
+/// this timer is only the fallback.
 const NO_NETWORK_RETRY: u64 = 3;
-/// Seconds to wait after the first, second, ... failed attempt.
-const RETRY_AFTER: [u64; 5] = [5, 10, 20, 40, 60];
+/// Seconds to wait after the first, second, ... attempt that failed
+/// with a network present (Nord or the server not answering).
+const RETRY_AFTER: [u64; 5] = [3, 5, 10, 20, 30];
+/// How long to wait for a remembered server's handshake.
+const REMEMBERED_HANDSHAKE: Duration = Duration::from_secs(10);
 
 /// How long a server may stay silent before recovery moves on.
 const RECOVER_AFTER: Duration = Duration::from_secs(30);
@@ -239,7 +244,7 @@ fn hold() -> Result<wfp::KillSwitch> {
 /// the tunnel admitted once it is up; on failure `held` is left holding.
 /// Without it, and with the kill switch wanted, the rules go in after
 /// the tunnel as before.
-fn connect(conn: u32, pick: &net::Pick, held: &mut Option<wfp::KillSwitch>, wanted: bool) -> Result<Session> {
+fn connect(conn: u32, pick: &net::Pick, held: &mut Option<wfp::KillSwitch>, wanted: bool, limit: Duration) -> Result<Session> {
     let key = helpers::load_machine_key()?.context("no key installed; run `smuga-service install`")?;
     let mut tunnel = net::Tunnel::create(key)?;
     log::event("adapter", &format!("conn={conn} created '{}'", net::ADAPTER_NAME));
@@ -248,7 +253,7 @@ fn connect(conn: u32, pick: &net::Pick, held: &mut Option<wfp::KillSwitch>, want
         None => None,
     };
     let up = tunnel
-        .connect(pick.station, pick.key, net::HANDSHAKE_TIMEOUT)
+        .connect(pick.station, pick.key, limit)
         .and_then(|()| tunnel.take_all_traffic());
     if let Err(e) = up {
         // Do not leave a way out to a server we are not connected to.
@@ -332,6 +337,7 @@ pub(crate) fn run(commands: mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>)
             }
         }
     };
+    log::event("network", if net::watch_network() { "watching for address changes" } else { "could not watch for address changes; retries are by timer only" });
     let mut session: Option<Session> = None;
     // What the user asked for, kept until Disconnect.
     let mut intent: Option<Intent> = None;
@@ -420,6 +426,17 @@ pub(crate) fn run(commands: mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>)
             }
             None => {}
         }
+        // The network changed while we wait to connect: do not sit out
+        // the timer, try now (in a second, to let the adapter settle).
+        if net::network_changed() && session.is_none() {
+            if let Some(i) = intent.as_mut().filter(|i| i.pending) {
+                let soon = Instant::now() + Duration::from_secs(1);
+                if i.next > soon {
+                    i.next = soon;
+                    log::event("network", "an adapter's address changed; trying again now");
+                }
+            }
+        }
         // Act on the intent: the first attempt, or a retry that is due.
         if intent.as_ref().is_some_and(|i| i.pending && Instant::now() >= i.next) {
             let (target, label, attempt) = match intent.as_mut() {
@@ -449,18 +466,36 @@ pub(crate) fn run(commands: mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>)
             }
             let held_first = held.is_some();
             net::lookups_work(session.is_some() || held.is_none());
-            // With a tunnel up, this request goes through it.
-            let result = net::fetch_server(&target).and_then(|pick| {
+            // With a tunnel up, this request goes through it. If Nord
+            // cannot be asked but the network is there (a route to the
+            // server exists), fall back on the server that worked for
+            // this place last time, with a short wait for its answer.
+            let mut limit = net::HANDSHAKE_TIMEOUT;
+            let chosen = net::fetch_server(&target).or_else(|e| {
+                match net::remembered_server(&target).filter(|p| session.is_none() && helpers::best_route(p.station).is_ok()) {
+                    Some(pick) => {
+                        log::event("api", &format!("conn={conn} Nord's API did not answer; trying the server that worked last time for this place, {}", pick.hostname));
+                        limit = REMEMBERED_HANDSHAKE;
+                        Ok(pick)
+                    }
+                    None => Err(e),
+                }
+            });
+            let result = chosen.and_then(|pick| {
                 note_clock(pick.clock_offset);
                 match session.as_mut() {
-                    Some(s) => switch(s, &pick, net::HANDSHAKE_TIMEOUT)?,
-                    None => session = Some(connect(conn, &pick, &mut held, wanted)?),
+                    Some(s) => switch(s, &pick, limit)?,
+                    None => session = Some(connect(conn, &pick, &mut held, wanted, limit)?),
                 }
                 Ok(pick)
             });
+            // Changes during the attempt were ours: the adapter coming
+            // and going. Only later ones mean the network moved.
+            net::network_changed();
             match result {
                 Ok(pick) => {
                     net::lookups_work(true);
+                    net::remember_server(&target, &pick);
                     if let Some(i) = intent.as_mut() {
                         i.pending = false;
                     }
