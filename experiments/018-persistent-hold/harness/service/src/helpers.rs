@@ -437,6 +437,59 @@ pub(crate) fn delete_route_via(luid: u64, dest: Ipv4Addr, prefix: u8, next_hop: 
 }
 
 /// The route Windows would use to reach `dest` now: (adapter LUID, next hop).
+/// One echo request ("ping"): the round trip in milliseconds, or None if
+/// nothing came back in time.
+pub(crate) fn ping(dest: Ipv4Addr, timeout_ms: u32) -> Option<u32> {
+    use windows_sys::Win32::NetworkManagement::IpHelper::{IcmpCloseHandle, IcmpCreateFile, IcmpSendEcho, ICMP_ECHO_REPLY};
+    let payload = [0u8; 8];
+    let mut reply = [0u8; std::mem::size_of::<ICMP_ECHO_REPLY>() + 8 + 8];
+    // SAFETY: the buffers outlive the call and their sizes are given.
+    unsafe {
+        let handle = IcmpCreateFile();
+        if handle.is_null() || handle as isize == -1 {
+            return None;
+        }
+        let answers = IcmpSendEcho(
+            handle,
+            u32::from_ne_bytes(dest.octets()),
+            payload.as_ptr().cast(),
+            payload.len() as u16,
+            std::ptr::null(),
+            reply.as_mut_ptr().cast(),
+            reply.len() as u32,
+            timeout_ms,
+        );
+        IcmpCloseHandle(handle);
+        let first = &*(reply.as_ptr() as *const ICMP_ECHO_REPLY);
+        (answers > 0 && first.Status == 0).then_some(first.RoundTripTime)
+    }
+}
+
+/// Our own router: the next hop of the default route that is not through
+/// the tunnel. None if there is no such route.
+pub(crate) fn default_gateway(not_luid: u64) -> Option<Ipv4Addr> {
+    use windows_sys::Win32::NetworkManagement::IpHelper::{FreeMibTable, GetIpForwardTable2, MIB_IPFORWARD_TABLE2};
+    const AF_INET: u16 = 2;
+    // SAFETY: the table is allocated by the call and freed below; rows are
+    // read within the count it reports.
+    unsafe {
+        let mut table: *mut MIB_IPFORWARD_TABLE2 = std::ptr::null_mut();
+        if GetIpForwardTable2(AF_INET, &mut table) != 0 || table.is_null() {
+            return None;
+        }
+        let rows = std::slice::from_raw_parts((*table).Table.as_ptr(), (*table).NumEntries as usize);
+        let found = rows
+            .iter()
+            .filter(|r| r.DestinationPrefix.PrefixLength == 0 && r.InterfaceLuid.Value != not_luid)
+            .map(|r| (r.Metric, Ipv4Addr::from(r.NextHop.Ipv4.sin_addr.S_un.S_addr.to_ne_bytes())))
+            .filter(|(_, hop)| !hop.is_unspecified())
+            .min_by_key(|(metric, _)| *metric)
+            .map(|(_, hop)| hop);
+        FreeMibTable(table.cast());
+        found
+    }
+}
+
 pub(crate) fn best_route(dest: Ipv4Addr) -> Result<(u64, Ipv4Addr)> {
     use windows_sys::Win32::{
         NetworkManagement::IpHelper::{GetBestRoute2, MIB_IPFORWARD_ROW2},

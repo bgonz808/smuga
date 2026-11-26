@@ -193,16 +193,48 @@ fn similar(s: &Session) -> Result<Vec<net::Pick>> {
 /// Every few minutes while the server answers: its load as Nord reports
 /// it, a round trip through the tunnel, and the similar servers recovery
 /// would use. Logged only; nothing acts on the numbers yet.
+/// A router that takes longer than this to answer an echo means our own
+/// link is struggling, and the tunnel figures say little about the server.
+const GATEWAY_SLOW_MS: u32 = 30;
+
 fn sample(conn: u32, s: &mut Session) {
+    use crate::history::{self, Kind};
     s.sampled = Some(Instant::now());
-    let round_trip = match net::tunnel_round_trip() {
-        Some(d) => format!("{}", d.as_millis()),
-        None => "none".to_owned(),
+    history::server(&s.host);
+    // Our own link first: the yardstick for everything after it.
+    let gateway = helpers::default_gateway(s.tunnel.luid);
+    let gateway_ms = gateway.and_then(|g| helpers::ping(g, 1000));
+    let suspect = match (gateway, gateway_ms) {
+        (Some(_), None) => history::LOCAL_LINK_SUSPECT,
+        (_, Some(ms)) if ms > GATEWAY_SLOW_MS => history::LOCAL_LINK_SUSPECT,
+        _ => 0,
     };
+    if let Some(ms) = gateway_ms {
+        history::note(Kind::GatewayPing, ms as u128, suspect);
+    }
+    let ping = net::tunnel_ping();
+    if let Some(ms) = ping {
+        history::note(Kind::TunnelPing, ms as u128, suspect);
+    }
+    let resolver = net::tunnel_round_trip();
+    if let Some(d) = resolver {
+        history::note(Kind::ResolverConnect, d.as_millis(), suspect);
+    }
+    let show = |v: Option<u128>| v.map_or("none".to_owned(), |v| v.to_string());
+    let round_trip = format!(
+        "{} tunnel_ping_ms={} gateway_ms={}{}",
+        show(resolver.map(|d| d.as_millis())),
+        show(ping.map(u128::from)),
+        show(gateway_ms.map(u128::from)),
+        if suspect != 0 { " local_link=suspect" } else { "" }
+    );
     match similar(s) {
         Ok(mut list) => {
             let load = match list.iter().find(|p| p.hostname == s.host) {
-                Some(p) => format!("{}%", p.load),
+                Some(p) => {
+                    history::note(Kind::Load, p.load as u128, 0);
+                    format!("{}%", p.load)
+                }
                 None => "unlisted".to_owned(),
             };
             list.retain(|p| p.hostname != s.host);
@@ -273,6 +305,7 @@ fn hold() -> Result<wfp::KillSwitch> {
 /// the tunnel as before.
 fn connect(conn: u32, pick: &net::Pick, held: &mut Option<wfp::KillSwitch>, wanted: bool, limit: Duration) -> Result<Session> {
     let key = helpers::load_machine_key()?.context("no key installed; run `smuga-service install`")?;
+    crate::history::server(&pick.hostname);
     let mut tunnel = net::Tunnel::create(key)?;
     log::event("adapter", &format!("conn={conn} created '{}'", net::ADAPTER_NAME));
     let way_out = match held.as_mut() {
@@ -326,6 +359,7 @@ fn switch(session: &mut Session, pick: &net::Pick, limit: Duration) -> Result<()
     // From here libtelio is pointed at the new server, whether or not it
     // answers, so the session says so.
     session.adopt(pick);
+    crate::history::server(&pick.hostname);
     session.tunnel.switch(pick.station, pick.key, limit)
 }
 
@@ -588,6 +622,11 @@ pub(crate) fn run(commands: mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>)
                         };
                     }
                     let engaged = session.as_ref().is_some_and(|s| s.kill_switch.is_some());
+                    crate::history::note(
+                        if switching { crate::history::Kind::Switch } else { crate::history::Kind::Connect },
+                        started.elapsed().as_millis(),
+                        0,
+                    );
                     log::event(
                         "connected",
                         &format!(

@@ -137,6 +137,45 @@ server is not added as a peer until the keys exist
 (`wg_controller.rs`, "PQ not ready to insert exit node peer"). Link
 detection has not been exercised: no server went silent.
 
+## Measurements with a bound (built 2026-11-26, not installed)
+
+Checked first: is the sample's round trip a measure of the server?
+Connected to hn4 (Honduras), an echo to the server's own address
+inside the tunnel (`10.5.0.1`) took 40 to 44 ms; the TCP connection to
+Nord's resolver through the tunnel took 40 to 46 ms. They agree, so the
+resolver is answered at the server and the earlier figures were real.
+The near-equal 105 ms and 111 ms for Peru and Uzbekistan are then most
+likely servers that are not physically in those countries; not checked.
+
+`service/src/history.rs` keeps one 20-byte record per measurement:
+time, server, kind, value, and a flag.
+
+| Kind | What it covers | Round trips |
+|---|---|---|
+| Load | Nord's own percentage for the server | none of ours |
+| Tunnel ping | Echo to the server's address inside the tunnel | 1 |
+| Resolver connect | TCP connection to Nord's resolver through the tunnel | 1 |
+| Gateway ping | Echo to our own router: our link alone | 1, local |
+| Handshake | From asking libtelio to connect until it says connected. Coarse: libtelio looks about once a second | 1 or more |
+| API request | One request to Nord's API | several, plus Nord's time |
+| Connect, Switch | The whole action as the user sees it | mostly local work |
+
+- **Bounds.** 4,096 records in memory (80 KB), oldest dropped. The file
+  (`data\secret\history`, administrators only) is rewritten from memory
+  when it reaches twice that, so at most 160 KB. `service.log` is now
+  moved to `service.log.1` at start once past 2 MB, replacing the
+  previous one.
+- **Our own link.** Each sample pings the router first. If it does not
+  answer, or takes over 30 ms, the sample's records carry a
+  "local link suspect" flag.
+- `scripts/history.py` prints the file.
+- Nothing reads the history yet: no decision and no drawing is based
+  on it.
+
+Not known: whether the router answers the service's echo while the
+rules are in place (the service's program is permitted, but this path
+has not run).
+
 ## Menu columns and condensed names (tray, 2026-11-26)
 
 - Columns: one if the list fits three quarters of the screen height,

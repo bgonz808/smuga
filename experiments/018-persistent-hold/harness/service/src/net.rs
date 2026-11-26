@@ -107,6 +107,12 @@ pub(crate) fn fetch_server(target: &Target) -> Result<Pick> {
 
 /// Round trip through the tunnel, roughly: how long a TCP connection to
 /// Nord's resolver takes to open. None when it does not open in 2 s.
+/// Echo to the server's own address inside the tunnel: one round trip to
+/// exactly the server we are connected to.
+pub(crate) fn tunnel_ping() -> Option<u32> {
+    crate::helpers::ping(telio_core::telio_model::constants::VPN_EXTERNAL_IPV4, 2000)
+}
+
 pub(crate) fn tunnel_round_trip() -> Option<Duration> {
     let started = Instant::now();
     std::net::TcpStream::connect_timeout(&SocketAddr::new(NORD_DNS[0].into(), 53), Duration::from_secs(2)).ok()?;
@@ -159,6 +165,7 @@ fn api_get(path: &str, query: &[(&str, String)]) -> Result<reqwest::blocking::Re
     }
     let mut last = anyhow!("no address to try for Nord's API");
     for ip in candidates.into_iter().take(4) {
+        let asked = Instant::now();
         let sent = client_with(Some(ip), Duration::from_secs(8))?
             .get(format!("{API_BASE}/{path}"))
             .query(query)
@@ -166,6 +173,7 @@ fn api_get(path: &str, query: &[(&str, String)]) -> Result<reqwest::blocking::Re
             .and_then(|r| r.error_for_status());
         match sent {
             Ok(response) => {
+                crate::history::note_about(crate::history::Kind::ApiRequest, "api", asked.elapsed().as_millis(), 0);
                 if let Ok(mut known) = API_ADDRESSES.lock() {
                     if known.first() != Some(&ip) {
                         known.retain(|k| *k != ip);
@@ -316,6 +324,7 @@ impl Tunnel {
                 Ok(event) => {
                     if let Event::Node { body } = *event {
                         if body.is_exit && body.state == NodeState::Connected {
+                            crate::history::note(crate::history::Kind::Handshake, started.elapsed().as_millis(), 0);
                             return Ok(());
                         }
                     }

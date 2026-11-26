@@ -26,10 +26,17 @@ pub(crate) fn path() -> PathBuf {
     crate::data_dir().join("service.log")
 }
 
+const MAX_LOG_BYTES: u64 = 2 * 1024 * 1024;
+
 pub(crate) fn init() -> std::io::Result<()> {
     let path = path();
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
+    }
+    // Bounded: past 2 MB the log becomes `service.log.1`, replacing the
+    // one before, so the two together never exceed about 4 MB.
+    if std::fs::metadata(&path).is_ok_and(|m| m.len() > MAX_LOG_BYTES) {
+        let _ = std::fs::rename(&path, path.with_extension("log.1"));
     }
     let file = OpenOptions::new().create(true).append(true).open(path)?;
     let _ = LOG.set(Mutex::new((file, 0)));

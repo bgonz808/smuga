@@ -10,6 +10,7 @@
 
 #[allow(dead_code)]
 mod helpers;
+mod history;
 mod log;
 mod net;
 mod pipe;
@@ -113,6 +114,7 @@ fn start() -> Result<(mpsc::Sender<Command>, std::thread::JoinHandle<()>)> {
         ),
     );
     dll_defences()?;
+    log::event("history", &history::summary());
     // One cryptography library for TLS: the one WireGuard already uses.
     let _ = rustls::crypto::ring::default_provider().install_default();
     let (kill_switch, recover) = worker::load_settings();
