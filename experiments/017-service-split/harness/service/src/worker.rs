@@ -88,6 +88,22 @@ struct Session {
     sampled: Option<Instant>,
 }
 
+/// What the user asked for. It outlives a failed attempt: until
+/// Disconnect, the service keeps trying and (with the kill switch on)
+/// keeps the internet closed.
+struct Intent {
+    target: net::Target,
+    label: String,
+    /// No tunnel to it yet.
+    pending: bool,
+    attempts: u32,
+    /// When to try next.
+    next: Instant,
+}
+
+/// Seconds to wait after the first, second, ... failed attempt.
+const RETRY_AFTER: [u64; 5] = [5, 10, 20, 40, 60];
+
 /// How long a server may stay silent before recovery moves on.
 const RECOVER_AFTER: Duration = Duration::from_secs(30);
 /// How long recovery waits for each candidate's handshake.
@@ -196,15 +212,59 @@ fn engage(tunnel: &net::Tunnel, station: Ipv4Addr) -> Result<wfp::KillSwitch> {
     Ok(ks)
 }
 
-/// A first connection: new adapter, routes, then the kill switch.
-fn connect(conn: u32, pick: &net::Pick, kill_switch: bool) -> Result<Session> {
+/// The rules put in place the moment the user asks to connect, before
+/// any tunnel exists: everything blocked except this program (to reach
+/// Nord's API), DHCP, and Tailscale. Port 53 is blocked too; the tunnel
+/// and its resolvers are admitted later with `permit_tunnel`.
+fn hold() -> Result<wfp::KillSwitch> {
+    let mut policy = wfp::Policy { dhcp: true, block_dns: true, ..Default::default() };
+    policy.apps.push(std::env::current_exe().context("cannot find our own program")?);
+    if let Some(luid) = wfp::luid_by_alias(TAILSCALE_ALIAS) {
+        policy.interfaces.push((TAILSCALE_ALIAS.to_owned(), luid));
+        policy.dns_servers.push((TAILSCALE_RESOLVER, luid));
+    }
+    let daemon = std::path::PathBuf::from(TAILSCALE_DAEMON);
+    if daemon.exists() {
+        policy.apps.push(daemon);
+    }
+    let ks = wfp::KillSwitch::engage(&policy)?;
+    log::event("kill-switch", &format!("holding from the request, before any tunnel: {} filters", ks.filters));
+    Ok(ks)
+}
+
+/// A first connection: new adapter and routes. With `held`, the rules
+/// are already in place: the server is let through for the handshake and
+/// the tunnel admitted once it is up; on failure `held` is left holding.
+/// Without it, and with the kill switch wanted, the rules go in after
+/// the tunnel as before.
+fn connect(conn: u32, pick: &net::Pick, held: &mut Option<wfp::KillSwitch>, wanted: bool) -> Result<Session> {
     let key = helpers::load_machine_key()?.context("no key installed; run `smuga-service install`")?;
     let mut tunnel = net::Tunnel::create(key)?;
     log::event("adapter", &format!("conn={conn} created '{}'", net::ADAPTER_NAME));
-    tunnel.connect(pick.station, pick.key, net::HANDSHAKE_TIMEOUT)?;
-    tunnel.take_all_traffic()?;
+    let way_out = match held.as_mut() {
+        Some(ks) => Some(ks.permit_endpoint(SocketAddrV4::new(pick.station, helpers::WIREGUARD_PORT))?),
+        None => None,
+    };
+    let up = tunnel
+        .connect(pick.station, pick.key, net::HANDSHAKE_TIMEOUT)
+        .and_then(|()| tunnel.take_all_traffic());
+    if let Err(e) = up {
+        // Do not leave a way out to a server we are not connected to.
+        if let (Some(ks), Some(id)) = (held.as_mut(), way_out) {
+            ks.remove(id);
+        }
+        return Err(e);
+    }
     log::event("route", &format!("conn={conn} 0.0.0.0/1 and 128.0.0.0/1 through the tunnel; Nord's resolvers set on it"));
-    let kill_switch = if kill_switch { Some(engage(&tunnel, pick.station)?) } else { None };
+    let kill_switch = match held.as_mut() {
+        Some(ks) => {
+            ks.permit_tunnel(net::ADAPTER_NAME, tunnel.luid, &net::NORD_DNS)?;
+            log::event("kill-switch", &format!("tunnel admitted, {} filters", ks.filters));
+            held.take()
+        }
+        None if wanted => Some(engage(&tunnel, pick.station)?),
+        None => None,
+    };
     Ok(Session {
         tunnel,
         kill_switch,
@@ -271,6 +331,10 @@ pub(crate) fn run(commands: mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>)
         }
     };
     let mut session: Option<Session> = None;
+    // What the user asked for, kept until Disconnect.
+    let mut intent: Option<Intent> = None;
+    // The rules, while there is an intent but no tunnel yet.
+    let mut held: Option<wfp::KillSwitch> = None;
     let mut conn = 0u32;
     let mut last_reference_check = Instant::now() - Duration::from_secs(3600);
     loop {
@@ -281,90 +345,17 @@ pub(crate) fn run(commands: mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>)
         };
         match command {
             Some(Command::Connect(target, label)) => {
-                conn += 1;
-                let started = Instant::now();
-                let switching = session.is_some();
-                log::event("user", &format!("conn={conn} connect: {label}"));
-                update(&|s| s.phase = Phase::Connecting(label.clone()));
-                let wanted = shared.lock().map(|s| s.kill_switch).unwrap_or(true);
-                // With a tunnel up, this request goes through it.
-                let result = net::fetch_server(&target).and_then(|pick| {
-                    note_clock(pick.clock_offset);
-                    match session.as_mut() {
-                        Some(s) => switch(s, &pick, net::HANDSHAKE_TIMEOUT)?,
-                        None => session = Some(connect(conn, &pick, wanted)?),
-                    }
-                    Ok(pick)
-                });
-                match result {
-                    Ok(pick) => {
-                        if let Some(s) = session.as_mut() {
-                            s.settled();
-                            s.alternatives.clear();
-                            s.group = match &target {
-                                net::Target::Group(g) => Some(g.clone()),
-                                _ => None,
-                            };
-                        }
-                        let engaged = session.as_ref().is_some_and(|s| s.kill_switch.is_some());
-                        log::event(
-                            "connected",
-                            &format!(
-                                "conn={conn} host={} ip={} key={} place=\"{}\" load={}% took_ms={} {}",
-                                pick.hostname,
-                                pick.station,
-                                pick.key,
-                                pick.place,
-                                pick.load,
-                                started.elapsed().as_millis(),
-                                match (switching, engaged) {
-                                    (true, true) => "switched on the same adapter; kill switch held throughout",
-                                    (true, false) => "switched on the same adapter; kill switch off",
-                                    (false, true) => "kill switch engaged after the tunnel came up",
-                                    (false, false) => "kill switch off",
-                                }
-                            ),
-                        );
-                        update(&|s| {
-                            s.phase = Phase::Connected(pick.place.clone());
-                            s.session = true;
-                            s.at = pick.at;
-                            s.current = Some(Current {
-                                country: pick.country_id,
-                                city: pick.city_id,
-                                group: match &target {
-                                    net::Target::Group(g) => Some(g.clone()),
-                                    _ => None,
-                                },
-                            });
-                            s.kill_switch_engaged = engaged;
-                        });
-                    }
-                    Err(e) => {
-                        let why = crate::proto::tidy(&format!("{e:#}"), 300);
-                        // A failed switch keeps the adapter and the rules: with
-                        // the kill switch on, the internet stays paused.
-                        let holding = session.as_ref().is_some_and(|s| s.kill_switch.is_some());
-                        let kept = session.is_some();
-                        log::event("error", &format!("conn={conn} connect failed after {} ms: {why}", started.elapsed().as_millis()));
-                        update(&|s| {
-                            s.phase = Phase::Failed(why.clone());
-                            s.session = kept;
-                            s.at = None;
-                            s.current = None;
-                            s.kill_switch_engaged = holding;
-                            s.notice = Some(if holding {
-                                format!("Could not connect: {why}. Internet is paused; choose a server or Disconnect.")
-                            } else {
-                                format!("Could not connect: {why}")
-                            });
-                        });
-                    }
-                }
+                log::event("user", &format!("connect: {label}"));
+                intent = Some(Intent { target, label, pending: true, attempts: 0, next: Instant::now() });
             }
             Some(Command::Disconnect) => {
                 log::event("user", "disconnect");
+                intent = None;
                 disconnect(session.take());
+                if held.take().is_some() {
+                    log::event("kill-switch", "released");
+                }
+                net::lookups_work(true);
                 update(&|s| {
                     s.phase = Phase::Disconnected;
                     s.session = false;
@@ -386,7 +377,19 @@ pub(crate) fn run(commands: mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>)
                         log::event("kill-switch", "released");
                     }
                 }
-                let engaged = session.as_ref().is_some_and(|s| s.kill_switch.is_some());
+                // Waiting for a tunnel: hold, or stop holding.
+                if session.is_none() && intent.as_ref().is_some_and(|i| i.pending) {
+                    if on && held.is_none() {
+                        match hold() {
+                            Ok(ks) => held = Some(ks),
+                            Err(e) => problem = Some(format!("{e:#}")),
+                        }
+                    } else if !on && held.take().is_some() {
+                        log::event("kill-switch", "released");
+                    }
+                    net::lookups_work(held.is_none());
+                }
+                let engaged = held.is_some() || session.as_ref().is_some_and(|s| s.kill_switch.is_some());
                 if let Some(why) = &problem {
                     log::event("error", &format!("kill switch failed: {why}"));
                 }
@@ -410,9 +413,147 @@ pub(crate) fn run(commands: mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>)
             Some(Command::Quit) => {
                 log::event("user", "quit");
                 disconnect(session.take());
+                drop(held.take());
                 return;
             }
             None => {}
+        }
+        // Act on the intent: the first attempt, or a retry that is due.
+        if intent.as_ref().is_some_and(|i| i.pending && Instant::now() >= i.next) {
+            let (target, label, attempt) = match intent.as_mut() {
+                Some(i) => {
+                    i.attempts += 1;
+                    (i.target.clone(), i.label.clone(), i.attempts)
+                }
+                None => continue,
+            };
+            conn += 1;
+            let started = Instant::now();
+            let switching = session.is_some();
+            log::event("attempt", &format!("conn={conn} {label}, attempt {attempt}"));
+            update(&|s| {
+                s.phase = Phase::Connecting(label.clone());
+                s.session = true;
+            });
+            let wanted = shared.lock().map(|s| s.kill_switch).unwrap_or(true);
+            // The kill switch means: from the moment you ask, nothing
+            // leaves except through the tunnel. So the rules go in now,
+            // before the first request to Nord, not after the handshake.
+            if session.is_none() && wanted && held.is_none() {
+                match hold() {
+                    Ok(ks) => held = Some(ks),
+                    Err(e) => log::event("error", &format!("could not hold before connecting: {e:#}")),
+                }
+            }
+            let held_first = held.is_some();
+            net::lookups_work(session.is_some() || held.is_none());
+            // With a tunnel up, this request goes through it.
+            let result = net::fetch_server(&target).and_then(|pick| {
+                note_clock(pick.clock_offset);
+                match session.as_mut() {
+                    Some(s) => switch(s, &pick, net::HANDSHAKE_TIMEOUT)?,
+                    None => session = Some(connect(conn, &pick, &mut held, wanted)?),
+                }
+                Ok(pick)
+            });
+            match result {
+                Ok(pick) => {
+                    net::lookups_work(true);
+                    if let Some(i) = intent.as_mut() {
+                        i.pending = false;
+                    }
+                    if let Some(s) = session.as_mut() {
+                        s.settled();
+                        s.alternatives.clear();
+                        s.group = match &target {
+                            net::Target::Group(g) => Some(g.clone()),
+                            _ => None,
+                        };
+                    }
+                    let engaged = session.as_ref().is_some_and(|s| s.kill_switch.is_some());
+                    log::event(
+                        "connected",
+                        &format!(
+                            "conn={conn} host={} ip={} key={} place=\"{}\" load={}% took_ms={} attempt={attempt} {}",
+                            pick.hostname,
+                            pick.station,
+                            pick.key,
+                            pick.place,
+                            pick.load,
+                            started.elapsed().as_millis(),
+                            match (switching, engaged, held_first) {
+                                (true, true, _) => "switched on the same adapter; kill switch held throughout",
+                                (true, false, _) => "switched on the same adapter; kill switch off",
+                                (false, true, true) => "kill switch held from the request",
+                                (false, true, false) => "kill switch engaged after the tunnel came up",
+                                (false, false, _) => "kill switch off",
+                            }
+                        ),
+                    );
+                    update(&|s| {
+                        s.phase = Phase::Connected(pick.place.clone());
+                        s.session = true;
+                        s.at = pick.at;
+                        s.current = Some(Current {
+                            country: pick.country_id,
+                            city: pick.city_id,
+                            group: match &target {
+                                net::Target::Group(g) => Some(g.clone()),
+                                _ => None,
+                            },
+                        });
+                        s.kill_switch_engaged = engaged;
+                    });
+                }
+                Err(e) => {
+                    let why = crate::proto::tidy(&format!("{e:#}"), 300);
+                    log::event("error", &format!("conn={conn} attempt {attempt} failed after {} ms: {why}", started.elapsed().as_millis()));
+                    if session.is_some() {
+                        // A failed switch keeps the adapter and the rules:
+                        // with the kill switch on, the internet stays
+                        // paused. It is not retried; the user chooses.
+                        if let Some(i) = intent.as_mut() {
+                            i.pending = false;
+                        }
+                        let holding = session.as_ref().is_some_and(|s| s.kill_switch.is_some());
+                        update(&|s| {
+                            s.phase = Phase::Failed(why.clone());
+                            s.session = true;
+                            s.at = None;
+                            s.current = None;
+                            s.kill_switch_engaged = holding;
+                            s.notice = Some(if holding {
+                                format!("Could not connect: {why}. Internet is paused; choose a server or Disconnect.")
+                            } else {
+                                format!("Could not connect: {why}")
+                            });
+                        });
+                    } else {
+                        // No tunnel yet: keep the rules, try again soon.
+                        let wait = RETRY_AFTER[(attempt as usize - 1).min(RETRY_AFTER.len() - 1)];
+                        if let Some(i) = intent.as_mut() {
+                            i.next = Instant::now() + Duration::from_secs(wait);
+                        }
+                        let holding = held.is_some();
+                        log::event("waiting", &format!("next attempt in {wait} s; {}", if holding { "internet held closed" } else { "kill switch off, traffic not protected" }));
+                        update(&|s| {
+                            s.phase = Phase::Waiting(label.clone());
+                            s.session = true;
+                            s.at = None;
+                            s.current = None;
+                            s.kill_switch_engaged = holding;
+                            // Said once, not at every retry.
+                            if attempt == 1 {
+                                s.notice = Some(if holding {
+                                    format!("Not connected yet ({why}). Internet is paused and I keep trying; Disconnect to stop.")
+                                } else {
+                                    format!("Not connected yet ({why}). Still trying. Traffic is NOT protected: the kill switch is off.")
+                                });
+                            }
+                        });
+                    }
+                }
+            }
         }
         // News from the tunnel since the last pass.
         if let Some(s) = session.as_mut() {

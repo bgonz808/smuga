@@ -2,8 +2,11 @@
 //! 016. The country list is the tray's business, not ours.
 
 use std::{
-    net::{IpAddr, Ipv4Addr, SocketAddr},
-    sync::{mpsc, Arc},
+    net::{IpAddr, Ipv4Addr, SocketAddr, ToSocketAddrs},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc, Arc, Mutex,
+    },
     time::{Duration, Instant},
 };
 
@@ -102,6 +105,76 @@ pub(crate) fn tunnel_round_trip() -> Option<Duration> {
     Some(started.elapsed())
 }
 
+/// Addresses of Nord's API when this was written, used only until the
+/// first successful request stores fresh ones. A wrong address cannot
+/// mislead us: the TLS certificate still has to be Nord's.
+const API_BOOTSTRAP: [Ipv4Addr; 2] = [Ipv4Addr::new(104, 16, 208, 203), Ipv4Addr::new(104, 19, 159, 190)];
+/// Addresses that answered before, best first.
+static API_ADDRESSES: Mutex<Vec<Ipv4Addr>> = Mutex::new(Vec::new());
+/// False while our rules block name lookups (holding, no tunnel).
+static LOOKUPS_WORK: AtomicBool = AtomicBool::new(true);
+
+fn addresses_path() -> std::path::PathBuf {
+    crate::data_dir().join("api-addresses")
+}
+
+/// Tell the API code whether a name lookup can succeed right now.
+pub(crate) fn lookups_work(yes: bool) {
+    LOOKUPS_WORK.store(yes, Ordering::Relaxed);
+}
+
+/// Ask Nord's API. While we hold the internet closed with no tunnel,
+/// Windows cannot look names up, so the request goes to an address that
+/// answered before (or a built-in one) with the name still checked by
+/// TLS. Only this program is let out, and only it knows the address.
+fn api_get(path: &str, query: &[(&str, String)]) -> Result<reqwest::blocking::Response> {
+    let mut candidates: Vec<Ipv4Addr> = Vec::new();
+    if LOOKUPS_WORK.load(Ordering::Relaxed) {
+        if let Ok(found) = (API_HOST, 443).to_socket_addrs() {
+            candidates.extend(found.filter_map(|a| match a.ip() {
+                IpAddr::V4(ip) => Some(ip),
+                IpAddr::V6(_) => None,
+            }));
+        }
+    }
+    if let Ok(mut known) = API_ADDRESSES.lock() {
+        if known.is_empty() {
+            let saved = std::fs::read_to_string(addresses_path()).unwrap_or_default();
+            known.extend(saved.lines().filter_map(|l| l.trim().parse::<Ipv4Addr>().ok()).take(8));
+            known.extend(API_BOOTSTRAP);
+        }
+        for ip in known.iter() {
+            if !candidates.contains(ip) {
+                candidates.push(*ip);
+            }
+        }
+    }
+    let mut last = anyhow!("no address to try for Nord's API");
+    for ip in candidates.into_iter().take(4) {
+        let sent = client_with(Some(ip), Duration::from_secs(8))?
+            .get(format!("{API_BASE}/{path}"))
+            .query(query)
+            .send()
+            .and_then(|r| r.error_for_status());
+        match sent {
+            Ok(response) => {
+                if let Ok(mut known) = API_ADDRESSES.lock() {
+                    if known.first() != Some(&ip) {
+                        known.retain(|k| *k != ip);
+                        known.insert(0, ip);
+                        known.truncate(8);
+                        let text: String = known.iter().map(|k| format!("{k}\n")).collect();
+                        let _ = std::fs::write(addresses_path(), text);
+                    }
+                }
+                return Ok(response);
+            }
+            Err(e) => last = anyhow!("{}", crate::proto::tidy(&format!("Nord's API at {ip}: {e}"), 160)),
+        }
+    }
+    Err(last)
+}
+
 /// Nord's recommendations for the target, best first. Servers the tunnel
 /// cannot use (no WireGuard key, no IPv4 address) are left out.
 pub(crate) fn fetch_servers(target: &Target, limit: u32) -> Result<Vec<Pick>> {
@@ -116,11 +189,7 @@ pub(crate) fn fetch_servers(target: &Target, limit: u32) -> Result<Vec<Pick>> {
         Target::City(id) => query.push(("filters[country_city_id]", id.to_string())),
         Target::Group(identifier) => query.push(("filters[servers_groups][identifier]", identifier.clone())),
     }
-    let resp = client(None)?
-        .get(format!("{API_BASE}/servers/recommendations"))
-        .query(&query)
-        .send()?
-        .error_for_status()?;
+    let resp = api_get("servers/recommendations", &query)?;
     let clock_offset = resp
         .headers()
         .get("date")

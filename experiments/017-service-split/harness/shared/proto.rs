@@ -48,6 +48,8 @@ pub(crate) enum Request {
 pub(crate) enum Phase {
     Disconnected,
     Connecting(String),
+    /// Asked to connect, not connected, trying again shortly.
+    Waiting(String),
     Connected(String),
     /// The tunnel stopped answering; libtelio keeps trying.
     Reconnecting(String),
@@ -61,6 +63,7 @@ impl Phase {
         match self {
             Phase::Disconnected => "Not connected".into(),
             Phase::Connecting(what) => format!("Connecting: {what}"),
+            Phase::Waiting(what) => format!("Waiting to connect: {what}"),
             Phase::Connected(place) => format!("Connected: {place}"),
             Phase::Reconnecting(place) => format!("Reconnecting: {place}"),
             Phase::Failed(why) => format!("Failed: {why}"),

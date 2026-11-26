@@ -228,9 +228,31 @@ What that needs:
 | Retries, and a retry when the network changes | Backing off; told to the tray as "Waiting for network" |
 | Honest wording | "Kill switch" ticked while nothing is held misleads; the status line should say which it is |
 
-Not built.
+Built 2026-11-26, not yet installed or run:
 
-Not yet done: the kill switch from
+- **Intent.** A connect request is remembered until Disconnect. A
+  failed attempt is retried after 5, 10, 20, 40, then every 60 s. The
+  status is "Waiting to connect" (amber), and Disconnect is available.
+  A failed switch between servers is still not retried.
+- **Hold from the request.** With the kill switch on, the rules are
+  installed before the first request to Nord: everything blocked,
+  port 53 included, except this service program, DHCP and Tailscale.
+  The server is let through for the handshake (and taken out again if
+  the handshake fails); the tunnel's adapter and Nord's resolvers are
+  admitted once it is up, into the same rule session.
+- **Reaching Nord's API while held.** No name lookup: the request goes
+  to an address that answered before (kept in `datapi-addresses`),
+  or one of two built in, with the name still checked by TLS. A wrong
+  or stale address therefore fails; it cannot mislead.
+- **Wording.** The menu's second line now reads "Internet held to the
+  VPN" or "Nothing held: not asked to connect".
+
+Limits: the intent is not kept across a service restart or a reboot;
+retries are on a timer, not on a network change; with no address that
+answers, it waits (held) until Disconnect; the country list for the
+menu is fetched by the tray and cannot load while held with no tunnel.
+
+Not yet done: any run of the above, the kill switch from
 the menu, the fake-pipe case, a second user, low-integrity and
 app-container callers, killing the service. They are listed in
 `docs/dev/design/hardening.md` with the work and decisions filed for

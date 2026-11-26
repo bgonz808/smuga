@@ -93,7 +93,7 @@ fn icon_for(phase: &Phase) -> HICON {
     });
     let i = match phase {
         Phase::Disconnected => 0,
-        Phase::Connecting(_) | Phase::Reconnecting(_) => 1,
+        Phase::Connecting(_) | Phase::Waiting(_) | Phase::Reconnecting(_) => 1,
         Phase::Connected(_) => 2,
         Phase::Failed(_) | Phase::NoService(_) => 3,
     };
@@ -200,7 +200,7 @@ fn show_menu(hwnd: HWND) {
         // short here; the icon's tooltip has the whole of it.
         add(menu, MF_STRING | MF_GRAYED, 0, &shorten(&status, 40));
         if kill_switch && offline == 0 {
-            let note = if engaged { "Kill switch: holding" } else { "Kill switch: on when connected" };
+            let note = if engaged { "Internet held to the VPN" } else { "Nothing held: not asked to connect" };
             add(menu, MF_STRING | MF_GRAYED, 0, note);
         }
         AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());

@@ -59,6 +59,9 @@ pub(crate) struct Policy {
     /// the adapter condition a query to the resolver's address leaves by
     /// the normal network once the tunnel is down: seen in the first run.
     pub(crate) dns_servers: Vec<(Ipv4Addr, u64)>,
+    /// Block port 53 even with no resolver to permit yet: the hold put
+    /// in place before any tunnel exists.
+    pub(crate) block_dns: bool,
     /// Filter outbound connections only, as the first prototype did.
     pub(crate) outbound_only: bool,
 }
@@ -67,6 +70,10 @@ pub(crate) struct KillSwitch {
     engine: HANDLE,
     /// Number of filters installed, for the report.
     pub(crate) filters: usize,
+    /// Id of the filter added last.
+    last: u64,
+    /// Whether inbound layers are filtered too.
+    inbound: bool,
 }
 
 fn wide(s: &str) -> Vec<u16> {
@@ -130,7 +137,7 @@ impl KillSwitch {
                 &mut engine,
             )
         })?;
-        let mut ks = KillSwitch { engine, filters: 0 };
+        let mut ks = KillSwitch { engine, filters: 0, last: 0, inbound: !policy.outbound_only };
 
         // SAFETY: valid engine handle.
         check("FwpmTransactionBegin0", unsafe { FwpmTransactionBegin0(engine, 0) })?;
@@ -266,7 +273,7 @@ impl KillSwitch {
             }
         }
 
-        if !policy.dns_servers.is_empty() {
+        if policy.block_dns || !policy.dns_servers.is_empty() {
             for layer in [out4, out6] {
                 for proto in [IPPROTO_UDP, IPPROTO_TCP] {
                     self.add(
@@ -298,27 +305,7 @@ impl KillSwitch {
                 }
             }
             for (server, luid) in &policy.dns_servers {
-                let mut luid = *luid;
-                for proto in [IPPROTO_UDP, IPPROTO_TCP] {
-                    // SAFETY: plain-data struct; all-zero is valid before we fill it in.
-                    let mut on_adapter: FWPM_FILTER_CONDITION0 = unsafe { std::mem::zeroed() };
-                    on_adapter.fieldKey = FWPM_CONDITION_IP_LOCAL_INTERFACE;
-                    on_adapter.matchType = FWP_MATCH_EQUAL;
-                    on_adapter.conditionValue.r#type = FWP_UINT64;
-                    on_adapter.conditionValue.Anonymous.uint64 = &mut luid;
-                    self.add(
-                        &format!("permit DNS to {server}"),
-                        out4,
-                        FWP_ACTION_PERMIT,
-                        WEIGHT_DNS_PERMIT,
-                        &mut [
-                            cond_u8(FWPM_CONDITION_IP_PROTOCOL, proto),
-                            cond_u16(FWPM_CONDITION_IP_REMOTE_PORT, 53),
-                            cond_u32(FWPM_CONDITION_IP_REMOTE_ADDRESS, FWP_MATCH_EQUAL, u32::from(*server)),
-                            on_adapter,
-                        ],
-                    )?;
-                }
+                self.permit_dns(*server, *luid)?;
             }
         }
 
@@ -357,7 +344,8 @@ impl KillSwitch {
     }
 
     /// Also permit UDP to one more VPN server, in the same session.
-    pub(crate) fn permit_endpoint(&mut self, ep: SocketAddrV4) -> Result<()> {
+    /// Returns the filter's id, for `remove`.
+    pub(crate) fn permit_endpoint(&mut self, ep: SocketAddrV4) -> Result<u64> {
         self.add(
             "permit VPN server endpoint",
             FWPM_LAYER_ALE_AUTH_CONNECT_V4,
@@ -368,7 +356,65 @@ impl KillSwitch {
                 cond_u32(FWPM_CONDITION_IP_REMOTE_ADDRESS, FWP_MATCH_EQUAL, u32::from(*ep.ip())),
                 cond_u16(FWPM_CONDITION_IP_REMOTE_PORT, ep.port()),
             ],
-        )
+        )?;
+        Ok(self.last)
+    }
+
+    /// Take back one filter added with `permit_endpoint`.
+    pub(crate) fn remove(&mut self, id: u64) {
+        // SAFETY: valid engine handle; an unknown id only fails.
+        if unsafe { FwpmFilterDeleteById0(self.engine, id) } == 0 {
+            self.filters -= 1;
+        }
+    }
+
+    /// Admit a tunnel that came up after the rules were installed: its
+    /// adapter on every layer, and the given resolvers through it only.
+    pub(crate) fn permit_tunnel(&mut self, alias: &str, luid: u64, resolvers: &[Ipv4Addr]) -> Result<()> {
+        let mut value = luid;
+        let mut layers = vec![FWPM_LAYER_ALE_AUTH_CONNECT_V4, FWPM_LAYER_ALE_AUTH_CONNECT_V6];
+        if self.inbound {
+            layers.extend([FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4, FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V6]);
+        }
+        for layer in layers {
+            // SAFETY: plain-data struct; all-zero is valid before we fill it in.
+            let mut c: FWPM_FILTER_CONDITION0 = unsafe { std::mem::zeroed() };
+            c.fieldKey = FWPM_CONDITION_IP_LOCAL_INTERFACE;
+            c.matchType = FWP_MATCH_EQUAL;
+            c.conditionValue.r#type = FWP_UINT64;
+            c.conditionValue.Anonymous.uint64 = &mut value;
+            self.add(&format!("permit adapter {alias}"), layer, FWP_ACTION_PERMIT, WEIGHT_PERMIT, &mut [c])?;
+        }
+        for server in resolvers {
+            self.permit_dns(*server, luid)?;
+        }
+        Ok(())
+    }
+
+    /// Port 53 to one resolver, only through one adapter.
+    fn permit_dns(&mut self, server: Ipv4Addr, luid: u64) -> Result<()> {
+        let mut luid = luid;
+        for proto in [IPPROTO_UDP, IPPROTO_TCP] {
+            // SAFETY: plain-data struct; all-zero is valid before we fill it in.
+            let mut on_adapter: FWPM_FILTER_CONDITION0 = unsafe { std::mem::zeroed() };
+            on_adapter.fieldKey = FWPM_CONDITION_IP_LOCAL_INTERFACE;
+            on_adapter.matchType = FWP_MATCH_EQUAL;
+            on_adapter.conditionValue.r#type = FWP_UINT64;
+            on_adapter.conditionValue.Anonymous.uint64 = &mut luid;
+            self.add(
+                &format!("permit DNS to {server}"),
+                FWPM_LAYER_ALE_AUTH_CONNECT_V4,
+                FWP_ACTION_PERMIT,
+                WEIGHT_DNS_PERMIT,
+                &mut [
+                    cond_u8(FWPM_CONDITION_IP_PROTOCOL, proto),
+                    cond_u16(FWPM_CONDITION_IP_REMOTE_PORT, 53),
+                    cond_u32(FWPM_CONDITION_IP_REMOTE_ADDRESS, FWP_MATCH_EQUAL, u32::from(server)),
+                    on_adapter,
+                ],
+            )?;
+        }
+        Ok(())
     }
 
     fn add(
@@ -400,6 +446,7 @@ impl KillSwitch {
             FwpmFilterAdd0(self.engine, &f, std::ptr::null_mut(), &mut id)
         })?;
         self.filters += 1;
+        self.last = id;
         Ok(())
     }
 }
