@@ -401,7 +401,17 @@ fn install() -> Result<()> {
     let _ = log::init();
     log::event("install", &format!("from {}", source.display()));
     for (file, required) in [("smuga-service.exe", true), ("wireguard.dll", true), ("smuga-tray.exe", false)] {
-        match std::fs::copy(source.join(file), target.join(file)) {
+        // A service that has just reported "stopped" can hold its own
+        // file for a moment longer: try for a few seconds.
+        let mut copied = std::fs::copy(source.join(file), target.join(file));
+        for _ in 0..25 {
+            if !matches!(&copied, Err(e) if e.raw_os_error() == Some(32)) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(200));
+            copied = std::fs::copy(source.join(file), target.join(file));
+        }
+        match copied {
             Ok(bytes) => log::event("install", &format!("{file}: {bytes} bytes")),
             Err(e) if required => bail!("cannot copy {file}: {e}"),
             Err(e) => log::event("install", &format!("{file} not copied: {e}")),
