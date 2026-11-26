@@ -1,0 +1,128 @@
+﻿service sha256: 66e81d364af3a01566d85e069f21b6178d8855f6193b20a75b71bed0a5338256
+checkpoint 'before-018' taken
+guest: Microsoft Windows 11 Pro build 26300
+
+== A. Baseline
+  probe (before install): 3 of 3 connections to the outside succeeded
+  rules (before install): filters named smuga: 0; mentions of our provider: 0; of our sublayer key: 0
+
+== B. Install without a key; ask to connect by leaving a saved request and restarting
+  exit 0
+  service (holding): Running, process 5316
+  probe (holding, no tunnel): 3 of 3 connections to the outside succeeded
+  rules (holding): filters named smuga: 40; mentions of our provider: 42; of our sublayer key: 41
+    | seq=6 18:30:36.346Z stop: clean exit
+    | seq=1 18:30:36.395Z start: service version 0.0.0 commit fdf1c8d pid 5316 boot 34
+    | seq=2 18:30:36.397Z history: 0 of at most 4096 records in memory (80 KB); file at most 160 KB
+    | seq=3 18:30:36.398Z network: watching for address changes
+    | seq=4 18:30:36.468Z resume: the last run ended while asked to connect to the test; 0 of its rules are still in place
+    | seq=5 18:30:36.976Z attempt: conn=1 the test, attempt 1
+    | seq=6 18:30:37.051Z kill-switch: holding from the request, before any tunnel: 31 filters
+    | seq=7 18:30:37.162Z time-ref: refreshing: none taken yet
+    | seq=8 18:30:37.176Z time-ref: Nord API clock minus ours: 0 s (to the second; one source over TLS)
+    | seq=9 18:30:37.467Z adapter: conn=1 created 'smuga'
+    | seq=10 18:30:37.594Z route: conn=1 0.0.0.0/1 and 128.0.0.0/1 through the tunnel; Nord's resolvers set on it
+    | seq=11 18:30:37.613Z kill-switch: tunnel admitted, 40 filters
+    | seq=12 18:30:37.614Z connected: conn=1 host=us13302.nordvpn.com ip=*** key=*** place="United States, Chicago, IL" load=16% took_ms=637 attempt=1 post_quantum=yes kill switch held from the request
+    | seq=13 18:30:42.779Z sample: conn=1 host=us13302.nordvpn.com up_s=5 load=16% round_trip_ms=7 tunnel_ping_ms=5 gateway_ms=none similar=9 lowest_load=us13275.nordvpn.com 16%
+
+== C. Power cut while holding (the machine is turned off, not shut down)
+  guest answered 43 s after power-on
+  probe (first answer after power-on): 3 of 3 connections to the outside succeeded
+  rules (after power-on): filters named smuga: 40; mentions of our provider: 42; of our sublayer key: 41
+  service (after power-on): Running, process 3752
+  probe (20 s later): 3 of 3 connections to the outside succeeded
+    | seq=1 18:31:09.919Z start: service version 0.0.0 commit fdf1c8d pid 3752 boot 35
+    | seq=2 18:31:09.926Z history: 7 of at most 4096 records in memory (80 KB); file at most 160 KB
+    | seq=3 18:31:09.932Z network: watching for address changes
+    | seq=4 18:31:09.942Z resume: the last run ended while asked to connect to the test; 40 of its rules are still in place
+    | seq=5 18:31:09.964Z kill-switch: holding from the request, before any tunnel: 31 filters
+    | seq=6 18:31:10.481Z attempt: conn=1 the test, attempt 1
+    | seq=7 18:31:10.663Z time-ref: refreshing: Windows has restarted since the last one
+    | seq=8 18:31:10.677Z time-ref: Nord API clock minus ours: 0 s (to the second; one source over TLS)
+    | seq=9 18:31:12.976Z adapter: conn=1 created 'smuga'
+    | seq=10 18:31:13.099Z route: conn=1 0.0.0.0/1 and 128.0.0.0/1 through the tunnel; Nord's resolvers set on it
+    | seq=11 18:31:13.123Z kill-switch: tunnel admitted, 40 filters
+    | seq=12 18:31:13.124Z connected: conn=1 host=us13302.nordvpn.com ip=*** key=*** place="United States, Chicago, IL" load=16% took_ms=2643 attempt=1 post_quantum=yes kill switch held from the request
+    | seq=13 18:31:18.305Z sample: conn=1 host=us13302.nordvpn.com up_s=5 load=16% round_trip_ms=4 tunnel_ping_ms=4 gateway_ms=none similar=9 lowest_load=us13275.nordvpn.com 16%
+
+== D. A service that dies at every start
+  service (crash loop, +8 s): Stopped, process 0
+  probe (crash loop, +8 s): 0 of 3 connections to the outside succeeded
+  service (crash loop, +8 s): Stopped, process 0
+  probe (crash loop, +8 s): 0 of 3 connections to the outside succeeded
+  service (crash loop, +20 s): Stopped, process 0
+  probe (crash loop, +20 s): 0 of 3 connections to the outside succeeded
+  service (crash loop, +35 s): Stopped, process 0
+  probe (crash loop, +35 s): 0 of 3 connections to the outside succeeded
+  rules (crash loop): filters named smuga: 31; mentions of our provider: 33; of our sublayer key: 32
+    | seq=5 18:32:26.635Z kill-switch: holding from the request, before any tunnel: 31 filters
+    | seq=6 18:32:26.635Z panic: panicked at service\src\worker.rs:452:9:
+    | crash_at_start is set in data\options (a test)
+    | seq=7 18:32:26.635Z panic: the worker died; ending the process so Windows restarts it. Rules stay in place
+    | seq=1 18:32:56.759Z start: service version 0.0.0 commit fdf1c8d pid 5348 boot 35
+    | seq=2 18:32:56.761Z history: 14 of at most 4096 records in memory (80 KB); file at most 160 KB
+    | seq=3 18:32:56.762Z network: watching for address changes
+    | seq=4 18:32:56.822Z resume: the last run ended while asked to connect to the test; 31 of its rules are still in place
+    | seq=5 18:32:56.907Z kill-switch: holding from the request, before any tunnel: 31 filters
+    | seq=6 18:32:56.907Z panic: panicked at service\src\worker.rs:452:9:
+    | crash_at_start is set in data\options (a test)
+    | seq=7 18:32:56.907Z panic: the worker died; ending the process so Windows restarts it. Rules stay in place
+    | seq=1 18:33:26.940Z start: service version 0.0.0 commit fdf1c8d pid 5084 boot 35
+    | seq=2 18:33:26.942Z history: 14 of at most 4096 records in memory (80 KB); file at most 160 KB
+    | seq=3 18:33:26.943Z network: watching for address changes
+    | seq=4 18:33:27.014Z resume: the last run ended while asked to connect to the test; 31 of its rules are still in place
+    | seq=5 18:33:27.092Z kill-switch: holding from the request, before any tunnel: 31 filters
+    | seq=6 18:33:27.092Z panic: panicked at service\src\worker.rs:452:9:
+    | crash_at_start is set in data\options (a test)
+    | seq=7 18:33:27.092Z panic: the worker died; ending the process so Windows restarts it. Rules stay in place
+
+== E. The way out: unblock, with the service still dying
+  removed 31 firewall rules. If the service is running it may still show as connected: use Disconnect.
+  exit 0
+  probe (after unblock): 3 of 3 connections to the outside succeeded
+  rules (after unblock): filters named smuga: 0; mentions of our provider: 1; of our sublayer key: 0
+  service (40 s after unblock): Stopped, process 0
+  probe (40 s after unblock (it must not block again)): 3 of 3 connections to the outside succeeded
+  rules (40 s after unblock): filters named smuga: 0; mentions of our provider: 1; of our sublayer key: 0
+    | seq=1 18:33:57.244Z start: service version 0.0.0 commit fdf1c8d pid 3656 boot 35
+    | seq=2 18:33:57.246Z history: 14 of at most 4096 records in memory (80 KB); file at most 160 KB
+    | seq=3 18:33:57.247Z network: watching for address changes
+    | seq=4 18:33:57.315Z panic: panicked at service\src\worker.rs:452:9:
+    | crash_at_start is set in data\options (a test)
+    | seq=5 18:33:57.315Z panic: the worker died; ending the process so Windows restarts it. Rules stay in place
+    | seq=1 18:34:27.470Z start: service version 0.0.0 commit fdf1c8d pid 5196 boot 35
+    | seq=2 18:34:27.472Z history: 14 of at most 4096 records in memory (80 KB); file at most 160 KB
+    | seq=3 18:34:27.473Z network: watching for address changes
+    | seq=4 18:34:27.542Z panic: panicked at service\src\worker.rs:452:9:
+    | crash_at_start is set in data\options (a test)
+    | seq=5 18:34:27.542Z panic: the worker died; ending the process so Windows restarts it. Rules stay in place
+
+== F. Stop crashing; orderly shutdown while holding; boot
+  service (holding again): Running, process 5796
+  probe (holding again): 3 of 3 connections to the outside succeeded
+  service (after an orderly restart): Running, process 3684
+  probe (after an orderly restart (expected open and idle)): 3 of 3 connections to the outside succeeded
+  rules (after an orderly restart): filters named smuga: 0; mentions of our provider: 1; of our sublayer key: 0
+    | seq=12 18:35:30.238Z service: Windows is shutting down
+    | seq=13 18:35:30.239Z user: quit
+    | seq=14 18:35:30.658Z tunnel: down; adapter and routes removed
+    | seq=15 18:35:30.658Z kill-switch: released
+    | seq=16 18:35:30.658Z stop: clean exit
+    | seq=1 18:35:40.407Z start: service version 0.0.0 commit fdf1c8d pid 3684 boot 36
+    | seq=2 18:35:40.415Z history: 21 of at most 4096 records in memory (80 KB); file at most 160 KB
+    | seq=3 18:35:40.425Z network: watching for address changes
+    | seq=4 18:35:45.649Z time-ref: refreshing: Windows has restarted since the last one
+    | seq=5 18:35:45.661Z time-ref: Nord API clock minus ours: 0 s (to the second; one source over TLS)
+
+== G. Uninstall
+  removed 0 firewall rules, the sublayer and the provider
+  exit 0
+  service (after uninstall): not installed
+  probe (after uninstall): 3 of 3 connections to the outside succeeded
+  rules (after uninstall): filters named smuga: 0; mentions of our provider: 0; of our sublayer key: 0
+  install folder present: False
+
+RUN COMPLETE
+
+run finished (UTC): 2026-11-26T18:36:39Z

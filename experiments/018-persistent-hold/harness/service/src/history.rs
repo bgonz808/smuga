@@ -5,6 +5,10 @@
 //! round trip, an API request is several plus the server's own work, a
 //! connect is mostly local work. Averaging across kinds means nothing.
 //!
+//! Compact: 12 bytes a record, with no table of names beside it. A
+//! server is two letters and a number ("us13447"), which packs into five
+//! bytes; kind and flags share one. See `pack_name`.
+//!
 //! Bounds: `CAPACITY` records in memory (the oldest drops off), and the
 //! file is rewritten from memory whenever it has grown to twice that, so
 //! it never exceeds `2 * CAPACITY * RECORD` bytes. The file is in the
@@ -18,9 +22,28 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-/// Bytes per record: time 4, kind 1, flags 1, value 2, server name 12.
-const RECORD: usize = 20;
-const NAME: usize = 12;
+/// Bytes per record: time 4, kind and flags 1, value 2, server 5.
+const RECORD: usize = 12;
+/// First bytes of the file. A file without them (the first, 20-byte
+/// format) is started afresh.
+const MAGIC: &[u8; 4] = b"SMH2";
+
+/// A server's name in five bytes: its two letters, then its number in
+/// three. Anything else ("api", a specialty server's longer name) is a
+/// zero byte and a 32-bit hash of the name: enough to tell entries apart,
+/// not to read them back.
+fn pack_name(name: &str) -> [u8; 5] {
+    let short = name.split('.').next().unwrap_or(name).as_bytes();
+    if short.len() > 2 && short[..2].iter().all(u8::is_ascii_lowercase) {
+        if let Some(number) = std::str::from_utf8(&short[2..]).ok().and_then(|d| d.parse::<u32>().ok()).filter(|n| *n < 1 << 24) {
+            let n = number.to_le_bytes();
+            return [short[0], short[1], n[0], n[1], n[2]];
+        }
+    }
+    // FNV-1a.
+    let hash = short.iter().fold(0x811c_9dc5u32, |h, b| (h ^ u32::from(*b)).wrapping_mul(0x0100_0193)).to_le_bytes();
+    [0, hash[0], hash[1], hash[2], hash[3]]
+}
 /// Records kept. At one sample every five minutes with four records a
 /// sample, about three and a half days of being connected.
 const CAPACITY: usize = 4096;
@@ -72,6 +95,14 @@ fn path() -> std::path::PathBuf {
 
 fn load() -> Store {
     let bytes = std::fs::read(path()).unwrap_or_default();
+    let bytes = match bytes.strip_prefix(MAGIC) {
+        Some(rest) => rest,
+        None => {
+            // Absent, or the earlier format: start a new file.
+            let _ = std::fs::write(path(), MAGIC);
+            &[]
+        }
+    };
     let whole = bytes.len() / RECORD;
     let mut records = VecDeque::with_capacity(CAPACITY);
     for chunk in bytes.chunks_exact(RECORD).skip(whole.saturating_sub(CAPACITY)) {
@@ -107,13 +138,10 @@ fn note_in(store: &mut Store, kind: Kind, about: &str, value: u128, flags: u8) {
     let mut record = [0u8; RECORD];
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as u32).unwrap_or(0);
     record[0..4].copy_from_slice(&now.to_le_bytes());
-    record[4] = kind as u8;
-    record[5] = flags;
-    record[6..8].copy_from_slice(&(value.min(u16::MAX as u128) as u16).to_le_bytes());
-    // "us1234.nordvpn.com" is kept as "us1234".
-    let short = about.split('.').next().unwrap_or(about).as_bytes();
-    let n = short.len().min(NAME);
-    record[8..8 + n].copy_from_slice(&short[..n]);
+    // Kind in the low four bits, flags in the high four.
+    record[4] = (kind as u8 & 0x0f) | (flags << 4);
+    record[5..7].copy_from_slice(&(value.min(u16::MAX as u128) as u16).to_le_bytes());
+    record[7..12].copy_from_slice(&pack_name(about));
 
     if store.records.len() == CAPACITY {
         store.records.pop_front();
@@ -122,7 +150,7 @@ fn note_in(store: &mut Store, kind: Kind, about: &str, value: u128, flags: u8) {
 
     // Append; once the file holds twice what memory does, write it afresh.
     let written = if store.on_disk + 1 > 2 * CAPACITY {
-        let all: Vec<u8> = store.records.iter().flatten().copied().collect();
+        let all: Vec<u8> = MAGIC.iter().chain(store.records.iter().flatten()).copied().collect();
         std::fs::write(path(), all).map(|()| store.records.len())
     } else {
         std::fs::OpenOptions::new().create(true).append(true).open(path()).and_then(|mut f| f.write_all(&record)).map(|()| store.on_disk + 1)

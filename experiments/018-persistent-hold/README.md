@@ -106,9 +106,39 @@ process id, about once a second):
 - The first install attempt failed: the stopped service still held its
   file. The installer now retries the copy for five seconds.
 
-Not run: Disconnect after a resume leaving nothing behind (checked
-elevated), kill switch off, `unblock`, uninstall, power loss, a second
-tray message after restart.
+Since run in the virtual machine (below): `unblock`, uninstall, power
+loss. Still not run: the kill switch off case, and the tray's message
+after a restart.
+
+## In the virtual machine (2026-11-26)
+
+`scripts/run-vm.ps1`, elevated, against the experiment 013 machine
+(Windows 11 Pro build 26300, no Tailscale). Full output:
+`out/vm-result.txt`. The run restored its checkpoint at the end.
+
+The plan assumed the guest had no Nord key and would hold without
+connecting. It had one, left from experiment 013, so it connected
+(Chicago, 0.6 s). The checks therefore ran from the connected state,
+except the crash loop, which never gets as far as connecting.
+
+| Check | Result |
+|---|---|
+| Power cut while connected, then boot | All 40 rules still there at service start; it took them over and reconnected to the same server 3 s later, unasked |
+| A service that dies at every start (rules in place, no tunnel) | 0 of 12 outside connections succeeded over 70 s. Windows restarted it every 30 s; each time it took over the 31 rules and died again |
+| `unblock` during that | Removed 31 rules; 3 of 3 connections succeeded at once and again 40 s later. The service kept dying, with nothing left to hold |
+| Orderly restart of Windows while connected | Logged "Windows is shutting down", released, clean exit. Came up idle and open, no rules |
+| Uninstall | No filter, sublayer or provider of ours in Windows' own listing; service and folder gone |
+
+What it does not show:
+
+- **Whether anything got out early in the boot after the power cut.**
+  The first probe came 43 s after power-on, by which time the service
+  had reconnected. Experiment 015 measured that window for persistent
+  filters; this run did not.
+- **Holding with no tunnel and a healthy service** (the Wi-Fi-off case)
+  was not exercised here; the crash loop is the nearest.
+- After `unblock`, the dying service still logs "Rules stay in place",
+  which is then untrue.
 
 ## Link detection and post-quantum (built 2026-11-26, not installed)
 
@@ -147,8 +177,10 @@ resolver is answered at the server and the earlier figures were real.
 The near-equal 105 ms and 111 ms for Peru and Uzbekistan are then most
 likely servers that are not physically in those countries; not checked.
 
-`service/src/history.rs` keeps one 20-byte record per measurement:
-time, server, kind, value, and a flag.
+`service/src/history.rs` keeps one 12-byte record per measurement:
+time, server, kind, value, and a flag. (The first version used 20
+bytes, 12 of them the server's name as text; a name is two letters and
+a number, which packs into five.)
 
 | Kind | What it covers | Round trips |
 |---|---|---|
@@ -160,9 +192,9 @@ time, server, kind, value, and a flag.
 | API request | One request to Nord's API | several, plus Nord's time |
 | Connect, Switch | The whole action as the user sees it | mostly local work |
 
-- **Bounds.** 4,096 records in memory (80 KB), oldest dropped. The file
+- **Bounds.** 4,096 records in memory (48 KB), oldest dropped. The file
   (`data\secret\history`, administrators only) is rewritten from memory
-  when it reaches twice that, so at most 160 KB. `service.log` is now
+  when it reaches twice that, so at most 96 KB. `service.log` is now
   moved to `service.log.1` at start once past 2 MB, replacing the
   previous one.
 - **Our own link.** Each sample pings the router first. If it does not
