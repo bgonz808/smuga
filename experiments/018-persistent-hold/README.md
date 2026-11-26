@@ -127,6 +127,28 @@ to the 45 s handshake limit) and not the connection. The log's
 `connected:` line says `post_quantum=yes` or `no`, meaning what was
 asked for on that attempt.
 
+First run of both (2026-11-26, commit 59ded52): Philippines connected
+in 4.3 s and a switch to Honduras took 1.6 s, both `post_quantum=yes`
+on the first attempt. That is no slower than connects without it
+earlier the same day (4.1 s, 1.0 to 1.2 s). libtelio's own log is not
+captured, so there is no "keys fetched" line; the evidence that the
+exchange happened is in its source: with post-quantum asked for, the
+server is not added as a peer until the keys exist
+(`wg_controller.rs`, "PQ not ready to insert exit node peer"). Link
+detection has not been exercised: no server went silent.
+
+## Menu columns and condensed names (tray, 2026-11-26)
+
+- Columns: one if the list fits three quarters of the screen height,
+  otherwise the fewest that fit, filled evenly. Seen on the owner's
+  machine: Americas in one column, 55 US cities as 28 and 27.
+- Condensing: in a menu that is split into columns, we draw the rows.
+  Each column is as wide as its third-longest name, or 80% of its
+  longest if that is more; longer names are drawn in the same font with
+  narrower characters. Built and started, not yet seen by anyone.
+  Single-column menus are untouched and keep the Windows 11 style.
+  Lost in the rows we draw: pressing a letter to jump to a name.
+
 ## Known gaps
 
 - The tray does not show the "service restarted" message if it was

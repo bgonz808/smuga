@@ -22,7 +22,170 @@ use windows_sys::Win32::{
     },
 };
 
+use windows_sys::Win32::Graphics::Gdi::{
+    CreateFontIndirectW, DeleteObject, DrawTextW, FillRect, GetDC, GetSysColor, GetSysColorBrush, GetTextExtentPoint32W,
+    GetTextMetricsW, ReleaseDC, SelectObject, SetBkMode, SetTextColor, DT_CENTER, DT_LEFT, DT_NOPREFIX, DT_SINGLELINE,
+    DT_VCENTER, HDC, LOGFONTW, TEXTMETRICW, TRANSPARENT,
+};
+use windows_sys::Win32::UI::Controls::{DRAWITEMSTRUCT, MEASUREITEMSTRUCT, ODS_CHECKED, ODS_GRAYED, ODS_SELECTED, ODT_MENU};
+
 use crate::{net::Target, Command, Phase, Shared};
+
+// Windows' system colour numbers.
+const COLOR_MENU: i32 = 4;
+const COLOR_MENUTEXT: i32 = 7;
+const COLOR_HIGHLIGHTTEXT: i32 = 14;
+const COLOR_GRAYTEXT: i32 = 17;
+const COLOR_MENUHILIGHT: i32 = 29;
+
+/// Narrowest a name may be drawn, as a share of its normal width
+/// (owner, 2026-11-26).
+const NARROWEST: f32 = 0.8;
+
+/// A row we draw ourselves: its text, its width in the menu font, and
+/// the width it is given. Narrower than natural means a condensed font.
+struct Row {
+    text: Vec<u16>,
+    natural: i32,
+    given: i32,
+}
+
+/// Rows of the menu now open, indexed by each item's data; and the menu
+/// font with its line height and average character width.
+static ROWS: Mutex<Vec<Row>> = Mutex::new(Vec::new());
+static MENU_FONT: Mutex<Option<(LOGFONTW, i32, i32)>> = Mutex::new(None);
+
+fn text_width(dc: HDC, text: &[u16]) -> i32 {
+    let mut size = windows_sys::Win32::Foundation::SIZE { cx: 0, cy: 0 };
+    // SAFETY: the slice is valid for its length; plain out-parameter.
+    unsafe { GetTextExtentPoint32W(dc, text.as_ptr(), text.len() as i32, &mut size) };
+    size.cx
+}
+
+/// Space left of the text, where the tick goes.
+fn gutter() -> i32 {
+    // SAFETY: plain query.
+    unsafe { GetSystemMetrics(SM_CXMENUCHECK) + 8 }
+}
+
+/// Take over the drawing of every row of a menu that is split into
+/// columns, so that a name much longer than its neighbours can be drawn
+/// narrower and stop setting the width of the whole column.
+///
+/// Each column is as wide as its third-longest name, or 80% of its
+/// longest if that is more: at most two names per column are condensed,
+/// and none below 80%. Only for menus already split into columns, which
+/// Windows 11 draws in its older style anyway; a single-column menu is
+/// left alone and keeps the new style.
+unsafe fn condense(menu: HMENU, rows: usize) {
+    let count = GetMenuItemCount(menu).max(0) as usize;
+    if count <= rows {
+        return;
+    }
+    let mut metrics: NONCLIENTMETRICSW = std::mem::zeroed();
+    metrics.cbSize = std::mem::size_of::<NONCLIENTMETRICSW>() as u32;
+    if SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, metrics.cbSize, (&mut metrics as *mut NONCLIENTMETRICSW).cast(), 0) == 0 {
+        return;
+    }
+    let dc = GetDC(std::ptr::null_mut());
+    let font = CreateFontIndirectW(&metrics.lfMenuFont);
+    let before = SelectObject(dc, font);
+    let mut tm: TEXTMETRICW = std::mem::zeroed();
+    GetTextMetricsW(dc, &mut tm);
+    if let Ok(mut f) = MENU_FONT.lock() {
+        *f = Some((metrics.lfMenuFont, tm.tmHeight, tm.tmAveCharWidth));
+    }
+    let mut texts: Vec<(Vec<u16>, i32)> = Vec::with_capacity(count);
+    for i in 0..count {
+        let mut buffer = [0u16; 96];
+        let n = GetMenuStringW(menu, i as u32, buffer.as_mut_ptr(), buffer.len() as i32, MF_BYPOSITION).max(0) as usize;
+        let text = buffer[..n].to_vec();
+        let width = text_width(dc, &text);
+        texts.push((text, width));
+    }
+    SelectObject(dc, before);
+    DeleteObject(font);
+    ReleaseDC(std::ptr::null_mut(), dc);
+
+    let Ok(mut table) = ROWS.lock() else { return };
+    for (column, chunk) in texts.chunks(rows).enumerate() {
+        let mut widths: Vec<i32> = chunk.iter().map(|t| t.1).collect();
+        widths.sort_unstable_by(|a, b| b.cmp(a));
+        let longest = widths[0];
+        let third = *widths.get(2).unwrap_or(&longest);
+        let limit = third.max((longest as f32 * NARROWEST).ceil() as i32);
+        for (row, (text, natural)) in chunk.iter().enumerate() {
+            let position = (column * rows + row) as u32;
+            let mut info: MENUITEMINFOW = std::mem::zeroed();
+            info.cbSize = std::mem::size_of::<MENUITEMINFOW>() as u32;
+            info.fMask = MIIM_FTYPE;
+            GetMenuItemInfoW(menu, position, 1, &mut info);
+            info.fMask = MIIM_FTYPE | MIIM_DATA;
+            info.fType |= MFT_OWNERDRAW;
+            info.dwItemData = table.len();
+            table.push(Row { text: text.clone(), natural: *natural, given: (*natural).min(limit) });
+            SetMenuItemInfoW(menu, position, 1, &info);
+        }
+    }
+}
+
+/// Windows asks how big one of our rows is.
+unsafe fn measure_row(item: &mut MEASUREITEMSTRUCT) {
+    let line = MENU_FONT.lock().ok().and_then(|f| f.map(|f| f.1)).unwrap_or(16);
+    if let Some(row) = ROWS.lock().ok().and_then(|t| t.get(item.itemData).map(|r| r.given)) {
+        // Windows adds room for the submenu arrow itself.
+        item.itemWidth = (gutter() + row + 8) as u32;
+        item.itemHeight = (line + 8) as u32;
+    }
+}
+
+/// Windows asks us to draw one of our rows.
+unsafe fn draw_row(item: &DRAWITEMSTRUCT) {
+    let Some((mut face, _, average)) = MENU_FONT.lock().ok().and_then(|f| *f) else { return };
+    let Ok(table) = ROWS.lock() else { return };
+    let Some(row) = table.get(item.itemData) else { return };
+    let selected = item.itemState & ODS_SELECTED != 0;
+    let grey = item.itemState & ODS_GRAYED != 0;
+    FillRect(item.hDC, &item.rcItem, GetSysColorBrush(if selected { COLOR_MENUHILIGHT } else { COLOR_MENU }));
+    SetBkMode(item.hDC, TRANSPARENT as i32);
+    SetTextColor(
+        item.hDC,
+        GetSysColor(if grey { COLOR_GRAYTEXT } else if selected { COLOR_HIGHLIGHTTEXT } else { COLOR_MENUTEXT }),
+    );
+    let normal = CreateFontIndirectW(&face);
+    let before = SelectObject(item.hDC, normal);
+    if item.itemState & ODS_CHECKED != 0 {
+        let mut place = item.rcItem;
+        place.right = place.left + gutter();
+        let tick = [0x2713u16];
+        DrawTextW(item.hDC, tick.as_ptr(), 1, &mut place, DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_NOPREFIX);
+    }
+    // A name wider than it was given: the same font with narrower
+    // characters, stepped down until it fits.
+    let mut narrow = std::ptr::null_mut();
+    if row.given < row.natural {
+        let mut width = (average as f32 * row.given as f32 / row.natural as f32).floor() as i32;
+        loop {
+            face.lfWidth = width.max(1);
+            narrow = CreateFontIndirectW(&face);
+            SelectObject(item.hDC, narrow);
+            if text_width(item.hDC, &row.text) <= row.given || width <= 1 {
+                break;
+            }
+            SelectObject(item.hDC, normal);
+            DeleteObject(narrow);
+            width -= 1;
+        }
+    }
+    let mut place = item.rcItem;
+    place.left += gutter();
+    DrawTextW(item.hDC, row.text.as_ptr(), row.text.len() as i32, &mut place, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_NOPREFIX);
+    SelectObject(item.hDC, before);
+    DeleteObject(normal);
+    if !narrow.is_null() {
+        DeleteObject(narrow);
+    }
+}
 
 const WM_TRAY: u32 = WM_APP + 1;
 /// Posted by the worker thread when the shared state changed.
@@ -202,6 +365,9 @@ fn show_menu(hwnd: HWND) {
     let mut country_clicks: Vec<(usize, i32, Target, String)> = Vec::new();
     // SAFETY: menu handles are created and destroyed here; strings are
     // NUL-terminated and outlive each call; the window is ours.
+    if let Ok(mut table) = ROWS.lock() {
+        table.clear();
+    }
     let chosen = unsafe {
         let menu = CreatePopupMenu();
         let add = |m, flags, id: usize, text: &str| {
@@ -262,12 +428,14 @@ fn show_menu(hwnd: HWND) {
                         let shown = city.shown();
                         target(cities, column | tick(in_use && city.id == here_city), &shown, Target::City(city.id), format!("{}, {shown}", c.name));
                     }
+                    condense(cities, city_rows);
                     AppendMenuW(sub, MF_POPUP | column | tick(in_use), cities as usize, wide(&c.name).as_ptr());
                 } else {
                     target(sub, column | tick(in_use), &c.name, Target::Country(c.id), c.name.clone());
                 }
             }
             if n > 0 {
+                condense(sub, rows);
                 add(menu, MF_POPUP | tick(region_in_use), sub as usize, region);
             } else {
                 DestroyMenu(sub);
@@ -359,6 +527,22 @@ fn show_menu(hwnd: HWND) {
 
 unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     match message {
+        WM_MEASUREITEM => {
+            let item = &mut *(lparam as *mut MEASUREITEMSTRUCT);
+            if item.CtlType == ODT_MENU {
+                measure_row(item);
+                return 1;
+            }
+            DefWindowProcW(hwnd, message, wparam, lparam)
+        }
+        WM_DRAWITEM => {
+            let item = &*(lparam as *const DRAWITEMSTRUCT);
+            if item.CtlType == ODT_MENU {
+                draw_row(item);
+                return 1;
+            }
+            DefWindowProcW(hwnd, message, wparam, lparam)
+        }
         WM_TRAY => {
             let event = (lparam & 0xFFFF) as u32;
             if event == WM_MOUSEMOVE {
