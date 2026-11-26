@@ -39,7 +39,20 @@ const ID_AUTOSTART: usize = 9;
 /// Entries that connect somewhere: this plus an index into a table built
 /// each time the menu opens.
 const ID_TARGET: usize = 100;
-const ROWS_PER_COLUMN: usize = 30;
+/// How many rows each column of a list of `count` entries gets.
+///
+/// One column if it fits the screen: Windows 11 draws a menu with column
+/// breaks in its older style, so we break only when we must. Otherwise
+/// the fewest columns that fit, with the entries spread evenly, so the
+/// last column is never a stub of two.
+fn rows_per_column(count: usize) -> usize {
+    // SAFETY: plain queries. A row is the menu font's height plus padding;
+    // three quarters of the screen keeps a list from running edge to edge.
+    let (screen, row) = unsafe { (GetSystemMetrics(SM_CYSCREEN), GetSystemMetrics(SM_CYMENU) + 6) };
+    let fits = ((screen as usize * 3 / 4) / row.max(1) as usize).clamp(10, 60);
+    let columns = count.div_ceil(fits).max(1);
+    count.div_ceil(columns).max(1)
+}
 
 struct App {
     commands: Mutex<Sender<Command>>,
@@ -230,8 +243,9 @@ fn show_menu(hwnd: HWND) {
             let sub = CreatePopupMenu();
             let mut n = 0;
             let mut region_in_use = false;
+            let rows = rows_per_column(countries.iter().filter(|c| c.region == index).count());
             for c in countries.iter().filter(|c| c.region == index) {
-                let column = if n > 0 && n % ROWS_PER_COLUMN == 0 { MF_MENUBARBREAK } else { 0 };
+                let column = if n > 0 && n % rows == 0 { MF_MENUBARBREAK } else { 0 };
                 n += 1;
                 let in_use = here_country != 0 && c.id == here_country;
                 region_in_use |= in_use;
@@ -241,9 +255,10 @@ fn show_menu(hwnd: HWND) {
                     // recommendation in it (see `menu_filter`).
                     let cities = CreatePopupMenu();
                     country_clicks.push((sub as usize, n as i32 - 1, Target::Country(c.id), c.name.clone()));
+                    let city_rows = rows_per_column(c.cities.len());
                     for (row, city) in c.cities.iter().enumerate() {
                         // The United States has 55: break into columns.
-                        let column = if row > 0 && row % ROWS_PER_COLUMN == 0 { MF_MENUBARBREAK } else { 0 };
+                        let column = if row > 0 && row % city_rows == 0 { MF_MENUBARBREAK } else { 0 };
                         let shown = city.shown();
                         target(cities, column | tick(in_use && city.id == here_city), &shown, Target::City(city.id), format!("{}, {shown}", c.name));
                     }
