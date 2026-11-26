@@ -8,6 +8,8 @@ use std::sync::{
     Arc, Mutex, OnceLock,
 };
 
+use windows_sys::Win32::System::SystemInformation::GetTickCount;
+use windows_sys::Win32::UI::WindowsAndMessaging::WM_MOUSEMOVE;
 use windows_sys::Win32::{
     Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM},
     System::{LibraryLoader::GetModuleHandleW, Threading::GetCurrentThreadId},
@@ -344,6 +346,17 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, wparam: WPARAM, 
     match message {
         WM_TRAY => {
             let event = (lparam & 0xFFFF) as u32;
+            if event == WM_MOUSEMOVE {
+                // The pointer is over the icon: have a current status by
+                // the time the tooltip or the menu shows. At most one ask
+                // a second, however much the pointer moves.
+                static LAST: AtomicU32 = AtomicU32::new(0);
+                let now = GetTickCount();
+                if now.wrapping_sub(LAST.load(Ordering::Relaxed)) > 1000 {
+                    LAST.store(now, Ordering::Relaxed);
+                    send(Command::Refresh);
+                }
+            }
             if event == WM_RBUTTONUP || event == WM_LBUTTONUP {
                 show_menu(hwnd);
             }

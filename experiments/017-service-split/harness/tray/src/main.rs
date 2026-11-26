@@ -31,6 +31,10 @@ use std::{
 pub(crate) use proto::{Current, Phase};
 use proto::{Request, Response};
 
+const POLL_LIVELY: Duration = Duration::from_secs(1);
+const POLL_SETTLED: Duration = Duration::from_secs(5);
+const LIVELY_AFTER_REQUEST: Duration = Duration::from_secs(15);
+
 pub(crate) enum Command {
     /// Connect to Nord's recommendation for the target; the label is for display.
     Connect(net::Target, String),
@@ -38,6 +42,8 @@ pub(crate) enum Command {
     /// Needs an administrator: the tray starts an elevated copy of itself.
     KillSwitch(bool),
     Recover(bool),
+    /// The user is looking (pointer over the icon): ask for the status now.
+    Refresh,
     /// Close the icon. The service, and any connection, stay as they are.
     Quit,
 }
@@ -138,8 +144,18 @@ fn link(commands: mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>) {
     // The number of the last message shown; None until the first status,
     // so a message from before the tray started is not shown again.
     let mut seen: Option<u64> = None;
+    // Ask every second while something is changing or was just asked
+    // for, and every five seconds otherwise. Each ask costs the service
+    // a connection and two threads.
+    let mut lively_until = std::time::Instant::now() + LIVELY_AFTER_REQUEST;
+    let mut settled = false;
     loop {
-        match commands.recv_timeout(Duration::from_millis(1000)) {
+        let wait = if settled && std::time::Instant::now() > lively_until { POLL_SETTLED } else { POLL_LIVELY };
+        let command = commands.recv_timeout(wait);
+        if !matches!(command, Err(mpsc::RecvTimeoutError::Timeout) | Ok(Command::Refresh)) {
+            lively_until = std::time::Instant::now() + LIVELY_AFTER_REQUEST;
+        }
+        match command {
             Ok(Command::Connect(target, label)) => {
                 if target != net::Target::Fastest {
                     update(&|s| {
@@ -154,6 +170,7 @@ fn link(commands: mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>) {
             Ok(Command::Disconnect) => ask(Request::Disconnect),
             Ok(Command::Recover(on)) => ask(Request::Recover { on }),
             Ok(Command::KillSwitch(on)) => ask_elevated(on),
+            Ok(Command::Refresh) => {}
             Ok(Command::Quit) | Err(mpsc::RecvTimeoutError::Disconnected) => {
                 update(&|s| s.quit = true);
                 return;
@@ -165,6 +182,19 @@ fn link(commands: mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>) {
                 let number = status.notice.as_ref().map(|(n, _)| *n).unwrap_or(0);
                 let fresh = seen.is_some_and(|s| number > s);
                 seen = Some(number);
+                settled = matches!(status.phase, Phase::Connected(_) | Phase::Disconnected);
+                let same = shared.lock().is_ok_and(|s| {
+                    s.phase == status.phase
+                        && s.session == status.session
+                        && s.at == status.at
+                        && s.current == status.current
+                        && s.kill_switch == status.kill_switch
+                        && s.kill_switch_engaged == status.kill_switch_engaged
+                        && s.recover == status.recover
+                });
+                if same && !fresh {
+                    continue;
+                }
                 update(&|s| {
                     s.phase = status.phase.clone();
                     s.session = status.session;
@@ -180,6 +210,7 @@ fn link(commands: mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>) {
             }
             Ok(_) => {}
             Err(e) => {
+                settled = false;
                 let why = proto::tidy(&format!("{e:#}"), 120);
                 let changed = shared.lock().map(|s| s.phase != Phase::NoService(why.clone())).unwrap_or(false);
                 if changed {

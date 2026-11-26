@@ -404,3 +404,31 @@ privileged process.
 Seen in passing, while connected on a network that has IPv6: a request
 forced over IPv6 failed and one over IPv4 succeeded. Consistent with
 the hold blocking IPv6; not a packet capture.
+
+### Idle activity (2026-11-26)
+
+Measured over 30 seconds, not connected, nobody touching the tray, from
+Windows' per-process and per-thread counters
+(`Win32_PerfRawData_PerfProc_Process` and `_Thread`).
+
+| | Context switches | Page faults | I/O operations |
+|---|---|---|---|
+| Service, tray asking every second | 162 | 370 | 370 |
+| Service, tray asking every five seconds | 117 | 70 | 70 |
+| Tray, asking every second | 540 | 9 | 185 |
+| Tray, asking every five seconds | 82 | 2 | 35 |
+
+All of it was the tray's status question. Each one is a new pipe
+connection, and the service starts two threads to answer it (the page
+faults are their stacks). The tray now asks every second only while
+something is changing or for 15 seconds after a request, every five
+seconds otherwise, and at once when the pointer reaches the icon. It
+also stops redrawing when the answer is the same as the last.
+
+Built, not installed: the service's own loop wakes every five seconds
+instead of twice a second when nothing is connected or asked for. The
+service figures above still include those wakes (60 of the 117).
+
+Pushing status to the tray, in `docs/dev/design/hardening.md`, would
+remove the question altogether.
+

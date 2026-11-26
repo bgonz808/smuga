@@ -346,7 +346,10 @@ pub(crate) fn run(commands: mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>)
     let mut conn = 0u32;
     let mut last_reference_check = Instant::now() - Duration::from_secs(3600);
     loop {
-        let command = match commands.recv_timeout(Duration::from_millis(500)) {
+        // With nothing connected and nothing asked for there is nothing
+        // to watch, so wake rarely; a request still wakes us at once.
+        let idle = session.is_none() && intent.is_none();
+        let command = match commands.recv_timeout(Duration::from_millis(if idle { 5000 } else { 500 })) {
             Ok(c) => Some(c),
             Err(mpsc::RecvTimeoutError::Timeout) => None,
             Err(mpsc::RecvTimeoutError::Disconnected) => Some(Command::Quit),
