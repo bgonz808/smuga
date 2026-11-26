@@ -437,6 +437,9 @@ fn install() -> Result<()> {
             log::event("install", "key stored for the service");
         }
         None if helpers::machine_key_path().exists() => log::event("install", "no user key found; keeping the installed one"),
+        // For the virtual machine checks, which hold and resume without
+        // ever having a key to connect with.
+        None if std::env::args().any(|a| a == "--without-key") => log::event("install", "no key, as asked: connecting will fail"),
         None => bail!("no cached NordLynx key; run experiment 007 once to create it"),
     }
     let command = wide(&format!("\"{}\" run", target.join("smuga-service.exe").display()));

@@ -252,6 +252,12 @@ pub(crate) fn option(name: &str) -> bool {
     !text.lines().any(|l| l.trim() == format!("{name}=0"))
 }
 
+/// A test switch from the same file: on only if it has a line `name=1`.
+pub(crate) fn flag(name: &str) -> bool {
+    let text = std::fs::read_to_string(crate::data_dir().join("options")).unwrap_or_default();
+    text.lines().any(|l| l.trim() == format!("{name}=1"))
+}
+
 /// Whether the next `connect` asks for the post-quantum exchange.
 static POST_QUANTUM: AtomicBool = AtomicBool::new(false);
 

@@ -446,6 +446,11 @@ pub(crate) fn run(commands: mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>)
         }
         None => {}
     }
+    // A test: die at every start, after taking over any earlier rules, to
+    // see what a service that cannot stay up does to the computer.
+    if net::flag("crash_at_start") {
+        panic!("crash_at_start is set in data\\options (a test)");
+    }
     loop {
         // With nothing connected and nothing asked for there is nothing
         // to watch, so wake rarely; a request still wakes us at once.
