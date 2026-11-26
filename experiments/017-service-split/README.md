@@ -252,6 +252,42 @@ retries are on a timer, not on a network change; with no address that
 answers, it waits (held) until Disconnect; the country list for the
 menu is fetched by the tray and cannot load while held with no tunnel.
 
+### The country list without Nord (built 2026-11-26, not installed)
+
+The tray shows the list at once from, in order: a cache in the user's
+folder (`countries.json`, the fields we use as compact JSON, about
+13 KB, rewritten after each successful fetch), or a copy compiled in
+(`tray/src/countries.bin`, 6,098 bytes for 150 countries and 225
+cities, written by `smuga-tray --write-countries`). Nord's reply
+replaces it when it arrives. So the menu and map work offline and
+while the internet is held. A stale entry fails safely: the service
+asks Nord for a server there and reports that there is none.
+
+### Where the bytes are (`cargo bloat --crates`, 2026-11-26)
+
+The tool calls its own figures guesswork; read them as proportions.
+
+| Tray, 2.9 MB file, 1.9 MB code | KiB |
+|---|---|
+| Rust standard library | 378 |
+| HTTPS: rustls 305, aws_lc_sys 152, hyper and hyper_util 130, reqwest 87, tokio 53, webpki 44, http 37, url 23 | about 830 |
+| Our code, map and both lists included | 92 |
+
+| Service, 6.1 MB file, 4.2 MB code | KiB |
+|---|---|
+| Rust standard library | 761 |
+| libtelio crates named in the top sixteen (core, nurse, traversal, wg) | 543 |
+| HTTPS: rustls 332, aws_lc_sys 148, hyper and hyper_util 190, reqwest 107 | about 780 |
+| tokio | 192 |
+| Our code | 157 |
+| 165 smaller crates | about 1,000 |
+
+The tray carries the HTTPS stack only to fetch the country list. If
+the service handed the list over the pipe, the tray could drop about
+0.8 MB of code. Not done: it would move that parsing into the
+privileged process, the opposite of what the split is for, unless the
+service passed the bytes through unparsed.
+
 Not yet done: any run of the above, the kill switch from
 the menu, the fake-pipe case, a second user, low-integrity and
 app-container callers, killing the service. They are listed in

@@ -6,6 +6,8 @@
 //!   smuga-tray                       the icon
 //!   smuga-tray --kill-switch on|off  send that one request and exit;
 //!                                    the tray starts this elevated
+//!   smuga-tray --write-countries FILE  fetch Nord's list and write the
+//!                                    copy that is compiled in
 //!   smuga-tray --check               exit 0 if the service answers and
 //!                                    is believed, 1 if not
 #![windows_subsystem = "windows"]
@@ -263,6 +265,14 @@ fn main() {
             std::process::exit(if ok { 0 } else { 1 });
         }
     }
+    // For the build: fetch Nord's list and write the copy that is
+    // compiled in (`tray/src/countries.bin`).
+    if let [flag, path] = arguments.as_slice() {
+        if flag == "--write-countries" {
+            let ok = net::fetch_countries().ok().and_then(|list| std::fs::write(path, net::pack(&list)).ok()).is_some();
+            std::process::exit(if ok { 0 } else { 1 });
+        }
+    }
     // For tests: ask for the status exactly as the tray does, owner
     // check included, and say by exit code whether it was believed.
     if arguments.first().is_some_and(|a| a == "--check") {
@@ -275,6 +285,10 @@ fn main() {
     if already_running() {
         return;
     }
+    // Shown at once, from the cache or the built-in copy; replaced when
+    // Nord answers.
+    let (stored_list, source) = net::stored();
+    log::event("list", &format!("{} countries from the {source}", stored_list.len()));
     let shared = Arc::new(Mutex::new(Shared {
         phase: Phase::NoService("not asked yet".into()),
         session: false,
@@ -283,7 +297,7 @@ fn main() {
         kill_switch: true,
         kill_switch_engaged: false,
         recover: true,
-        countries: Vec::new(),
+        countries: stored_list,
         recent: load_recent(),
         notice: None,
         quit: false,
@@ -294,6 +308,8 @@ fn main() {
     let for_list = shared.clone();
     std::thread::spawn(move || loop {
         if let Ok(list) = net::fetch_countries() {
+            net::save_cache(&list);
+            log::event("list", &format!("{} countries from Nord; cache updated", list.len()));
             if let Ok(mut s) = for_list.lock() {
                 s.countries = list;
             }
