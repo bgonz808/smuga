@@ -204,9 +204,10 @@ fn sample(conn: u32, s: &mut Session) {
     // Our own link first: the yardstick for everything after it.
     let gateway = helpers::default_gateway(s.tunnel.luid);
     let gateway_ms = gateway.and_then(|g| helpers::ping(g, 1000));
-    let suspect = match (gateway, gateway_ms) {
-        (Some(_), None) => history::LOCAL_LINK_SUSPECT,
-        (_, Some(ms)) if ms > GATEWAY_SLOW_MS => history::LOCAL_LINK_SUSPECT,
+    // No answer is not evidence: many routers ignore echoes, and our own
+    // rules may stop this one. Only a slow answer marks the link.
+    let suspect = match gateway_ms {
+        Some(ms) if ms > GATEWAY_SLOW_MS => history::LOCAL_LINK_SUSPECT,
         _ => 0,
     };
     if let Some(ms) = gateway_ms {

@@ -38,6 +38,11 @@ const COLOR_HIGHLIGHTTEXT: i32 = 14;
 const COLOR_GRAYTEXT: i32 = 17;
 const COLOR_MENUHILIGHT: i32 = 29;
 
+/// Off (owner, 2026-11-26): seen on screen, the squeezed names look
+/// worse than a wide column. The code stays until something replaces it;
+/// see docs/dev/design/place-picker.md.
+const CONDENSE: bool = false;
+
 /// Narrowest a name may be drawn, as a share of its normal width
 /// (owner, 2026-11-26).
 const NARROWEST: f32 = 0.8;
@@ -79,7 +84,7 @@ fn gutter() -> i32 {
 /// left alone and keeps the new style.
 unsafe fn condense(menu: HMENU, rows: usize) {
     let count = GetMenuItemCount(menu).max(0) as usize;
-    if count <= rows {
+    if !CONDENSE || count <= rows {
         return;
     }
     let mut metrics: NONCLIENTMETRICSW = std::mem::zeroed();
@@ -379,7 +384,15 @@ fn show_menu(hwnd: HWND) {
         };
         // The menu is as wide as its longest line, so the status is kept
         // short here; the icon's tooltip has the whole of it.
-        add(menu, MF_STRING | MF_GRAYED, 0, &shorten(&status, 40));
+        // "Connected: Dominican Republic, Santo Domingo" is two rows: the
+        // state, then the place in full.
+        match status.split_once(": ") {
+            Some((state, rest)) => {
+                add(menu, MF_STRING | MF_GRAYED, 0, state);
+                add(menu, MF_STRING | MF_GRAYED, 0, &shorten(rest, 40));
+            }
+            None => add(menu, MF_STRING | MF_GRAYED, 0, &shorten(&status, 40)),
+        }
         if kill_switch && offline == 0 {
             let note = if engaged { "Internet held to the VPN" } else { "Nothing held: not asked to connect" };
             add(menu, MF_STRING | MF_GRAYED, 0, note);
