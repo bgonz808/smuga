@@ -365,3 +365,42 @@ the menu, the fake-pipe case, a second user, low-integrity and
 app-container callers, killing the service. They are listed in
 `docs/dev/design/hardening.md` with the work and decisions filed for
 later.
+
+### Paring down (built 2026-11-26, not installed)
+
+Two changes, measured by file size of the release build.
+
+| Program | Before | After | What changed |
+|---|---|---|---|
+| `smuga-tray.exe` | 3,080,192 | 577,536 | Its one web request (Nord's country list) goes through Windows' own client, WinHTTP (`tray/src/http.rs`). `reqwest`, `hyper`, `tokio`, `rustls` and `aws-lc` are gone from it |
+| `smuga-service.exe` | 6,453,248 | about 5,541,000 | TLS uses `ring`, which libtelio's WireGuard already links, instead of bringing in `aws-lc` as a second cryptography library |
+
+Checked: the slimmed tray fetched the list from Nord through the tunnel
+and packed it to the same 6,472 bytes as before. Not checked: the
+service's web requests with `ring`; that needs an install. The trade
+there is that `aws-lc` offers post-quantum key exchange for TLS and
+`ring` does not; the API requests carry no secrets, and the tunnel's
+own key exchange is libtelio's and is unchanged.
+
+What is left in the tray (`cargo bloat --crates`, 376 KiB of code):
+Rust's standard library 154 KiB, our code 82 KiB, JSON 31 KiB.
+
+Tried and not adopted, tray only:
+
+| Setting | Size | Note |
+|---|---|---|
+| As built (`opt-level = "z"`, LTO, one codegen unit) | 577,024 | |
+| `panic = "abort"` | 487,936 | Cannot be set for one program in a workspace; needs its own profile and output folder. Not wanted in the service without thought: a panic in any libtelio task would end the process, and with it the firewall session |
+| `strip = true` | 577,024 | No effect: MSVC keeps symbols in a separate file already |
+| `opt-level = "s"` with abort | 510,976 | Larger than "z" |
+| `opt-level = 3` with abort | 595,968 | |
+
+Not tried: rebuilding the standard library for size (needs a nightly
+compiler; the toolchain is pinned), and removing the web client from
+the service, which waits on the decision in
+`docs/dev/design/hardening.md` to move web requests out of the
+privileged process.
+
+Seen in passing, while connected on a network that has IPv6: a request
+forced over IPv6 failed and one over IPv4 succeeded. Consistent with
+the hold blocking IPv6; not a packet capture.
