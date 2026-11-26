@@ -1,7 +1,8 @@
 # Experiment 018: rules that outlive the service
 
-Status: built 2026-11-26, not installed, not run. Nothing below is
-verified on a machine yet except that it compiles.
+Status: installed and run on the owner's machine 2026-11-26. The kill
+and resume case is measured (see Result); the other planned checks are
+not run.
 
 ## Question
 
@@ -70,6 +71,44 @@ Planned checks, none run yet:
 | `unblock` while held with the service stopped | Internet open; service start does not block again |
 | Uninstall | No filter, sublayer or provider of ours left |
 | Reboot while connected (orderly) | Starts open and idle |
+
+## Result (2026-11-26, owner's machine)
+
+Answer so far: yes. Connected to Uzbekistan with the kill switch on,
+the service was killed from an administrator's terminal
+(`taskkill /F /FI "SERVICES eq smuga-poc"`), twice.
+
+Second kill, with a probe running beside it (`out/kill-probe.txt`: an
+HTTPS request to `1.1.1.1` with a one-second limit and the service's
+process id, about once a second):
+
+| Time (UTC) | Service process | Requests |
+|---|---|---|
+| to 11:05:31.6 | 2328 | Succeed, through the tunnel |
+| 11:05:33.0 to 11:05:36.4 | none | 4 of 4 fail |
+| 11:05:37.4 to 11:05:42.8 | 2152 (restarted) | 6 of 6 fail |
+| from 11:05:44.4 | 2152 | Succeed |
+
+- **No request got out while the service was gone or reconnecting.**
+  About 12 seconds from the last success to the next.
+- **The service log agrees**: `resume: the last run ended while asked
+  to connect to Uzbekistan; 50 of its rules are still in place`, then
+  the hold set (41 filters) in one transaction, then connected 6.3 s
+  after the process started. It did not need to be asked.
+- The probe resolves about one second, on IPv4, to one address. It is
+  not a packet capture: a leak shorter than that, on another protocol,
+  or of DNS, would not show.
+- One request failed at 11:07:12 while connected, with the service
+  running; the next succeeded. Not explained; a one-second limit to a
+  server in Tashkent is tight.
+- Installing the first hold took 386 ms here, against about 15 ms with
+  the dynamic session in experiment 017.
+- The first install attempt failed: the stopped service still held its
+  file. The installer now retries the copy for five seconds.
+
+Not run: Disconnect after a resume leaving nothing behind (checked
+elevated), kill switch off, `unblock`, uninstall, power loss, a second
+tray message after restart.
 
 ## Known gaps
 
