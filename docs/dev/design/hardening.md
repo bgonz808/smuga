@@ -65,6 +65,7 @@ with the persistent rules below.
 
 | Item | Why | Size |
 |---|---|---|
+| Hold from the moment the user asks to connect, and keep trying | Found by the owner, 2026-11-25: a connect that fails (Wi-Fi off) leaves the internet open with the kill switch setting on, and nothing retries. See experiment 017's README | Medium; first |
 | Persistent firewall rules owned by the service | Today the rules vanish if the service dies, so a crash opens the internet. Experiment 015 measured persistent rules | Medium |
 | Service account with only the rights it needs | It runs as full LocalSystem. Options: a service SID with a required-privileges list, or LocalService plus specific rights. Needs an experiment: adapter creation and WFP have to keep working | Medium |
 | Web requests out of the privileged process | The service fetches and parses Nord's replies as SYSTEM. A low-privilege helper could do it and hand back a small checked result | Medium |

@@ -201,7 +201,36 @@ requests sent, the same three received.
 The switch line says the kill switch was held throughout; as in
 experiment 016 that is the program's own report, not a packet capture.
 
-Not yet done: "Start at sign-in" across a real sign-in, the kill switch from
+"Start at sign-in" worked across a real sign-in (tray started
+2026-11-26 05:52 UTC without being asked).
+
+### A failed connect leaves the internet open (owner, 2026-11-25)
+
+With Wi-Fi off, the owner asked to connect twice (22:19 UTC). Both
+failed in 3 ms: Nord's API could not be looked up. Wi-Fi came back
+hours later. Nothing tried again, the kill switch setting was on, and
+browsing went out unprotected with only a red dot to say so.
+
+This is the program doing what it was written to do, and the wrong
+thing. The rules are installed only after a tunnel is up, so a connect
+that never gets that far protects nothing, and a failure is final.
+What the owner expected, and what the setting's name promises: once
+asked to connect, hold the internet closed and keep trying until
+connected or told to Disconnect.
+
+What that needs:
+
+| Piece | Note |
+|---|---|
+| A remembered intent ("be connected to X") in the service | Kept until Disconnect; survives a failed attempt |
+| Rules installed at the request, before any tunnel | The tunnel's adapter and server are then added to the same session; today the session is created only after the tunnel |
+| A way for the service to reach Nord's API while everything else is blocked | Permit the service program itself; name lookups are done by Windows' DNS service, not by us, so either permit DNS in this state or keep the API's last known addresses |
+| Retries, and a retry when the network changes | Backing off; told to the tray as "Waiting for network" |
+| Honest wording | "Kill switch" ticked while nothing is held misleads; the status line should say which it is |
+
+Not built.
+
+Not yet done: the kill switch from
 the menu, the fake-pipe case, a second user, low-integrity and
 app-container callers, killing the service. They are listed in
 `docs/dev/design/hardening.md` with the work and decisions filed for
