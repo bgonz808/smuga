@@ -288,7 +288,23 @@ the service handed the list over the pipe, the tray could drop about
 privileged process, the opposite of what the split is for, unless the
 service passed the bytes through unparsed.
 
-Not yet done: any run of the above, the kill switch from
+First run of the hold, by the owner (2026-11-26, Wi-Fi off, then on):
+
+| Time | Event |
+|---|---|
+| 0 s | Asked for Detroit. 41 filters installed before the first request to Nord |
+| 0.4, 5.5, 15.8 s | Attempts 1 to 3 fail at once: no network. Waits of 5, 10, 20 s |
+| 36 s | Attempt 4: Nord's API answered at a remembered address with name lookups blocked; tunnel up in 3.3 s; tunnel admitted, 50 filters |
+| 39 s | Connected, "kill switch held from the request" |
+
+The owner saw amber throughout and no browsing until green. "Took a
+while" was the 20 s wait, not the network: Wi-Fi came back during it.
+Changed since (built, not installed): an attempt that fails within
+half a second is taken as "no network" and tried again every 3 s.
+Still a timer; reacting to Windows' network-change notice is the
+proper fix.
+
+Not yet done: a packet capture during the hold, the kill switch from
 the menu, the fake-pipe case, a second user, low-integrity and
 app-container callers, killing the service. They are listed in
 `docs/dev/design/hardening.md` with the work and decisions filed for

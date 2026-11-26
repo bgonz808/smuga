@@ -101,6 +101,8 @@ struct Intent {
     next: Instant,
 }
 
+/// Seconds between attempts while there is plainly no network.
+const NO_NETWORK_RETRY: u64 = 3;
 /// Seconds to wait after the first, second, ... failed attempt.
 const RETRY_AFTER: [u64; 5] = [5, 10, 20, 40, 60];
 
@@ -530,7 +532,14 @@ pub(crate) fn run(commands: mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>)
                         });
                     } else {
                         // No tunnel yet: keep the rules, try again soon.
-                        let wait = RETRY_AFTER[(attempt as usize - 1).min(RETRY_AFTER.len() - 1)];
+                        // A failure within half a second means there is no
+                        // network to try on. Asking again costs nothing, so
+                        // ask often and be quick when the network returns.
+                        let wait = if started.elapsed() < Duration::from_millis(500) {
+                            NO_NETWORK_RETRY
+                        } else {
+                            RETRY_AFTER[(attempt as usize - 1).min(RETRY_AFTER.len() - 1)]
+                        };
                         if let Some(i) = intent.as_mut() {
                             i.next = Instant::now() + Duration::from_secs(wait);
                         }
