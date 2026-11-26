@@ -640,7 +640,7 @@ pub(crate) fn show() {
                             City {
                                 recent: recent.contains(&&target),
                                 target,
-                                label: format!("{}, {}", c.name, city.name),
+                                label: format!("{}, {}", c.name, city.shown()),
                                 name: city.name.clone(),
                                 lat: city.latitude,
                                 lon: city.longitude,

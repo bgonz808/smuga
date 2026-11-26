@@ -239,8 +239,11 @@ fn show_menu(hwnd: HWND) {
                     // recommendation in it (see `menu_filter`).
                     let cities = CreatePopupMenu();
                     country_clicks.push((sub as usize, n as i32 - 1, Target::Country(c.id), c.name.clone()));
-                    for city in &c.cities {
-                        target(cities, tick(in_use && city.id == here_city), &city.name, Target::City(city.id), format!("{}, {}", c.name, city.name));
+                    for (row, city) in c.cities.iter().enumerate() {
+                        // The United States has 55: break into columns.
+                        let column = if row > 0 && row % ROWS_PER_COLUMN == 0 { MF_MENUBARBREAK } else { 0 };
+                        let shown = city.shown();
+                        target(cities, column | tick(in_use && city.id == here_city), &shown, Target::City(city.id), format!("{}, {shown}", c.name));
                     }
                     AppendMenuW(sub, MF_POPUP | column | tick(in_use), cities as usize, wide(&c.name).as_ptr());
                 } else {

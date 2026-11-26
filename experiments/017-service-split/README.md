@@ -333,7 +333,32 @@ Tray map:
 - Drawn at the screen's real resolution (the tray declares itself
   DPI-aware; sizes follow the system scale).
 
-None of this has been run.
+The owner tried the map (2026-11-26): zoom, pan and the list beside
+the radius work, including a radius that wraps the 180th meridian.
+
+### States and provinces (built 2026-11-26, not installed)
+
+Nord's API gives a level between country and city for five countries:
+the United States (50, and 55 cities), Australia (5), Canada (4),
+Germany (3) and the United Kingdom (2). Each city carries a
+`subdivision_id`, each country a `subdivisions` list with a short code,
+and a recommended server names its subdivision.
+
+Used for display only: cities read "Dallas, TX" in the menu, the map
+list and the status. No extra menu level, since no state has more than
+three cities. The United States' list breaks into columns of thirty.
+The compiled-in list grew from 6,098 to 6,472 bytes.
+
+### The remembered servers file moved
+
+An automated review flagged `last-servers`: whoever can write it
+chooses the server all traffic goes to, address and key together, so
+"WireGuard proves the key" does not protect against a forged file.
+Checked: the data folder was already not writable by users (an
+unelevated write is refused). But it was readable by every user, and
+it lists where the owner has connected. It now lives in `data\secret`,
+which only SYSTEM and administrators can open. The folder's
+permissions remain the whole protection; the file is not signed.
 
 Not yet done: a packet capture during the hold, the kill switch from
 the menu, the fake-pipe case, a second user, low-integrity and

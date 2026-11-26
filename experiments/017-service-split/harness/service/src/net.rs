@@ -54,6 +54,14 @@ struct LocationCountry {
     id: u64,
     name: String,
     city: City,
+    /// The state or province, for the five countries where Nord gives it.
+    #[serde(default)]
+    subdivision: Option<Subdivision>,
+}
+#[derive(Deserialize)]
+struct Subdivision {
+    #[serde(default)]
+    code: String,
 }
 #[derive(Deserialize)]
 struct City {
@@ -210,7 +218,10 @@ pub(crate) fn fetch_servers(target: &Target, limit: u32) -> Result<Vec<Pick>> {
         let place = s
             .locations
             .first()
-            .map(|l| format!("{}, {}", l.country.name, l.country.city.name))
+            .map(|l| match l.country.subdivision.as_ref().map(|s| s.code.as_str()).filter(|c| !c.is_empty()) {
+                Some(code) => format!("{}, {}, {}", l.country.name, l.country.city.name, crate::proto::tidy(code, 4)),
+                None => format!("{}, {}", l.country.name, l.country.city.name),
+            })
             .unwrap_or_else(|| s.hostname.clone());
         let at = s.locations.first().map(|l| (l.latitude, l.longitude));
         let (country_id, city_id) = s.locations.first().map(|l| (l.country.id, l.country.city.id)).unwrap_or((0, 0));
@@ -361,12 +372,16 @@ pub(crate) fn network_changed() -> bool {
 //
 // For each place the user has connected to, the last server that worked:
 // its address and public key. If Nord's API cannot be reached, we can
-// still connect there. This is safe to trust from a file because
-// WireGuard proves the server holds that key; a stale entry (a server
-// retired or re-keyed) simply does not answer.
+// still connect there. A stale entry (a server retired or re-keyed)
+// simply does not answer. A forged entry is another matter: see
+// `servers_path`.
 
+/// In the folder only SYSTEM and administrators can open. Whoever can
+/// write this file chooses the server all traffic goes to (address and
+/// key together), and whoever can read it learns where the user has
+/// connected. The folder's permissions are the whole protection.
 fn servers_path() -> std::path::PathBuf {
-    crate::data_dir().join("last-servers")
+    crate::data_dir().join("secret").join("last-servers")
 }
 
 fn target_key(target: &Target) -> String {

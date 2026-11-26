@@ -22,6 +22,31 @@ pub(crate) struct CityInfo {
     pub(crate) latitude: f64,
     #[serde(default)]
     pub(crate) longitude: f64,
+    /// Nord's number for the state or province, where it gives one.
+    #[serde(default, skip_serializing)]
+    subdivision_id: Option<u64>,
+    /// Its short code ("TX", "NSW"), filled in from the country's list.
+    /// Nord gives these for five countries; elsewhere it is empty.
+    #[serde(default)]
+    pub(crate) state: String,
+}
+
+impl CityInfo {
+    /// The city as shown: "Dallas, TX", or just the name.
+    pub(crate) fn shown(&self) -> String {
+        if self.state.is_empty() {
+            self.name.clone()
+        } else {
+            format!("{}, {}", self.name, self.state)
+        }
+    }
+}
+
+#[derive(Deserialize, Clone)]
+struct Subdivision {
+    id: u64,
+    #[serde(default)]
+    code: String,
 }
 
 #[derive(Deserialize, Serialize, Clone)]
@@ -35,6 +60,9 @@ pub(crate) struct Country {
     /// Absent from Nord's reply; present in our own cache file.
     #[serde(default)]
     pub(crate) region: usize,
+    /// States or provinces, as Nord lists them; used once, then emptied.
+    #[serde(default, skip_serializing)]
+    subdivisions: Vec<Subdivision>,
 }
 
 /// The four regions Nord's API names.
@@ -85,6 +113,12 @@ pub(crate) fn fetch_countries() -> Result<Vec<Country>> {
         if let Some((_, name)) = NAME_FIXES.iter().find(|(code, _)| *code == c.code) {
             c.name = (*name).to_owned();
         }
+        for city in &mut c.cities {
+            if let Some(sub) = c.subdivisions.iter().find(|s| Some(s.id) == city.subdivision_id) {
+                city.state = sub.code.chars().filter(|ch| ch.is_ascii_alphanumeric()).take(4).collect();
+            }
+        }
+        c.subdivisions.clear();
         c.cities.sort_by(|a, b| a.name.cmp(&b.name));
     }
     list.sort_by(|a, b| a.name.cmp(&b.name));
@@ -104,7 +138,7 @@ pub(crate) fn fetch_countries() -> Result<Vec<Country>> {
 /// Little-endian: u16 count, u32 date (seconds since 1970); per country
 /// u16 id, 2 bytes code, u8 region, u8 name length, name, u8 cities; per
 /// city u32 id, i16 latitude x100, i16 longitude x100, u8 name length,
-/// name.
+/// name, u8 state length, state.
 const BUILT_IN: &[u8] = include_bytes!("countries.bin");
 
 fn cache_path() -> std::path::PathBuf {
@@ -164,6 +198,7 @@ pub(crate) fn pack(list: &[Country]) -> Vec<u8> {
             out.extend(((city.latitude * 100.0).round() as i16).to_le_bytes());
             out.extend(((city.longitude * 100.0).round() as i16).to_le_bytes());
             out.extend(short(&city.name));
+            out.extend(short(&city.state));
         }
     }
     out
@@ -191,10 +226,12 @@ fn unpack(data: &[u8]) -> Option<Vec<Country>> {
             let longitude = i16::from_le_bytes(take(2)?.try_into().ok()?) as f64 / 100.0;
             let length = take(1)?[0] as usize;
             let city_name = String::from_utf8(take(length)?.to_vec()).ok()?;
-            cities.push(CityInfo { id: city_id, name: city_name, latitude, longitude });
+            let length = take(1)?[0] as usize;
+            let state = String::from_utf8(take(length)?.to_vec()).ok()?;
+            cities.push(CityInfo { id: city_id, name: city_name, latitude, longitude, subdivision_id: None, state });
         }
         let region = (head[2] as usize).min(REGIONS.len() - 1);
-        list.push(Country { id, name, code: String::from_utf8_lossy(&head[..2]).into_owned(), cities, region });
+        list.push(Country { id, name, code: String::from_utf8_lossy(&head[..2]).into_owned(), cities, region, subdivisions: Vec::new() });
     }
     Some(list)
 }
