@@ -38,6 +38,7 @@ whether it is the kill switch or the tray menu.
   [protection settings](design/protection-settings.md),
   [other VPN clients and detecting them](design/other-vpn-detection.md),
   [hardening filed for later](design/hardening.md),
+  [place picker: our own list in place of the menus](design/place-picker.md),
   [DNS](design/dns.md),
   [travel mode](design/travel-mode.md),
   [release verification](design/release-verification.md)
