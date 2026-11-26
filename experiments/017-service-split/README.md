@@ -432,3 +432,22 @@ service figures above still include those wakes (60 of the 117).
 Pushing status to the tray, in `docs/dev/design/hardening.md`, would
 remove the question altogether.
 
+Installed (commit f551f2f) and measured again, 30 seconds each:
+
+| | Threads | Context switches | Page faults | CPU time | Memory |
+|---|---|---|---|---|---|
+| Service, not connected | 7 | 22 | 70 | 0 ms | 10 MB |
+| Service, connected, no traffic of ours | 38 | 351 | 81 | 47 ms | 19 MB |
+| Tray, not connected | 10 | 70 | 15 | 0 ms | 16 MB |
+| Tray, connected | 5 | not read (a thread ended mid-measurement) | 7 | 0 ms | 21 MB |
+
+Connected, two service threads account for 263 of the 351 context
+switches (about nine a second together); the rest are near idle.
+
+The 38 threads are libtelio's: `telio-core/src/device.rs` builds its
+task runtime with one worker per processor core
+(`worker_threads(num_cpus::get())`), and this machine has 20. They
+sleep when there is nothing to do, so the cost is memory, not
+processor time. There is no setting for it; changing it means a patch
+to libtelio or a request upstream.
+

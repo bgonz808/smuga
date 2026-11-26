@@ -76,6 +76,7 @@ with the persistent rules below.
 | Call `netsh.exe` by full path, or replace it | libtelio starts it by bare name. Safe only while our folder is administrator-only | Small, upstream or patch |
 | An installer, signed, with uninstall | `smuga-service install` copies files | Medium |
 | Tray starts at sign-in | A menu option, per user, no elevation: built in experiment 017, not yet tried. Connecting at boot is separate and not built | Small |
+| Fewer libtelio threads | It starts one task thread per processor core (38 threads in the service on a 20-core machine, measured in experiment 017). A tunnel to one server needs two or three. No setting exists | Small patch to libtelio, or ask upstream |
 | Command-line client | Same pipe, same requests | Small |
 | Packet capture during a server switch | "Kill switch held throughout" is the program's own report | Small |
 | IPv6, DPI awareness, sign-in | Carried over from experiment 016 | Varies |
