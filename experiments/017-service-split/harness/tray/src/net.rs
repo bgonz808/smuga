@@ -1,18 +1,12 @@
 //! Nord's public country and city list, for the menu and the map. Read
 //! and parsed here, in the unprivileged program.
 
-use std::time::Duration;
-
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
 pub(crate) use crate::proto::Target;
 
-const API_BASE: &str = "https://api.nordvpn.com/v1";
-
-fn client() -> Result<reqwest::blocking::Client> {
-    Ok(reqwest::blocking::Client::builder().timeout(Duration::from_secs(15)).pool_max_idle_per_host(0).build()?)
-}
+const API_HOST: &str = "api.nordvpn.com";
 
 #[derive(Deserialize, Serialize, Clone)]
 pub(crate) struct CityInfo {
@@ -76,11 +70,12 @@ const GROUP_ASIA_PACIFIC: u64 = 23;
 const GROUP_AFRICA_MIDDLE_EAST_INDIA: u64 = 25;
 
 fn countries(group: Option<u64>) -> Result<Vec<Country>> {
-    let mut request = client()?.get(format!("{API_BASE}/servers/countries"));
+    let mut path = String::from("/v1/servers/countries");
     if let Some(id) = group {
-        request = request.query(&[("filters[servers_groups][id]", id.to_string())]);
+        // "filters[servers_groups][id]", with the brackets escaped.
+        path.push_str(&format!("?filters%5Bservers_groups%5D%5Bid%5D={id}"));
     }
-    Ok(request.send()?.error_for_status()?.json()?)
+    Ok(serde_json::from_slice(&crate::http::get(API_HOST, &path)?)?)
 }
 
 /// Nord's country list, sorted by name, each country placed in a region.

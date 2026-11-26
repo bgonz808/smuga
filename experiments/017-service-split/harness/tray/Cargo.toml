@@ -7,13 +7,13 @@ publish.workspace = true
 
 # No libtelio here: the tray never touches the tunnel.
 [dependencies]
-reqwest = { version = "0.13.3", default-features = false, features = ["json", "blocking", "rustls", "query"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 anyhow = "1"
 windows-sys = { version = "0.61", features = [
   "Win32_Foundation",
   "Win32_Graphics_Gdi",
+  "Win32_Networking_WinHttp",
   "Win32_Security",
   "Win32_Storage_FileSystem",
   "Win32_System_IO",

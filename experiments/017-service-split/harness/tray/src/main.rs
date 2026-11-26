@@ -12,6 +12,7 @@
 //!                                    is believed, 1 if not
 #![windows_subsystem = "windows"]
 
+mod http;
 mod link;
 mod log;
 mod map;

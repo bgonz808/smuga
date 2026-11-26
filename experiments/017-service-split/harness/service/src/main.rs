@@ -110,6 +110,8 @@ fn start() -> Result<(mpsc::Sender<Command>, std::thread::JoinHandle<()>)> {
         ),
     );
     dll_defences()?;
+    // One cryptography library for TLS: the one WireGuard already uses.
+    let _ = rustls::crypto::ring::default_provider().install_default();
     let (kill_switch, recover) = worker::load_settings();
     let shared = Arc::new(Mutex::new(Shared {
         phase: Phase::Disconnected,
@@ -397,6 +399,15 @@ fn install() -> Result<()> {
             Ok(bytes) => log::event("install", &format!("{file}: {bytes} bytes")),
             Err(e) if required => bail!("cannot copy {file}: {e}"),
             Err(e) => log::event("install", &format!("{file} not copied: {e}")),
+        }
+    }
+    // Earlier builds kept the remembered servers where any user could read
+    // them. They now live in `data\secret`; remove the old copy.
+    let stale = target.join("data").join("last-servers");
+    if stale.exists() {
+        match std::fs::remove_file(&stale) {
+            Ok(()) => log::event("install", "removed the old remembered-servers file"),
+            Err(e) => log::event("install", &format!("old remembered-servers file not removed: {e}")),
         }
     }
     // The key experiment 007 cached is encrypted to the user. We are
