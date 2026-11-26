@@ -58,15 +58,16 @@ and not by a list we kept, it also clears rules from an older version
 whose rule set was different. `netsh wfp show filters` lists the
 provider on each filter, so the owner can check by hand.
 
-Not built: 016 and 017 rely on the dynamic session instead. It comes
-with the persistent rules below.
+Built in experiment 018 for filters and sublayer (not yet run); 016 and
+017 rely on the dynamic session instead. The adapter GUID and the
+borrowed-address record are not built.
 
 ## Work
 
 | Item | Why | Size |
 |---|---|---|
 | Hold from the moment the user asks to connect, and keep trying | Found by the owner, 2026-11-25: a connect that fails (Wi-Fi off) leaves the internet open with the kill switch setting on, and nothing retries. See experiment 017's README | Medium; first |
-| Persistent firewall rules owned by the service | Today the rules vanish if the service dies, so a crash opens the internet. Experiment 015 measured persistent rules | Medium |
+| Persistent firewall rules owned by the service | In 016 and 017 the rules vanish if the service dies, so a crash opens the internet. Experiment 015 measured persistent rules; experiment 018 builds them into the service with a provider, removal by provider, and resume after a crash. Built 2026-11-26, not run | Medium; in progress |
 | Service account with only the rights it needs | It runs as full LocalSystem. Options: a service SID with a required-privileges list, or LocalService plus specific rights. Needs an experiment: adapter creation and WFP have to keep working | Medium |
 | Web requests out of the privileged process | The service fetches and parses Nord's replies as SYSTEM. A low-privilege helper could do it and hand back a small checked result | Medium |
 | Accept requests only from our signed programs, and have the tray check the service's signature | Owner, 2026-11-25: yes, once we sign. Raises the bar; does not stop code injected into the tray | Small, after signing |

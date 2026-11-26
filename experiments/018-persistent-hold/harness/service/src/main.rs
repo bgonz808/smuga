@@ -1,0 +1,527 @@
+//! Experiment 017: the privileged half. A Windows service, running as
+//! SYSTEM, that owns the tunnel, the routes, the firewall rules and the
+//! key, and does what a small set of requests on a named pipe ask.
+//!
+//!   smuga-service install     copy to Program Files, store the key, register and start
+//!   smuga-service uninstall   stop, unregister, remove the files
+//!   smuga-service run         what the service manager starts
+//!
+//! `install` and `uninstall` ask for elevation themselves.
+
+#[allow(dead_code)]
+mod helpers;
+mod log;
+mod net;
+mod pipe;
+#[path = "../../shared/proto.rs"]
+#[allow(dead_code)]
+mod proto;
+#[allow(dead_code)]
+mod wfp;
+mod worker;
+
+use std::{
+    path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicPtr, Ordering},
+        mpsc, Arc, Mutex, OnceLock,
+    },
+    time::{Duration, Instant},
+};
+
+use anyhow::{bail, Context, Result};
+use windows_sys::Win32::{
+    Foundation::{CloseHandle, GetLastError, LocalFree, ERROR_SERVICE_EXISTS},
+    Security::{Authorization::ConvertStringSecurityDescriptorToSecurityDescriptorW, SECURITY_ATTRIBUTES},
+    Storage::FileSystem::CreateDirectoryW,
+    System::{
+        Services::*,
+        Threading::{WaitForSingleObject, INFINITE},
+    },
+    UI::Shell::{ShellExecuteExW, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW},
+};
+
+use proto::{Phase, Request, Response, Status};
+use worker::{Command, Shared};
+
+const SERVICE_NAME: &str = "smuga-poc";
+const DISPLAY_NAME: &str = "smuga (proof of concept)";
+const INSTALL_FOLDER: &str = "smuga-poc";
+/// Only SYSTEM and administrators, and nothing inherited from above.
+const SECRET_SDDL: &str = "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)";
+
+static DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
+
+/// Where the log, settings and key live: `data` beside the program. The
+/// program is installed under Program Files, which only administrators
+/// can change.
+pub(crate) fn data_dir() -> PathBuf {
+    DATA_DIR
+        .get_or_init(|| {
+            std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("data"))).unwrap_or_else(|| "data".into())
+        })
+        .clone()
+}
+
+fn wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+fn install_dir() -> Result<PathBuf> {
+    Ok(PathBuf::from(std::env::var_os("ProgramFiles").context("ProgramFiles is not set")?).join(INSTALL_FOLDER))
+}
+
+/// The two DLL defences from experiment 009: restrict the search path and
+/// preload wireguard.dll from beside the exe by its full path.
+fn dll_defences() -> Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::System::LibraryLoader::{
+        LoadLibraryExW, SetDefaultDllDirectories, LOAD_LIBRARY_SEARCH_APPLICATION_DIR, LOAD_LIBRARY_SEARCH_SYSTEM32,
+    };
+    let dll = std::env::current_exe()?.parent().context("exe has no folder")?.join("wireguard.dll");
+    if !dll.exists() {
+        bail!("wireguard.dll is not beside the program");
+    }
+    let wide: Vec<u16> = dll.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+    // SAFETY: plain flags; NUL-terminated absolute path. The module handle
+    // is kept for the life of the process on purpose.
+    unsafe {
+        if SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_APPLICATION_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32) == 0 {
+            bail!("SetDefaultDllDirectories failed");
+        }
+        if LoadLibraryExW(wide.as_ptr(), std::ptr::null_mut(), 0).is_null() {
+            bail!("preloading wireguard.dll by full path failed");
+        }
+    }
+    Ok(())
+}
+
+/// Start the worker and the pipe. Returns the way to stop the worker and
+/// the thread to wait for.
+/// Name of the thread that owns the tunnel and the rules.
+const WORKER: &str = "worker";
+
+fn start() -> Result<(mpsc::Sender<Command>, std::thread::JoinHandle<()>)> {
+    log::event(
+        "start",
+        &format!(
+            "service version {} commit {} pid {} boot {}",
+            env!("CARGO_PKG_VERSION"),
+            option_env!("SMUGA_COMMIT").unwrap_or("unknown"),
+            std::process::id(),
+            log::boot_id()
+        ),
+    );
+    dll_defences()?;
+    // One cryptography library for TLS: the one WireGuard already uses.
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let (kill_switch, recover) = worker::load_settings();
+    let shared = Arc::new(Mutex::new(Shared {
+        phase: Phase::Disconnected,
+        session: false,
+        at: None,
+        current: None,
+        kill_switch,
+        recover,
+        kill_switch_engaged: false,
+        notice: None,
+        notices: 0,
+        last_notice: None,
+    }));
+    let (tx, rx) = mpsc::channel();
+    let for_worker = shared.clone();
+    let worker = std::thread::Builder::new().name(WORKER.into()).spawn(move || worker::run(rx, for_worker))?;
+    let commands = Mutex::new(tx.clone());
+    let handler = move |request: Request, who: pipe::Caller| -> Response {
+        let send = |command: Command| match commands.lock().map(|tx| tx.send(command)) {
+            Ok(Ok(())) => Response::Accepted,
+            _ => Response::Refused("the service is stopping".into()),
+        };
+        match request {
+            Request::Status => match shared.lock() {
+                Ok(s) => Response::Status(Status {
+                    phase: s.phase.clone(),
+                    session: s.session,
+                    at: s.at,
+                    current: s.current.clone(),
+                    kill_switch: s.kill_switch,
+                    kill_switch_engaged: s.kill_switch_engaged,
+                    recover: s.recover,
+                    notice: s.last_notice.clone(),
+                    service_version: option_env!("SMUGA_COMMIT").unwrap_or("unknown").to_owned(),
+                }),
+                Err(_) => Response::Refused("status not available".into()),
+            },
+            Request::Connect { target, label } => {
+                if let proto::Target::Group(group) = &target {
+                    if !proto::GROUPS.contains(&group.as_str()) {
+                        return Response::Refused("unknown server group".into());
+                    }
+                }
+                send(Command::Connect(target, proto::tidy(&label, 80)))
+            }
+            Request::Disconnect => send(Command::Disconnect),
+            Request::Recover { on } => send(Command::Recover(on)),
+            Request::KillSwitch { on } => {
+                if who.elevated {
+                    send(Command::KillSwitch(on))
+                } else {
+                    log::event("refused", &format!("kill switch {}: the caller is not an elevated administrator", if on { "on" } else { "off" }));
+                    Response::Refused("Changing the kill switch needs an administrator.".into())
+                }
+            }
+        }
+    };
+    let handler: Arc<dyn Fn(Request, pipe::Caller) -> Response + Send + Sync> = Arc::new(handler);
+    for (name, sddl, limits) in [(proto::PIPE, pipe::USER_SDDL, true), (proto::PIPE_ADMIN, pipe::ADMIN_SDDL, false)] {
+        let handler = handler.clone();
+        std::thread::spawn(move || {
+            if let Err(e) = pipe::serve(name, sddl, limits, handler) {
+                log::event("error", &format!("pipe {name}: {e:#}"));
+            }
+        });
+    }
+    Ok((tx, worker))
+}
+
+// ---- Under the service manager ----
+
+static STATUS_HANDLE: AtomicPtr<core::ffi::c_void> = AtomicPtr::new(std::ptr::null_mut());
+static STOP: OnceLock<Mutex<mpsc::Sender<Command>>> = OnceLock::new();
+
+fn report(state: u32) {
+    let status = SERVICE_STATUS {
+        dwServiceType: SERVICE_WIN32_OWN_PROCESS,
+        dwCurrentState: state,
+        dwControlsAccepted: if state == SERVICE_RUNNING { SERVICE_ACCEPT_STOP | SERVICE_ACCEPT_SHUTDOWN } else { 0 },
+        dwWin32ExitCode: 0,
+        dwServiceSpecificExitCode: 0,
+        dwCheckPoint: 0,
+        dwWaitHint: if state == SERVICE_RUNNING || state == SERVICE_STOPPED { 0 } else { 10_000 },
+    };
+    // SAFETY: the handle came from RegisterServiceCtrlHandlerExW.
+    unsafe { SetServiceStatus(STATUS_HANDLE.load(Ordering::Relaxed), &status) };
+}
+
+unsafe extern "system" fn control(
+    control: u32,
+    _event: u32,
+    _data: *mut core::ffi::c_void,
+    _context: *mut core::ffi::c_void,
+) -> u32 {
+    match control {
+        SERVICE_CONTROL_STOP | SERVICE_CONTROL_SHUTDOWN => {
+            log::event("service", if control == SERVICE_CONTROL_STOP { "asked to stop" } else { "Windows is shutting down" });
+            report(SERVICE_STOP_PENDING);
+            if let Some(Ok(tx)) = STOP.get().map(|m| m.lock()) {
+                let _ = tx.send(Command::Quit);
+            }
+            0
+        }
+        SERVICE_CONTROL_INTERROGATE => 0,
+        _ => 120, // ERROR_CALL_NOT_IMPLEMENTED
+    }
+}
+
+unsafe extern "system" fn service_main(_count: u32, _arguments: *mut *mut u16) {
+    // SAFETY: NUL-terminated name; the callback lives for the process.
+    let handle = unsafe { RegisterServiceCtrlHandlerExW(wide(SERVICE_NAME).as_ptr(), Some(control), std::ptr::null()) };
+    STATUS_HANDLE.store(handle, Ordering::Relaxed);
+    report(SERVICE_START_PENDING);
+    match start() {
+        Ok((tx, worker)) => {
+            let _ = STOP.set(Mutex::new(tx));
+            report(SERVICE_RUNNING);
+            let _ = worker.join();
+            log::event("stop", "clean exit");
+        }
+        Err(e) => log::event("error", &format!("could not start: {e:#}")),
+    }
+    report(SERVICE_STOPPED);
+}
+
+fn run_as_service() -> Result<()> {
+    let mut name = wide(SERVICE_NAME);
+    let table = [
+        SERVICE_TABLE_ENTRYW { lpServiceName: name.as_mut_ptr(), lpServiceProc: Some(service_main) },
+        SERVICE_TABLE_ENTRYW { lpServiceName: std::ptr::null_mut(), lpServiceProc: None },
+    ];
+    // SAFETY: a NULL-terminated table that outlives the call, which
+    // returns when the service has stopped.
+    if unsafe { StartServiceCtrlDispatcherW(table.as_ptr()) } == 0 {
+        bail!("not started by the service manager: {}", std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+// ---- Install and uninstall ----
+
+/// Run this program again elevated with the same argument and wait.
+fn elevate(argument: &str) -> Result<()> {
+    let exe = wide(&std::env::current_exe()?.to_string_lossy());
+    let (verb, argument) = (wide("runas"), wide(argument));
+    // SAFETY: zeroed is valid for this struct; the strings outlive the
+    // call; the process handle is closed after the wait.
+    unsafe {
+        let mut info: SHELLEXECUTEINFOW = std::mem::zeroed();
+        info.cbSize = std::mem::size_of::<SHELLEXECUTEINFOW>() as u32;
+        info.fMask = SEE_MASK_NOCLOSEPROCESS;
+        info.lpVerb = verb.as_ptr();
+        info.lpFile = exe.as_ptr();
+        info.lpParameters = argument.as_ptr();
+        info.nShow = 0; // hidden: the result goes to the log
+        if ShellExecuteExW(&mut info) == 0 || info.hProcess.is_null() {
+            bail!("elevation was refused or failed");
+        }
+        WaitForSingleObject(info.hProcess, INFINITE);
+        CloseHandle(info.hProcess);
+    }
+    Ok(())
+}
+
+struct Handle(SC_HANDLE);
+impl Drop for Handle {
+    fn drop(&mut self) {
+        // SAFETY: a handle from the service manager, closed once.
+        unsafe { CloseServiceHandle(self.0) };
+    }
+}
+
+fn manager() -> Result<Handle> {
+    // SAFETY: NULLs select this computer and the active database.
+    let handle = unsafe { OpenSCManagerW(std::ptr::null(), std::ptr::null(), SC_MANAGER_ALL_ACCESS) };
+    if handle.is_null() {
+        bail!("cannot open the service manager: {}", std::io::Error::last_os_error());
+    }
+    Ok(Handle(handle))
+}
+
+fn open(manager: &Handle) -> Option<Handle> {
+    // SAFETY: NUL-terminated name.
+    let handle = unsafe { OpenServiceW(manager.0, wide(SERVICE_NAME).as_ptr(), SERVICE_ALL_ACCESS) };
+    (!handle.is_null()).then_some(Handle(handle))
+}
+
+fn state(service: &Handle) -> u32 {
+    // SAFETY: zeroed is valid; filled by the call.
+    unsafe {
+        let mut status: SERVICE_STATUS = std::mem::zeroed();
+        QueryServiceStatus(service.0, &mut status);
+        status.dwCurrentState
+    }
+}
+
+fn stop(service: &Handle) -> Result<()> {
+    if state(service) == SERVICE_STOPPED {
+        return Ok(());
+    }
+    // SAFETY: zeroed is valid; filled by the call.
+    unsafe {
+        let mut status: SERVICE_STATUS = std::mem::zeroed();
+        ControlService(service.0, SERVICE_CONTROL_STOP, &mut status);
+    }
+    let started = Instant::now();
+    while state(service) != SERVICE_STOPPED {
+        if started.elapsed() > Duration::from_secs(30) {
+            bail!("the service did not stop within 30 s");
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    Ok(())
+}
+
+fn make_dir(path: &Path, sddl: Option<&str>) -> Result<()> {
+    if path.is_dir() {
+        return Ok(());
+    }
+    let mut descriptor = std::ptr::null_mut();
+    // SAFETY: NUL-terminated strings; the descriptor is freed after use.
+    unsafe {
+        if let Some(sddl) = sddl {
+            if ConvertStringSecurityDescriptorToSecurityDescriptorW(wide(sddl).as_ptr(), 1, &mut descriptor, std::ptr::null_mut()) == 0 {
+                bail!("folder permissions could not be built: {}", std::io::Error::last_os_error());
+            }
+        }
+        let attributes = SECURITY_ATTRIBUTES {
+            nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: descriptor,
+            bInheritHandle: 0,
+        };
+        let ok = CreateDirectoryW(wide(&path.to_string_lossy()).as_ptr(), if sddl.is_some() { &attributes } else { std::ptr::null() });
+        let error = std::io::Error::last_os_error();
+        if !descriptor.is_null() {
+            LocalFree(descriptor);
+        }
+        if ok == 0 {
+            bail!("cannot create {}: {error}", path.display());
+        }
+    }
+    Ok(())
+}
+
+/// A description for the Services list, and: if the service dies, start
+/// it again after five seconds, up to the third time in a day.
+fn describe(service: &Handle) {
+    let mut text = wide("smuga proof of concept (experiment 018): VPN tunnel and kill switch. If the internet stays blocked: smuga-service unblock. Remove with: smuga-service uninstall");
+    let description = SERVICE_DESCRIPTIONW { lpDescription: text.as_mut_ptr() };
+    let mut actions = [
+        SC_ACTION { Type: SC_ACTION_RESTART, Delay: 5_000 },
+        SC_ACTION { Type: SC_ACTION_RESTART, Delay: 5_000 },
+        // The last entry repeats for every later failure. A service that
+        // stays dead with its rules in place would leave the computer
+        // offline with nothing working to fix it.
+        SC_ACTION { Type: SC_ACTION_RESTART, Delay: 30_000 },
+    ];
+    let failure = SERVICE_FAILURE_ACTIONSW {
+        dwResetPeriod: 86_400,
+        lpRebootMsg: std::ptr::null_mut(),
+        lpCommand: std::ptr::null_mut(),
+        cActions: actions.len() as u32,
+        lpsaActions: actions.as_mut_ptr(),
+    };
+    // SAFETY: both structs and what they point to outlive the calls.
+    let ok = unsafe {
+        ChangeServiceConfig2W(service.0, SERVICE_CONFIG_DESCRIPTION, (&description as *const SERVICE_DESCRIPTIONW).cast()) != 0
+            && ChangeServiceConfig2W(service.0, SERVICE_CONFIG_FAILURE_ACTIONS, (&failure as *const SERVICE_FAILURE_ACTIONSW).cast()) != 0
+    };
+    log::event("install", if ok { "restarts itself if it dies (after 5 s, 5 s, then every 30 s)" } else { "restart-on-failure could not be set" });
+}
+
+fn install() -> Result<()> {
+    let target = install_dir()?;
+    let source = std::env::current_exe()?.parent().context("exe has no folder")?.to_path_buf();
+    let manager = manager()?;
+    if let Some(existing) = open(&manager) {
+        stop(&existing)?;
+    }
+    make_dir(&target, None)?;
+    make_dir(&target.join("data"), None)?;
+    make_dir(&target.join("data").join("secret"), Some(SECRET_SDDL))?;
+    let _ = DATA_DIR.set(target.join("data"));
+    let _ = log::init();
+    log::event("install", &format!("from {}", source.display()));
+    for (file, required) in [("smuga-service.exe", true), ("wireguard.dll", true), ("smuga-tray.exe", false)] {
+        match std::fs::copy(source.join(file), target.join(file)) {
+            Ok(bytes) => log::event("install", &format!("{file}: {bytes} bytes")),
+            Err(e) if required => bail!("cannot copy {file}: {e}"),
+            Err(e) => log::event("install", &format!("{file} not copied: {e}")),
+        }
+    }
+    // Earlier builds kept the remembered servers where any user could read
+    // them. They now live in `data\secret`; remove the old copy.
+    let stale = target.join("data").join("last-servers");
+    if stale.exists() {
+        match std::fs::remove_file(&stale) {
+            Ok(()) => log::event("install", "removed the old remembered-servers file"),
+            Err(e) => log::event("install", &format!("old remembered-servers file not removed: {e}")),
+        }
+    }
+    // The key experiment 007 cached is encrypted to the user. We are
+    // elevated but still that user, so we can read it and store it again
+    // encrypted to the machine, where SYSTEM can read it.
+    match helpers::load_cached_key()? {
+        Some(key) => {
+            helpers::store_machine_key(&key)?;
+            log::event("install", "key stored for the service");
+        }
+        None if helpers::machine_key_path().exists() => log::event("install", "no user key found; keeping the installed one"),
+        None => bail!("no cached NordLynx key; run experiment 007 once to create it"),
+    }
+    let command = wide(&format!("\"{}\" run", target.join("smuga-service.exe").display()));
+    // SAFETY: NUL-terminated strings that outlive the call. NULL account
+    // means LocalSystem.
+    let created = unsafe {
+        CreateServiceW(
+            manager.0,
+            wide(SERVICE_NAME).as_ptr(),
+            wide(DISPLAY_NAME).as_ptr(),
+            SERVICE_ALL_ACCESS,
+            SERVICE_WIN32_OWN_PROCESS,
+            SERVICE_AUTO_START,
+            SERVICE_ERROR_NORMAL,
+            command.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null_mut(),
+            std::ptr::null(),
+            std::ptr::null(),
+            std::ptr::null(),
+        )
+    };
+    let service = if created.is_null() {
+        // SAFETY: no arguments.
+        if unsafe { GetLastError() } != ERROR_SERVICE_EXISTS {
+            bail!("cannot register the service: {}", std::io::Error::last_os_error());
+        }
+        open(&manager).context("the service exists but cannot be opened")?
+    } else {
+        log::event("install", "service registered: starts with Windows, runs as LocalSystem");
+        Handle(created)
+    };
+    describe(&service);
+    // SAFETY: no arguments passed to the service.
+    if unsafe { StartServiceW(service.0, 0, std::ptr::null()) } == 0 {
+        bail!("the service did not start: {}", std::io::Error::last_os_error());
+    }
+    log::event("install", "service started");
+    Ok(())
+}
+
+fn uninstall() -> Result<()> {
+    let manager = manager()?;
+    if let Some(service) = open(&manager) {
+        stop(&service)?;
+        // SAFETY: our handle.
+        if unsafe { DeleteService(service.0) } == 0 {
+            bail!("cannot unregister the service: {}", std::io::Error::last_os_error());
+        }
+    }
+    let gone = wfp::purge(true)?;
+    println!("removed {gone} firewall rules, the sublayer and the provider");
+    let target = install_dir()?;
+    if target.is_dir() {
+        // The key goes with the folder.
+        std::fs::remove_dir_all(&target).with_context(|| format!("cannot remove {}", target.display()))?;
+    }
+    Ok(())
+}
+
+/// The way out when the service cannot run: remove every rule of ours
+/// and the saved request, so a restart does not put them back. Does not
+/// need the service, only this program and an administrator.
+fn unblock() -> Result<()> {
+    let _ = std::fs::remove_file(install_dir()?.join("data").join("secret").join("intent"));
+    let gone = wfp::purge(false)?;
+    log::event("unblock", &format!("removed {gone} rules and the saved request, by hand"));
+    println!("removed {gone} firewall rules. If the service is running it may still show as connected: use Disconnect.");
+    Ok(())
+}
+
+fn main() {
+    let argument = std::env::args().nth(1).unwrap_or_default();
+    let result = match argument.as_str() {
+        "run" => {
+            let _ = log::init();
+            std::panic::set_hook(Box::new(|info| {
+                log::event("panic", &info.to_string());
+                // Without its worker the service is a shell that answers
+                // and does nothing. End the process instead, leaving the
+                // rules: Windows starts it again and it resumes.
+                if std::thread::current().name() == Some(WORKER) {
+                    log::event("panic", "the worker died; ending the process so Windows restarts it. Rules stay in place");
+                    std::process::exit(70);
+                }
+            }));
+            run_as_service()
+        }
+        "install" | "uninstall" | "unblock" if !helpers::is_elevated() => elevate(&argument),
+        "unblock" => unblock(),
+        "install" => install(),
+        "uninstall" => uninstall(),
+        _ => Err(anyhow::anyhow!("usage: smuga-service install | uninstall | unblock")),
+    };
+    if let Err(e) = result {
+        log::event("error", &format!("{argument}: {e:#}"));
+        eprintln!("{e:#}");
+        std::process::exit(1);
+    }
+}

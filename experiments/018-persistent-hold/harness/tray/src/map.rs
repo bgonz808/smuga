@@ -1,0 +1,706 @@
+//! A small world map in its own window: a dot per city with servers.
+//!
+//!   click          the cities within a radius of that point, nearest
+//!                  first, in a list placed beside the radius, not on it
+//!   double-click   on or near a dot: connect to that city
+//!   wheel, pinch   zoom about the pointer (a touchpad pinch arrives as
+//!                  Ctrl plus wheel), up to 4x
+//!   drag           pan; east and west wrap around
+//!
+//! Distances are great-circle distances on a sphere, so a click near the
+//! 180th meridian finds cities on both sides of it, and the circle drawn
+//! for the radius is the true shape on this projection: it widens toward
+//! the poles and wraps from one edge of the map to the other.
+//!
+//! The land outline is `land.bin`, 2.4 KB, made by scripts/make_map.py
+//! from Natural Earth's public-domain 1:110m data. It is on a half-degree
+//! grid, which is why zoom stops at 4x.
+
+use std::sync::{
+    atomic::{AtomicBool, AtomicPtr, Ordering},
+    Mutex, OnceLock,
+};
+
+use windows_sys::Win32::{
+    Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
+    Graphics::Gdi::*,
+    System::LibraryLoader::GetModuleHandleW,
+    UI::WindowsAndMessaging::*,
+};
+
+use crate::{net::Target, tray::wide, Command};
+
+// Declared here so the build needs no further Windows features.
+#[link(name = "user32")]
+extern "system" {
+    fn GetDpiForSystem() -> u32;
+    fn GetDoubleClickTime() -> u32;
+    fn SetCapture(hwnd: HWND) -> HWND;
+    fn ReleaseCapture() -> i32;
+}
+
+/// Size at 96 dots per inch; multiplied by the screen's scale.
+const MAP_W: f64 = 560.0;
+const MAP_H: f64 = 222.0;
+/// The strip under the map that names the city under the pointer.
+const BAR_H: f64 = 22.0;
+/// The map shows these latitudes; nothing with servers lies outside them.
+const LAT_TOP: f64 = 84.0;
+const LAT_BOTTOM: f64 = -58.0;
+const EARTH_RADIUS_KM: f64 = 6371.0;
+/// The search radius grows through these until a city is found.
+const RADII_KM: [f64; 4] = [400.0, 800.0, 1600.0, 3200.0];
+const MENU_LIMIT: usize = 14;
+const HOVER_PIXELS: f64 = 7.0;
+/// How near a dot a double-click must land, at 96 dots per inch.
+const REACH_PIXELS: f64 = 10.0;
+const MAX_ZOOM: f64 = 4.0;
+/// City names are drawn from this zoom up.
+const LABEL_ZOOM: f64 = 2.5;
+const CLICK_TIMER: usize = 1;
+
+const fn rgb(r: u8, g: u8, b: u8) -> u32 {
+    (b as u32) << 16 | (g as u32) << 8 | r as u32
+}
+const SEA: u32 = rgb(22, 30, 42);
+const LAND: u32 = rgb(66, 80, 94);
+const CITY: u32 = rgb(120, 190, 255);
+const HERE: u32 = rgb(60, 200, 90);
+const RING: u32 = rgb(255, 200, 60);
+const BAR: u32 = rgb(14, 20, 28);
+const TEXT: u32 = rgb(225, 230, 235);
+const LABEL: u32 = rgb(170, 185, 200);
+
+struct City {
+    target: Target,
+    label: String,
+    /// The city alone, for the label on the map.
+    name: String,
+    lat: f64,
+    lon: f64,
+    /// One of the user's recent places.
+    recent: bool,
+}
+
+/// What part of the world the window shows, and at what size.
+#[derive(Clone, Copy)]
+struct View {
+    /// Map width and height and bar height, in pixels.
+    w: i32,
+    h: i32,
+    bar: i32,
+    /// Screen scale: 1.0 at 96 dots per inch.
+    scale: f64,
+    zoom: f64,
+    /// The longitude and latitude at the middle of the map.
+    cx: f64,
+    cy: f64,
+}
+
+/// A difference of longitudes brought into -180..180.
+fn wrap(degrees: f64) -> f64 {
+    (degrees + 540.0).rem_euclid(360.0) - 180.0
+}
+
+impl View {
+    fn new(scale: f64) -> Self {
+        View {
+            w: (MAP_W * scale).round() as i32,
+            h: (MAP_H * scale).round() as i32,
+            bar: (BAR_H * scale).round() as i32,
+            scale,
+            zoom: 1.0,
+            cx: 0.0,
+            cy: (LAT_TOP + LAT_BOTTOM) / 2.0,
+        }
+    }
+
+    /// Pixels per degree, east-west and north-south.
+    fn per_degree(&self) -> (f64, f64) {
+        (f64::from(self.w) / 360.0 * self.zoom, f64::from(self.h) / (LAT_TOP - LAT_BOTTOM) * self.zoom)
+    }
+
+    /// The nearest copy of the point: the world repeats east and west.
+    fn project(&self, lat: f64, lon: f64) -> POINT {
+        let (sx, sy) = self.per_degree();
+        POINT {
+            x: (f64::from(self.w) / 2.0 + wrap(lon - self.cx) * sx).round() as i32,
+            y: (f64::from(self.h) / 2.0 + (self.cy - lat) * sy).round() as i32,
+        }
+    }
+
+    fn unproject(&self, x: i32, y: i32) -> (f64, f64) {
+        let (sx, sy) = self.per_degree();
+        (
+            self.cy - (f64::from(y) - f64::from(self.h) / 2.0) / sy,
+            wrap(self.cx + (f64::from(x) - f64::from(self.w) / 2.0) / sx),
+        )
+    }
+
+    /// Keep the view inside the latitudes we have; longitude wraps.
+    fn settle(&mut self) {
+        self.zoom = self.zoom.clamp(1.0, MAX_ZOOM);
+        let half = (LAT_TOP - LAT_BOTTOM) / 2.0 / self.zoom;
+        self.cy = self.cy.clamp(LAT_BOTTOM + half, LAT_TOP - half);
+        self.cx = wrap(self.cx);
+    }
+
+    fn pixels(&self, at_96: f64) -> i32 {
+        (at_96 * self.scale).round() as i32
+    }
+}
+
+struct Drag {
+    /// Where the button went down, and the view's middle then.
+    from: (i32, i32),
+    cx: f64,
+    cy: f64,
+    moved: bool,
+}
+
+struct State {
+    cities: Vec<City>,
+    view: View,
+    /// Index of the city under the pointer.
+    hover: Option<usize>,
+    /// The last click: latitude, longitude, radius used.
+    click: Option<(f64, f64, f64)>,
+    drag: Option<Drag>,
+    /// A click waiting to see whether it is the first half of a
+    /// double-click.
+    waiting: Option<(i32, i32)>,
+    /// The button-up that ends a double-click is not a click.
+    skip_up: bool,
+}
+
+static STATE: Mutex<Option<State>> = Mutex::new(None);
+static WINDOW: AtomicPtr<core::ffi::c_void> = AtomicPtr::new(std::ptr::null_mut());
+static REGISTERED: AtomicBool = AtomicBool::new(false);
+/// Set while our own menu is open, so losing focus to it does not close the map.
+static IN_MENU: AtomicBool = AtomicBool::new(false);
+
+/// Rings of (longitude, latitude), decoded once from `land.bin`.
+fn land() -> &'static Vec<Vec<(f64, f64)>> {
+    static LAND_RINGS: OnceLock<Vec<Vec<(f64, f64)>>> = OnceLock::new();
+    LAND_RINGS.get_or_init(|| {
+        let data: &[u8] = include_bytes!("land.bin");
+        let u16_at = |o: usize| data.get(o..o + 2).map(|b| u16::from_le_bytes([b[0], b[1]]));
+        let mut rings = Vec::new();
+        let mut o = 2;
+        for _ in 0..u16_at(0).unwrap_or(0) {
+            let (Some(n), Some(x), Some(y)) = (u16_at(o), u16_at(o + 2), u16_at(o + 4)) else { break };
+            o += 6;
+            let (mut x, mut y) = (i32::from(x), i32::from(y));
+            let mut ring = vec![(f64::from(x) / 2.0 - 180.0, 90.0 - f64::from(y) / 2.0)];
+            for _ in 1..n {
+                let Some(d) = data.get(o..o + 2) else { break };
+                o += 2;
+                x += i32::from(d[0] as i8);
+                y += i32::from(d[1] as i8);
+                ring.push((f64::from(x) / 2.0 - 180.0, 90.0 - f64::from(y) / 2.0));
+            }
+            rings.push(ring);
+        }
+        rings
+    })
+}
+
+/// Great-circle distance (haversine). Correct across the 180th meridian
+/// and near the poles, where differences in longitude mean little.
+fn distance_km(a: (f64, f64), b: (f64, f64)) -> f64 {
+    let (lat1, lat2) = (a.0.to_radians(), b.0.to_radians());
+    let (dlat, dlon) = (lat2 - lat1, (b.1 - a.1).to_radians());
+    let h = (dlat / 2.0).sin().powi(2) + lat1.cos() * lat2.cos() * (dlon / 2.0).sin().powi(2);
+    2.0 * EARTH_RADIUS_KM * h.sqrt().min(1.0).asin()
+}
+
+/// The point `km` away from `from` in direction `bearing` (degrees), with
+/// the longitude brought back into -180..180.
+fn destination(from: (f64, f64), bearing: f64, km: f64) -> (f64, f64) {
+    let (lat, lon, b, d) = (from.0.to_radians(), from.1.to_radians(), bearing.to_radians(), km / EARTH_RADIUS_KM);
+    let lat2 = (lat.sin() * d.cos() + lat.cos() * d.sin() * b.cos()).asin();
+    let lon2 = lon + (b.sin() * d.sin() * lat.cos()).atan2(d.cos() - lat.sin() * lat2.sin());
+    (lat2.to_degrees(), wrap(lon2.to_degrees()))
+}
+
+/// Cities within the smallest radius that contains any, nearest first,
+/// and that radius.
+fn nearby(cities: &[City], at: (f64, f64)) -> (Vec<(usize, f64)>, f64) {
+    let mut all: Vec<(usize, f64)> = cities.iter().enumerate().map(|(i, c)| (i, distance_km(at, (c.lat, c.lon)))).collect();
+    all.sort_by(|a, b| a.1.total_cmp(&b.1));
+    for radius in RADII_KM {
+        let inside: Vec<_> = all.iter().copied().take_while(|(_, d)| *d <= radius).take(MENU_LIMIT).collect();
+        if !inside.is_empty() {
+            return (inside, radius);
+        }
+    }
+    (Vec::new(), RADII_KM[RADII_KM.len() - 1])
+}
+
+/// The city whose dot is nearest the pointer, within `reach` pixels.
+fn city_at(state: &State, x: i32, y: i32, reach: i32) -> Option<usize> {
+    state
+        .cities
+        .iter()
+        .enumerate()
+        .map(|(i, c)| {
+            let p = state.view.project(c.lat, c.lon);
+            (i, (p.x - x).pow(2) + (p.y - y).pow(2))
+        })
+        .filter(|(_, d2)| *d2 <= reach * reach)
+        .min_by_key(|(_, d2)| *d2)
+        .map(|(i, _)| i)
+}
+
+/// The radius outline as points on the map, for drawing and for keeping
+/// the list off it.
+fn outline(view: &View, lat: f64, lon: f64, radius: f64) -> Vec<POINT> {
+    (0..=90).map(|step| destination((lat, lon), f64::from(step) * 4.0, radius)).map(|(a, b)| view.project(a, b)).collect()
+}
+
+unsafe fn dot(hdc: HDC, at: POINT, radius: i32) {
+    Ellipse(hdc, at.x - radius, at.y - radius, at.x + radius + 1, at.y + radius + 1);
+}
+
+/// Draw everything into `hdc`: the map, then the bar under it.
+unsafe fn draw(hdc: HDC) {
+    let Ok(guard) = STATE.lock() else { return };
+    let Some(state) = guard.as_ref() else { return };
+    let view = state.view;
+    let here = crate::tray::shared().and_then(|s| s.lock().ok()?.at);
+
+    let fill = |rect: RECT, colour: u32| {
+        let brush = CreateSolidBrush(colour);
+        FillRect(hdc, &rect, brush);
+        DeleteObject(brush);
+    };
+    fill(RECT { left: 0, top: 0, right: view.w, bottom: view.h }, SEA);
+    // Keep the map's drawing out of the bar.
+    IntersectClipRect(hdc, 0, 0, view.w, view.h);
+
+    let null_pen = GetStockObject(NULL_PEN);
+    let old_pen = SelectObject(hdc, null_pen);
+    let land_brush = CreateSolidBrush(LAND);
+    let old_brush = SelectObject(hdc, land_brush);
+    let (sx, sy) = view.per_degree();
+    let (mid_x, mid_y) = (f64::from(view.w) / 2.0, f64::from(view.h) / 2.0);
+    // The world repeats east and west: draw each ring where it falls and
+    // one turn either side, and let the window clip.
+    for ring in land() {
+        for turn in [-360.0, 0.0, 360.0] {
+            let points: Vec<POINT> = ring
+                .iter()
+                .map(|&(lon, lat)| POINT {
+                    x: (mid_x + (lon - view.cx + turn) * sx).round() as i32,
+                    y: (mid_y + (view.cy - lat) * sy).round() as i32,
+                })
+                .collect();
+            if points.iter().any(|p| p.x >= 0 && p.x < view.w) || points.iter().any(|p| p.x < 0) && points.iter().any(|p| p.x >= view.w) {
+                Polygon(hdc, points.as_ptr(), points.len() as i32);
+            }
+        }
+    }
+
+    let small = view.pixels(if view.zoom >= 2.0 { 3.0 } else { 2.0 });
+    let city_brush = CreateSolidBrush(CITY);
+    SelectObject(hdc, city_brush);
+    for city in &state.cities {
+        dot(hdc, view.project(city.lat, city.lon), small);
+    }
+    // A ring round the user's recent places.
+    let ring_pen = CreatePen(PS_SOLID, view.pixels(1.0).max(1), TEXT);
+    SelectObject(hdc, ring_pen);
+    SelectObject(hdc, GetStockObject(NULL_BRUSH));
+    for city in state.cities.iter().filter(|c| c.recent) {
+        dot(hdc, view.project(city.lat, city.lon), small + view.pixels(3.0));
+    }
+    SelectObject(hdc, null_pen);
+    let here_brush = CreateSolidBrush(HERE);
+    if let Some((lat, lon)) = here {
+        SelectObject(hdc, here_brush);
+        dot(hdc, view.project(lat, lon), view.pixels(5.0));
+    }
+    let hover_brush = CreateSolidBrush(TEXT);
+    if let Some(city) = state.hover.and_then(|i| state.cities.get(i)) {
+        SelectObject(hdc, hover_brush);
+        dot(hdc, view.project(city.lat, city.lon), view.pixels(4.0));
+    }
+
+    let font = CreateFontW(-view.pixels(12.0), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, wide("Segoe UI").as_ptr());
+    let old_font = SelectObject(hdc, font);
+    SetBkMode(hdc, TRANSPARENT as i32);
+
+    // City names once zoomed in; a name that would overlap one already
+    // drawn is left out.
+    if view.zoom >= LABEL_ZOOM {
+        SetTextColor(hdc, LABEL);
+        let mut taken: Vec<RECT> = Vec::new();
+        for city in &state.cities {
+            let p = view.project(city.lat, city.lon);
+            if p.x < 0 || p.x >= view.w || p.y < 0 || p.y >= view.h {
+                continue;
+            }
+            let text: Vec<u16> = city.name.encode_utf16().collect();
+            let mut size = windows_sys::Win32::Foundation::SIZE { cx: 0, cy: 0 };
+            GetTextExtentPoint32W(hdc, text.as_ptr(), text.len() as i32, &mut size);
+            let left = p.x + small + view.pixels(3.0);
+            let top = p.y - size.cy / 2;
+            let rect = RECT { left, top, right: left + size.cx, bottom: top + size.cy };
+            if taken.iter().any(|t| rect.left < t.right && t.left < rect.right && rect.top < t.bottom && t.top < rect.bottom) {
+                continue;
+            }
+            TextOutW(hdc, left, top, text.as_ptr(), text.len() as i32);
+            taken.push(rect);
+        }
+    }
+
+    // The search radius, as its true outline on this projection.
+    if let Some((lat, lon, radius)) = state.click {
+        let pen = CreatePen(PS_SOLID, view.pixels(1.0).max(1), RING);
+        SelectObject(hdc, pen);
+        let half_world = (180.0 * sx) as i32;
+        let mut previous: Option<POINT> = None;
+        for p in outline(&view, lat, lon, radius) {
+            // A jump of half the world is the outline crossing to the
+            // other copy: lift the pen instead of drawing across.
+            if let Some(q) = previous.filter(|q| (q.x - p.x).abs() < half_world) {
+                MoveToEx(hdc, q.x, q.y, std::ptr::null_mut());
+                LineTo(hdc, p.x, p.y);
+            }
+            previous = Some(p);
+        }
+        SelectObject(hdc, null_pen);
+        DeleteObject(pen);
+    }
+
+    SelectClipRgn(hdc, std::ptr::null_mut());
+    fill(RECT { left: 0, top: view.h, right: view.w, bottom: view.h + view.bar }, BAR);
+    let text = match state.hover.and_then(|i| state.cities.get(i)) {
+        Some(city) => format!("{}  (double-click to connect)", city.label),
+        None if state.cities.is_empty() => "No server list yet".to_owned(),
+        None => "Click: servers nearby.  Scroll: zoom.  Drag: move.  Esc closes.".to_owned(),
+    };
+    let w: Vec<u16> = text.encode_utf16().collect();
+    SetTextColor(hdc, TEXT);
+    TextOutW(hdc, view.pixels(8.0), view.h + view.pixels(3.0), w.as_ptr(), w.len() as i32);
+
+    SelectObject(hdc, old_font);
+    SelectObject(hdc, old_brush);
+    SelectObject(hdc, old_pen);
+    for object in [land_brush, city_brush, here_brush, hover_brush] {
+        DeleteObject(object);
+    }
+    DeleteObject(ring_pen);
+    DeleteObject(font);
+}
+
+fn pointer(lparam: LPARAM) -> (i32, i32) {
+    (i32::from((lparam & 0xFFFF) as i16), i32::from(((lparam >> 16) & 0xFFFF) as i16))
+}
+
+/// A click on the map: draw the radius, then offer what lies inside it
+/// in a list that keeps off the radius.
+unsafe fn clicked(hwnd: HWND, x: i32, y: i32) {
+    let (entries, keep_clear): (Vec<(Target, String, f64)>, RECT) = {
+        let Ok(mut guard) = STATE.lock() else { return };
+        let Some(state) = guard.as_mut() else { return };
+        let view = state.view;
+        let at = view.unproject(x, y);
+        let (found, radius) = nearby(&state.cities, at);
+        state.click = Some((at.0, at.1, radius));
+        // The part of the outline that is on the map, as a box. Points on
+        // the far copy of the world are not near the click and are left
+        // out, so a radius across the 180th meridian does not claim the
+        // whole width.
+        let half_world = (180.0 * view.per_degree().0) as i32;
+        let mut clear = RECT { left: x, top: y, right: x + 1, bottom: y + 1 };
+        for p in outline(&view, at.0, at.1, radius) {
+            if (p.x - x).abs() < half_world {
+                clear.left = clear.left.min(p.x);
+                clear.right = clear.right.max(p.x);
+                clear.top = clear.top.min(p.y);
+                clear.bottom = clear.bottom.max(p.y);
+            }
+        }
+        clear.left = clear.left.max(0);
+        clear.top = clear.top.max(0);
+        clear.right = clear.right.min(view.w);
+        clear.bottom = clear.bottom.min(view.h);
+        let entries = found.iter().map(|&(i, d)| (state.cities[i].target.clone(), state.cities[i].label.clone(), d)).collect();
+        (entries, clear)
+    };
+    InvalidateRect(hwnd, std::ptr::null(), 0);
+    UpdateWindow(hwnd);
+
+    let menu = CreatePopupMenu();
+    if entries.is_empty() {
+        let text = wide(&format!("No servers within {:.0} km", RADII_KM[RADII_KM.len() - 1]));
+        AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, text.as_ptr());
+    }
+    for (i, (_, label, km)) in entries.iter().enumerate() {
+        AppendMenuW(menu, MF_STRING, i + 1, wide(&format!("{label}\t{km:.0} km")).as_ptr());
+    }
+    // In screen coordinates: where the list must not go, and the corner
+    // it starts from (the right edge of the radius, level with the click).
+    let mut corners = [POINT { x: keep_clear.left, y: keep_clear.top }, POINT { x: keep_clear.right, y: keep_clear.bottom }, POINT { x: keep_clear.right, y }];
+    for corner in &mut corners {
+        ClientToScreen(hwnd, corner);
+    }
+    let mut avoid: TPMPARAMS = std::mem::zeroed();
+    avoid.cbSize = std::mem::size_of::<TPMPARAMS>() as u32;
+    avoid.rcExclude = RECT { left: corners[0].x, top: corners[0].y, right: corners[1].x, bottom: corners[1].y };
+    IN_MENU.store(true, Ordering::Relaxed);
+    let chosen = TrackPopupMenuEx(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_VERTICAL, corners[2].x, corners[2].y, hwnd, &avoid) as usize;
+    IN_MENU.store(false, Ordering::Relaxed);
+    DestroyMenu(menu);
+    if let Some((target, label, _)) = chosen.checked_sub(1).and_then(|i| entries.into_iter().nth(i)) {
+        crate::tray::send(Command::Connect(target, label));
+        DestroyWindow(hwnd);
+    }
+}
+
+unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    match message {
+        WM_PAINT => {
+            let size = STATE.lock().ok().and_then(|g| g.as_ref().map(|s| (s.view.w, s.view.h + s.view.bar)));
+            let mut ps: PAINTSTRUCT = std::mem::zeroed();
+            let screen = BeginPaint(hwnd, &mut ps);
+            if let Some((width, height)) = size {
+                // Draw off-screen and copy, so moving the pointer does not flicker.
+                let memory = CreateCompatibleDC(screen);
+                let bitmap = CreateCompatibleBitmap(screen, width, height);
+                let old = SelectObject(memory, bitmap);
+                draw(memory);
+                BitBlt(screen, 0, 0, width, height, memory, 0, 0, SRCCOPY);
+                SelectObject(memory, old);
+                DeleteObject(bitmap);
+                DeleteDC(memory);
+            }
+            EndPaint(hwnd, &ps);
+            0
+        }
+        WM_ERASEBKGND => 1,
+        WM_LBUTTONDOWN => {
+            let (x, y) = pointer(lparam);
+            if let Ok(mut guard) = STATE.lock() {
+                if let Some(state) = guard.as_mut() {
+                    state.drag = Some(Drag { from: (x, y), cx: state.view.cx, cy: state.view.cy, moved: false });
+                }
+            }
+            SetCapture(hwnd);
+            0
+        }
+        WM_MOUSEMOVE => {
+            let (x, y) = pointer(lparam);
+            let changed = STATE.lock().is_ok_and(|mut guard| {
+                let Some(state) = guard.as_mut() else { return false };
+                let (sx, sy) = state.view.per_degree();
+                let slack = state.view.pixels(4.0);
+                if let Some(drag) = state.drag.as_mut() {
+                    let (dx, dy) = (x - drag.from.0, y - drag.from.1);
+                    if drag.moved || dx.abs() > slack || dy.abs() > slack {
+                        drag.moved = true;
+                        state.view.cx = drag.cx - f64::from(dx) / sx;
+                        state.view.cy = drag.cy + f64::from(dy) / sy;
+                        state.view.settle();
+                        state.click = None;
+                        return true;
+                    }
+                    return false;
+                }
+                let nearest = city_at(state, x, y, state.view.pixels(HOVER_PIXELS));
+                let changed = nearest != state.hover;
+                state.hover = nearest;
+                changed
+            });
+            if changed {
+                InvalidateRect(hwnd, std::ptr::null(), 0);
+            }
+            0
+        }
+        WM_LBUTTONUP => {
+            ReleaseCapture();
+            let (x, y) = pointer(lparam);
+            // What this button-up is: the end of a drag or of a
+            // double-click (nothing to do), or a click, which waits a
+            // moment if a dot is in reach in case a second click follows.
+            let action = STATE.lock().ok().and_then(|mut guard| {
+                let state = guard.as_mut()?;
+                let dragged = state.drag.take().is_some_and(|d| d.moved);
+                if std::mem::take(&mut state.skip_up) || dragged {
+                    return None;
+                }
+                if !(0..state.view.w).contains(&x) || !(0..state.view.h).contains(&y) {
+                    return None;
+                }
+                let in_reach = city_at(state, x, y, state.view.pixels(REACH_PIXELS)).is_some();
+                if in_reach {
+                    state.waiting = Some((x, y));
+                }
+                Some(in_reach)
+            });
+            match action {
+                Some(true) => {
+                    SetTimer(hwnd, CLICK_TIMER, GetDoubleClickTime().min(350), None);
+                }
+                Some(false) => clicked(hwnd, x, y),
+                None => {}
+            }
+            0
+        }
+        WM_LBUTTONDBLCLK => {
+            KillTimer(hwnd, CLICK_TIMER);
+            let (x, y) = pointer(lparam);
+            let choice = STATE.lock().ok().and_then(|mut guard| {
+                let state = guard.as_mut()?;
+                state.waiting = None;
+                state.skip_up = true;
+                state.drag = None;
+                let city = &state.cities[city_at(state, x, y, state.view.pixels(REACH_PIXELS))?];
+                Some((city.target.clone(), city.label.clone()))
+            });
+            if let Some((target, label)) = choice {
+                crate::tray::send(Command::Connect(target, label));
+                DestroyWindow(hwnd);
+            }
+            0
+        }
+        WM_TIMER if wparam == CLICK_TIMER => {
+            KillTimer(hwnd, CLICK_TIMER);
+            let waiting = STATE.lock().ok().and_then(|mut guard| guard.as_mut()?.waiting.take());
+            if let Some((x, y)) = waiting {
+                clicked(hwnd, x, y);
+            }
+            0
+        }
+        WM_MOUSEWHEEL => {
+            // The pointer comes in screen coordinates here. A touchpad
+            // pinch arrives as this message with Ctrl held; both zoom.
+            let mut at = POINT { x: i32::from((lparam & 0xFFFF) as i16), y: i32::from(((lparam >> 16) & 0xFFFF) as i16) };
+            ScreenToClient(hwnd, &mut at);
+            let notches = f64::from(((wparam >> 16) & 0xFFFF) as i16) / 120.0;
+            if let Ok(mut guard) = STATE.lock() {
+                if let Some(state) = guard.as_mut() {
+                    // Keep the place under the pointer under the pointer.
+                    let under = state.view.unproject(at.x, at.y);
+                    state.view.zoom = (state.view.zoom * 1.25f64.powf(notches)).clamp(1.0, MAX_ZOOM);
+                    let (sx, sy) = state.view.per_degree();
+                    state.view.cx = under.1 - (f64::from(at.x) - f64::from(state.view.w) / 2.0) / sx;
+                    state.view.cy = under.0 + (f64::from(at.y) - f64::from(state.view.h) / 2.0) / sy;
+                    state.view.settle();
+                    state.click = None;
+                }
+            }
+            InvalidateRect(hwnd, std::ptr::null(), 0);
+            0
+        }
+        WM_KEYDOWN if wparam == 0x1B => {
+            DestroyWindow(hwnd);
+            0
+        }
+        // Clicking anywhere else closes the map, as a menu would.
+        WM_ACTIVATE if (wparam & 0xFFFF) == 0 && !IN_MENU.load(Ordering::Relaxed) => {
+            DestroyWindow(hwnd);
+            0
+        }
+        WM_DESTROY => {
+            KillTimer(hwnd, CLICK_TIMER);
+            WINDOW.store(std::ptr::null_mut(), Ordering::Relaxed);
+            0
+        }
+        _ => DefWindowProcW(hwnd, message, wparam, lparam),
+    }
+}
+
+/// Redraw if open: the connection changed. Called on the tray's thread.
+pub(crate) fn refresh() {
+    let hwnd = WINDOW.load(Ordering::Relaxed);
+    if !hwnd.is_null() {
+        // SAFETY: our own window, on its own thread.
+        unsafe { InvalidateRect(hwnd, std::ptr::null(), 0) };
+    }
+}
+
+/// Open the map near the pointer. Called on the tray's thread.
+pub(crate) fn show() {
+    if !WINDOW.load(Ordering::Relaxed).is_null() {
+        return;
+    }
+    let cities: Vec<City> = crate::tray::shared()
+        .and_then(|s| {
+            let s = s.lock().ok()?;
+            let recent: Vec<&Target> = s.recent.iter().map(|(t, _)| t).collect();
+            Some(
+                s.countries
+                    .iter()
+                    .flat_map(|c| {
+                        let recent = &recent;
+                        c.cities.iter().map(move |city| {
+                            let target = Target::City(city.id);
+                            City {
+                                recent: recent.contains(&&target),
+                                target,
+                                label: format!("{}, {}", c.name, city.shown()),
+                                name: city.name.clone(),
+                                lat: city.latitude,
+                                lon: city.longitude,
+                            }
+                        })
+                    })
+                    .collect(),
+            )
+        })
+        .unwrap_or_default();
+    // SAFETY: no arguments. The program declared itself DPI-aware at
+    // start, so this is the real figure and we draw at that size.
+    let scale = f64::from(unsafe { GetDpiForSystem() }.clamp(96, 480)) / 96.0;
+    let view = View::new(scale);
+    if let Ok(mut state) = STATE.lock() {
+        *state = Some(State { cities, view, hover: None, click: None, drag: None, waiting: None, skip_up: false });
+    }
+    let class = wide("smuga-tray-poc-map");
+    // SAFETY: standard window creation on the thread that runs the message
+    // loop; every pointer outlives its call.
+    unsafe {
+        let instance = GetModuleHandleW(std::ptr::null());
+        if !REGISTERED.swap(true, Ordering::Relaxed) {
+            let mut wc: WNDCLASSW = std::mem::zeroed();
+            wc.style = CS_DBLCLKS;
+            wc.lpfnWndProc = Some(window_proc);
+            wc.hInstance = instance;
+            wc.hCursor = LoadCursorW(std::ptr::null_mut(), IDC_ARROW);
+            wc.lpszClassName = class.as_ptr();
+            RegisterClassW(&wc);
+        }
+        // Above the pointer if there is room, inside the work area.
+        let (width, height) = (view.w + 2, view.h + view.bar + 2);
+        let mut cursor = POINT { x: 0, y: 0 };
+        GetCursorPos(&mut cursor);
+        let mut work = RECT { left: 0, top: 0, right: 1280, bottom: 720 };
+        SystemParametersInfoW(SPI_GETWORKAREA, 0, &mut work as *mut RECT as *mut _, 0);
+        let x = (cursor.x - width / 2).clamp(work.left, (work.right - width).max(work.left));
+        let above = cursor.y - height - 12;
+        let y = if above >= work.top { above } else { (cursor.y + 12).min((work.bottom - height).max(work.top)) };
+        let hwnd = CreateWindowExW(
+            WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
+            class.as_ptr(),
+            wide("smuga map").as_ptr(),
+            WS_POPUP | WS_BORDER,
+            x,
+            y,
+            width,
+            height,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            instance,
+            std::ptr::null(),
+        );
+        if hwnd.is_null() {
+            crate::log::event("error", "could not create the map window");
+            return;
+        }
+        WINDOW.store(hwnd, Ordering::Relaxed);
+        ShowWindow(hwnd, SW_SHOW);
+        SetForegroundWindow(hwnd);
+    }
+}
