@@ -1,0 +1,81 @@
+# Experiment 021: our own glue in place of `telio-core`
+
+Status: built; not yet installed or run. Not part of the product.
+
+## Question
+
+libtelio's `telio-core` is Nord's whole client. We use one path through
+it: a VPN connection to one server, optionally with the post-quantum
+key exchange. Experiments 019 and 020 cut unused parts out of it by
+rules and could not reach all of them, and its runtime starts a thread
+per processor. Can the service use the two crates underneath directly
+(`telio-wg`, the WireGuard adapter; `telio-pq`, the exchange) with our
+own glue between them, on a tagged libtelio?
+
+## What is here
+
+The harness is a copy of experiment 020's, with:
+
+| Change | Where |
+|---|---|
+| libtelio v8.1.1 (tag, 2026-11-10), checked out beside the copy the earlier experiments build from | `third_party/libtelio-v8.1.1` (not committed, as all of `third_party`) |
+| `telio-core` no longer a dependency; `telio-wg`, `telio-pq`, `telio-sockets`, `telio-task`, `telio-crypto`, `telio-model` used directly | `harness/service/Cargo.toml` |
+| The glue | `harness/service/src/client.rs`, 219 lines with comments |
+| `Tunnel` uses it | `harness/service/src/net.rs` |
+| No rules applied to libtelio: it is used as tagged | `build.sh` |
+
+`Cargo.lock` started as libtelio v8.1.1's own, so shared crates are at
+the versions Nord built and tested that tag with.
+
+## What the glue does
+
+One task on a two-thread runtime. It takes requests (connect,
+disconnect, stop), hears from the adapter (peer state) and from the
+exchange (keys fetched, key renewed), and after each makes the
+adapter's private key and its one peer what they should be. The rules
+follow `telio-core`'s `wg_controller.rs` at v8.1.1:
+
+| Situation | Adapter key | Peer |
+|---|---|---|
+| Not connected | Ours | None |
+| Connected, exchange not asked for | Ours | The server, no preshared key |
+| Exchange asked for, no keys yet | Ours | None: no tunnel without the extra key |
+| Keys fetched | The fresh key from the exchange | The server, with the shared secret as preshared key |
+| Secret renewed (every 90 s) | Unchanged | Updated with the new secret |
+| No keys for 180 s | | The exchange is started again |
+
+The exchange itself (its packets, Kyber768, the authentication) is
+`telio-pq`'s, untouched. So is link detection (`telio-wg`).
+
+Not carried over from `telio-core`, because we never used it: meshnet,
+relay, NAT traversal, the DNS server, multicast, telemetry, libtelio's
+firewall, and its handling of network changes (the service has its
+own).
+
+## Result (2026-11-27, built only)
+
+| Service build | File |
+|---|---|
+| Experiment 018 | 5,602,304 bytes |
+| Experiment 020, `winhttp` | 2,581,504 bytes |
+| Experiment 021, `winhttp` | 1,209,856 bytes |
+
+The tray is unchanged (512,512 bytes).
+
+## To check when it runs
+
+| Check | Why |
+|---|---|
+| Connect, with "post-quantum: keys agreed" in the log before "connected" | The glue's main path |
+| "post-quantum: preshared key renewed" about every 90 s while connected | Renewal reaches the adapter |
+| Switch, disconnect, reconnect | Peer removed and replaced cleanly |
+| Kill the service while connected | Resume as in 018 and 020 |
+| Threads and context switches while connected (`scripts/audit.py`) | The reason for doing this: 020 had 40 threads and about 450 switches a minute |
+| A server silent for 15 s (link detection) | Wired by us now; never yet seen to fire in any experiment |
+| A packet capture showing the handshake uses a preshared key | The log says what we asked for; a capture says what happened. Needs an administrator |
+
+## Reproduce
+
+```
+./build.sh winhttp
+```

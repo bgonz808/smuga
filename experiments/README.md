@@ -24,7 +24,8 @@ and never reused.
 | 017 | Can the same features run as a SYSTEM service plus a tray with no elevation? | Yes: one UAC prompt to install, none after. Service 5.5 MB, tray 578 KB. Holds from the request and retries; 12 of 12 pipe checks. Rules vanish if the service dies |
 | 018 | Does the internet stay closed when the service dies, and does it resume? | Yes, on the owner's machine: service killed while connected, every request failed for about 12 s, then it reconnected to the same place unasked. In a virtual machine: rules survive a power cut and the service resumes; with a service that dies at every start nothing gets out until `unblock`, which works; uninstall leaves nothing |
 | 019 | Can a rules file cut the unused meshnet parts out of libtelio at build time? | Partly: fifteen rules save 390 KB (7%) and remove UPnP; about 410 KiB survives for a reason not yet found. Slim build connects, switches and disconnects. Side findings: abort-on-panic saves 1.8 MB on stable; WinHTTP can pin an address (under the kill switch: see 020) |
-| 020 | Do abort-on-panic, Windows' own HTTP client and the libtelio cuts work together? | Abort-on-panic and the cuts: yes. Windows' HTTP client in the service: failed at first through a bug of ours (unterminated text), fixed; whether it works under the kill switch is still to be tested, so it is a build choice and not the default. Menu reworked |
+| 020 | Do abort-on-panic, Windows' own HTTP client and the libtelio cuts work together? | Yes. Service 2.58 MB against 018's 5.60 MB. Windows' HTTP client works under the kill switch once a bug of ours was fixed. Pipe served by fixed threads and status pushed to the tray: the idle service takes no page faults, the tray holds 4 MB. Menu reworked |
+| 021 | Can the service use libtelio's WireGuard and post-quantum crates directly, with our own glue, on a tagged libtelio? | Built on v8.1.1 without `telio-core`: service 1.21 MB. Not yet run |
 
 ## Folder shape
 
