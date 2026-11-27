@@ -235,3 +235,44 @@ No way to cause yet:
 - [ ] A server going silent (recovery with the waiting worker).
 - [ ] Link detection firing.
 - [ ] A repair that fails (the 10 s retry and its single notice).
+
+## Security and size changes of 2026-11-27 (built, not yet installed)
+
+Checked on the installed copy first: only administrators and SYSTEM can
+change the install folder, the programs, `data` and `data\secret`;
+every user can read all of it except `data\secret`. The ordinary pipe's
+live permissions match the code (interactive users may read and write
+but not create instances; network logons denied); the admin pipe cannot
+even be opened to read its permissions without elevation.
+
+Changed:
+
+- **No program started by bare name.** The boot counter is read from
+  the registry directly; it used to run `reg query`.
+- **Imports from System32 only** (`/DEPENDENTLOADFLAG:0x800` on both
+  programs; verified in each file's load configuration). `wireguard.dll`
+  is still loaded by the service itself, by full path.
+- **The service has its own identity** beside SYSTEM (service SID type
+  "unrestricted"). It changes nothing today; it lets later permissions
+  name this service.
+- **`data\secret`'s permissions are re-applied at every install**, not
+  only when the folder is created.
+- **The log no longer holds the user's folder name** (the install
+  source path).
+- **`small` build feature**: blake3 without its processor-specific
+  versions. `pure` alone saved 13 KB, because it keeps the same four
+  versions written in Rust; switching each off by name as well brought
+  it to 46 KB. Service: 1,224,192 to 1,177,088 bytes.
+- **The worker's main loop** (one function of about 560 lines, 39 KB of
+  code) is now a `Worker` struct with one method per stage of a pass.
+  The logic was moved, not changed; it has not run yet.
+
+Not done:
+
+- **Dropping unused SYSTEM privileges.** Which ones the WireGuard
+  driver, the firewall calls and the pipe need has to be established by
+  test, not from memory; a wrong list leaves a service that cannot
+  connect.
+- **The standard library's program launcher is still linked** (about
+  30 KB): Nord's WireGuard crate calls `netsh` to flush the DNS cache.
+- **The log is still readable by every user.** Kept for now, by choice.

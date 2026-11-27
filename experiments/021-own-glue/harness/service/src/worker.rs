@@ -607,102 +607,180 @@ fn note_clock(offset: Option<i64>) {
     }
 }
 
-pub(crate) fn run(commands: mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>) {
-    // Apply a change to what clients see. A message for the user gets the
-    // next number, so each client shows it once.
-    let update = |f: &dyn Fn(&mut Shared)| {
-        if let Ok(mut s) = shared.lock() {
-            f(&mut s);
-            if let Some(text) = s.notice.take() {
-                s.notices += 1;
-                s.last_notice = Some((s.notices, text));
-            }
-            s.version += 1;
-            CHANGED.notify_all();
+/// Apply a change to what clients see. A message for the user gets the
+/// next number, so each client shows it once.
+fn update(shared: &Mutex<Shared>, f: &dyn Fn(&mut Shared)) {
+    if let Ok(mut s) = shared.lock() {
+        f(&mut s);
+        if let Some(text) = s.notice.take() {
+            s.notices += 1;
+            s.last_notice = Some((s.notices, text));
         }
-    };
+        s.version += 1;
+        CHANGED.notify_all();
+    }
+}
+
+/// News found on a pass that only the backstop caused is news nobody
+/// told us of: say so.
+fn untold(by_backstop: bool, what: &str) {
+    if by_backstop {
+        log::event("warning", &format!("the backstop found {what} that no wake announced"));
+    }
+}
+
+/// What a command leaves for the rest of the pass.
+enum After {
+    /// Carry on with the pass.
+    Carry,
+    /// Nothing else this pass (a round-trip measurement for the menu).
+    Skip,
+    /// The service is stopping.
+    Stop,
+}
+
+/// Everything the worker thread owns. One pass of `run` is: sleep until
+/// there is something to do, repair what others undid, obey a command,
+/// then the timed jobs in order.
+struct Worker {
+    shared: Arc<Mutex<Shared>>,
+    session: Option<Session>,
+    /// What the user asked for, kept until Disconnect.
+    intent: Option<Intent>,
+    /// The rules, while there is an intent but no tunnel yet.
+    held: Option<wfp::KillSwitch>,
+    /// Counts connection attempts, for the log.
+    conn: u32,
+    last_reference_check: Instant,
+    rules: Guard,
+    routes: Guard,
+    resolvers: Guard,
+}
+
+pub(crate) fn run(commands: mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>) {
     if !net::watch_routes() {
         log::event("warning", "no reports of removed routes; the slow check still runs");
     }
     log::event("network", if net::watch_network() { "watching for address changes" } else { "could not watch for address changes; retries are by timer only" });
-    let mut session: Option<Session> = None;
-    // What the user asked for, kept until Disconnect.
-    let mut intent: Option<Intent> = None;
-    // The rules, while there is an intent but no tunnel yet.
-    let mut held: Option<wfp::KillSwitch> = None;
-    let mut conn = 0u32;
-    let mut last_reference_check = Instant::now() - Duration::from_secs(3600);
-    let (mut rules, mut routes, mut resolvers) = (Guard::new("kill-switch"), Guard::new("route"), Guard::new("dns"));
-
-    // Rules found at start were left by a run that ended without
-    // releasing them: it died, or the computer lost power. If we know
-    // what that run was asked for and the kill switch is still wanted,
-    // keep holding and connect again. Otherwise nothing would ever
-    // remove them, so remove them now.
-    let left = wfp::leftover().unwrap_or_else(|e| {
-        log::event("warning", &format!("could not look for earlier rules: {e:#}"));
-        0
-    });
-    let wanted_at_start = shared.lock().map(|s| s.kill_switch).unwrap_or(true);
-    match load_intent() {
-        Some((target, label)) => {
-            log::event("resume", &format!("the last run ended while asked to connect to {label}; {left} of its rules are still in place"));
-            if left > 0 && wanted_at_start {
-                match hold() {
-                    Ok(ks) => held = Some(ks),
-                    Err(e) => log::event("warning", &format!("could not take over the earlier rules; they stay as they are: {e:#}")),
-                }
-            } else if left > 0 {
-                log::event("resume", &format!("kill switch is off: removed {} earlier rules", wfp::purge(false).unwrap_or(0)));
-            }
-            let holding = left > 0 && wanted_at_start;
-            update(&|s| {
-                s.phase = Phase::Waiting(label.clone());
-                s.kill_switch_engaged = holding;
-                s.notice = Some(if holding {
-                    format!("The service restarted. Internet stayed held; connecting to {label} again.")
-                } else {
-                    format!("The service restarted. Connecting to {label} again.")
-                });
-            });
-            intent = Some(Intent { target, label, pending: true, attempts: 0, next: Instant::now() });
-        }
-        None if left > 0 => {
-            log::event("resume", &format!("found {left} earlier rules and no request to go with them: removed {}", wfp::purge(false).unwrap_or(0)));
-        }
-        None => {}
-    }
+    let mut worker = Worker {
+        shared,
+        session: None,
+        intent: None,
+        held: None,
+        conn: 0,
+        last_reference_check: Instant::now() - Duration::from_secs(3600),
+        rules: Guard::new("kill-switch"),
+        routes: Guard::new("route"),
+        resolvers: Guard::new("dns"),
+    };
+    worker.resume();
     // A test: die at every start, after taking over any earlier rules, to
     // see what a service that cannot stay up does to the computer.
     if net::flag("crash_at_start") {
         panic!("crash_at_start is set in data\\options (a test)");
     }
     loop {
-        // The figures clients see follow the session.
-        let stats = session.as_ref().map(|s| crate::proto::Stats { host: short(&s.host), ping_ms: s.ping, load: s.load });
-        if shared.lock().is_ok_and(|sh| sh.stats != stats) {
-            update(&|sh| sh.stats = stats.clone());
+        worker.publish_figures();
+        let next = worker.next_job();
+        let mut sleep = next.saturating_duration_since(Instant::now()).max(SHORTEST_SLEEP);
+        if worker.session.is_some() || worker.intent.is_some() {
+            sleep = sleep.min(BACKSTOP);
         }
-        // When the next timed job is due. Each entry here has its twin
-        // further down, where the job is done: a retry, moving to a
-        // similar server, a sample, the clock check.
-        let recovering = shared.lock().map(|s| s.recover).unwrap_or(false);
-        let mut due = vec![last_reference_check + REFERENCE_CHECK_EVERY];
-        if held.is_some() || session.as_ref().is_some_and(|s| s.kill_switch.is_some()) {
-            due.push(rules.due());
+        let command = match commands.recv_timeout(sleep) {
+            Ok(c) => Some(c),
+            Err(mpsc::RecvTimeoutError::Timeout) => None,
+            Err(mpsc::RecvTimeoutError::Disconnected) => Some(Command::Quit),
+        };
+        // Woken by the backstop alone: no command and no job due.
+        let by_backstop = command.is_none() && Instant::now() < next;
+        // Not when on the way to changing them anyway.
+        let changing = matches!(command, Some(Command::Disconnect | Command::Quit | Command::KillSwitch(_)));
+        worker.mend(changing);
+        match command.map_or(After::Carry, |c| worker.obey(c)) {
+            After::Carry => {}
+            After::Skip => continue,
+            After::Stop => return,
+        }
+        worker.network_moved(by_backstop);
+        worker.attempt();
+        worker.tunnel_news(by_backstop);
+        worker.recover();
+        worker.sample();
+        worker.check_clock();
+    }
+}
+
+impl Worker {
+    /// Rules found at start were left by a run that ended without
+    /// releasing them: it died, or the computer lost power. If we know
+    /// what that run was asked for and the kill switch is still wanted,
+    /// keep holding and connect again. Otherwise nothing would ever
+    /// remove them, so remove them now.
+    fn resume(&mut self) {
+        let left = wfp::leftover().unwrap_or_else(|e| {
+            log::event("warning", &format!("could not look for earlier rules: {e:#}"));
+            0
+        });
+        let wanted_at_start = self.shared.lock().map(|s| s.kill_switch).unwrap_or(true);
+        match load_intent() {
+            Some((target, label)) => {
+                log::event("resume", &format!("the last run ended while asked to connect to {label}; {left} of its rules are still in place"));
+                if left > 0 && wanted_at_start {
+                    match hold() {
+                        Ok(ks) => self.held = Some(ks),
+                        Err(e) => log::event("warning", &format!("could not take over the earlier rules; they stay as they are: {e:#}")),
+                    }
+                } else if left > 0 {
+                    log::event("resume", &format!("kill switch is off: removed {} earlier rules", wfp::purge(false).unwrap_or(0)));
+                }
+                let holding = left > 0 && wanted_at_start;
+                update(&self.shared, &|s| {
+                    s.phase = Phase::Waiting(label.clone());
+                    s.kill_switch_engaged = holding;
+                    s.notice = Some(if holding {
+                        format!("The service restarted. Internet stayed held; connecting to {label} again.")
+                    } else {
+                        format!("The service restarted. Connecting to {label} again.")
+                    });
+                });
+                self.intent = Some(Intent { target, label, pending: true, attempts: 0, next: Instant::now() });
+            }
+            None if left > 0 => {
+                log::event("resume", &format!("found {left} earlier rules and no request to go with them: removed {}", wfp::purge(false).unwrap_or(0)));
+            }
+            None => {}
+        }
+    }
+
+    /// The figures clients see follow the session.
+    fn publish_figures(&self) {
+        let stats = self.session.as_ref().map(|s| crate::proto::Stats { host: short(&s.host), ping_ms: s.ping, load: s.load });
+        if self.shared.lock().is_ok_and(|sh| sh.stats != stats) {
+            update(&self.shared, &|sh| sh.stats = stats.clone());
+        }
+    }
+
+    /// When the next timed job is due. Each entry here has its twin in a
+    /// method below, where the job is done: a check of what others can
+    /// undo, a retry, moving to a similar server, a sample, the clock.
+    fn next_job(&mut self) -> Instant {
+        let recovering = self.shared.lock().map(|s| s.recover).unwrap_or(false);
+        let mut due = vec![self.last_reference_check + REFERENCE_CHECK_EVERY];
+        if self.held.is_some() || self.session.as_ref().is_some_and(|s| s.kill_switch.is_some()) {
+            due.push(self.rules.due());
         } else {
-            rules.idle();
+            self.rules.idle();
         }
-        if session.is_some() {
-            due.extend([routes.due(), resolvers.due()]);
+        if self.session.is_some() {
+            due.extend([self.routes.due(), self.resolvers.due()]);
         } else {
-            routes.idle();
-            resolvers.idle();
+            self.routes.idle();
+            self.resolvers.idle();
         }
-        if let Some(i) = intent.as_ref().filter(|i| i.pending) {
+        if let Some(i) = self.intent.as_ref().filter(|i| i.pending) {
             due.push(i.next);
         }
-        if let Some(s) = session.as_ref() {
+        if let Some(s) = self.session.as_ref() {
             match s.down_since {
                 Some(since) if recovering && !s.gave_up => due.push(since + RECOVER_AFTER),
                 Some(_) => {}
@@ -712,71 +790,60 @@ pub(crate) fn run(commands: mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>)
                 }),
             }
         }
-        let next = due.into_iter().min().unwrap_or_else(Instant::now);
-        let mut sleep = next.saturating_duration_since(Instant::now()).max(SHORTEST_SLEEP);
-        if session.is_some() || intent.is_some() {
-            sleep = sleep.min(BACKSTOP);
-        }
-        let command = match commands.recv_timeout(sleep) {
-            Ok(c) => Some(c),
-            Err(mpsc::RecvTimeoutError::Timeout) => None,
-            Err(mpsc::RecvTimeoutError::Disconnected) => Some(Command::Quit),
-        };
-        // Woken by the backstop alone: no command and no job due. News
-        // found on such a pass is news nobody told us of.
-        let by_backstop = command.is_none() && Instant::now() < next;
-        let untold = |what: &str| {
-            if by_backstop {
-                log::event("warning", &format!("the backstop found {what} that no wake announced"));
-            }
-        };
-        // What others can undo: told of a change, or the slow check (or
-        // the retry of a failed repair) is due. Not when on the way to
-        // changing them anyway.
-        let changing = matches!(command, Some(Command::Disconnect | Command::Quit | Command::KillSwitch(_)));
+        due.into_iter().min().unwrap_or_else(Instant::now)
+    }
+
+    /// What others can undo: told of a change, or the slow check (or the
+    /// retry of a failed repair) is due. The reports are taken even when
+    /// nothing is done about them, so a stale one does not linger.
+    fn mend(&mut self, changing: bool) {
         let (told_rules, told_routes, told_dns) = (wfp::disturbed(), net::route_removed(), net::dns_touched());
-        if !changing {
-            let mut said = Vec::new();
-            if told_rules || rules.is_due() {
-                let outcome = match (session.as_mut(), held.as_mut()) {
-                    (Some(s), _) => {
-                        let policy = engage_policy(&s.tunnel, s.station);
-                        s.kill_switch.as_mut().map(|ks| mend_rules(ks, Ok(policy), told_rules))
-                    }
-                    (None, Some(ks)) => Some(mend_rules(ks, hold_policy(), told_rules)),
-                    (None, None) => None,
-                };
-                said.extend(outcome.and_then(|o| rules.settle(o)));
-            }
-            if let Some(s) = session.as_ref() {
-                if told_routes || routes.is_due() {
-                    said.extend(routes.settle(mend_routes(s, told_routes)));
+        if changing {
+            return;
+        }
+        let mut said = Vec::new();
+        if told_rules || self.rules.is_due() {
+            let outcome = match (self.session.as_mut(), self.held.as_mut()) {
+                (Some(s), _) => {
+                    let policy = engage_policy(&s.tunnel, s.station);
+                    s.kill_switch.as_mut().map(|ks| mend_rules(ks, Ok(policy), told_rules))
                 }
-                if told_dns || resolvers.is_due() {
-                    said.extend(resolvers.settle(mend_dns(s, told_dns)));
-                }
+                (None, Some(ks)) => Some(mend_rules(ks, hold_policy(), told_rules)),
+                (None, None) => None,
+            };
+            said.extend(outcome.and_then(|o| self.rules.settle(o)));
+        }
+        if let Some(s) = self.session.as_ref() {
+            if told_routes || self.routes.is_due() {
+                said.extend(self.routes.settle(mend_routes(s, told_routes)));
             }
-            if !said.is_empty() {
-                let text = said.join(" ");
-                update(&|s| s.notice = Some(text.clone()));
+            if told_dns || self.resolvers.is_due() {
+                said.extend(self.resolvers.settle(mend_dns(s, told_dns)));
             }
         }
+        if !said.is_empty() {
+            let text = said.join(" ");
+            update(&self.shared, &|s| s.notice = Some(text.clone()));
+        }
+    }
+
+    fn obey(&mut self, command: Command) -> After {
         match command {
-            Some(Command::Connect(target, label)) => {
+            Command::Connect(target, label) => {
                 log::event("user", &format!("connect: {label}"));
                 save_intent(&target, &label);
-                intent = Some(Intent { target, label, pending: true, attempts: 0, next: Instant::now() });
+                self.intent = Some(Intent { target, label, pending: true, attempts: 0, next: Instant::now() });
             }
-            Some(Command::Disconnect) => {
+            Command::Disconnect => {
                 log::event("user", "disconnect");
-                intent = None;
+                self.intent = None;
                 forget_intent();
-                disconnect(session.take());
-                if held.take().is_some() {
+                disconnect(self.session.take());
+                if self.held.take().is_some() {
                     log::event("kill-switch", "released");
                 }
                 net::lookups_work(true);
-                update(&|s| {
+                update(&self.shared, &|s| {
                     s.phase = Phase::Disconnected;
                     s.session = false;
                     s.at = None;
@@ -784,83 +851,88 @@ pub(crate) fn run(commands: mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>)
                     s.kill_switch_engaged = false;
                 });
             }
-            Some(Command::KillSwitch(on)) => {
-                log::event("user", &format!("kill switch {}", if on { "on" } else { "off" }));
-                let mut problem = None;
-                if let Some(s) = session.as_mut() {
-                    if on && s.kill_switch.is_none() {
-                        match engage(&s.tunnel, s.station) {
-                            Ok(ks) => s.kill_switch = Some(ks),
-                            Err(e) => problem = Some(format!("{e:#}")),
-                        }
-                    } else if !on && s.kill_switch.take().is_some() {
-                        log::event("kill-switch", "released");
-                    }
-                }
-                // Waiting for a tunnel: hold, or stop holding.
-                if session.is_none() && intent.as_ref().is_some_and(|i| i.pending) {
-                    if on && held.is_none() {
-                        match hold() {
-                            Ok(ks) => held = Some(ks),
-                            Err(e) => problem = Some(format!("{e:#}")),
-                        }
-                    } else if !on && held.take().is_some() {
-                        log::event("kill-switch", "released");
-                    }
-                    net::lookups_work(held.is_none());
-                }
-                let engaged = held.is_some() || session.as_ref().is_some_and(|s| s.kill_switch.is_some());
-                if let Some(why) = &problem {
-                    log::event("error", &format!("kill switch failed: {why}"));
-                }
-                update(&|s| {
-                    s.kill_switch = on && problem.is_none();
-                    s.kill_switch_engaged = engaged;
-                    if let Some(why) = &problem {
-                        s.notice = Some(format!("Kill switch could not be turned on: {why}"));
-                    }
-                });
-                save_settings(&shared);
-            }
-            Some(Command::Recover(on)) => {
+            Command::KillSwitch(on) => self.set_kill_switch(on),
+            Command::Recover(on) => {
                 log::event("user", if on { "if the server stops: move to a similar one" } else { "if the server stops: keep trying it" });
-                if let Some(s) = session.as_mut() {
+                if let Some(s) = self.session.as_mut() {
                     s.gave_up = false;
                 }
-                update(&|s| s.recover = on);
-                save_settings(&shared);
+                update(&self.shared, &|s| s.recover = on);
+                save_settings(&self.shared);
             }
-            Some(Command::Probe) => {
+            Command::Probe => {
                 // One echo, at most every two seconds, and not written to
                 // the history: it is for the eye, not for judging servers.
-                if let Some(s) = session.as_mut().filter(|s| s.down_since.is_none() && s.probed.elapsed() >= Duration::from_secs(2)) {
+                if let Some(s) = self.session.as_mut().filter(|s| s.down_since.is_none() && s.probed.elapsed() >= Duration::from_secs(2)) {
                     s.probed = Instant::now();
                     s.ping = net::tunnel_ping_within(1000);
                 }
-                continue;
+                return After::Skip;
             }
-            Some(Command::Wake) => {}
-            Some(Command::Quit) => {
+            Command::Wake => {}
+            Command::Quit => {
                 // An orderly stop (upgrade, shutdown, uninstall) releases:
                 // only a run that dies leaves its rules behind.
                 log::event("user", "quit");
                 forget_intent();
-                disconnect(session.take());
-                if held.take().is_some() {
+                disconnect(self.session.take());
+                if self.held.take().is_some() {
                     log::event("kill-switch", "released");
                 }
-                return;
+                return After::Stop;
             }
-            None => {}
         }
-        // The network changed while we wait to connect: do not sit out
-        // the timer, try now (in a second, to let the adapter settle).
-        let network_changed = net::network_changed();
-        if network_changed {
-            untold("a change of network");
+        After::Carry
+    }
+
+    fn set_kill_switch(&mut self, on: bool) {
+        log::event("user", &format!("kill switch {}", if on { "on" } else { "off" }));
+        let mut problem = None;
+        if let Some(s) = self.session.as_mut() {
+            if on && s.kill_switch.is_none() {
+                match engage(&s.tunnel, s.station) {
+                    Ok(ks) => s.kill_switch = Some(ks),
+                    Err(e) => problem = Some(format!("{e:#}")),
+                }
+            } else if !on && s.kill_switch.take().is_some() {
+                log::event("kill-switch", "released");
+            }
         }
-        if network_changed && session.is_none() {
-            if let Some(i) = intent.as_mut().filter(|i| i.pending) {
+        // Waiting for a tunnel: hold, or stop holding.
+        if self.session.is_none() && self.intent.as_ref().is_some_and(|i| i.pending) {
+            if on && self.held.is_none() {
+                match hold() {
+                    Ok(ks) => self.held = Some(ks),
+                    Err(e) => problem = Some(format!("{e:#}")),
+                }
+            } else if !on && self.held.take().is_some() {
+                log::event("kill-switch", "released");
+            }
+            net::lookups_work(self.held.is_none());
+        }
+        let engaged = self.held.is_some() || self.session.as_ref().is_some_and(|s| s.kill_switch.is_some());
+        if let Some(why) = &problem {
+            log::event("error", &format!("kill switch failed: {why}"));
+        }
+        update(&self.shared, &|s| {
+            s.kill_switch = on && problem.is_none();
+            s.kill_switch_engaged = engaged;
+            if let Some(why) = &problem {
+                s.notice = Some(format!("Kill switch could not be turned on: {why}"));
+            }
+        });
+        save_settings(&self.shared);
+    }
+
+    /// The network changed while we wait to connect: do not sit out the
+    /// timer, try now (in a second, to let the adapter settle).
+    fn network_moved(&mut self, by_backstop: bool) {
+        if !net::network_changed() {
+            return;
+        }
+        untold(by_backstop, "a change of network");
+        if self.session.is_none() {
+            if let Some(i) = self.intent.as_mut().filter(|i| i.pending) {
                 let soon = Instant::now() + Duration::from_secs(1);
                 if i.next > soon {
                     i.next = soon;
@@ -868,299 +940,310 @@ pub(crate) fn run(commands: mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>)
                 }
             }
         }
-        // Act on the intent: the first attempt, or a retry that is due.
-        if intent.as_ref().is_some_and(|i| i.pending && Instant::now() >= i.next) {
-            let (target, label, attempt) = match intent.as_mut() {
-                Some(i) => {
-                    i.attempts += 1;
-                    (i.target.clone(), i.label.clone(), i.attempts)
-                }
-                None => continue,
-            };
-            conn += 1;
-            // Post-quantum on the first attempt and every other one after:
-            // a server that does not offer it must not keep us offline.
-            let quantum = net::option("post_quantum") && attempt % 2 == 1;
-            net::post_quantum(quantum);
-            let started = Instant::now();
-            let switching = session.is_some();
-            log::event("attempt", &format!("conn={conn} {label}, attempt {attempt}"));
-            update(&|s| {
-                s.phase = Phase::Connecting(label.clone());
-                s.session = true;
-            });
-            let wanted = shared.lock().map(|s| s.kill_switch).unwrap_or(true);
-            // The kill switch means: from the moment you ask, nothing
-            // leaves except through the tunnel. So the rules go in now,
-            // before the first request to Nord, not after the handshake.
-            if session.is_none() && wanted && held.is_none() {
-                match hold() {
-                    Ok(ks) => held = Some(ks),
-                    Err(e) => log::event("error", &format!("could not hold before connecting: {e:#}")),
-                }
+    }
+
+    /// Act on the intent: the first attempt, or a retry that is due.
+    fn attempt(&mut self) {
+        let (target, label, attempt) = match self.intent.as_mut().filter(|i| i.pending && Instant::now() >= i.next) {
+            Some(i) => {
+                i.attempts += 1;
+                (i.target.clone(), i.label.clone(), i.attempts)
             }
-            let held_first = held.is_some();
-            if held_first {
-                // Say so now: the menu reads this while we connect.
-                update(&|s| s.kill_switch_engaged = true);
-            }
-            net::lookups_work(session.is_some() || held.is_none());
-            // With a tunnel up, this request goes through it. If Nord
-            // cannot be asked but the network is there (a route to the
-            // server exists), fall back on the server that worked for
-            // this place last time, with a short wait for its answer.
-            let mut limit = net::HANDSHAKE_TIMEOUT;
-            update(&|s| s.step = Some("asking Nord".into()));
-            // Nord picks "fastest" by the address the question comes
-            // from. Through a tunnel that is the exit, not us, so it
-            // offers the place we are already connected to. Ask instead
-            // for the city it chose the last time we asked from home.
-            let asked = match (&target, switching, load_home()) {
-                (net::Target::Fastest, true, Some(city)) => {
-                    log::event("attempt", &format!("conn={conn} connected already, so asking for the city Nord last chose from our own address (id {city})"));
-                    net::Target::City(city)
-                }
-                _ => target.clone(),
-            };
-            let chosen = net::fetch_server(&asked).or_else(|e| {
-                match net::remembered_server(&target).filter(|p| session.is_none() && helpers::best_route(p.station).is_ok()) {
-                    Some(pick) => {
-                        log::event("api", &format!("conn={conn} Nord's API did not answer; trying the server that worked last time for this place, {}", pick.hostname));
-                        limit = REMEMBERED_HANDSHAKE;
-                        Ok(pick)
-                    }
-                    None => Err(e),
-                }
-            });
-            if let (net::Target::Fastest, false, Ok(pick)) = (&target, switching, &chosen) {
-                save_home(pick.city_id);
-            }
-            let result = chosen.and_then(|pick| {
-                update(&|s| s.step = Some(format!("handshake, {}", short(&pick.hostname))));
-                note_clock(pick.clock_offset);
-                match session.as_mut() {
-                    Some(s) => switch(s, &pick, limit)?,
-                    None => session = Some(connect(conn, &pick, &mut held, wanted, limit)?),
-                }
-                Ok(pick)
-            });
-            // Changes during the attempt were ours: the adapter coming
-            // and going. Only later ones mean the network moved.
-            net::network_changed();
-            match result {
-                Ok(pick) => {
-                    net::lookups_work(true);
-                    net::remember_server(&target, &pick);
-                    if let Some(i) = intent.as_mut() {
-                        i.pending = false;
-                    }
-                    if let Some(s) = session.as_mut() {
-                        s.settled();
-                        s.alternatives.clear();
-                        s.group = match &target {
-                            net::Target::Group(g) => Some(g.clone()),
-                            _ => None,
-                        };
-                    }
-                    let engaged = session.as_ref().is_some_and(|s| s.kill_switch.is_some());
-                    crate::history::note(
-                        if switching { crate::history::Kind::Switch } else { crate::history::Kind::Connect },
-                        started.elapsed().as_millis(),
-                        0,
-                    );
-                    log::event(
-                        "connected",
-                        &format!(
-                            "conn={conn} host={} ip={} key={} place=\"{}\" load={}% took_ms={} attempt={attempt} post_quantum={} {}",
-                            pick.hostname,
-                            pick.station,
-                            pick.key,
-                            pick.place,
-                            pick.load,
-                            started.elapsed().as_millis(),
-                            if quantum { "yes" } else { "no" },
-                            match (switching, engaged, held_first) {
-                                (true, true, _) => "switched on the same adapter; kill switch held throughout",
-                                (true, false, _) => "switched on the same adapter; kill switch off",
-                                (false, true, true) => "kill switch held from the request",
-                                (false, true, false) => "kill switch engaged after the tunnel came up",
-                                (false, false, _) => "kill switch off",
-                            }
-                        ),
-                    );
-                    update(&|s| {
-                        s.phase = Phase::Connected(pick.place.clone());
-                        s.session = true;
-                        s.at = pick.at;
-                        s.current = Some(Current {
-                            country: pick.country_id,
-                            city: pick.city_id,
-                            group: match &target {
-                                net::Target::Group(g) => Some(g.clone()),
-                                _ => None,
-                            },
-                        });
-                        s.kill_switch_engaged = engaged;
-                    });
-                }
-                Err(e) => {
-                    let why = crate::proto::tidy(&format!("{e:#}"), 300);
-                    log::event("error", &format!("conn={conn} attempt {attempt} failed after {} ms: {why}", started.elapsed().as_millis()));
-                    if session.is_some() {
-                        // A failed switch keeps the adapter and the rules:
-                        // with the kill switch on, the internet stays
-                        // paused. It is not retried; the user chooses.
-                        if let Some(i) = intent.as_mut() {
-                            i.pending = false;
-                        }
-                        let holding = session.as_ref().is_some_and(|s| s.kill_switch.is_some());
-                        update(&|s| {
-                            s.phase = Phase::Failed(why.clone());
-                            s.session = true;
-                            s.at = None;
-                            s.current = None;
-                            s.kill_switch_engaged = holding;
-                            s.notice = Some(if holding {
-                                format!("Could not connect: {why}. Internet is paused; choose a server or Disconnect.")
-                            } else {
-                                format!("Could not connect: {why}")
-                            });
-                        });
-                    } else {
-                        // No tunnel yet: keep the rules, try again soon.
-                        // A failure within half a second means there is no
-                        // network to try on. Asking again costs nothing, so
-                        // ask often and be quick when the network returns.
-                        let wait = if started.elapsed() < Duration::from_millis(500) {
-                            NO_NETWORK_RETRY
-                        } else {
-                            RETRY_AFTER[(attempt as usize - 1).min(RETRY_AFTER.len() - 1)]
-                        };
-                        if let Some(i) = intent.as_mut() {
-                            i.next = Instant::now() + Duration::from_secs(wait);
-                        }
-                        let holding = held.is_some();
-                        log::event("waiting", &format!("next attempt in {wait} s; {}", if holding { "internet held closed" } else { "kill switch off, traffic not protected" }));
-                        update(&|s| {
-                            s.phase = Phase::Waiting(label.clone());
-                            s.session = true;
-                            s.at = None;
-                            s.current = None;
-                            s.kill_switch_engaged = holding;
-                            // Said once, not at every retry.
-                            if attempt == 1 {
-                                s.notice = Some(if holding {
-                                    format!("Not connected yet ({why}). Internet is paused and I keep trying; Disconnect to stop.")
-                                } else {
-                                    format!("Not connected yet ({why}). Still trying. Traffic is NOT protected: the kill switch is off.")
-                                });
-                            }
-                        });
-                    }
-                }
+            None => return,
+        };
+        self.conn += 1;
+        let conn = self.conn;
+        // Post-quantum on the first attempt and every other one after:
+        // a server that does not offer it must not keep us offline.
+        let quantum = net::option("post_quantum") && attempt % 2 == 1;
+        net::post_quantum(quantum);
+        let started = Instant::now();
+        let switching = self.session.is_some();
+        log::event("attempt", &format!("conn={conn} {label}, attempt {attempt}"));
+        update(&self.shared, &|s| {
+            s.phase = Phase::Connecting(label.clone());
+            s.session = true;
+        });
+        let wanted = self.shared.lock().map(|s| s.kill_switch).unwrap_or(true);
+        // The kill switch means: from the moment you ask, nothing
+        // leaves except through the tunnel. So the rules go in now,
+        // before the first request to Nord, not after the handshake.
+        if !switching && wanted && self.held.is_none() {
+            match hold() {
+                Ok(ks) => self.held = Some(ks),
+                Err(e) => log::event("error", &format!("could not hold before connecting: {e:#}")),
             }
         }
-        // News from the tunnel since the last pass.
-        if let Some(s) = session.as_mut() {
-            if let Some(up) = s.tunnel.poll() {
-                untold("news from the tunnel");
-                if up {
-                    s.settled();
-                } else if s.down_since.is_none() {
-                    s.down_since = Some(Instant::now());
+        let held_first = self.held.is_some();
+        if held_first {
+            // Say so now: the menu reads this while we connect.
+            update(&self.shared, &|s| s.kill_switch_engaged = true);
+        }
+        net::lookups_work(switching || self.held.is_none());
+        update(&self.shared, &|s| s.step = Some("asking Nord".into()));
+        let result = self.choose(conn, &target, switching).and_then(|(pick, limit)| {
+            update(&self.shared, &|s| s.step = Some(format!("handshake, {}", short(&pick.hostname))));
+            note_clock(pick.clock_offset);
+            match self.session.as_mut() {
+                Some(s) => switch(s, &pick, limit)?,
+                None => self.session = Some(connect(conn, &pick, &mut self.held, wanted, limit)?),
+            }
+            Ok(pick)
+        });
+        // Changes during the attempt were ours: the adapter coming
+        // and going. Only later ones mean the network moved.
+        net::network_changed();
+        match result {
+            Ok(pick) => self.connected(conn, &target, &pick, attempt, started, switching, quantum, held_first),
+            Err(e) => self.not_connected(conn, &label, attempt, started, &crate::proto::tidy(&format!("{e:#}"), 300)),
+        }
+    }
+
+    /// The server to try, and how long to wait for its handshake.
+    ///
+    /// With a tunnel up, the request to Nord goes through it. If Nord
+    /// cannot be asked but the network is there (a route to the server
+    /// exists), fall back on the server that worked for this place last
+    /// time, with a short wait for its answer.
+    fn choose(&self, conn: u32, target: &net::Target, switching: bool) -> Result<(net::Pick, Duration)> {
+        // Nord picks "fastest" by the address the question comes
+        // from. Through a tunnel that is the exit, not us, so it
+        // offers the place we are already connected to. Ask instead
+        // for the city it chose the last time we asked from home.
+        let asked = match (target, switching, load_home()) {
+            (net::Target::Fastest, true, Some(city)) => {
+                log::event("attempt", &format!("conn={conn} connected already, so asking for the city Nord last chose from our own address (id {city})"));
+                net::Target::City(city)
+            }
+            _ => target.clone(),
+        };
+        let chosen = net::fetch_server(&asked).map(|pick| (pick, net::HANDSHAKE_TIMEOUT)).or_else(|e| {
+            match net::remembered_server(target).filter(|p| !switching && helpers::best_route(p.station).is_ok()) {
+                Some(pick) => {
+                    log::event("api", &format!("conn={conn} Nord's API did not answer; trying the server that worked last time for this place, {}", pick.hostname));
+                    Ok((pick, REMEMBERED_HANDSHAKE))
                 }
-                let place = s.place.clone();
-                let holding = s.kill_switch.is_some();
-                log::event("tunnel", if up { "exit node connected" } else { "exit node not answering" });
-                update(&|sh| {
-                    sh.phase = if up { Phase::Connected(place.clone()) } else { Phase::Reconnecting(place.clone()) };
-                    if !up {
-                        sh.notice = Some(if holding {
-                            "VPN connection lost. Internet is paused until it is back.".to_owned()
-                        } else {
-                            "VPN connection lost. Traffic is NOT protected: the kill switch is off.".to_owned()
-                        });
-                    }
+                None => Err(e),
+            }
+        });
+        if let (net::Target::Fastest, false, Ok((pick, _))) = (target, switching, &chosen) {
+            save_home(pick.city_id);
+        }
+        chosen
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn connected(&mut self, conn: u32, target: &net::Target, pick: &net::Pick, attempt: u32, started: Instant, switching: bool, quantum: bool, held_first: bool) {
+        let group = match target {
+            net::Target::Group(g) => Some(g.clone()),
+            _ => None,
+        };
+        net::lookups_work(true);
+        net::remember_server(target, pick);
+        if let Some(i) = self.intent.as_mut() {
+            i.pending = false;
+        }
+        if let Some(s) = self.session.as_mut() {
+            s.settled();
+            s.alternatives.clear();
+            s.group = group.clone();
+        }
+        let engaged = self.session.as_ref().is_some_and(|s| s.kill_switch.is_some());
+        crate::history::note(
+            if switching { crate::history::Kind::Switch } else { crate::history::Kind::Connect },
+            started.elapsed().as_millis(),
+            0,
+        );
+        log::event(
+            "connected",
+            &format!(
+                "conn={conn} host={} ip={} key={} place=\"{}\" load={}% took_ms={} attempt={attempt} post_quantum={} {}",
+                pick.hostname,
+                pick.station,
+                pick.key,
+                pick.place,
+                pick.load,
+                started.elapsed().as_millis(),
+                if quantum { "yes" } else { "no" },
+                match (switching, engaged, held_first) {
+                    (true, true, _) => "switched on the same adapter; kill switch held throughout",
+                    (true, false, _) => "switched on the same adapter; kill switch off",
+                    (false, true, true) => "kill switch held from the request",
+                    (false, true, false) => "kill switch engaged after the tunnel came up",
+                    (false, false, _) => "kill switch off",
+                }
+            ),
+        );
+        update(&self.shared, &|s| {
+            s.phase = Phase::Connected(pick.place.clone());
+            s.session = true;
+            s.at = pick.at;
+            s.current = Some(Current { country: pick.country_id, city: pick.city_id, group: group.clone() });
+            s.kill_switch_engaged = engaged;
+        });
+    }
+
+    fn not_connected(&mut self, conn: u32, label: &str, attempt: u32, started: Instant, why: &str) {
+        log::event("error", &format!("conn={conn} attempt {attempt} failed after {} ms: {why}", started.elapsed().as_millis()));
+        if self.session.is_some() {
+            // A failed switch keeps the adapter and the rules: with the
+            // kill switch on, the internet stays paused. It is not
+            // retried; the user chooses.
+            if let Some(i) = self.intent.as_mut() {
+                i.pending = false;
+            }
+            let holding = self.session.as_ref().is_some_and(|s| s.kill_switch.is_some());
+            update(&self.shared, &|s| {
+                s.phase = Phase::Failed(why.to_owned());
+                s.session = true;
+                s.at = None;
+                s.current = None;
+                s.kill_switch_engaged = holding;
+                s.notice = Some(if holding {
+                    format!("Could not connect: {why}. Internet is paused; choose a server or Disconnect.")
+                } else {
+                    format!("Could not connect: {why}")
+                });
+            });
+            return;
+        }
+        // No tunnel yet: keep the rules, try again soon. A failure within
+        // half a second means there is no network to try on. Asking again
+        // costs nothing, so ask often and be quick when the network
+        // returns.
+        let wait = if started.elapsed() < Duration::from_millis(500) {
+            NO_NETWORK_RETRY
+        } else {
+            RETRY_AFTER[(attempt as usize - 1).min(RETRY_AFTER.len() - 1)]
+        };
+        if let Some(i) = self.intent.as_mut() {
+            i.next = Instant::now() + Duration::from_secs(wait);
+        }
+        let holding = self.held.is_some();
+        log::event("waiting", &format!("next attempt in {wait} s; {}", if holding { "internet held closed" } else { "kill switch off, traffic not protected" }));
+        update(&self.shared, &|s| {
+            s.phase = Phase::Waiting(label.to_owned());
+            s.session = true;
+            s.at = None;
+            s.current = None;
+            s.kill_switch_engaged = holding;
+            // Said once, not at every retry.
+            if attempt == 1 {
+                s.notice = Some(if holding {
+                    format!("Not connected yet ({why}). Internet is paused and I keep trying; Disconnect to stop.")
+                } else {
+                    format!("Not connected yet ({why}). Still trying. Traffic is NOT protected: the kill switch is off.")
                 });
             }
+        });
+    }
+
+    /// News from the tunnel since the last pass.
+    fn tunnel_news(&mut self, by_backstop: bool) {
+        let Some(s) = self.session.as_mut() else { return };
+        let Some(up) = s.tunnel.poll() else { return };
+        untold(by_backstop, "news from the tunnel");
+        if up {
+            s.settled();
+        } else if s.down_since.is_none() {
+            s.down_since = Some(Instant::now());
         }
-        // Recover: the server has been silent long enough, so try the next
-        // similar one. One candidate per pass, so the menu stays usable.
-        let recover = shared.lock().map(|s| s.recover).unwrap_or(false);
-        if let Some(s) = session.as_mut() {
-            let silent = s.down_since.map(|t| t.elapsed()).unwrap_or_default();
-            if recover && !s.gave_up && silent >= RECOVER_AFTER {
-                let next = s.alternatives.iter().find(|p| !s.tried.contains(&p.hostname)).cloned();
-                match next {
-                    None => {
-                        s.gave_up = true;
-                        log::event("recover", &format!("no similar server left to try; still retrying {}", s.host));
-                        update(&|sh| {
-                            sh.notice = Some("No similar server to move to. Still retrying; choose another server or Disconnect.".to_owned());
-                        });
-                    }
-                    Some(pick) => {
-                        conn += 1;
-                        let started = Instant::now();
-                        s.tried.push(pick.hostname.clone());
-                        log::event(
-                            "recover",
-                            &format!("conn={conn} {} silent for {} s; trying {} ({})", s.host, silent.as_secs(), pick.hostname, pick.place),
-                        );
-                        update(&|sh| sh.phase = Phase::Connecting(format!("{} (similar server)", pick.place)));
-                        let result = switch(s, &pick, RECOVER_HANDSHAKE);
-                        let engaged = s.kill_switch.is_some();
-                        match result {
-                            Ok(()) => {
-                                s.settled();
-                                log::event(
-                                    "connected",
-                                    &format!(
-                                        "conn={conn} host={} ip={} key={} place=\"{}\" load={}% took_ms={} moved by recovery on the same adapter; {}",
-                                        pick.hostname,
-                                        pick.station,
-                                        pick.key,
-                                        pick.place,
-                                        pick.load,
-                                        started.elapsed().as_millis(),
-                                        if engaged { "kill switch held throughout" } else { "kill switch off" }
-                                    ),
-                                );
-                                let group = s.group.clone();
-                                update(&|sh| {
-                                    sh.phase = Phase::Connected(pick.place.clone());
-                                    sh.at = pick.at;
-                                    sh.current = Some(Current { country: pick.country_id, city: pick.city_id, group: group.clone() });
-                                    sh.notice = Some(format!("The server stopped answering. Moved to {} ({}).", pick.place, pick.hostname));
-                                });
-                            }
-                            Err(e) => {
-                                log::event("recover", &format!("conn={conn} {} did not answer: {e:#}", pick.hostname));
-                                update(&|sh| sh.phase = Phase::Reconnecting(pick.place.clone()));
-                            }
-                        }
-                    }
-                }
+        let place = s.place.clone();
+        let holding = s.kill_switch.is_some();
+        log::event("tunnel", if up { "exit node connected" } else { "exit node not answering" });
+        update(&self.shared, &|sh| {
+            sh.phase = if up { Phase::Connected(place.clone()) } else { Phase::Reconnecting(place.clone()) };
+            if !up {
+                sh.notice = Some(if holding {
+                    "VPN connection lost. Internet is paused until it is back.".to_owned()
+                } else {
+                    "VPN connection lost. Traffic is NOT protected: the kill switch is off.".to_owned()
+                });
             }
-            // Sample only while the server answers: the request goes
-            // through the tunnel.
-            let due = match s.sampled {
-                None => s.since.elapsed() >= FIRST_SAMPLE_AFTER,
-                Some(t) => t.elapsed() >= SAMPLE_EVERY,
-            };
-            if due && s.down_since.is_none() {
-                sample(conn, s);
+        });
+    }
+
+    /// The server has been silent long enough, so try the next similar
+    /// one. One candidate per pass, so the menu stays usable.
+    fn recover(&mut self) {
+        let wanted = self.shared.lock().map(|s| s.recover).unwrap_or(false);
+        let Some(s) = self.session.as_mut() else { return };
+        let silent = s.down_since.map(|t| t.elapsed()).unwrap_or_default();
+        if !wanted || s.gave_up || silent < RECOVER_AFTER {
+            return;
+        }
+        let Some(pick) = s.alternatives.iter().find(|p| !s.tried.contains(&p.hostname)).cloned() else {
+            s.gave_up = true;
+            log::event("recover", &format!("no similar server left to try; still retrying {}", s.host));
+            update(&self.shared, &|sh| {
+                sh.notice = Some("No similar server to move to. Still retrying; choose another server or Disconnect.".to_owned());
+            });
+            return;
+        };
+        self.conn += 1;
+        let conn = self.conn;
+        let started = Instant::now();
+        s.tried.push(pick.hostname.clone());
+        log::event("recover", &format!("conn={conn} {} silent for {} s; trying {} ({})", s.host, silent.as_secs(), pick.hostname, pick.place));
+        update(&self.shared, &|sh| sh.phase = Phase::Connecting(format!("{} (similar server)", pick.place)));
+        let result = switch(s, &pick, RECOVER_HANDSHAKE);
+        let engaged = s.kill_switch.is_some();
+        match result {
+            Ok(()) => {
+                s.settled();
+                log::event(
+                    "connected",
+                    &format!(
+                        "conn={conn} host={} ip={} key={} place=\"{}\" load={}% took_ms={} moved by recovery on the same adapter; {}",
+                        pick.hostname,
+                        pick.station,
+                        pick.key,
+                        pick.place,
+                        pick.load,
+                        started.elapsed().as_millis(),
+                        if engaged { "kill switch held throughout" } else { "kill switch off" }
+                    ),
+                );
+                let group = s.group.clone();
+                update(&self.shared, &|sh| {
+                    sh.phase = Phase::Connected(pick.place.clone());
+                    sh.at = pick.at;
+                    sh.current = Some(Current { country: pick.country_id, city: pick.city_id, group: group.clone() });
+                    sh.notice = Some(format!("The server stopped answering. Moved to {} ({}).", pick.place, pick.hostname));
+                });
+            }
+            Err(e) => {
+                log::event("recover", &format!("conn={conn} {} did not answer: {e:#}", pick.hostname));
+                update(&self.shared, &|sh| sh.phase = Phase::Reconnecting(pick.place.clone()));
             }
         }
-        if last_reference_check.elapsed() > REFERENCE_CHECK_EVERY {
-            last_reference_check = Instant::now();
-            if log::reference_due().is_some() {
-                match net::fetch_server(&net::Target::Fastest) {
-                    Ok(pick) => note_clock(pick.clock_offset),
-                    Err(e) => log::event("time-ref", &format!("refresh failed: {e:#}")),
-                }
+    }
+
+    /// Sample only while the server answers: the request goes through
+    /// the tunnel.
+    fn sample(&mut self) {
+        let conn = self.conn;
+        let Some(s) = self.session.as_mut() else { return };
+        let due = match s.sampled {
+            None => s.since.elapsed() >= FIRST_SAMPLE_AFTER,
+            Some(t) => t.elapsed() >= SAMPLE_EVERY,
+        };
+        if due && s.down_since.is_none() {
+            sample(conn, s);
+        }
+    }
+
+    /// Compare our clock with Nord's when the last comparison is stale.
+    fn check_clock(&mut self) {
+        if self.last_reference_check.elapsed() <= REFERENCE_CHECK_EVERY {
+            return;
+        }
+        self.last_reference_check = Instant::now();
+        if log::reference_due().is_some() {
+            match net::fetch_server(&net::Target::Fastest) {
+                Ok(pick) => note_clock(pick.clock_offset),
+                Err(e) => log::event("time-ref", &format!("refresh failed: {e:#}")),
             }
         }
     }
 }
-
