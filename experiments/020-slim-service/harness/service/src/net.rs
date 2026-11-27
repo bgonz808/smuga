@@ -182,7 +182,12 @@ fn api_get(path: &str, query: &[(&str, String)]) -> Result<crate::http::Reply> {
                 }
                 return Ok(response);
             }
-            Err(e) => last = anyhow!("{}", crate::proto::tidy(&format!("Nord's API at {ip}: {e}"), 160)),
+            Err(e) => {
+                // Each failure costs the user up to the time limit, so it
+                // is worth a line. The address is Nord's, not ours.
+                crate::log::event("api", &format!("no answer from {ip} after {} ms: {}", asked.elapsed().as_millis(), crate::proto::tidy(&format!("{e:#}"), 100)));
+                last = anyhow!("{}", crate::proto::tidy(&format!("Nord's API at {ip}: {e}"), 160));
+            }
         }
     }
     Err(last)

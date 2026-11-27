@@ -585,6 +585,10 @@ pub(crate) fn run(commands: mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>)
                 }
             }
             let held_first = held.is_some();
+            if held_first {
+                // Say so now: the menu reads this while we connect.
+                update(&|s| s.kill_switch_engaged = true);
+            }
             net::lookups_work(session.is_some() || held.is_none());
             // With a tunnel up, this request goes through it. If Nord
             // cannot be asked but the network is there (a route to the
