@@ -1,7 +1,7 @@
 # Experiment 019: cutting libtelio by rules
 
-Status: built and measured; the slim service has not been installed or
-run. Not part of the product.
+Status: built, measured, and run once on the owner's machine. Not part
+of the product.
 
 ## Question
 
@@ -72,8 +72,10 @@ By crate, before and after the ten rules (KiB):
 
 ## Not done
 
-- The slim service has not been run. A cut that removes something the
-  VPN path needs would show only then.
+- Run once only (2026-11-27, owner's machine): connect with post-quantum
+  2.8 s, switch on the same adapter 0.85 s, samples taken, disconnect
+  and release clean. Not run: kill of the service, network change, link
+  detection.
 - Rules inside `wg_controller.rs` for what remains. Not tried; the count
   is unknown.
 - The crates are still compiled and still in `Cargo.lock`, so advisory

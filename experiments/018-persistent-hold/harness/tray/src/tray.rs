@@ -24,8 +24,9 @@ use windows_sys::Win32::{
 
 use windows_sys::Win32::Graphics::Gdi::{
     CreateFontIndirectW, DeleteObject, DrawTextW, FillRect, GetDC, GetSysColor, GetSysColorBrush, GetTextExtentPoint32W,
-    GetTextMetricsW, ReleaseDC, SelectObject, SetBkMode, SetTextColor, DT_CENTER, DT_LEFT, DT_NOPREFIX, DT_SINGLELINE,
-    DT_VCENTER, HDC, LOGFONTW, TEXTMETRICW, TRANSPARENT,
+    CreateSolidBrush, ExcludeClipRect, GetStockObject, GetTextMetricsW, ReleaseDC, RoundRect, SelectObject, SetBkMode,
+    SetTextColor, DT_CENTER, DT_LEFT, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, HDC, LOGFONTW, NULL_PEN, TEXTMETRICW,
+    TRANSPARENT,
 };
 use windows_sys::Win32::UI::Controls::{DRAWITEMSTRUCT, MEASUREITEMSTRUCT, ODS_CHECKED, ODS_GRAYED, ODS_SELECTED, ODT_MENU};
 
@@ -53,7 +54,35 @@ struct Row {
     text: Vec<u16>,
     natural: i32,
     given: i32,
+    /// Opens another menu: we draw the arrow.
+    opens: bool,
 }
+
+/// Whether the menu now open is drawn dark: Windows lets us, and the
+/// user's app mode is dark. Set each time the menu opens.
+static DARK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+// Windows 11's dark menu, read off the screen: we draw the menus split
+// into columns ourselves (Windows draws those in its older, light style)
+// and they should not stand out from the ones Windows draws.
+const fn colour(r: u32, g: u32, b: u32) -> u32 {
+    r | g << 8 | b << 16
+}
+const DARK_BACK: u32 = colour(43, 43, 43);
+const DARK_HOVER: u32 = colour(61, 61, 61);
+const DARK_TEXT: u32 = colour(255, 255, 255);
+const DARK_GREY: u32 = colour(109, 109, 109);
+
+/// A brush made once and kept.
+fn kept_brush(slot: &AtomicUsize, rgb: u32) -> *mut core::ffi::c_void {
+    if slot.load(Ordering::Relaxed) == 0 {
+        // SAFETY: plain creation; never deleted, there are two.
+        slot.store(unsafe { CreateSolidBrush(rgb) } as usize, Ordering::Relaxed);
+    }
+    slot.load(Ordering::Relaxed) as *mut core::ffi::c_void
+}
+static BACK_BRUSH: AtomicUsize = AtomicUsize::new(0);
+static HOVER_BRUSH: AtomicUsize = AtomicUsize::new(0);
 
 /// Rows of the menu now open, indexed by each item's data; and the menu
 /// font with its line height and average character width.
@@ -84,8 +113,16 @@ fn gutter() -> i32 {
 /// left alone and keeps the new style.
 unsafe fn condense(menu: HMENU, rows: usize) {
     let count = GetMenuItemCount(menu).max(0) as usize;
-    if !CONDENSE || count <= rows {
+    let dark = DARK.load(Ordering::Relaxed);
+    if count <= rows || !(CONDENSE || dark) {
         return;
+    }
+    if dark {
+        let mut whole: MENUINFO = std::mem::zeroed();
+        whole.cbSize = std::mem::size_of::<MENUINFO>() as u32;
+        whole.fMask = MIM_BACKGROUND;
+        whole.hbrBack = kept_brush(&BACK_BRUSH, DARK_BACK);
+        SetMenuInfo(menu, &whole);
     }
     let mut metrics: NONCLIENTMETRICSW = std::mem::zeroed();
     metrics.cbSize = std::mem::size_of::<NONCLIENTMETRICSW>() as u32;
@@ -118,17 +155,18 @@ unsafe fn condense(menu: HMENU, rows: usize) {
         widths.sort_unstable_by(|a, b| b.cmp(a));
         let longest = widths[0];
         let third = *widths.get(2).unwrap_or(&longest);
-        let limit = third.max((longest as f32 * NARROWEST).ceil() as i32);
+        let limit = if CONDENSE { third.max((longest as f32 * NARROWEST).ceil() as i32) } else { longest };
         for (row, (text, natural)) in chunk.iter().enumerate() {
             let position = (column * rows + row) as u32;
             let mut info: MENUITEMINFOW = std::mem::zeroed();
             info.cbSize = std::mem::size_of::<MENUITEMINFOW>() as u32;
-            info.fMask = MIIM_FTYPE;
+            info.fMask = MIIM_FTYPE | MIIM_SUBMENU;
             GetMenuItemInfoW(menu, position, 1, &mut info);
+            let opens = !info.hSubMenu.is_null();
             info.fMask = MIIM_FTYPE | MIIM_DATA;
             info.fType |= MFT_OWNERDRAW;
             info.dwItemData = table.len();
-            table.push(Row { text: text.clone(), natural: *natural, given: (*natural).min(limit) });
+            table.push(Row { text: text.clone(), natural: *natural, given: (*natural).min(limit), opens });
             SetMenuItemInfoW(menu, position, 1, &info);
         }
     }
@@ -140,7 +178,7 @@ unsafe fn measure_row(item: &mut MEASUREITEMSTRUCT) {
     if let Some(row) = ROWS.lock().ok().and_then(|t| t.get(item.itemData).map(|r| r.given)) {
         // Windows adds room for the submenu arrow itself.
         item.itemWidth = (gutter() + row + 8) as u32;
-        item.itemHeight = (line + 8) as u32;
+        item.itemHeight = (line + if DARK.load(Ordering::Relaxed) { 10 } else { 8 }) as u32;
     }
 }
 
@@ -151,12 +189,27 @@ unsafe fn draw_row(item: &DRAWITEMSTRUCT) {
     let Some(row) = table.get(item.itemData) else { return };
     let selected = item.itemState & ODS_SELECTED != 0;
     let grey = item.itemState & ODS_GRAYED != 0;
-    FillRect(item.hDC, &item.rcItem, GetSysColorBrush(if selected { COLOR_MENUHILIGHT } else { COLOR_MENU }));
+    let dark = DARK.load(Ordering::Relaxed);
     SetBkMode(item.hDC, TRANSPARENT as i32);
-    SetTextColor(
-        item.hDC,
-        GetSysColor(if grey { COLOR_GRAYTEXT } else if selected { COLOR_HIGHLIGHTTEXT } else { COLOR_MENUTEXT }),
-    );
+    if dark {
+        FillRect(item.hDC, &item.rcItem, kept_brush(&BACK_BRUSH, DARK_BACK));
+        if selected && !grey {
+            // A rounded bar set in from the edges, as Windows 11 draws.
+            let brush = SelectObject(item.hDC, kept_brush(&HOVER_BRUSH, DARK_HOVER));
+            let pen = SelectObject(item.hDC, GetStockObject(NULL_PEN));
+            let r = item.rcItem;
+            RoundRect(item.hDC, r.left + 4, r.top + 1, r.right - 3, r.bottom, 8, 8);
+            SelectObject(item.hDC, pen);
+            SelectObject(item.hDC, brush);
+        }
+        SetTextColor(item.hDC, if grey { DARK_GREY } else { DARK_TEXT });
+    } else {
+        FillRect(item.hDC, &item.rcItem, GetSysColorBrush(if selected { COLOR_MENUHILIGHT } else { COLOR_MENU }));
+        SetTextColor(
+            item.hDC,
+            GetSysColor(if grey { COLOR_GRAYTEXT } else if selected { COLOR_HIGHLIGHTTEXT } else { COLOR_MENUTEXT }),
+        );
+    }
     let normal = CreateFontIndirectW(&face);
     let before = SelectObject(item.hDC, normal);
     if item.itemState & ODS_CHECKED != 0 {
@@ -185,6 +238,19 @@ unsafe fn draw_row(item: &DRAWITEMSTRUCT) {
     let mut place = item.rcItem;
     place.left += gutter();
     DrawTextW(item.hDC, row.text.as_ptr(), row.text.len() as i32, &mut place, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_NOPREFIX);
+    if dark {
+        if row.opens {
+            // Windows would draw its arrow in black after we return.
+            // Draw ours, in the normal font, and fence the row off.
+            SelectObject(item.hDC, normal);
+            let mut place = item.rcItem;
+            place.left = place.right - 22;
+            let arrow = [0x203Au16];
+            DrawTextW(item.hDC, arrow.as_ptr(), 1, &mut place, DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_NOPREFIX);
+        }
+        let r = item.rcItem;
+        ExcludeClipRect(item.hDC, r.left, r.top, r.right, r.bottom);
+    }
     SelectObject(item.hDC, before);
     DeleteObject(normal);
     if !narrow.is_null() {
@@ -424,6 +490,9 @@ fn show_menu(hwnd: HWND) {
     if let Ok(mut table) = ROWS.lock() {
         table.clear();
     }
+    DARK.store(FLUSH_MENU_THEMES.load(Ordering::Relaxed) != 0 && crate::apps_are_dark(), Ordering::Relaxed);
+    // Between columns Windows can draw a line, but only a light one.
+    let column_break = if DARK.load(Ordering::Relaxed) { MF_MENUBREAK } else { MF_MENUBARBREAK };
     let chosen = unsafe {
         let menu = CreatePopupMenu();
         let add = |m, flags, id: usize, text: &str| {
@@ -475,7 +544,7 @@ fn show_menu(hwnd: HWND) {
             let mut region_in_use = false;
             let rows = rows_per_column(countries.iter().filter(|c| c.region == index).count());
             for c in countries.iter().filter(|c| c.region == index) {
-                let column = if n > 0 && n % rows == 0 { MF_MENUBARBREAK } else { 0 };
+                let column = if n > 0 && n % rows == 0 { column_break } else { 0 };
                 n += 1;
                 let in_use = here_country != 0 && c.id == here_country;
                 region_in_use |= in_use;
@@ -488,7 +557,7 @@ fn show_menu(hwnd: HWND) {
                     let city_rows = rows_per_column(c.cities.len());
                     for (row, city) in c.cities.iter().enumerate() {
                         // The United States has 55: break into columns.
-                        let column = if row > 0 && row % city_rows == 0 { MF_MENUBARBREAK } else { 0 };
+                        let column = if row > 0 && row % city_rows == 0 { column_break } else { 0 };
                         let shown = city.shown();
                         target(cities, column | tick(in_use && city.id == here_city), &shown, Target::City(city.id), format!("{}, {shown}", c.name));
                     }

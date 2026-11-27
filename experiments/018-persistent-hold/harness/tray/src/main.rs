@@ -240,6 +240,18 @@ const CURRENT_USER: isize = 0x8000_0001u32 as i32 as isize;
 const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const RUN_VALUE: &str = "smuga-tray";
 
+/// Whether the user's "app mode" in Windows is dark.
+pub(crate) fn apps_are_dark() -> bool {
+    let (mut value, mut bytes) = (1u32, 4u32);
+    let key = tray::wide(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+    // SAFETY: NUL-terminated names; a four-byte buffer and its size.
+    // 0x10 = accept only a 32-bit number.
+    let found = unsafe {
+        RegGetValueW(CURRENT_USER, key.as_ptr(), tray::wide("AppsUseLightTheme").as_ptr(), 0x10, std::ptr::null_mut(), (&mut value as *mut u32).cast(), &mut bytes)
+    } == 0;
+    found && value == 0
+}
+
 /// What the Run entry should say: this program, quoted.
 fn run_command() -> Option<String> {
     Some(format!("\"{}\"", std::env::current_exe().ok()?.to_string_lossy()))

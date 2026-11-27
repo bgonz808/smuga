@@ -23,7 +23,7 @@ and never reused.
 | 016 | Can the proven pieces be assembled into a usable tray program? | Yes: 6.1 MB, connects in 1 to 2 s from a native menu, switches server in 1.1 s on the same adapter. Regions, cities, a 2.4 KB world map, recovery and sampling (the last two not yet seen working). One elevated process, which 017 splits |
 | 017 | Can the same features run as a SYSTEM service plus a tray with no elevation? | Yes: one UAC prompt to install, none after. Service 5.5 MB, tray 578 KB. Holds from the request and retries; 12 of 12 pipe checks. Rules vanish if the service dies |
 | 018 | Does the internet stay closed when the service dies, and does it resume? | Yes, on the owner's machine: service killed while connected, every request failed for about 12 s, then it reconnected to the same place unasked. In a virtual machine: rules survive a power cut and the service resumes; with a service that dies at every start nothing gets out until `unblock`, which works; uninstall leaves nothing |
-| 019 | Can a rules file cut the unused meshnet parts out of libtelio at build time? | Partly: ten rules save 381 KB (6.8%) and remove UPnP; about 410 KiB survives through `wg_controller.rs`. Slim build not yet run |
+| 019 | Can a rules file cut the unused meshnet parts out of libtelio at build time? | Partly: ten rules save 381 KB (6.8%) and remove UPnP; about 410 KiB survives through `wg_controller.rs`. Slim build connects, switches and disconnects |
 
 ## Folder shape
 
