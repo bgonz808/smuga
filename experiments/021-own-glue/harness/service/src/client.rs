@@ -173,6 +173,7 @@ async fn look_after(
                     // coming back" counts as not connected.
                     let up = event.state == NodeState::Connected && event.link_state != Some(LinkState::Down);
                     let _ = news.send(up);
+                    crate::worker::wake();
                 }
                 continue;
             }

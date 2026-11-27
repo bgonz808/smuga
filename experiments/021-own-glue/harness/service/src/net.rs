@@ -373,6 +373,7 @@ unsafe extern "system" fn address_changed(
     _kind: windows_sys::Win32::NetworkManagement::IpHelper::MIB_NOTIFICATION_TYPE,
 ) {
     NETWORK_CHANGED.store(true, Ordering::Relaxed);
+    crate::worker::wake();
 }
 
 /// Ask Windows to tell us when any adapter gains or loses an address:

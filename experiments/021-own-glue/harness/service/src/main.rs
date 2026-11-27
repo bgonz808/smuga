@@ -150,6 +150,7 @@ fn start() -> Result<(mpsc::Sender<Command>, std::thread::JoinHandle<()>)> {
     let (tx, rx) = mpsc::channel();
     let for_worker = shared.clone();
     let worker = std::thread::Builder::new().name(WORKER.into()).spawn(move || worker::run(rx, for_worker))?;
+    worker::set_waker(tx.clone());
     let shared_for_feed = shared.clone();
     let commands = Mutex::new(tx.clone());
     let handler = move |request: Request, who: pipe::Caller| -> Response {

@@ -29,6 +29,9 @@ pub(crate) enum Command {
     Recover(bool),
     /// Measure the tunnel's round trip now (someone has the menu open).
     Probe,
+    /// Nothing to do in itself: something happened that the worker
+    /// should look at now (news from the tunnel, a change of network).
+    Wake,
     /// The service is stopping.
     Quit,
 }
@@ -51,6 +54,35 @@ pub(crate) struct Shared {
     /// Goes up with every change; watchers wait on `CHANGED` for it.
     pub(crate) version: u64,
 }
+
+// ---- Waking the worker ----
+//
+// The worker sleeps until one of three things: a command, a `Wake` from
+// whoever has news for it, or the moment its next timed job is due. It
+// used to wake every half second and look. As a guard against a `Wake`
+// that is never sent or a timed job left out of the reckoning, it also
+// wakes every `BACKSTOP` while there is a tunnel or a request to connect,
+// and says so in the log if it then finds something it was not told of.
+
+static WAKER: std::sync::OnceLock<Mutex<mpsc::Sender<Command>>> = std::sync::OnceLock::new();
+
+/// Give the worker's own queue to those who will wake it.
+pub(crate) fn set_waker(commands: mpsc::Sender<Command>) {
+    let _ = WAKER.set(Mutex::new(commands));
+}
+
+/// Have the worker look now. Any thread; never blocks.
+pub(crate) fn wake() {
+    if let Some(Ok(commands)) = WAKER.get().map(|m| m.lock()) {
+        let _ = commands.send(Command::Wake);
+    }
+}
+
+const BACKSTOP: Duration = Duration::from_secs(30);
+/// Never loop faster than this, whatever the reckoning says: a job that
+/// stays "due" without being done must not spin the processor.
+const SHORTEST_SLEEP: Duration = Duration::from_millis(200);
+const REFERENCE_CHECK_EVERY: Duration = Duration::from_secs(600);
 
 /// Signalled, with `Shared` locked, whenever it changes.
 pub(crate) static CHANGED: std::sync::Condvar = std::sync::Condvar::new();
@@ -502,13 +534,41 @@ pub(crate) fn run(commands: mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>)
         if shared.lock().is_ok_and(|sh| sh.stats != stats) {
             update(&|sh| sh.stats = stats.clone());
         }
-        // With nothing connected and nothing asked for there is nothing
-        // to watch, so wake rarely; a request still wakes us at once.
-        let idle = session.is_none() && intent.is_none();
-        let command = match commands.recv_timeout(Duration::from_millis(if idle { 5000 } else { 500 })) {
+        // When the next timed job is due. Each entry here has its twin
+        // further down, where the job is done: a retry, moving to a
+        // similar server, a sample, the clock check.
+        let recovering = shared.lock().map(|s| s.recover).unwrap_or(false);
+        let mut due = vec![last_reference_check + REFERENCE_CHECK_EVERY];
+        if let Some(i) = intent.as_ref().filter(|i| i.pending) {
+            due.push(i.next);
+        }
+        if let Some(s) = session.as_ref() {
+            match s.down_since {
+                Some(since) if recovering && !s.gave_up => due.push(since + RECOVER_AFTER),
+                Some(_) => {}
+                None => due.push(match s.sampled {
+                    None => s.since + FIRST_SAMPLE_AFTER,
+                    Some(at) => at + SAMPLE_EVERY,
+                }),
+            }
+        }
+        let next = due.into_iter().min().unwrap_or_else(Instant::now);
+        let mut sleep = next.saturating_duration_since(Instant::now()).max(SHORTEST_SLEEP);
+        if session.is_some() || intent.is_some() {
+            sleep = sleep.min(BACKSTOP);
+        }
+        let command = match commands.recv_timeout(sleep) {
             Ok(c) => Some(c),
             Err(mpsc::RecvTimeoutError::Timeout) => None,
             Err(mpsc::RecvTimeoutError::Disconnected) => Some(Command::Quit),
+        };
+        // Woken by the backstop alone: no command and no job due. News
+        // found on such a pass is news nobody told us of.
+        let by_backstop = command.is_none() && Instant::now() < next;
+        let untold = |what: &str| {
+            if by_backstop {
+                log::event("warning", &format!("the backstop found {what} that no wake announced"));
+            }
         };
         match command {
             Some(Command::Connect(target, label)) => {
@@ -588,6 +648,7 @@ pub(crate) fn run(commands: mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>)
                 }
                 continue;
             }
+            Some(Command::Wake) => {}
             Some(Command::Quit) => {
                 // An orderly stop (upgrade, shutdown, uninstall) releases:
                 // only a run that dies leaves its rules behind.
@@ -603,7 +664,11 @@ pub(crate) fn run(commands: mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>)
         }
         // The network changed while we wait to connect: do not sit out
         // the timer, try now (in a second, to let the adapter settle).
-        if net::network_changed() && session.is_none() {
+        let network_changed = net::network_changed();
+        if network_changed {
+            untold("a change of network");
+        }
+        if network_changed && session.is_none() {
             if let Some(i) = intent.as_mut().filter(|i| i.pending) {
                 let soon = Instant::now() + Duration::from_secs(1);
                 if i.next > soon {
@@ -807,6 +872,7 @@ pub(crate) fn run(commands: mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>)
         // News from the tunnel since the last pass.
         if let Some(s) = session.as_mut() {
             if let Some(up) = s.tunnel.poll() {
+                untold("news from the tunnel");
                 if up {
                     s.settled();
                 } else if s.down_since.is_none() {
@@ -895,7 +961,7 @@ pub(crate) fn run(commands: mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>)
                 sample(conn, s);
             }
         }
-        if last_reference_check.elapsed() > Duration::from_secs(600) {
+        if last_reference_check.elapsed() > REFERENCE_CHECK_EVERY {
             last_reference_check = Instant::now();
             if log::reference_due().is_some() {
                 match net::fetch_server(&net::Target::Fastest) {
