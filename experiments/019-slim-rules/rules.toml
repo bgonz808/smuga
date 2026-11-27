@@ -8,8 +8,11 @@
 #
 # Two kinds of cut, both judged by the compiler and not by us:
 #
-#   constant  a condition is made constant, so the branch behind it and
-#             whatever only that branch reaches is dropped;
+#   removed   a statement or function gets `#[cfg(any())]`, which is
+#             never true, so it is not compiled at all (a function gets
+#             a short stand-in of the same name first);
+#   constant  a value is fixed inside a function ("this argument is
+#             always none");
 #   never     a part is given a field of a type that has no values
 #             (`Never`), so the part cannot exist, and every "if it
 #             exists" elsewhere in libtelio is dropped without a rule of
@@ -67,7 +70,7 @@ fn cut<T>(_: T) -> Cut<T> {
 
 [[rule]]
 name = "meshnet-start"
-kind = "constant"
+kind = "removed"
 why = "Relay, UDP proxy, NAT traversal (STUN, UPnP) and multicast all start here, and only for meshnet."
 file = "crates/telio-core/src/device.rs"
 find = """
@@ -75,9 +78,12 @@ find = """
 """
 replace = """
     async fn start_meshnet_entities(&mut self) -> Result<MeshnetEntities> {
-        if SMUGA_SLIM {
-            return Err(ErrorVariant::MeshnetUnavailableWithPQ.into());
-        }
+        // smuga: cut. The error is never seen: nothing of ours asks for this.
+        Err(ErrorVariant::MeshnetUnavailableWithPQ.into())
+    }
+
+    #[cfg(any())] // smuga: never true, so the original below is not compiled
+    async fn start_meshnet_entities_cut(&mut self) -> Result<MeshnetEntities> {
 """
 
 [[rule]]
@@ -98,35 +104,21 @@ replace = """
 """
 
 [[rule]]
-name = "meshnet-made"
-kind = "never"
-why = "The one place the meshnet parts are put together."
-file = "crates/telio-core/src/device.rs"
-find = """
-            starcast,
-            session_keeper,
-        })
-"""
-replace = """
-            starcast,
-            session_keeper,
-            cut: unreachable!("cut from the smuga build"),
-        })
-"""
-
-[[rule]]
 name = "dns-start"
-kind = "constant"
+kind = "removed"
 why = "The DNS server for meshnet names. We hand Windows Nord's resolvers instead."
 file = "crates/telio-core/src/device.rs"
 find = """
     async fn start_dns(&mut self, upstream_dns_servers: &[IpAddr]) -> Result {
 """
 replace = """
-    async fn start_dns(&mut self, upstream_dns_servers: &[IpAddr]) -> Result {
-        if SMUGA_SLIM {
-            return Err(ErrorVariant::MeshnetUnavailableWithPQ.into());
-        }
+    async fn start_dns(&mut self, _upstream_dns_servers: &[IpAddr]) -> Result {
+        // smuga: cut. The error is never seen: nothing of ours asks for this.
+        Err(ErrorVariant::MeshnetUnavailableWithPQ.into())
+    }
+
+    #[cfg(any())] // smuga: never true, so the original below is not compiled
+    async fn start_dns_cut(&mut self, upstream_dns_servers: &[IpAddr]) -> Result {
 """
 
 [[rule]]
@@ -144,20 +136,8 @@ replace = """
 """
 
 [[rule]]
-name = "dns-made"
-kind = "never"
-why = "The one place the DNS server is kept."
-file = "crates/telio-core/src/device.rs"
-find = """
-                dns_entity.resolver = Some(dns);
-"""
-replace = """
-                dns_entity.resolver = Some(cut(dns));
-"""
-
-[[rule]]
 name = "telemetry-start"
-kind = "constant"
+kind = "removed"
 why = "Nurse collects figures for Nord's analytics library, which we do not have."
 file = "crates/telio-core/src/device.rs"
 find = """
@@ -165,9 +145,8 @@ find = """
 """
 replace = """
         let nurse: Option<Cut<Arc<Nurse>>> = None;
-        let _nurse_cut = if SMUGA_SLIM {
-            None
-        } else if telio_lana::is_lana_initialized() {
+        #[cfg(any())] // smuga: never true, so the statement is not compiled
+        let _nurse_cut = if telio_lana::is_lana_initialized() {
 """
 
 [[rule]]
