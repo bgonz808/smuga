@@ -192,6 +192,57 @@ unsafe fn draw_row(item: &DRAWITEMSTRUCT) {
     }
 }
 
+// ---- Dark menus ----
+//
+// Windows draws a classic program's menus light unless the program says
+// it can take dark ones. The only way to say so is two functions that
+// uxtheme.dll exports by number and Microsoft does not document (they
+// are what Explorer and many programs use; Windows 10 1903 and later).
+// With them the menu follows the "app mode" setting. If either is
+// missing we keep the light menu.
+
+type SetPreferredAppMode = unsafe extern "system" fn(i32) -> i32;
+type FlushMenuThemes = unsafe extern "system" fn();
+const UXTHEME_SET_PREFERRED_APP_MODE: usize = 135;
+const UXTHEME_FLUSH_MENU_THEMES: usize = 136;
+/// "Dark when the user's setting is dark."
+const APP_MODE_ALLOW_DARK: i32 = 1;
+static FLUSH_MENU_THEMES: AtomicUsize = AtomicUsize::new(0);
+
+/// Say that our menus may be dark. Before any window exists.
+fn allow_dark_menus() {
+    use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32};
+    // SAFETY: the library is loaded from System32 only. An export looked
+    // up by number is passed as a pointer whose value is the number. The
+    // two signatures are the ones in use since Windows 10 1903.
+    let how = unsafe {
+        let library = LoadLibraryExW(wide("uxtheme.dll").as_ptr(), std::ptr::null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32);
+        let find = |number: usize| if library.is_null() { None } else { GetProcAddress(library, number as *const u8) };
+        match (find(UXTHEME_SET_PREFERRED_APP_MODE), find(UXTHEME_FLUSH_MENU_THEMES)) {
+            (Some(set), Some(flush)) => {
+                let set: SetPreferredAppMode = std::mem::transmute(set);
+                set(APP_MODE_ALLOW_DARK);
+                FLUSH_MENU_THEMES.store(flush as usize, Ordering::Relaxed);
+                flush_menu_themes();
+                "follow the Windows app mode"
+            }
+            _ => "stay light: this Windows lacks the two uxtheme functions",
+        }
+    };
+    crate::log::event("menu", how);
+}
+
+/// Have Windows look at the setting again. At start, and when the user
+/// changes light or dark while we run.
+fn flush_menu_themes() {
+    let flush = FLUSH_MENU_THEMES.load(Ordering::Relaxed);
+    if flush != 0 {
+        // SAFETY: the address `allow_dark_menus` found, of a function
+        // that takes and returns nothing.
+        unsafe { std::mem::transmute::<usize, FlushMenuThemes>(flush)() };
+    }
+}
+
 const WM_TRAY: u32 = WM_APP + 1;
 /// Posted by the worker thread when the shared state changed.
 const WM_STATE: u32 = WM_APP + 2;
@@ -586,6 +637,11 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, wparam: WPARAM, 
             }
             0
         }
+        // A setting changed; light or dark may be the one.
+        WM_SETTINGCHANGE => {
+            flush_menu_themes();
+            DefWindowProcW(hwnd, message, wparam, lparam)
+        }
         // Asked to close from outside (the installer does, before it
         // replaces this program): the same orderly path as Quit.
         WM_CLOSE => {
@@ -611,6 +667,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, wparam: WPARAM, 
 /// Create the icon and run the message loop until Quit.
 pub(crate) fn run(commands: Sender<Command>, shared: Arc<Mutex<Shared>>) -> anyhow::Result<()> {
     let _ = APP.set(App { commands: Mutex::new(commands), shared });
+    allow_dark_menus();
     let class = wide("smuga-tray-poc");
     // SAFETY: standard window-class registration and message loop; every
     // pointer passed outlives its call.
