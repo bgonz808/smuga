@@ -320,6 +320,11 @@ fn main() {
     // monitor, version 2"), so the map is sharp instead of stretched.
     // SAFETY: a documented constant; failure leaves the default.
     unsafe { SetProcessDpiAwarenessContext(-4) };
+    // Libraries asked for by name while running come from System32 only.
+    // SAFETY: a documented flag; failure leaves the default.
+    unsafe {
+        windows_sys::Win32::System::LibraryLoader::SetDefaultDllDirectories(windows_sys::Win32::System::LibraryLoader::LOAD_LIBRARY_SEARCH_SYSTEM32)
+    };
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     if let [flag, value] = arguments.as_slice() {
         if flag == "--kill-switch" && (value == "on" || value == "off") {

@@ -276,3 +276,31 @@ Not done:
 - **The standard library's program launcher is still linked** (about
   30 KB): Nord's WireGuard crate calls `netsh` to flush the DNS cache.
 - **The log is still readable by every user.** Kept for now, by choice.
+
+## Library search and control-flow guard (built 2026-11-27, not yet installed)
+
+- **Library search is System32 only** in both programs, for anything
+  asked for by name at run time; our own folder is no longer searched.
+  This covers what `wireguard.dll` brings in later by itself
+  (`version.dll`, `nci.dll`, `iphlpapi.dll`, `cfgmgr32.dll` and others).
+  Tried outside the service with this setting: `wireguard.dll` by bare
+  name fails before the preload (error 126) and returns the preloaded
+  module after it, which is how libtelio asks for it.
+- **Control-flow guard is on** in both programs (the bit is set in each
+  file). Cost: service 1,177,088 to 1,189,376 bytes, tray 513,536 to
+  518,144. The prebuilt standard library is not instrumented.
+
+### WireGuard's driver: what was found
+
+- This computer has driver 0.10.0 installed (`System32\drivers` and
+  the driver store); our `wireguard.dll` is 0.10.1; no WireGuard
+  application is installed; Tailscale uses `wintun.dll`, a different
+  driver.
+- The driver is one per computer, shared by every program that uses
+  wireguard-nt. From `api/driver.c` in wireguard-nt: the DLL installs
+  its embedded driver only if no installed one is as new (date, then
+  version); it never downgrades; it does remove an older one, first
+  disabling WireGuard adapters and waiting for the old driver to
+  unload.
+- wireguard-nt's README: "Install the wireguard.dll file side-by-side
+  with your application."

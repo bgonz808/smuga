@@ -5,4 +5,7 @@
 # table are looked for in System32 only, never in the program's own
 # folder or the current one. wireguard.dll is not in that table: the
 # service loads it itself, by its full path.
-rustflags = ["-C", "target-feature=+crt-static", "-C", "link-arg=/DEPENDENTLOADFLAG:0x800"]
+# control-flow-guard: Windows checks, at each indirect call in our code
+# and our dependencies' code, that the target is a real function start.
+# The standard library comes prebuilt without those checks.
+rustflags = ["-C", "target-feature=+crt-static", "-C", "link-arg=/DEPENDENTLOADFLAG:0x800", "-C", "control-flow-guard=yes"]

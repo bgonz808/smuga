@@ -87,7 +87,7 @@ fn install_dir() -> Result<PathBuf> {
 fn dll_defences() -> Result<()> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::System::LibraryLoader::{
-        LoadLibraryExW, SetDefaultDllDirectories, LOAD_LIBRARY_SEARCH_APPLICATION_DIR, LOAD_LIBRARY_SEARCH_SYSTEM32,
+        LoadLibraryExW, SetDefaultDllDirectories, LOAD_LIBRARY_SEARCH_SYSTEM32,
     };
     let dll = std::env::current_exe()?.parent().context("exe has no folder")?.join("wireguard.dll");
     if !dll.exists() {
@@ -97,7 +97,14 @@ fn dll_defences() -> Result<()> {
     // SAFETY: plain flags; NUL-terminated absolute path. The module handle
     // is kept for the life of the process on purpose.
     unsafe {
-        if SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_APPLICATION_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32) == 0 {
+        // System32 only, for every library asked for by name from here
+        // on, including those wireguard.dll brings in later by itself.
+        // Our own folder is not searched: wireguard.dll is the one file
+        // we need from it, and it is loaded just below by its full path.
+        // libtelio later asks for "wireguard.dll" by bare name and gets
+        // this loaded copy (tried with this search setting: the bare name
+        // fails before the preload and returns the same module after).
+        if SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32) == 0 {
             bail!("SetDefaultDllDirectories failed");
         }
         if LoadLibraryExW(wide.as_ptr(), std::ptr::null_mut(), 0).is_null() {
