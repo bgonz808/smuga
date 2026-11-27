@@ -1,6 +1,7 @@
 # Experiment 021: our own glue in place of `telio-core`
 
-Status: built; not yet installed or run. Not part of the product.
+Status: installed and run once on the owner's machine. Not part of the
+product.
 
 ## Question
 
@@ -61,6 +62,45 @@ own).
 | Experiment 021, `winhttp` | 1,209,856 bytes |
 
 The tray is unchanged (512,512 bytes).
+
+## First run (2026-11-27, owner's machine)
+
+```
+kill-switch: holding from the request, before any tunnel: 41 filters
+adapter: conn=1 created 'smuga'
+post-quantum: keys agreed with the server; tunnel key and preshared key set
+connected: conn=1 host=us12573.nordvpn.com ... took_ms=2062 attempt=1 post_quantum=yes
+post-quantum: preshared key renewed        (13:49)
+post-quantum: preshared key renewed        (13:51)
+user: disconnect
+tunnel: down; adapter and routes removed
+```
+
+Keys were agreed before the server was added, the connection held
+through two renewals, and the disconnect was clean. This is what the
+glue asked for and what the adapter reported; it is not yet a capture
+of the packets.
+
+Audit (`scripts/audit.py`, windows of about 69 s), service:
+
+| State | Threads (that ran), 020 | 021 | Context switches, 020 | 021 | Private working set, 020 | 021 |
+|---|---|---|---|---|---|---|
+| Idle | 13 (2) | 13 (1) | 16 | 15 | 1.8 MB | 3.3 MB |
+| Connected, nobody looking | 40 (9) | 20 (7) | 453 | 395 | 4.3 MB | 3.9 MB |
+| Connected, asked every second | 41 (13) | 20 (12) | 1,122 | 1,096 | 4.5 MB | 3.7 MB |
+| After disconnect | 19 (3) | 17 (3) | 23 | 17 | 3.6 MB | 3.3 MB |
+
+- Threads while connected halved, as intended. Context switches fell
+  by an eighth only: the threads that went were mostly asleep.
+- Of the 395 switches a minute that remain, about 140 are our own
+  worker, which wakes every half second while a tunnel is up to look
+  for news; the adapter's own polling (once a second) is most of the
+  rest. The first is ours to remove.
+- The idle figure here was taken after a session; 020's 1.8 MB was
+  before any.
+
+The tray was at 0 context switches in three of four windows, 2.3 to
+5.8 MB working set, 0.9 to 1.4 MB private.
 
 ## To check when it runs
 
