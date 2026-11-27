@@ -142,12 +142,14 @@ fn start() -> Result<(mpsc::Sender<Command>, std::thread::JoinHandle<()>)> {
         // that saw the earlier service's messages.
         step: None,
         stats: None,
+        version: 1,
         notices: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0),
         last_notice: None,
     }));
     let (tx, rx) = mpsc::channel();
     let for_worker = shared.clone();
     let worker = std::thread::Builder::new().name(WORKER.into()).spawn(move || worker::run(rx, for_worker))?;
+    let shared_for_feed = shared.clone();
     let commands = Mutex::new(tx.clone());
     let handler = move |request: Request, who: pipe::Caller| -> Response {
         let send = |command: Command| match commands.lock().map(|tx| tx.send(command)) {
@@ -156,21 +158,11 @@ fn start() -> Result<(mpsc::Sender<Command>, std::thread::JoinHandle<()>)> {
         };
         match request {
             Request::Status => match shared.lock() {
-                Ok(s) => Response::Status(Status {
-                    phase: s.phase.clone(),
-                    session: s.session,
-                    at: s.at,
-                    current: s.current.clone(),
-                    kill_switch: s.kill_switch,
-                    kill_switch_engaged: s.kill_switch_engaged,
-                    recover: s.recover,
-                    notice: s.last_notice.clone(),
-                    service_version: option_env!("SMUGA_COMMIT").unwrap_or("unknown").to_owned(),
-                    step: s.step.clone(),
-                    stats: s.stats.clone(),
-                }),
+                Ok(s) => Response::Status(status_of(&s)),
                 Err(_) => Response::Refused("status not available".into()),
             },
+            // Answered by the pipe itself, which keeps the connection.
+            Request::Watch => Response::Refused("not on this pipe".into()),
             Request::Connect { target, label } => {
                 if let proto::Target::Group(group) = &target {
                     if !proto::GROUPS.contains(&group.as_str()) {
@@ -193,15 +185,47 @@ fn start() -> Result<(mpsc::Sender<Command>, std::thread::JoinHandle<()>)> {
         }
     };
     let handler: Arc<dyn Fn(Request, pipe::Caller) -> Response + Send + Sync> = Arc::new(handler);
-    for (name, sddl, limits) in [(proto::PIPE, pipe::USER_SDDL, true), (proto::PIPE_ADMIN, pipe::ADMIN_SDDL, false)] {
-        let handler = handler.clone();
-        std::thread::spawn(move || {
-            if let Err(e) = pipe::serve(name, sddl, limits, handler) {
-                log::event("error", &format!("pipe {name}: {e:#}"));
+    // For `Watch`: wait until the status is not the one the client has,
+    // or until told to stop. No timer: an idle service does not wake.
+    let (for_feed, for_wake) = (shared_for_feed.clone(), shared_for_feed.clone());
+    let feed = Arc::new(pipe::Feed {
+        next: Box::new(move |seen, stop| {
+            let mut s = for_feed.lock().ok()?;
+            while s.version == seen && !stop.load(Ordering::Relaxed) {
+                s = worker::CHANGED.wait(s).ok()?;
             }
-        });
+            (!stop.load(Ordering::Relaxed)).then(|| (s.version, Response::Status(status_of(&s))))
+        }),
+        // With the lock held, so a waiter between its check and its
+        // wait cannot miss this.
+        wake: Box::new(move || {
+            let _held = for_wake.lock();
+            worker::CHANGED.notify_all();
+        }),
+    });
+    for (name, sddl, ordinary) in [(proto::PIPE, pipe::USER_SDDL, true), (proto::PIPE_ADMIN, pipe::ADMIN_SDDL, false)] {
+        if let Err(e) = pipe::serve(name, sddl, ordinary, handler.clone(), feed.clone()) {
+            log::event("error", &format!("pipe {name}: {e:#}"));
+        }
     }
     Ok((tx, worker))
+}
+
+/// What clients are told, from what the worker has written.
+fn status_of(s: &Shared) -> Status {
+    Status {
+        phase: s.phase.clone(),
+        session: s.session,
+        at: s.at,
+        current: s.current.clone(),
+        kill_switch: s.kill_switch,
+        kill_switch_engaged: s.kill_switch_engaged,
+        recover: s.recover,
+        notice: s.last_notice.clone(),
+        service_version: option_env!("SMUGA_COMMIT").unwrap_or("unknown").to_owned(),
+        step: s.step.clone(),
+        stats: s.stats.clone(),
+    }
 }
 
 // ---- Under the service manager ----

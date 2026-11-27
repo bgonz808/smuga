@@ -32,9 +32,6 @@ use std::{
 pub(crate) use proto::{Current, Phase};
 use proto::{Request, Response};
 
-const POLL_LIVELY: Duration = Duration::from_secs(1);
-const POLL_SETTLED: Duration = Duration::from_secs(5);
-const LIVELY_AFTER_REQUEST: Duration = Duration::from_secs(15);
 
 pub(crate) enum Command {
     /// Connect to Nord's recommendation for the target; the label is for display.
@@ -43,8 +40,6 @@ pub(crate) enum Command {
     /// Needs an administrator: the tray starts an elevated copy of itself.
     KillSwitch(bool),
     Recover(bool),
-    /// The user is looking (pointer over the icon): ask for the status now.
-    Refresh,
     /// The menu is open: have the service measure the round trip now.
     Probe,
     /// Close the icon. The service, and any connection, stay as they are.
@@ -123,8 +118,7 @@ fn ask_elevated(on: bool) {
     unsafe { ShellExecuteW(std::ptr::null_mut(), verb.as_ptr(), exe.as_ptr(), arguments.as_ptr(), std::ptr::null(), 1) };
 }
 
-/// Sends the menu's commands to the service and keeps `shared` in step
-/// with the service's status.
+/// Sends the menu's commands to the service. Sleeps until there is one.
 fn link(commands: mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>) {
     let update = |f: &dyn Fn(&mut Shared)| {
         if let Ok(mut s) = shared.lock() {
@@ -146,21 +140,8 @@ fn link(commands: mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>) {
             }
         }
     };
-    // The number of the last message shown; None until the first status,
-    // so a message from before the tray started is not shown again.
-    let mut seen: Option<u64> = None;
-    // Ask every second while something is changing or was just asked
-    // for, and every five seconds otherwise. Each ask costs the service
-    // a connection and two threads.
-    let mut lively_until = std::time::Instant::now() + LIVELY_AFTER_REQUEST;
-    let mut settled = false;
     loop {
-        let wait = if settled && std::time::Instant::now() > lively_until { POLL_SETTLED } else { POLL_LIVELY };
-        let command = commands.recv_timeout(wait);
-        if !matches!(command, Err(mpsc::RecvTimeoutError::Timeout) | Ok(Command::Refresh | Command::Probe)) {
-            lively_until = std::time::Instant::now() + LIVELY_AFTER_REQUEST;
-        }
-        match command {
+        match commands.recv() {
             Ok(Command::Connect(target, label)) => {
                 if target != net::Target::Fastest {
                     update(&|s| {
@@ -175,68 +156,74 @@ fn link(commands: mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>) {
             Ok(Command::Disconnect) => ask(Request::Disconnect),
             Ok(Command::Recover(on)) => ask(Request::Recover { on }),
             Ok(Command::KillSwitch(on)) => ask_elevated(on),
-            Ok(Command::Refresh) => {}
             // Not logged: once a second while the menu is open.
             Ok(Command::Probe) => {
                 let _ = link::request(&Request::Probe);
             }
-            Ok(Command::Quit) | Err(mpsc::RecvTimeoutError::Disconnected) => {
+            Ok(Command::Quit) | Err(_) => {
                 update(&|s| s.quit = true);
                 return;
             }
-            Err(mpsc::RecvTimeoutError::Timeout) => {}
         }
+    }
+}
+
+/// Keeps `shared` in step with the service. The service sends the status
+/// when it changes (`link::watch`), so there is no asking by timer: with
+/// nothing changing, this thread sleeps. Only while the service cannot
+/// be reached does it wake, every five seconds, to try again.
+fn follow(shared: Arc<Mutex<Shared>>) {
+    // The number of the last message shown; None until the first status,
+    // so a message from before the tray started is not shown again.
+    let mut seen: Option<u64> = None;
+    let mut take = |status: proto::Status| {
+        let number = status.notice.as_ref().map(|(n, _)| *n).unwrap_or(0);
+        let fresh = seen.is_some_and(|s| number > s);
+        seen = Some(number);
+        if let Ok(mut s) = shared.lock() {
+            s.phase = status.phase;
+            s.session = status.session;
+            s.at = status.at;
+            s.current = status.current;
+            s.kill_switch = status.kill_switch;
+            s.kill_switch_engaged = status.kill_switch_engaged;
+            s.recover = status.recover;
+            s.step = status.step;
+            s.stats = status.stats;
+            if fresh {
+                s.notice = status.notice.map(|(_, text)| text);
+            }
+        }
+        tray::state_changed();
+    };
+    let mut said = String::new();
+    loop {
+        let ended = link::watch(&mut take);
+        if shared.lock().is_ok_and(|s| s.quit) {
+            return;
+        }
+        let why = proto::tidy(&format!("{:#}", ended.err().unwrap_or_else(|| anyhow::anyhow!("the connection ended"))), 120);
+        if why != said {
+            log::event("service", &format!("not following: {why}"));
+            said = why.clone();
+        }
+        // Refused a place among the watchers (two sign-in sessions have
+        // them already), or between two services: ask the old way, once,
+        // so the menu is right; and say "no service" only if that fails.
         match link::request(&Request::Status) {
-            Ok(Response::Status(status)) => {
-                let number = status.notice.as_ref().map(|(n, _)| *n).unwrap_or(0);
-                let fresh = seen.is_some_and(|s| number > s);
-                seen = Some(number);
-                settled = matches!(status.phase, Phase::Connected(_) | Phase::Disconnected);
-                let same = shared.lock().is_ok_and(|s| {
-                    s.phase == status.phase
-                        && s.session == status.session
-                        && s.at == status.at
-                        && s.current == status.current
-                        && s.kill_switch == status.kill_switch
-                        && s.kill_switch_engaged == status.kill_switch_engaged
-                        && s.recover == status.recover
-                        && s.step == status.step
-                        && s.stats == status.stats
-                });
-                if same && !fresh {
-                    continue;
+            Ok(Response::Status(status)) => take(status),
+            _ => {
+                if let Ok(mut s) = shared.lock() {
+                    s.phase = Phase::NoService(why);
+                    s.session = false;
+                    s.at = None;
+                    s.current = None;
+                    s.kill_switch_engaged = false;
                 }
-                update(&|s| {
-                    s.phase = status.phase.clone();
-                    s.session = status.session;
-                    s.at = status.at;
-                    s.current = status.current.clone();
-                    s.kill_switch = status.kill_switch;
-                    s.kill_switch_engaged = status.kill_switch_engaged;
-                    s.recover = status.recover;
-                    s.step = status.step.clone();
-                    s.stats = status.stats.clone();
-                    if fresh {
-                        s.notice = status.notice.as_ref().map(|(_, text)| text.clone());
-                    }
-                });
-            }
-            Ok(_) => {}
-            Err(e) => {
-                settled = false;
-                let why = proto::tidy(&format!("{e:#}"), 120);
-                let changed = shared.lock().map(|s| s.phase != Phase::NoService(why.clone())).unwrap_or(false);
-                if changed {
-                    update(&|s| {
-                        s.phase = Phase::NoService(why.clone());
-                        s.session = false;
-                        s.at = None;
-                        s.current = None;
-                        s.kill_switch_engaged = false;
-                    });
-                }
+                tray::state_changed();
             }
         }
+        std::thread::sleep(Duration::from_secs(5));
     }
 }
 
@@ -382,6 +369,7 @@ fn main() {
                 s.countries = list;
             }
             tray::state_changed();
+            tray::trim_soon();
             return;
         }
         std::thread::sleep(Duration::from_secs(30));
@@ -389,6 +377,8 @@ fn main() {
     let (tx, rx) = mpsc::channel();
     let for_link = shared.clone();
     let worker = std::thread::spawn(move || link(rx, for_link));
+    let for_follow = shared.clone();
+    std::thread::spawn(move || follow(for_follow));
     let _ = tray::run(tx, shared);
     let _ = worker.join();
 }

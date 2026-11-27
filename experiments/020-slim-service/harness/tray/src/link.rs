@@ -1,4 +1,6 @@
-//! The tray's end of the pipe: one request, one reply, per connection.
+//! The tray's end of the pipe: one request and one reply per connection,
+//! and one connection kept open on which the service sends the status
+//! each time it changes.
 
 use std::path::PathBuf;
 
@@ -110,34 +112,60 @@ fn check_server(pipe: &Pipe) -> Result<()> {
     }
 }
 
+fn send(pipe: &Pipe, request: &Request) -> Result<()> {
+    let mut line = serde_json::to_string(request)?;
+    line.push('\n');
+    let mut count = 0u32;
+    // SAFETY: the buffer and count outlive the call.
+    if unsafe { WriteFile(pipe.0, line.as_ptr(), line.len() as u32, &mut count, std::ptr::null_mut()) } == 0 {
+        bail!("could not send: {}", std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+/// The next line the service sends. `pending` carries what has been read
+/// beyond it, for the next call. Blocks until a whole line is there.
+fn read_reply(pipe: &Pipe, pending: &mut Vec<u8>) -> Result<Response> {
+    let mut chunk = [0u8; 1024];
+    loop {
+        if let Some(end) = pending.iter().position(|b| *b == b'\n') {
+            let line: Vec<u8> = pending.drain(..=end).collect();
+            return serde_json::from_slice(&line[..end]).context("the reply was not understood");
+        }
+        if pending.len() > MAX_REPLY {
+            bail!("the reply is too long");
+        }
+        let mut count = 0u32;
+        // SAFETY: the buffer and count outlive the call.
+        if unsafe { ReadFile(pipe.0, chunk.as_mut_ptr(), chunk.len() as u32, &mut count, std::ptr::null_mut()) } == 0 || count == 0 {
+            bail!("the service closed the connection");
+        }
+        pending.extend_from_slice(&chunk[..count as usize]);
+    }
+}
+
 pub(crate) fn request(request: &Request) -> Result<Response> {
     // What needs an administrator goes by the administrators' pipe.
     let pipe = open(matches!(request, Request::KillSwitch { .. }))?;
     check_server(&pipe)?;
-    let mut line = serde_json::to_string(request)?;
-    line.push('\n');
-    let mut count = 0u32;
-    // SAFETY: buffers and counts outlive the calls.
-    unsafe {
-        if WriteFile(pipe.0, line.as_ptr(), line.len() as u32, &mut count, std::ptr::null_mut()) == 0 {
-            bail!("could not send: {}", std::io::Error::last_os_error());
-        }
-    }
-    let mut reply = Vec::new();
-    let mut chunk = [0u8; 1024];
+    send(&pipe, request)?;
+    read_reply(&pipe, &mut Vec::new())
+}
+
+/// Ask to be sent the status now and at every change, and hand each one
+/// to `each` as it arrives. Returns only when the connection ends: the
+/// service stopped, refused, or took a newer watcher from this session.
+/// Costs nothing while nothing changes: the thread sleeps in the read.
+pub(crate) fn watch(each: &mut dyn FnMut(crate::proto::Status)) -> Result<()> {
+    let pipe = open(false)?;
+    check_server(&pipe)?;
+    send(&pipe, &Request::Watch)?;
+    let mut pending = Vec::new();
     loop {
-        // SAFETY: as above.
-        if unsafe { ReadFile(pipe.0, chunk.as_mut_ptr(), chunk.len() as u32, &mut count, std::ptr::null_mut()) } == 0 || count == 0 {
-            bail!("the service closed the connection without a reply");
-        }
-        reply.extend_from_slice(&chunk[..count as usize]);
-        if let Some(end) = reply.iter().position(|b| *b == b'\n') {
-            reply.truncate(end);
-            break;
-        }
-        if reply.len() > MAX_REPLY {
-            bail!("the reply is too long");
+        match read_reply(&pipe, &mut pending)? {
+            Response::Status(status) => each(status),
+            Response::Refused(why) => bail!("the service would not send changes: {why}"),
+            Response::Accepted => {}
         }
     }
-    serde_json::from_slice(&reply).context("the reply was not understood")
 }

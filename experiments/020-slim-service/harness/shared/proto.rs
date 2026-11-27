@@ -1,6 +1,7 @@
 //! What the service and the tray say to each other. One request, one
-//! reply, each a single line of JSON, over a named pipe. Compiled into
-//! both programs.
+//! reply, each a single line of JSON, over a named pipe; or, for `Watch`,
+//! one request and a reply line each time the status changes. Compiled
+//! into both programs.
 //!
 //! The unprivileged side can only name a target: "fastest", a country or
 //! city by Nord's number, or one of two specialty groups. It can never
@@ -42,6 +43,10 @@ pub(crate) enum Request {
     Recover { on: bool },
     /// Refused unless the caller is an elevated administrator.
     KillSwitch { on: bool },
+    /// Keep the connection: the service sends the status now, and again
+    /// each time it changes, until the client goes away. One per sign-in
+    /// session; a later one takes the earlier one's place.
+    Watch,
     /// Someone is looking at the figures: measure the tunnel's round trip
     /// now. The service does so at most every two seconds, whoever asks.
     Probe,

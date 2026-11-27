@@ -8,8 +8,6 @@ use std::sync::{
     Arc, Mutex, OnceLock,
 };
 
-use windows_sys::Win32::System::SystemInformation::GetTickCount;
-use windows_sys::Win32::UI::WindowsAndMessaging::WM_MOUSEMOVE;
 use windows_sys::Win32::{
     Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM},
     System::{LibraryLoader::GetModuleHandleW, Threading::GetCurrentThreadId},
@@ -315,6 +313,33 @@ fn flush_menu_themes() {
 static OPEN_MENU: AtomicPtr<core::ffi::c_void> = AtomicPtr::new(std::ptr::null_mut());
 static STATUS_SHOWN: Mutex<Vec<String>> = Mutex::new(Vec::new());
 const LOOKING_TIMER: usize = 1;
+
+// ---- Giving memory back ----
+//
+// Opening the menu or the map, or fetching the country list, brings in
+// parts of Windows (drawing, themes, the HTTP client) and their memory.
+// The tray then sits unused for hours. Three seconds after any of those
+// ends we ask Windows to take back what we are not using; it comes back,
+// a page at a time, when next touched. This lowers what the tray holds
+// in memory, not what it has reserved.
+
+const TRIM_TIMER: usize = 2;
+const WM_TRIM_SOON: u32 = WM_APP + 3;
+
+#[link(name = "kernel32")]
+extern "system" {
+    fn SetProcessWorkingSetSize(process: *mut core::ffi::c_void, minimum: usize, maximum: usize) -> i32;
+    fn GetCurrentProcess() -> *mut core::ffi::c_void;
+}
+
+/// Ask for a trim in three seconds. Any thread.
+pub(crate) fn trim_soon() {
+    let hwnd = WINDOW.load(Ordering::Relaxed);
+    if !hwnd.is_null() {
+        // SAFETY: posting to our own window; a stale handle only fails.
+        unsafe { PostMessageW(hwnd, WM_TRIM_SOON, 0, 0) };
+    }
+}
 
 /// The greyed rows at the top of the menu: state; place, step or
 /// reason; figures; and what the kill switch is doing.
@@ -772,6 +797,7 @@ fn show_menu(hwnd: HWND) {
         );
         KillTimer(hwnd, LOOKING_TIMER);
         OPEN_MENU.store(std::ptr::null_mut(), Ordering::Relaxed);
+        trim_soon();
         if !hook.is_null() {
             UnhookWindowsHookEx(hook);
         }
@@ -838,18 +864,9 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, wparam: WPARAM, 
             DefWindowProcW(hwnd, message, wparam, lparam)
         }
         WM_TRAY => {
+            // The status is always current (the service sends changes),
+            // so the pointer passing over the icon costs nothing.
             let event = (lparam & 0xFFFF) as u32;
-            if event == WM_MOUSEMOVE {
-                // The pointer is over the icon: have a current status by
-                // the time the tooltip or the menu shows. At most one ask
-                // a second, however much the pointer moves.
-                static LAST: AtomicU32 = AtomicU32::new(0);
-                let now = GetTickCount();
-                if now.wrapping_sub(LAST.load(Ordering::Relaxed)) > 1000 {
-                    LAST.store(now, Ordering::Relaxed);
-                    send(Command::Refresh);
-                }
-            }
             if event == WM_RBUTTONUP || event == WM_LBUTTONUP {
                 show_menu(hwnd);
             }
@@ -870,6 +887,22 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, wparam: WPARAM, 
         }
         WM_TIMER if wparam == LOOKING_TIMER => {
             send(Command::Probe);
+            0
+        }
+        WM_TRIM_SOON => {
+            // Setting it again moves it later: one trim after the last.
+            SetTimer(hwnd, TRIM_TIMER, 3000, None);
+            0
+        }
+        WM_TIMER if wparam == TRIM_TIMER => {
+            KillTimer(hwnd, TRIM_TIMER);
+            // Not with the menu or the map open: they would only fault
+            // everything straight back in.
+            if OPEN_MENU.load(Ordering::Relaxed).is_null() && !crate::map::is_open() {
+                // Both sizes "all ones" is the documented way to say:
+                // remove as many pages as possible.
+                SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
+            }
             0
         }
         // A setting changed; light or dark may be the one.

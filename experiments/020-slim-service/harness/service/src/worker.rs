@@ -48,7 +48,12 @@ pub(crate) struct Shared {
     pub(crate) last_notice: Option<(u64, String)>,
     pub(crate) step: Option<String>,
     pub(crate) stats: Option<crate::proto::Stats>,
+    /// Goes up with every change; watchers wait on `CHANGED` for it.
+    pub(crate) version: u64,
 }
+
+/// Signalled, with `Shared` locked, whenever it changes.
+pub(crate) static CHANGED: std::sync::Condvar = std::sync::Condvar::new();
 
 /// The city Nord chose for "fastest" when last asked from our own
 /// address: Nord's number for it. Kept with the other private files,
@@ -435,6 +440,8 @@ pub(crate) fn run(commands: mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>)
                 s.notices += 1;
                 s.last_notice = Some((s.notices, text));
             }
+            s.version += 1;
+            CHANGED.notify_all();
         }
     };
     log::event("network", if net::watch_network() { "watching for address changes" } else { "could not watch for address changes; retries are by timer only" });

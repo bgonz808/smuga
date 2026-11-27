@@ -606,10 +606,15 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, wparam: WPARAM, 
         WM_DESTROY => {
             KillTimer(hwnd, CLICK_TIMER);
             WINDOW.store(std::ptr::null_mut(), Ordering::Relaxed);
+            crate::tray::trim_soon();
             0
         }
         _ => DefWindowProcW(hwnd, message, wparam, lparam),
     }
+}
+
+pub(crate) fn is_open() -> bool {
+    !WINDOW.load(Ordering::Relaxed).is_null()
 }
 
 /// Redraw if open: the connection changed. Called on the tray's thread.
