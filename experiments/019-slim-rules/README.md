@@ -16,9 +16,10 @@ without a patch file that breaks when lines move?
 
 | File | What |
 |---|---|
-| `rules.toml` | The cuts: file, exact text to find, replacement, reason. Ten rules, all in `telio-core/src/device.rs` |
+| `rules.toml` | The cuts: file, exact text to find, replacement, reason. Fifteen rules: ten in `telio-core/src/device.rs`, five in `device/wg_controller.rs` |
 | `slim.py` | `check`, `apply`, `revert`, `status`. A rule whose text does not occur exactly once stops everything and nothing is changed |
-| `crates-after.txt` | Code by crate in the slim service (`cargo bloat --crates`) |
+| `crates-after.txt` | Code by crate in the slim service (`cargo bloat --crates`), fifteen rules |
+| `winhttp_pin.py` | The WinHTTP test under "Windows' own HTTP client" below |
 
 Rules anchor on code text, not line numbers. They were written against
 libtelio `daa0e49`.
@@ -40,6 +41,7 @@ into this folder's own `target`, then libtelio reverted.
 | Experiment 018, no cuts | 5,602,304 bytes | 3.7 MiB |
 | Four constant cuts only | 5,596,672 bytes (5.6 KB less) | 3.7 MiB |
 | Ten rules, constant and never | 5,220,864 bytes (381 KB less, 6.8%) | 3.4 MiB |
+| Fifteen rules (five more inside the controller) | 5,212,160 bytes (390 KB less, 7.0%) | 3.4 MiB |
 
 By crate, before and after the ten rules (KiB):
 
@@ -63,12 +65,99 @@ By crate, before and after the ten rules (KiB):
   absent from the program) and the file shrank by 5.6 KB.
 - Making the part impossible removed UPnP entirely, and a quarter of the
   HTTP client with it (UPnP was its other user).
-- About 410 KiB of telemetry, traversal, DNS and STUN remains. What
-  survives is reached through `wg_controller.rs`, whose functions take
-  these parts as arguments of generic type
-  (`consolidate_wg_peers<DynamicWg, UdpProxy, CrossPingCheck, ...>`). The
-  caller now always passes "none", but the compiler does not carry that
-  into a large separate function, so the code using them stays.
+- About 410 KiB of telemetry, traversal, DNS and STUN remains. The first
+  guess was that it is reached through `wg_controller.rs`, whose
+  functions take these parts as arguments of generic type. See the next
+  section: that guess was wrong, or not the whole story.
+
+## The five controller rules did almost nothing
+
+The guess above was tested: five rules say "none" inside each controller
+function, and the type that cannot exist was made to hold nothing, so
+that an `Option` of it has no room for a value even in generic code.
+Saving: 8.7 KB. Telemetry (111 KiB), traversal (98), DNS (152) and STUN
+(46) are unchanged.
+
+What is known: the functions that start these parts are gone from the
+program (`Nurse::start_with` is absent), yet the tasks they would have
+spawned are present (`tokio::runtime::task::raw::poll` for
+`telio_nurse::nurse::State`, and its `run_loop`). Something other than
+a call from live code keeps them. What, is not known: finding it needs a
+view of who refers to whom in the linked program, which `cargo bloat`
+does not give. Rules were not the limit here; knowing where to aim them
+was.
+
+## Standard library rebuilt for size (nightly)
+
+The fifteen-rule service, built with `-Z build-std=std,panic_abort
+-Z build-std-features=optimize_for_size`. Built with plain `cargo build`,
+so without the few KB of audit data the other rows carry.
+
+| Build | File |
+|---|---|
+| Stable 1.99.1, fifteen rules | 5,212,160 bytes |
+| Nightly 1.99.0 (2026-08-07), library rebuilt for size | 5,045,760 bytes (166 KB less) |
+| The same, aborting on panic | 3,161,088 bytes (2,051 KB less than the first row) |
+
+- Nightly 1.101.0 (2026-10-08) could not build the library at all
+  ("duplicate lang item in crate `core`"), with or without the parts
+  named. The August nightly could. That is the cost of nightly in one
+  line: it works on some days.
+- Neither nightly build has been run.
+
+## Aborting on panic: the largest saving found, and on stable
+
+The row above prompted this one: the same fifteen-rule service on stable
+1.99.1, as in experiment 018 (`cargo auditable`), with one profile
+setting changed (`panic = "abort"`, here by
+`CARGO_PROFILE_RELEASE_PANIC=abort`).
+
+| Build | File |
+|---|---|
+| Stable, fifteen rules, unwinding (as now) | 5,212,160 bytes |
+| Stable, fifteen rules, abort on panic | 3,371,520 bytes (1,841 KB less, 35%) |
+| Nightly, library rebuilt for size, abort on panic | 3,161,088 bytes (a further 210 KB) |
+
+The bytes are the tables and clean-up code every function carries so
+that a panic can unwind through it. Experiment 017 found the same in the
+tray (578 KB to 488 KB) and did not adopt it.
+
+What changes in behaviour, from reading our code, not from a run:
+
+- Our panic hook still runs before the abort, so the log line and the
+  worker's `exit(70)` stay.
+- A panic in any thread now ends the process, including one inside a
+  libtelio task that tokio would today catch and survive. Windows
+  restarts the service and it resumes under the held rules (experiment
+  018), so the failure is a few seconds' interruption instead of a
+  half-alive service. Whether that is better is the owner's call.
+- The kill switch's `Drop` already does nothing during a panic, so
+  nothing is lost there.
+
+Not run. The setting is per workspace, so the tray would abort too.
+
+## Windows' own HTTP client can pin an address
+
+Experiment 017 kept `reqwest` and `rustls` in the service on the belief
+that WinHTTP cannot connect to a chosen address while checking the
+certificate against the hostname. That was wrong.
+`WINHTTP_OPTION_RESOLUTION_HOSTNAME` (165), set on the request, replaces
+the name WinHTTP looks up, and an address is accepted there.
+`winhttp_pin.py`, on the owner's machine, 2026-11-27:
+
+| Case | Result |
+|---|---|
+| No override | HTTP 200 |
+| Resolve as the API's real address | HTTP 200 |
+| Resolve as an address nobody answers (192.0.2.1) | Timed out (12002): the override is what is connected to |
+| Resolve as another site's address (github.com) | Refused (12175, certificate): the name is still checked |
+| A name that does not exist, resolved as the real address | HTTP 530 from Nord's provider: no lookup of the name was needed |
+
+Microsoft documents the option as taking a hostname; that an address
+works is observed, not promised. Not tested: running as SYSTEM, and
+under the kill switch with lookups blocked. If those hold, the service
+could drop about 530 KiB (`rustls` 301, `reqwest`, `hyper`, `hyper_util`
+228).
 
 ## Not done
 
@@ -76,8 +165,6 @@ By crate, before and after the ten rules (KiB):
   2.8 s, switch on the same adapter 0.85 s, samples taken, disconnect
   and release clean. Not run: kill of the service, network change, link
   detection.
-- Rules inside `wg_controller.rs` for what remains. Not tried; the count
-  is unknown.
 - The crates are still compiled and still in `Cargo.lock`, so advisory
   scanners still list them.
 - Threads: unchanged by this; the runtime is still libtelio's.

@@ -1,18 +1,18 @@
-14.6%  21.3% 739.0KiB std
- 5.9%   8.7% 301.4KiB rustls
- 4.1%   6.0% 208.6KiB telio_core
+14.6%  21.3% 738.0KiB std
+ 6.0%   8.7% 301.4KiB rustls
+ 4.1%   6.1% 210.0KiB telio_core
  3.7%   5.4% 188.4KiB smuga_service
- 3.6%   5.3% 185.2KiB tokio
+ 3.7%   5.4% 185.2KiB tokio
  2.2%   3.2% 111.3KiB telio_nurse
  1.9%   2.8%  98.2KiB telio_traversal
  1.9%   2.8%  96.5KiB reqwest
- 1.8%   2.7%  93.9KiB telio_wg
+ 1.9%   2.7%  93.9KiB telio_wg
  1.5%   2.2%  76.5KiB hickory_proto
  1.4%   2.1%  72.2KiB ring
- 1.3%   1.9%  67.5KiB hyper_util
+ 1.3%   2.0%  67.5KiB hyper_util
  1.3%   1.8%  63.6KiB hyper
- 1.2%   1.8%  61.6KiB futures_util
- 1.1%   1.6%  53.8KiB hashbrown
+ 1.2%   1.8%  61.1KiB futures_util
+ 1.0%   1.5%  52.3KiB hashbrown
  0.9%   1.4%  47.0KiB blake3
  0.9%   1.3%  44.6KiB 
  0.9%   1.3%  44.4KiB telio_pinger
@@ -20,16 +20,16 @@
  0.8%   1.2%  40.7KiB [Unknown]
  0.8%   1.1%  38.4KiB hickory_resolver
  0.7%   1.1%  37.8KiB http
- 0.7%   1.0%  34.3KiB telio_dns
+ 0.6%   0.9%  32.0KiB telio_dns
  0.6%   0.8%  28.6KiB regex_lite
  0.5%   0.8%  26.2KiB bytecodec
  0.5%   0.7%  23.7KiB url
  0.5%   0.7%  23.6KiB time
  0.4%   0.6%  21.7KiB telio_task
  0.4%   0.6%  20.2KiB stun_codec
- 0.4%   0.6%  19.2KiB neptun
  0.4%   0.5%  18.3KiB serde_core
  0.3%   0.5%  17.7KiB data_encoding
+ 0.3%   0.5%  17.1KiB neptun
  0.3%   0.5%  15.8KiB mio
  0.3%   0.4%  15.0KiB telio_pq
  0.3%   0.4%  14.9KiB enum2$<hickory_proto
@@ -40,7 +40,6 @@
  0.2%   0.3%  11.3KiB hyper_rustls
  0.2%   0.3%  11.2KiB idna
  0.2%   0.3%  10.8KiB anyhow
- 0.2%   0.3%  10.0KiB telio_proxy
  0.2%   0.3%   9.8KiB futures_channel
  0.2%   0.3%   9.7KiB telio_crypto
  0.2%   0.3%   9.7KiB windows_sys
@@ -56,6 +55,7 @@
  0.1%   0.2%   6.1KiB telio_network_monitors
  0.1%   0.2%   6.1KiB tokio_rustls
  0.1%   0.2%   6.0KiB curve25519_dalek
+ 0.1%   0.2%   5.4KiB telio_proxy
  0.1%   0.2%   5.3KiB hickory_server
  0.1%   0.1%   4.8KiB telio_lana
  0.1%   0.1%   4.3KiB tower
@@ -92,4 +92,15 @@
  0.0%   0.0%   1.1KiB enum2$<hyper
  0.0%   0.0%   1.1KiB libloading
  0.0%   0.0%   1.0KiB digest
-68.3% 100.0%   3.4MiB .text section size, the file size is 5.0MiB
+ 0.0%   0.0%     987B backtrace
+ 0.0%   0.0%     936B rand_core
+ 0.0%   0.0%     838B enum2$<tokio
+ 0.0%   0.0%     764B trackable
+ 0.0%   0.0%     726B enum2$<ring
+ 0.0%   0.0%     718B telio_starcast
+ 0.0%   0.0%     684B enum2$<std
+ 0.0%   0.0%     480B tinyvec
+--
+68.3% 100.0%   3.4MiB .text section size, the file size is 4.9MiB
+
+Note: numbers above are a result of guesswork. They are not 100% correct and never will be.

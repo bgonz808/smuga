@@ -34,13 +34,24 @@ use telio_dns::{DnsResolver, LocalDnsResolver, Records};
 const SMUGA_SLIM: bool = true;
 /// smuga: a type with no values.
 type Never = std::convert::Infallible;
-/// smuga: a `T` that cannot exist. Used as `T` wherever it is read.
-#[derive(Clone)]
-pub struct Cut<T>(T, Never);
+/// smuga: a `T` that cannot exist. Used as `T` wherever it is read. It
+/// holds nothing, so that `Option<Cut<T>>` has no room for a `Some` and
+/// the compiler knows it is `None` even in generic code.
+pub struct Cut<T>(std::marker::PhantomData<T>, Never);
+impl<T> Cut<T> {
+    fn gone(self) -> T {
+        match self.1 {}
+    }
+}
+impl<T> Clone for Cut<T> {
+    fn clone(&self) -> Self {
+        match self.1 {}
+    }
+}
 impl<T> std::ops::Deref for Cut<T> {
     type Target = T;
     fn deref(&self) -> &T {
-        &self.0
+        match self.1 {}
     }
 }
 impl<T> Default for Cut<T> {
@@ -154,7 +165,9 @@ find = """
 """
 replace = """
         let nurse: Option<Cut<Arc<Nurse>>> = None;
-        let _nurse_cut = if !SMUGA_SLIM && telio_lana::is_lana_initialized() {
+        let _nurse_cut = if SMUGA_SLIM {
+            None
+        } else if telio_lana::is_lana_initialized() {
 """
 
 [[rule]]
@@ -178,5 +191,77 @@ find = """
             stop_arc_entity!(nurse, "Nurse");
 """
 replace = """
-            stop_arc_entity!(nurse.0, "Nurse");
+            stop_arc_entity!(nurse.gone(), "Nurse");
+"""
+
+[[rule]]
+name = "controller-listen-port"
+kind = "constant"
+why = "The controller is handed the meshnet parts as arguments; the compiler does not carry 'always none' into it, so say it inside."
+file = "crates/telio-core/src/device/wg_controller.rs"
+find = """
+    // WireGuard listen port may change during runtime, for example when using WireGuard-NT, it's
+"""
+replace = """
+    // smuga: these are meshnet parts and are never there.
+    let (proxy, starcast_vpeer): (Option<&P>, Option<&Arc<StarcastPeer>>) = (None, None);
+    // WireGuard listen port may change during runtime, for example when using WireGuard-NT, it's
+"""
+
+[[rule]]
+name = "controller-invalidation"
+kind = "constant"
+why = "As controller-listen-port."
+file = "crates/telio-core/src/device/wg_controller.rs"
+find = """
+    // For each peer, we have to notify CPC and Endpoint Providers if
+"""
+replace = """
+    // smuga: these are meshnet parts and are never there.
+    let (proxy, cross_ping_check): (Option<&P>, Option<&Arc<C>>) = (None, None);
+    // For each peer, we have to notify CPC and Endpoint Providers if
+"""
+
+[[rule]]
+name = "controller-peers"
+kind = "constant"
+why = "As controller-listen-port."
+file = "crates/telio-core/src/device/wg_controller.rs"
+find = """
+    let proxy_endpoints = if let Some(p) = proxy {
+"""
+replace = """
+    // smuga: these are meshnet parts and are never there.
+    let (proxy, cross_ping_check, upgrade_sync, session_keeper, stun_ep_provider, upnp_ep_provider, starcast_vpeer): (Option<&P>, Option<&Arc<C>>, Option<&Arc<U>>, Option<&Arc<S>>, Option<&Arc<E1>>, Option<&Arc<E2>>, Option<&Arc<StarcastPeer>>) = (None, None, None, None, None, None, None);
+    let proxy_endpoints = if let Some(p) = proxy {
+"""
+
+[[rule]]
+name = "controller-requested"
+kind = "constant"
+why = "As controller-listen-port."
+file = "crates/telio-core/src/device/wg_controller.rs"
+find = """
+    // Build a list of meshnet peers
+    let mut requested_peers = build_requested_meshnet_peers_list(
+"""
+replace = """
+    // smuga: these are meshnet parts and are never there.
+    let (cross_ping_check, upgrade_sync, starcast_vpeer, stun_ep_provider): (Option<&Arc<C>>, Option<&Arc<U>>, Option<&Arc<StarcastPeer>>, Option<&Arc<E>>) = (None, None, None, None);
+    // Build a list of meshnet peers
+    let mut requested_peers = build_requested_meshnet_peers_list(
+"""
+
+[[rule]]
+name = "controller-meshnet-peers"
+kind = "constant"
+why = "As controller-listen-port."
+file = "crates/telio-core/src/device/wg_controller.rs"
+find = """
+    // Retrieve meshnet config. If it is not set, no peers are requested
+"""
+replace = """
+    // smuga: these are meshnet parts and are never there.
+    let (cross_ping_check, upgrade_sync): (Option<&Arc<C>>, Option<&Arc<U>>) = (None, None);
+    // Retrieve meshnet config. If it is not set, no peers are requested
 """
