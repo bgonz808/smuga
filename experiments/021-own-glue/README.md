@@ -357,7 +357,7 @@ two registration values to 1 and an empty IPv6 name-server value where
 there had been none. The adapter has since been removed and no adapter
 key on the computer has those values now.
 
-## Limits the service places on itself (built 2026-11-27, not yet run)
+## Limits the service places on itself (run 2026-11-27, one connect)
 
 `harness/service/src/harden.rs`, applied at service start, after
 `wireguard.dll` is loaded and before anything from outside is read.
@@ -399,5 +399,15 @@ privileges the service needs so Windows removes the rest. Which ones a
 first-time driver install needs has to be found by test on a computer
 without the driver; this one has it already.
 
-Owed: a connect and disconnect with the limits on; a first-time driver
-install with them on, in the virtual machine.
+**Seen on build `fa958a7`:** all six set at start, none refused. One
+connect (2.1 s, post-quantum keys agreed, adapter created by
+`wireguard.dll`, API calls through the Windows HTTP client) and one
+disconnect, 9 s later, with no warning in the log. The disconnect took
+0.72 s, against 1.43 s on the build before the netsh call was replaced:
+one measurement each, so a direction, not a figure.
+
+Not exercised in those 9 s: the post-quantum key renewal (every 90 s),
+a repair by any of the three guards, a network change.
+
+Owed: a longer session with the limits on (renewal, the guard tests);
+a first-time driver install with them on, in the virtual machine.
