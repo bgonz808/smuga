@@ -3,7 +3,7 @@
 #![allow(dead_code)]
 
 use std::{
-    net::{IpAddr, Ipv4Addr},
+    net::{IpAddr, Ipv4Addr, SocketAddr},
     time::Duration,
 };
 
@@ -203,6 +203,17 @@ pub(crate) fn load_cached_key() -> Result<Option<SecretKey>> {
     plain.fill(0);
     let bytes = bytes.map_err(|_| anyhow!("cached key has the wrong length; run with --forget"))?;
     Ok(Some(SecretKey::new(bytes)))
+}
+
+/// A client whose connections to the API host all go to `pinned`: no
+/// name is looked up, and TLS still checks the name. Each call builds a
+/// new client so no connection is reused across a change of routes.
+pub(crate) fn client_with(pinned: Ipv4Addr, timeout: Duration) -> Result<reqwest::blocking::Client> {
+    Ok(reqwest::blocking::Client::builder()
+        .timeout(timeout)
+        .pool_max_idle_per_host(0)
+        .resolve(API_HOST, SocketAddr::new(pinned.into(), 443))
+        .build()?)
 }
 
 pub(crate) fn store_key(key: &SecretKey) -> Result<()> {

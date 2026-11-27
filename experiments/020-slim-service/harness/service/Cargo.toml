@@ -8,6 +8,13 @@ publish.workspace = true
 [dependencies]
 # Same feature choice as Nord's nordvpnlite: no ENS, no firewall.
 telio-core = { path = "../../../../third_party/libtelio/crates/telio-core", default-features = false }
+# The service keeps its own HTTP and TLS. Windows' client was tried here
+# and failed under the kill switch: see the README ("WinHTTP in the
+# service: withdrawn").
+reqwest = { version = "0.13.3", default-features = false, features = ["json", "blocking", "rustls-no-provider", "query"] }
+# TLS uses ring, which libtelio's WireGuard already links; without this
+# line a second cryptography library (aws-lc) comes in for TLS alone.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 anyhow = "1"
@@ -17,7 +24,6 @@ windows-sys = { version = "0.61", features = [
   "Win32_Foundation",
   "Win32_NetworkManagement_IpHelper",
   "Win32_NetworkManagement_Ndis",
-  "Win32_Networking_WinHttp",
   "Win32_NetworkManagement_WindowsFilteringPlatform",
   "Win32_Security",
   "Win32_Security_Authorization",

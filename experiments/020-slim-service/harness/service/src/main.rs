@@ -10,8 +10,6 @@
 
 #[allow(dead_code)]
 mod helpers;
-#[path = "../../shared/http.rs"]
-mod http;
 mod history;
 mod log;
 mod net;
@@ -124,6 +122,7 @@ fn start() -> Result<(mpsc::Sender<Command>, std::thread::JoinHandle<()>)> {
     dll_defences()?;
     log::event("history", &history::summary());
     // One cryptography library for TLS: the one WireGuard already uses.
+    let _ = rustls::crypto::ring::default_provider().install_default();
     let (kill_switch, recover) = worker::load_settings();
     let shared = Arc::new(Mutex::new(Shared {
         phase: Phase::Disconnected,

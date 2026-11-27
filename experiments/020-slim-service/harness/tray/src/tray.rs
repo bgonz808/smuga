@@ -319,38 +319,52 @@ const LOOKING_TIMER: usize = 1;
 /// The greyed rows at the top of the menu: state; place, step or
 /// reason; figures; and what the kill switch is doing.
 fn status_rows(s: &Shared) -> Vec<String> {
+    // An open menu cannot gain or lose rows, so every state from
+    // "connecting" to "failed" has the same three: state, place, detail.
+    // Then the row can follow a connection all the way through.
     let mut rows = Vec::with_capacity(4);
-    let mut two = |state: &str, detail: &str| {
-        rows.push(state.to_owned());
-        rows.push(detail.to_owned());
+    let mut three = |state: &str, place: &str, detail: &str| {
+        rows.extend([state.to_owned(), place.to_owned(), detail.to_owned()]);
+    };
+    let figures = || match &s.stats {
+        // Always three parts, so the row keeps its width as figures arrive.
+        Some(stats) => {
+            let ping = stats.ping_ms.map_or("– ms".to_owned(), |ms| format!("{ms} ms"));
+            let load = stats.load.map_or("load –".to_owned(), |l| format!("load {l}%"));
+            format!("{} · {ping} · {load}", stats.host)
+        }
+        None => "–".to_owned(),
+    };
+    // A long reason takes the second and third rows.
+    let halves = |why: &str| -> (String, String) {
+        let cut = why.char_indices().nth(40).map_or(why.len(), |(i, _)| i);
+        let cut = why[..cut].rfind(' ').filter(|_| cut < why.len()).unwrap_or(cut);
+        (why[..cut].trim().to_owned(), why[cut..].trim().to_owned())
     };
     match &s.phase {
         Phase::Disconnected => rows.push("Not connected".into()),
-        Phase::Connecting(place) => match &s.step {
-            Some(step) => two("Connecting", &format!("{place} · {step}")),
-            None => two("Connecting", place),
-        },
-        Phase::Waiting(place) => two("Waiting to retry", place),
-        Phase::Connected(place) => two("Connected", place),
-        Phase::Reconnecting(place) => two("Reconnecting", place),
-        Phase::Failed(why) => two("Failed", why),
-        Phase::NoService(why) => two("No service", why),
-    }
-    if let (Phase::Connected(_) | Phase::Reconnecting(_), Some(stats)) = (&s.phase, &s.stats) {
-        // Always three parts, so the row keeps its width as figures arrive.
-        let ping = stats.ping_ms.map_or("– ms".to_owned(), |ms| format!("{ms} ms"));
-        let load = stats.load.map_or("load –".to_owned(), |l| format!("load {l}%"));
-        rows.push(format!("{} · {ping} · {load}", stats.host));
+        Phase::Connecting(place) => three("Connecting", place, s.step.as_deref().unwrap_or("–")),
+        Phase::Waiting(place) => three("Waiting to retry", place, "–"),
+        Phase::Connected(place) => three("Connected", place, &figures()),
+        Phase::Reconnecting(place) => three("Reconnecting", place, &figures()),
+        Phase::Failed(why) => {
+            let (first, rest) = halves(why);
+            three("Failed", &first, if rest.is_empty() { "–" } else { &rest });
+        }
+        Phase::NoService(why) => {
+            let (first, rest) = halves(why);
+            three("No service", &first, if rest.is_empty() { "–" } else { &rest });
+        }
     }
     if s.kill_switch && !matches!(s.phase, Phase::NoService(_)) {
         rows.push(if s.kill_switch_engaged { "Internet: VPN only" } else { "Internet: open" }.to_owned());
     }
-    rows.iter().map(|r| shorten(r, 40)).collect()
+    rows.iter().map(|r| shorten(r, 44)).collect()
 }
 
-/// Rewrite the status rows of the open menu, if they changed and there
-/// are as many as before (a change of state while it is open keeps the
-/// old rows until it is opened again).
+/// Rewrite the status rows of the open menu where they changed. If the
+/// number of rows differs (the kill switch setting changed, or the
+/// service went away), the rows there are get the first of the new ones.
 fn refresh_open_menu() {
     let menu = OPEN_MENU.load(Ordering::Relaxed);
     if menu.is_null() {
@@ -358,10 +372,11 @@ fn refresh_open_menu() {
     }
     let Some(now) = APP.get().and_then(|a| a.shared.lock().ok().map(|s| status_rows(&s))) else { return };
     let Ok(mut shown) = STATUS_SHOWN.lock() else { return };
-    if *shown == now || shown.len() != now.len() {
+    if *shown == now {
         return;
     }
-    for (position, text) in now.iter().enumerate().filter(|(i, t)| shown[*i] != **t) {
+    let rows = shown.len();
+    for (position, text) in now.iter().enumerate().take(rows).filter(|(i, t)| shown[*i] != **t) {
         let mut text = wide(text);
         // SAFETY: zeroed is valid for this struct; the string outlives
         // the call, which copies it.
@@ -373,6 +388,8 @@ fn refresh_open_menu() {
             SetMenuItemInfoW(menu, position as u32, 1, &info);
         }
     }
+    let mut now = now;
+    now.resize(rows, String::new());
     *shown = now;
     // A menu does not repaint for a change of text: ask its windows to.
     // SAFETY: a callback over this thread's own windows.
@@ -715,7 +732,9 @@ fn show_menu(hwnd: HWND) {
         }
         add(menu, MF_STRING, ID_MAP, "Map...");
         AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
-        add(menu, MF_STRING | offline | if kill_switch { MF_CHECKED } else { 0 }, ID_KILL_SWITCH, "Kill switch");
+        // The shield takes the place of the tick, so the state is said
+        // in words.
+        add(menu, MF_STRING | offline, ID_KILL_SWITCH, if kill_switch { "Kill switch: on" } else { "Kill switch: off" });
         asks_for_admin(menu, ID_KILL_SWITCH);
         let stops = CreatePopupMenu();
         add(stops, MF_STRING | if recover { 0 } else { MF_CHECKED }, ID_STAY, "Keep trying");

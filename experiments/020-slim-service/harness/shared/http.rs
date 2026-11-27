@@ -1,12 +1,13 @@
 //! One HTTPS GET through Windows' own client (WinHTTP), which uses the
-//! system's TLS and certificate store. Both programs ask Nord's API and
-//! nothing else, so neither carries an HTTP or TLS library of its own.
+//! system's TLS and certificate store. Used by the tray, which asks
+//! Nord for the country list and so carries no HTTP or TLS library.
 //!
-//! The service must be able to reach the API while the kill switch holds
-//! and names cannot be looked up. For that a request can be sent to a
-//! given address: the name in the URL is still what TLS announces and
-//! what the certificate is checked against (experiment 019 tested this:
-//! the wrong server is refused).
+//! A request can be sent to a given address (`Ask::address`), with the
+//! name in the URL still what TLS announces and checks. That works while
+//! Windows can look names up, and only then: with lookups blocked the
+//! request fails with "name not resolved" unless Windows happens to have
+//! the name cached. So the service, which must reach the API under the
+//! kill switch, does not use this module (experiment 020's README).
 
 use std::{ffi::c_void, net::Ipv4Addr};
 

@@ -16,7 +16,7 @@ The harness is a copy of 018's, with:
 | Change | Where | Why |
 |---|---|---|
 | Abort on panic | `harness/Cargo.toml` (`panic = "abort"`) | Owner, 2026-11-27: a restart under held rules is cleaner than a service running on with a dead task inside it. Also removes the unwinding tables |
-| Windows' own HTTP client in the service | `harness/shared/http.rs`, used by both programs; `reqwest` and `rustls` removed from the service | The tray already used WinHTTP. The service needs to reach the API at a known address while names cannot be looked up; `WINHTTP_OPTION_RESOLUTION_HOSTNAME` does that and the certificate is still checked against the name (tested in 019) |
+| ~~Windows' own HTTP client in the service~~ | Tried and withdrawn the same day; see below. The module stays in `harness/shared/http.rs` for the tray | |
 | libtelio cut by rules | `build.sh` applies `../019-slim-rules/rules.toml` before the build and reverts after | Telemetry, the meshnet parts and the DNS server are never used |
 | Unused helpers removed | `service/src/helpers.rs` | `fetch_key`, `fetch_server`, `insights` and the two client builders had no callers |
 
@@ -72,13 +72,48 @@ Not measured: any of this while connected.
   no other row does (`asks_for_admin`). Today that is the kill switch.
 - "On server loss" with "Keep trying" and "Move to similar (30 s)".
 
+## WinHTTP in the service: withdrawn (2026-11-27)
+
+The service used WinHTTP with `WINHTTP_OPTION_RESOLUTION_HOSTNAME` set
+to the API's address for about an hour. Under the kill switch, with
+name lookups blocked, requests failed:
+
+```
+api: no answer from 104.16.208.203 after 11099 ms: sending the request: error 12007
+api: no answer from 104.19.159.190 after 8917 ms: sending the request: error 12002
+api: no answer from 104.16.208.203 after 4 ms: sending the request: error 12007
+```
+
+12007 is "name not resolved". So WinHTTP still looks something up even
+when told the address: first slowly (about 11 s, a lookup timing out),
+then at once (the failure remembered). The addresses are Cloudflare's,
+shared by many sites, and are Nord's API's public addresses.
+
+Why experiment 019's test and the first run here passed: both had
+working lookups, or the name already in Windows' cache (the tray had
+just fetched the country list). What exactly is looked up is not known;
+a guess is the HTTPS record for the name. Not investigated further.
+
+The service is back on `reqwest` with a pinned address and `rustls`
+over `ring`, as in experiment 018, which never looks a name up. Cost:
+about 0.7 MB of the saving.
+
+The user saw this as: connects taking 12 to 20 s, Quick connect failing
+twice, and working again when the kill switch was turned off.
+
+## Quick connect while connected
+
+Nord chooses "fastest" by the address the question comes from. Asked
+through a tunnel, that is the exit: connected to Paraguay, Quick connect
+chose Asuncion again. Now, when "fastest" is answered from our own
+address (not connected), the city Nord chose is written to
+`data\secret\home`; when Quick connect is asked for while connected,
+the service asks for that city instead. Not yet run.
+
 ## To check when it runs
 
 | Check | Why it could fail |
 |---|---|
-| Connect from disconnected | The API request is now WinHTTP, made while the kill switch already holds |
-| Switch, and reconnect after a network change | Same request, with lookups blocked |
-| The API's clock reading in the log | The Date header now comes from WinHTTP |
 | Kill the service while connected | It must resume as in 018 |
 | A panic in the worker (`crash_at_start=1` in `data\options`) | With abort, the hook must still log and Windows must restart it |
 

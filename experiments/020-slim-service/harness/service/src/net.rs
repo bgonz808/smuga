@@ -145,7 +145,13 @@ pub(crate) fn lookups_work(yes: bool) {
 /// Windows cannot look names up, so the request goes to an address that
 /// answered before (or a built-in one) with the name still checked by
 /// TLS. Only this program is let out, and only it knows the address.
-fn api_get(path: &str, query: &[(&str, String)]) -> Result<crate::http::Reply> {
+struct ApiReply {
+    /// The server's Date header, if it sent one.
+    date: Option<String>,
+    body: Vec<u8>,
+}
+
+fn api_get(path: &str, query: &[(&str, String)]) -> Result<ApiReply> {
     let mut candidates: Vec<Ipv4Addr> = Vec::new();
     if LOOKUPS_WORK.load(Ordering::Relaxed) {
         if let Ok(found) = (API_HOST, 443).to_socket_addrs() {
@@ -170,8 +176,11 @@ fn api_get(path: &str, query: &[(&str, String)]) -> Result<crate::http::Reply> {
     let mut last = anyhow!("no address to try for Nord's API");
     for ip in candidates.into_iter().take(4) {
         let asked = Instant::now();
-        let path = format!("/v1/{path}{}", crate::http::query(query));
-        let sent = crate::http::get(&crate::http::Ask { host: API_HOST, path: &path, address: Some(ip), timeout_ms: 8000, user_proxy: false });
+        let sent = client_with(ip, Duration::from_secs(8)).and_then(|client| {
+            let reply = client.get(format!("{API_BASE}/{path}")).query(query).send()?.error_for_status()?;
+            let date = reply.headers().get("date").and_then(|d| d.to_str().ok()).map(str::to_owned);
+            Ok(ApiReply { date, body: reply.bytes()?.to_vec() })
+        });
         match sent {
             Ok(response) => {
                 crate::history::note_about(crate::history::Kind::ApiRequest, "api", asked.elapsed().as_millis(), 0);

@@ -200,10 +200,15 @@ the name WinHTTP looks up, and an address is accepted there.
 | A name that does not exist, resolved as the real address | HTTP 530 from Nord's provider: no lookup of the name was needed |
 
 Microsoft documents the option as taking a hostname; that an address
-works is observed, not promised. Not tested: running as SYSTEM, and
-under the kill switch with lookups blocked. If those hold, the service
-could drop about 530 KiB (`rustls` 301, `reqwest`, `hyper`, `hyper_util`
-228).
+works is observed, not promised.
+
+**It does not hold with lookups blocked.** Experiment 020 put this in
+the service and it failed under the kill switch with "name not
+resolved" (12007): WinHTTP still looks something up. Every case in the
+table above ran with working lookups, including the last one, where the
+lookup of the made-up name failed quickly instead of timing out. So the
+first sentence of this section is true only while Windows can look names
+up, which is not when the service needs it. See experiment 020.
 
 ## Not done
 

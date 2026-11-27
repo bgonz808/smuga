@@ -50,6 +50,23 @@ pub(crate) struct Shared {
     pub(crate) stats: Option<crate::proto::Stats>,
 }
 
+/// The city Nord chose for "fastest" when last asked from our own
+/// address: Nord's number for it. Kept with the other private files,
+/// since it says roughly where this computer is.
+fn home_path() -> std::path::PathBuf {
+    crate::data_dir().join("secret").join("home")
+}
+
+fn load_home() -> Option<u64> {
+    std::fs::read_to_string(home_path()).ok()?.trim().parse().ok().filter(|id| *id != 0)
+}
+
+fn save_home(city: u64) {
+    if city != 0 && load_home() != Some(city) {
+        let _ = std::fs::write(home_path(), city.to_string());
+    }
+}
+
 /// "pt138.nordvpn.com" as "pt138".
 fn short(host: &str) -> String {
     host.split('.').next().unwrap_or(host).to_owned()
@@ -631,7 +648,18 @@ pub(crate) fn run(commands: mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>)
             // this place last time, with a short wait for its answer.
             let mut limit = net::HANDSHAKE_TIMEOUT;
             update(&|s| s.step = Some("asking Nord".into()));
-            let chosen = net::fetch_server(&target).or_else(|e| {
+            // Nord picks "fastest" by the address the question comes
+            // from. Through a tunnel that is the exit, not us, so it
+            // offers the place we are already connected to. Ask instead
+            // for the city it chose the last time we asked from home.
+            let asked = match (&target, switching, load_home()) {
+                (net::Target::Fastest, true, Some(city)) => {
+                    log::event("attempt", &format!("conn={conn} connected already, so asking for the city Nord last chose from our own address (id {city})"));
+                    net::Target::City(city)
+                }
+                _ => target.clone(),
+            };
+            let chosen = net::fetch_server(&asked).or_else(|e| {
                 match net::remembered_server(&target).filter(|p| session.is_none() && helpers::best_route(p.station).is_ok()) {
                     Some(pick) => {
                         log::event("api", &format!("conn={conn} Nord's API did not answer; trying the server that worked last time for this place, {}", pick.hostname));
@@ -641,6 +669,9 @@ pub(crate) fn run(commands: mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>)
                     None => Err(e),
                 }
             });
+            if let (net::Target::Fastest, false, Ok(pick)) = (&target, switching, &chosen) {
+                save_home(pick.city_id);
+            }
             let result = chosen.and_then(|pick| {
                 update(&|s| s.step = Some(format!("handshake, {}", short(&pick.hostname))));
                 note_clock(pick.clock_offset);
