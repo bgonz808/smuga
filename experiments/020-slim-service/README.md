@@ -56,7 +56,51 @@ Memory and activity, not connected, over 30 s
 
 Not measured: any of this while connected.
 
-## The menu (built, not yet seen)
+## Audit by state (2026-11-27, owner's machine, `winhttp` build)
+
+`scripts/audit.py` drives the service through its pipe (connect to
+"fastest", measure, disconnect) and `scripts/sample.ps1` reads Windows'
+raw counters twice and subtracts. Windows of about 69 s; the owner was
+using the computer throughout.
+
+Files installed: service 2,578,432 bytes, tray 510,464, `wireguard.dll`
+1,340,728.
+
+Service:
+
+| State | Working set | Private | Threads (that ran) | Context switches | Page faults | CPU | I/O operations |
+|---|---|---|---|---|---|---|---|
+| Idle, never connected since start (earlier run) | 10.7 MB | 1.6 MB | 5 | 15 per 30 s | 70 per 30 s | | |
+| Idle, after earlier sessions | 18.3 MB | 3.2 MB | 7 (3) | 42 | 130 | 0 ms | 130 |
+| Connected, nobody looking | 20.2 MB | 5.1 MB | 39 (11) | 423 | 147 | 31 ms | 532 |
+| Connected, asked for status and a round trip every second | 20.2 MB | 5.1 MB | 34 (10) | 886 | 1,536 | 125 ms | 2,046 |
+| After disconnect | 18.9 MB | 3.8 MB | 13 (6) | 225 | 967 | 47 ms | 960 |
+
+Tray: working set 32.8 MB, private 4.1 MB, 5 threads in every state.
+Context switches 110, 112 and 136 in the first three windows; then
+1,885, and 512 in a repeat of idle. The tray asks for the status
+whenever the pointer passes over its icon, so its figure follows what
+the person at the screen is doing; these are not a clean idle reading.
+
+What the figures say:
+
+- Idle is not free. 130 page faults and 130 I/O operations in a minute
+  with nothing happening is the tray asking for the status every 5 s:
+  each question costs the service a new pipe instance and two new
+  threads (`pipe.rs`), and new threads touch new memory.
+- The same cost shows when watched: 138 questions, 1,536 page faults,
+  about eleven per question, and threads coming and going.
+- Connected, 39 threads exist and 11 do anything; about 6 context
+  switches a second. These are libtelio's.
+- Memory does not return to where it started: 1.6 MB private before any
+  session, 3.2 to 3.8 MB after. Threads linger too (5, then 7 to 13).
+- The tray's working set grew from 21 MB to 33 MB once its menu and map
+  had been used; its private memory from 2.6 to 4.1 MB.
+
+Not measured: the tray with its menu open or its map open (they need a
+person at the screen), and anything over hours.
+
+## The menu
 
 - Status rows at the top: state; place (with the step while connecting:
   "asking Nord", "handshake, pt138"); when connected, a figures row
