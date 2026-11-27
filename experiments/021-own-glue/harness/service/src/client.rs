@@ -1,0 +1,238 @@
+//! Our own small WireGuard client, in place of libtelio's `telio-core`.
+//!
+//! `telio-core` is Nord's whole client: meshnet, relays, NAT traversal, a
+//! DNS server, telemetry, and the part we use, a VPN connection. This
+//! file is that last part alone, on two of Nord's crates used directly:
+//!
+//!   telio-wg   the WireGuard adapter (WireGuardNT) and link detection
+//!   telio-pq   the post-quantum key exchange with the server
+//!
+//! What is ours here is the glue, about a hundred lines of logic: keep
+//! the adapter's key and its one peer equal to what is wanted, given
+//! what the post-quantum exchange has produced so far. It follows what
+//! `telio-core` does (`wg_controller.rs`, v8.1.1), point for point:
+//!
+//!   - With the exchange asked for and no keys yet, the server is NOT
+//!     added as a peer. There is never a tunnel without the extra key
+//!     when one was asked for.
+//!   - When keys arrive, the adapter's private key becomes the fresh one
+//!     from the exchange and the peer is added with the shared secret as
+//!     WireGuard's preshared key.
+//!   - When the secret is renewed (every 90 s), the peer is updated.
+//!   - If no keys have arrived for 180 s, the exchange is started again.
+//!
+//! The exchange itself (the packets, Kyber, the authentication) is all
+//! in `telio-pq`, untouched.
+
+use std::{net::SocketAddr, sync::Arc, time::Duration};
+
+use anyhow::{anyhow, Result};
+use telio_crypto::{PublicKey, SecretKey};
+use telio_model::{
+    constants::{VPN_EXTERNAL_IPV4, VPN_INTERNAL_IPV4},
+    features::{FeatureLinkDetection, FeaturePolling, FeaturePostQuantumVPN},
+    mesh::{LinkState, NodeState},
+};
+use telio_pq::PostQuantum;
+use telio_sockets::{NativeProtector, SocketPool};
+use telio_task::io::Chan;
+use telio_wg::{uapi::Peer, AdapterType, DynamicWg, LinkDetection, LinkDetectionObserver, WireGuard};
+use tokio::sync::mpsc;
+
+/// Seconds between keepalives to the server; `telio-core`'s default.
+const KEEPALIVE_S: u32 = 25;
+/// How often to look whether the exchange has gone stale, while one runs.
+const STALE_CHECK: Duration = Duration::from_secs(10);
+
+enum Ask {
+    Connect { endpoint: SocketAddr, server: PublicKey, post_quantum: bool },
+    Disconnect,
+    Stop,
+}
+
+pub(crate) struct Client {
+    runtime: Option<tokio::runtime::Runtime>,
+    asks: mpsc::Sender<Ask>,
+    pub(crate) luid: u64,
+}
+
+impl Client {
+    /// Create the adapter and start the task that looks after it. `news`
+    /// gets true when the server is connected and answering, false when
+    /// it is not.
+    pub(crate) fn start(key: SecretKey, name: &str, link_detection: bool, news: std::sync::mpsc::Sender<bool>) -> Result<Self> {
+        // Two threads: the adapter's own polling and ours. libtelio's
+        // core starts one per processor.
+        let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).thread_name("wg").enable_all().build()?;
+        let (asks, asked) = mpsc::channel(8);
+        let name = name.to_owned();
+        let luid = runtime.block_on(async {
+            let pool = Arc::new(SocketPool::new(NativeProtector::new()?));
+            let link = if link_detection {
+                let observer = Arc::new(LinkDetectionObserver::new(false, pool.clone())?);
+                Some(LinkDetection::new(FeatureLinkDetection::default(), observer))
+            } else {
+                None
+            };
+            let wg_events = Chan::default();
+            let ports = Chan::default();
+            let polling = FeaturePolling::default();
+            let wg = DynamicWg::start(
+                telio_wg::Io {
+                    events: wg_events.tx,
+                    analytics_tx: None,
+                    libtelio_wide_event_publisher: None,
+                    listen_port_events: ports.tx,
+                },
+                telio_wg::Config {
+                    adapter: AdapterType::WindowsNativeWg,
+                    name: Some(name),
+                    tun: None,
+                    socket_pool: pool.clone(),
+                    firewall_process_inbound_callback: None,
+                    firewall_process_outbound_callback: None,
+                    firewall_reset_connections: None,
+                    enable_dynamic_wg_nt_control: None,
+                    enable_wg_nt_guid_rotation: false,
+                    mtu: None,
+                    skt_buffer_size: None,
+                    inter_thread_channel_size: None,
+                    max_inter_thread_batched_pkts: None,
+                },
+                link,
+                Duration::from_millis(polling.wireguard_polling_period.into()),
+                Duration::from_millis(polling.wireguard_polling_period_after_state_change.into()),
+            )
+            .await
+            .map_err(|e| anyhow!("the adapter did not start (is wireguard.dll beside the exe?): {e:?}"))?;
+            wg.set_secret_key(key.clone()).await.map_err(|e| anyhow!("setting the key: {e:?}"))?;
+            let luid = wg.get_adapter_luid().await.map_err(|e| anyhow!("reading the adapter's LUID: {e:?}"))?;
+            let pq_events = Chan::default();
+            let pq = telio_pq::Entity::new(FeaturePostQuantumVPN::default(), pool, pq_events.tx);
+            tokio::spawn(look_after(wg, pq, key, asked, wg_events.rx, pq_events.rx, ports.rx, news));
+            anyhow::Ok(luid)
+        })?;
+        Ok(Self { runtime: Some(runtime), asks, luid })
+    }
+
+    pub(crate) fn connect(&self, endpoint: SocketAddr, server: PublicKey, post_quantum: bool) -> Result<()> {
+        self.asks.blocking_send(Ask::Connect { endpoint, server, post_quantum }).map_err(|_| anyhow!("the tunnel task has ended"))
+    }
+
+    pub(crate) fn disconnect(&self) {
+        let _ = self.asks.blocking_send(Ask::Disconnect);
+    }
+}
+
+impl Drop for Client {
+    fn drop(&mut self) {
+        let _ = self.asks.blocking_send(Ask::Stop);
+        if let Some(runtime) = self.runtime.take() {
+            // The task removes the adapter as it ends; give it the time.
+            runtime.shutdown_timeout(Duration::from_secs(10));
+        }
+    }
+}
+
+/// The one task: takes requests, hears from the adapter and from the
+/// exchange, and after each keeps the adapter as it should be.
+#[allow(clippy::too_many_arguments)]
+async fn look_after(
+    wg: DynamicWg,
+    pq: telio_pq::Entity,
+    key: SecretKey,
+    mut asked: mpsc::Receiver<Ask>,
+    mut wg_events: mpsc::Receiver<Box<telio_wg::uapi::Event>>,
+    mut pq_events: mpsc::Receiver<telio_pq::Event>,
+    mut ports: mpsc::Receiver<Option<u16>>,
+    news: std::sync::mpsc::Sender<bool>,
+) {
+    let mut wanted: Option<(SocketAddr, PublicKey)> = None;
+    let mut stale_check = tokio::time::interval(STALE_CHECK);
+    loop {
+        tokio::select! {
+            ask = asked.recv() => match ask {
+                None | Some(Ask::Stop) => break,
+                Some(Ask::Connect { endpoint, server, post_quantum }) => {
+                    pq.stop().await;
+                    if post_quantum {
+                        // Our own key authenticates the exchange; the
+                        // tunnel then runs on a fresh key it produces.
+                        pq.start(endpoint, key.clone(), server, None).await;
+                    }
+                    wanted = Some((endpoint, server));
+                }
+                Some(Ask::Disconnect) => {
+                    pq.stop().await;
+                    wanted = None;
+                }
+            },
+            Some(event) = wg_events.recv() => {
+                if wanted.is_some_and(|(_, server)| server == event.peer.public_key) {
+                    // With link detection on, "connected but nothing
+                    // coming back" counts as not connected.
+                    let up = event.state == NodeState::Connected && event.link_state != Some(LinkState::Down);
+                    let _ = news.send(up);
+                }
+                continue;
+            }
+            Some(event) = pq_events.recv() => {
+                match &event {
+                    telio_pq::Event::KeyFetch(..) => crate::log::event("post-quantum", "keys agreed with the server; tunnel key and preshared key set"),
+                    telio_pq::Event::Rekey(..) => crate::log::event("post-quantum", "preshared key renewed"),
+                    _ => {}
+                }
+                pq.on_event(event);
+            }
+            // Not interested, but the channel must not fill.
+            Some(_) = ports.recv() => continue,
+            _ = stale_check.tick(), if pq.is_rotating_keys() => pq.maybe_restart().await,
+        }
+        if let Err(e) = reconcile(&wg, &pq, &key, wanted).await {
+            crate::log::event("warning", &format!("adapter not brought into line: {e:#}"));
+        }
+    }
+    pq.stop().await;
+    wg.stop().await;
+}
+
+/// Make the adapter's key and peer what they should be now.
+async fn reconcile(wg: &DynamicWg, pq: &telio_pq::Entity, key: &SecretKey, wanted: Option<(SocketAddr, PublicKey)>) -> Result<()> {
+    let keys = pq.keys();
+    let private = keys.as_ref().map_or_else(|| key.clone(), |k| k.wg_secret.clone());
+    let actual = wg.get_interface().await.map_err(|e| anyhow!("reading the adapter: {e:?}"))?;
+    if actual.private_key.as_ref() != Some(&private) {
+        wg.set_secret_key(private).await.map_err(|e| anyhow!("setting the key: {e:?}"))?;
+    }
+    let peer = match (wanted, pq.is_rotating_keys(), keys) {
+        (None, _, _) => None,
+        // Asked for and not ready: no peer, so no tunnel without it.
+        (Some(_), true, None) => None,
+        (Some((endpoint, server)), _, keys) => Some(Peer {
+            public_key: server,
+            endpoint: Some(endpoint),
+            ip_addresses: vec![VPN_INTERNAL_IPV4.into(), VPN_EXTERNAL_IPV4.into()],
+            persistent_keepalive_interval: Some(KEEPALIVE_S),
+            allowed_ips: vec!["0.0.0.0/0".parse()?],
+            preshared_key: keys.map(|k| k.pq_shared),
+            ..Default::default()
+        }),
+    };
+    for present in actual.peers.keys() {
+        if peer.as_ref().map(|p| p.public_key) != Some(*present) {
+            wg.del_peer(*present).await.map_err(|e| anyhow!("removing a peer: {e:?}"))?;
+        }
+    }
+    if let Some(peer) = peer {
+        let same = actual.peers.get(&peer.public_key).is_some_and(|a| {
+            a.endpoint == peer.endpoint
+                && a.allowed_ips == peer.allowed_ips
+                && a.preshared_key == peer.preshared_key
+                && a.persistent_keepalive_interval == peer.persistent_keepalive_interval
+        });
+        if !same {
+            wg.add_peer(peer).await.map_err(|e| anyhow!("adding the server: {e:?}"))?;
+        }
+    }
+    Ok(())
+}

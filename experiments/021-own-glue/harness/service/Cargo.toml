@@ -1,0 +1,58 @@
+[package]
+name = "smuga-service"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+default = ["own-tls"]
+own-tls = ["dep:reqwest", "dep:rustls"]
+winhttp = []
+
+[dependencies]
+# Nord's libtelio v8.1.1, but not its core: the WireGuard adapter and the
+# post-quantum exchange, used directly (see src/client.rs).
+telio-wg = { path = "../../../../third_party/libtelio-v8.1.1/crates/telio-wg" }
+telio-pq = { path = "../../../../third_party/libtelio-v8.1.1/crates/telio-pq" }
+telio-sockets = { path = "../../../../third_party/libtelio-v8.1.1/crates/telio-sockets" }
+telio-task = { path = "../../../../third_party/libtelio-v8.1.1/crates/telio-task" }
+telio-crypto = { path = "../../../../third_party/libtelio-v8.1.1/crates/telio-crypto" }
+telio-model = { path = "../../../../third_party/libtelio-v8.1.1/crates/telio-model" }
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros"] }
+# The service's requests to Nord's API go either through its own HTTP
+# and TLS (`own-tls`, the default, proven under the kill switch in
+# experiment 018) or through Windows' client (`winhttp`, smaller, being
+# tested). See the README.
+reqwest = { version = "0.13.3", default-features = false, features = ["json", "blocking", "rustls-no-provider", "query"], optional = true }
+# TLS uses ring, which libtelio's WireGuard already links; without this
+# line a second cryptography library (aws-lc) comes in for TLS alone.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"], optional = true }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+anyhow = "1"
+tracing = "0.1"
+tracing-subscriber = "0.3"
+windows-sys = { version = "0.61", features = [
+  "Win32_Foundation",
+  "Win32_NetworkManagement_IpHelper",
+  "Win32_NetworkManagement_Ndis",
+  "Win32_Networking_WinHttp",
+  "Win32_NetworkManagement_WindowsFilteringPlatform",
+  "Win32_Security",
+  "Win32_Security_Authorization",
+  "Win32_Security_Cryptography",
+  "Win32_Storage_FileSystem",
+  "Win32_System_IO",
+  "Win32_System_LibraryLoader",
+  "Win32_System_Pipes",
+  "Win32_System_ProcessStatus",
+  "Win32_System_Registry",
+  "Win32_System_Rpc",
+  "Win32_System_Services",
+  "Win32_System_SystemInformation",
+  "Win32_System_Threading",
+  "Win32_Networking_WinSock",
+  "Win32_UI_Shell",
+  "Win32_UI_WindowsAndMessaging",
+] }
