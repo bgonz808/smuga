@@ -9,6 +9,7 @@
 //! `install` and `uninstall` ask for elevation themselves.
 
 #[allow(dead_code)]
+mod harden;
 mod client;
 mod helpers;
 #[cfg(feature = "winhttp")]
@@ -131,6 +132,8 @@ fn start() -> Result<(mpsc::Sender<Command>, std::thread::JoinHandle<()>)> {
         ),
     );
     dll_defences()?;
+    // After wireguard.dll is loaded, before anything from outside is read.
+    harden::apply();
     log::event("history", &history::summary());
     // One cryptography library for TLS: the one WireGuard already uses.
     #[cfg(feature = "own-tls")]

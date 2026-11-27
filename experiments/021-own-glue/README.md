@@ -356,3 +356,48 @@ result, as it did with netsh's.
 two registration values to 1 and an empty IPv6 name-server value where
 there had been none. The adapter has since been removed and no adapter
 key on the computer has those values now.
+
+## Limits the service places on itself (built 2026-11-27, not yet run)
+
+`harness/service/src/harden.rs`, applied at service start, after
+`wireguard.dll` is loaded and before anything from outside is read.
+Each is a Windows process mitigation policy and cannot be taken off
+again for the life of the process. For that life the service:
+
+| Limit | What it stops |
+|---|---|
+| cannot start programs | someone steering the service into launching anything, as SYSTEM |
+| cannot run code made at run time | injected or generated machine code |
+| loads no libraries from network shares or low-integrity files; System32 first | a planted library |
+| accepts no injected extension libraries | other software loading itself into us through Windows' extension points |
+| follows no folder links made by non-administrators | being tricked into reading or writing somewhere else |
+| loads no outside fonts | a font parser bug (we draw nothing) |
+
+- **Tried first in throwaway processes** (not in the service): each
+  could be set by a process on itself, and with the first in place
+  starting a program failed with Windows error 367.
+- **The install half is not limited**: `install`, `uninstall` and
+  `unblock` raise the elevation prompt and start the tray.
+- **The way back** for an administrator: `hardening=0` in
+  `data\options`, then restart the service.
+- **The log** says at each start which limits are in place and which
+  could not be set.
+
+Left out: "Microsoft-signed libraries only" (`wireguard.dll` is signed
+by WireGuard); "no window-system calls" (refused once `user32` is
+loaded, which the install half imports: it would need the installer to
+be a separate program); "strict handle checks" (a stale handle becomes
+a crash, with no audit mode to find such uses first).
+
+Known consequence: `wireguard.dll` contains a path that installs the
+driver through `rundll32` when the process is not the computer's native
+kind (an x64 program on Windows for ARM). On x64 Windows it is not
+taken. An ARM build would have to be native.
+
+Not done, and needing the virtual machine: declaring the few SYSTEM
+privileges the service needs so Windows removes the rest. Which ones a
+first-time driver install needs has to be found by test on a computer
+without the driver; this one has it already.
+
+Owed: a connect and disconnect with the limits on; a first-time driver
+install with them on, in the virtual machine.
