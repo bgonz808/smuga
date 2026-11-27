@@ -37,9 +37,15 @@ use windows_sys::Win32::{
     Storage::FileSystem::CreateDirectoryW,
     System::{
         Services::*,
-        Threading::{WaitForSingleObject, INFINITE},
+        Threading::{
+            GetExitCodeProcess, OpenProcess, QueryFullProcessImageNameW, TerminateProcess, WaitForSingleObject, INFINITE,
+            PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE,
+        },
     },
-    UI::Shell::{ShellExecuteExW, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW},
+    UI::{
+        Shell::{ShellExecuteExW, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW},
+        WindowsAndMessaging::{FindWindowW, GetWindowThreadProcessId, PostMessageW, WM_CLOSE},
+    },
 };
 
 use proto::{Phase, Request, Response, Status};
@@ -127,7 +133,10 @@ fn start() -> Result<(mpsc::Sender<Command>, std::thread::JoinHandle<()>)> {
         recover,
         kill_switch_engaged: false,
         notice: None,
-        notices: 0,
+        // Numbered from the clock, not from 1, so that a message from a
+        // service that has just restarted still counts as new to a tray
+        // that saw the earlier service's messages.
+        notices: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0),
         last_notice: None,
     }));
     let (tx, rx) = mpsc::channel();
@@ -259,7 +268,61 @@ fn run_as_service() -> Result<()> {
 // ---- Install and uninstall ----
 
 /// Run this program again elevated with the same argument and wait.
+/// The tray's hidden window (`tray.rs`), by its class name.
+const TRAY_CLASS: &str = "smuga-tray-poc";
+const TRAY_FILE: &str = "smuga-tray.exe";
+
+fn tray_is_running() -> bool {
+    // SAFETY: NUL-terminated class name; NULL matches any title.
+    !unsafe { FindWindowW(wide(TRAY_CLASS).as_ptr(), std::ptr::null()) }.is_null()
+}
+
+/// Ask running trays in this session to quit, so their file can be
+/// replaced or removed. One that does not go within three seconds (a
+/// build from before it understood the request) is ended.
+fn close_trays() {
+    for _ in 0..4 {
+        // SAFETY: as in `tray_is_running`; the process handle is closed
+        // below; the name buffer and its length are passed together.
+        unsafe {
+            let window = FindWindowW(wide(TRAY_CLASS).as_ptr(), std::ptr::null());
+            if window.is_null() {
+                return;
+            }
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(window, &mut pid);
+            let process = OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if process.is_null() {
+                log::event("install", &format!("a tray is running but cannot be opened: {}", std::io::Error::last_os_error()));
+                return;
+            }
+            // Anyone can make a window with that class name: only touch
+            // a program with the tray's file name.
+            let mut name = [0u16; 600];
+            let mut length = name.len() as u32;
+            let named = QueryFullProcessImageNameW(process, 0, name.as_mut_ptr(), &mut length) != 0;
+            let path = String::from_utf16_lossy(&name[..length as usize]);
+            if !named || !path.to_ascii_lowercase().ends_with(&format!("\\{TRAY_FILE}")) {
+                log::event("install", &format!("a window with the tray's class belongs to {path}: left alone"));
+                CloseHandle(process);
+                return;
+            }
+            PostMessageW(window, WM_CLOSE, 0, 0);
+            if WaitForSingleObject(process, 3000) == 0 {
+                log::event("install", "the running tray closed when asked");
+            } else {
+                TerminateProcess(process, 1);
+                WaitForSingleObject(process, 2000);
+                log::event("install", "the running tray did not close when asked; ended it");
+            }
+            CloseHandle(process);
+        }
+    }
+}
+
 fn elevate(argument: &str) -> Result<()> {
+    // Looked at before the elevated half closes it.
+    let tray_was_running = argument == "install" && tray_is_running();
     let exe = wide(&std::env::current_exe()?.to_string_lossy());
     let (verb, argument) = (wide("runas"), wide(argument));
     // SAFETY: zeroed is valid for this struct; the strings outlive the
@@ -276,7 +339,22 @@ fn elevate(argument: &str) -> Result<()> {
             bail!("elevation was refused or failed");
         }
         WaitForSingleObject(info.hProcess, INFINITE);
+        let mut code = 1u32;
+        GetExitCodeProcess(info.hProcess, &mut code);
         CloseHandle(info.hProcess);
+        if code != 0 {
+            bail!("the elevated half failed (exit code {code}); the reason is in the service log");
+        }
+    }
+    // Started from here, not from the elevated half, so the tray runs
+    // as the user and not as an administrator.
+    if tray_was_running {
+        let tray = install_dir()?.join(TRAY_FILE);
+        let null = std::process::Stdio::null;
+        match std::process::Command::new(&tray).stdin(null()).stdout(null()).stderr(null()).spawn() {
+            Ok(_) => println!("the tray was running: closed, replaced and started again"),
+            Err(e) => println!("the tray was closed and replaced but did not start again: {e}"),
+        }
     }
     Ok(())
 }
@@ -402,6 +480,7 @@ fn install() -> Result<()> {
     let _ = DATA_DIR.set(target.join("data"));
     let _ = log::init();
     log::event("install", &format!("from {}", source.display()));
+    close_trays();
     for (file, required) in [("smuga-service.exe", true), ("wireguard.dll", true), ("smuga-tray.exe", false)] {
         // A service that has just reported "stopped" can hold its own
         // file for a moment longer: try for a few seconds.
@@ -492,6 +571,8 @@ fn uninstall() -> Result<()> {
     }
     let gone = wfp::purge(true)?;
     println!("removed {gone} firewall rules, the sublayer and the provider");
+    // A tray running from the folder would keep it from being removed.
+    close_trays();
     let target = install_dir()?;
     if target.is_dir() {
         // The key goes with the folder.

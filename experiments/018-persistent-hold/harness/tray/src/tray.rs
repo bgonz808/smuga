@@ -586,6 +586,12 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, wparam: WPARAM, 
             }
             0
         }
+        // Asked to close from outside (the installer does, before it
+        // replaces this program): the same orderly path as Quit.
+        WM_CLOSE => {
+            send(Command::Quit);
+            0
+        }
         WM_DESTROY => {
             notify(hwnd, NIM_DELETE, None);
             // SAFETY: ends this thread's message loop.
