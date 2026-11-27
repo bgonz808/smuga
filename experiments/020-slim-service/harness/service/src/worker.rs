@@ -27,6 +27,8 @@ pub(crate) enum Command {
     KillSwitch(bool),
     /// Whether to move to a similar server when this one stops answering.
     Recover(bool),
+    /// Measure the tunnel's round trip now (someone has the menu open).
+    Probe,
     /// The service is stopping.
     Quit,
 }
@@ -44,6 +46,13 @@ pub(crate) struct Shared {
     pub(crate) notice: Option<String>,
     pub(crate) notices: u64,
     pub(crate) last_notice: Option<(u64, String)>,
+    pub(crate) step: Option<String>,
+    pub(crate) stats: Option<crate::proto::Stats>,
+}
+
+/// "pt138.nordvpn.com" as "pt138".
+fn short(host: &str) -> String {
+    host.split('.').next().unwrap_or(host).to_owned()
 }
 
 fn settings_path() -> std::path::PathBuf {
@@ -86,6 +95,11 @@ struct Session {
     tried: Vec<String>,
     gave_up: bool,
     sampled: Option<Instant>,
+    /// The last echo through the tunnel, and Nord's load figure.
+    ping: Option<u32>,
+    load: Option<u32>,
+    /// When an echo was last sent because a client asked.
+    probed: Instant,
 }
 
 /// Where the request in force is written down, so a service that died
@@ -155,6 +169,8 @@ impl Session {
         self.city_id = pick.city_id;
         self.since = Instant::now();
         self.sampled = None;
+        self.ping = None;
+        self.load = Some(pick.load);
     }
 
     /// Start afresh after a good connection.
@@ -214,6 +230,7 @@ fn sample(conn: u32, s: &mut Session) {
         history::note(Kind::GatewayPing, ms as u128, suspect);
     }
     let ping = net::tunnel_ping();
+    s.ping = ping;
     if let Some(ms) = ping {
         history::note(Kind::TunnelPing, ms as u128, suspect);
     }
@@ -233,6 +250,7 @@ fn sample(conn: u32, s: &mut Session) {
         Ok(mut list) => {
             let load = match list.iter().find(|p| p.hostname == s.host) {
                 Some(p) => {
+                    s.load = Some(p.load);
                     history::note(Kind::Load, p.load as u128, 0);
                     format!("{}%", p.load)
                 }
@@ -348,6 +366,9 @@ fn connect(conn: u32, pick: &net::Pick, held: &mut Option<wfp::KillSwitch>, want
         tried: Vec::new(),
         gave_up: false,
         sampled: None,
+        ping: None,
+        load: Some(pick.load),
+        probed: Instant::now(),
     })
 }
 
@@ -452,6 +473,11 @@ pub(crate) fn run(commands: mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>)
         panic!("crash_at_start is set in data\\options (a test)");
     }
     loop {
+        // The figures clients see follow the session.
+        let stats = session.as_ref().map(|s| crate::proto::Stats { host: short(&s.host), ping_ms: s.ping, load: s.load });
+        if shared.lock().is_ok_and(|sh| sh.stats != stats) {
+            update(&|sh| sh.stats = stats.clone());
+        }
         // With nothing connected and nothing asked for there is nothing
         // to watch, so wake rarely; a request still wakes us at once.
         let idle = session.is_none() && intent.is_none();
@@ -529,6 +555,15 @@ pub(crate) fn run(commands: mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>)
                 update(&|s| s.recover = on);
                 save_settings(&shared);
             }
+            Some(Command::Probe) => {
+                // One echo, at most every two seconds, and not written to
+                // the history: it is for the eye, not for judging servers.
+                if let Some(s) = session.as_mut().filter(|s| s.down_since.is_none() && s.probed.elapsed() >= Duration::from_secs(2)) {
+                    s.probed = Instant::now();
+                    s.ping = net::tunnel_ping_within(1000);
+                }
+                continue;
+            }
             Some(Command::Quit) => {
                 // An orderly stop (upgrade, shutdown, uninstall) releases:
                 // only a run that dies leaves its rules behind.
@@ -595,6 +630,7 @@ pub(crate) fn run(commands: mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>)
             // server exists), fall back on the server that worked for
             // this place last time, with a short wait for its answer.
             let mut limit = net::HANDSHAKE_TIMEOUT;
+            update(&|s| s.step = Some("asking Nord".into()));
             let chosen = net::fetch_server(&target).or_else(|e| {
                 match net::remembered_server(&target).filter(|p| session.is_none() && helpers::best_route(p.station).is_ok()) {
                     Some(pick) => {
@@ -606,6 +642,7 @@ pub(crate) fn run(commands: mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>)
                 }
             });
             let result = chosen.and_then(|pick| {
+                update(&|s| s.step = Some(format!("handshake, {}", short(&pick.hostname))));
                 note_clock(pick.clock_offset);
                 match session.as_mut() {
                     Some(s) => switch(s, &pick, limit)?,

@@ -45,6 +45,8 @@ pub(crate) enum Command {
     Recover(bool),
     /// The user is looking (pointer over the icon): ask for the status now.
     Refresh,
+    /// The menu is open: have the service measure the round trip now.
+    Probe,
     /// Close the icon. The service, and any connection, stay as they are.
     Quit,
 }
@@ -59,6 +61,8 @@ pub(crate) struct Shared {
     pub(crate) kill_switch: bool,
     pub(crate) kill_switch_engaged: bool,
     pub(crate) recover: bool,
+    pub(crate) step: Option<String>,
+    pub(crate) stats: Option<proto::Stats>,
     pub(crate) countries: Vec<net::Country>,
     /// Most recent first, at most five. The user's own list, kept in the
     /// user's own folder.
@@ -153,7 +157,7 @@ fn link(commands: mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>) {
     loop {
         let wait = if settled && std::time::Instant::now() > lively_until { POLL_SETTLED } else { POLL_LIVELY };
         let command = commands.recv_timeout(wait);
-        if !matches!(command, Err(mpsc::RecvTimeoutError::Timeout) | Ok(Command::Refresh)) {
+        if !matches!(command, Err(mpsc::RecvTimeoutError::Timeout) | Ok(Command::Refresh | Command::Probe)) {
             lively_until = std::time::Instant::now() + LIVELY_AFTER_REQUEST;
         }
         match command {
@@ -172,6 +176,10 @@ fn link(commands: mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>) {
             Ok(Command::Recover(on)) => ask(Request::Recover { on }),
             Ok(Command::KillSwitch(on)) => ask_elevated(on),
             Ok(Command::Refresh) => {}
+            // Not logged: once a second while the menu is open.
+            Ok(Command::Probe) => {
+                let _ = link::request(&Request::Probe);
+            }
             Ok(Command::Quit) | Err(mpsc::RecvTimeoutError::Disconnected) => {
                 update(&|s| s.quit = true);
                 return;
@@ -192,6 +200,8 @@ fn link(commands: mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>) {
                         && s.kill_switch == status.kill_switch
                         && s.kill_switch_engaged == status.kill_switch_engaged
                         && s.recover == status.recover
+                        && s.step == status.step
+                        && s.stats == status.stats
                 });
                 if same && !fresh {
                     continue;
@@ -204,6 +214,8 @@ fn link(commands: mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>) {
                     s.kill_switch = status.kill_switch;
                     s.kill_switch_engaged = status.kill_switch_engaged;
                     s.recover = status.recover;
+                    s.step = status.step.clone();
+                    s.stats = status.stats.clone();
                     if fresh {
                         s.notice = status.notice.as_ref().map(|(_, text)| text.clone());
                     }
@@ -351,6 +363,8 @@ fn main() {
         kill_switch: true,
         kill_switch_engaged: false,
         recover: true,
+        step: None,
+        stats: None,
         countries: stored_list,
         recent: load_recent(),
         notice: None,

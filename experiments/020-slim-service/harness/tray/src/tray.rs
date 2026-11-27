@@ -309,6 +309,123 @@ fn flush_menu_themes() {
     }
 }
 
+// ---- The status rows, and keeping them current while the menu is open ----
+
+/// The menu now open, or null; the status rows it was given.
+static OPEN_MENU: AtomicPtr<core::ffi::c_void> = AtomicPtr::new(std::ptr::null_mut());
+static STATUS_SHOWN: Mutex<Vec<String>> = Mutex::new(Vec::new());
+const LOOKING_TIMER: usize = 1;
+
+/// The greyed rows at the top of the menu: state; place, step or
+/// reason; figures; and what the kill switch is doing.
+fn status_rows(s: &Shared) -> Vec<String> {
+    let mut rows = Vec::with_capacity(4);
+    let mut two = |state: &str, detail: &str| {
+        rows.push(state.to_owned());
+        rows.push(detail.to_owned());
+    };
+    match &s.phase {
+        Phase::Disconnected => rows.push("Not connected".into()),
+        Phase::Connecting(place) => match &s.step {
+            Some(step) => two("Connecting", &format!("{place} · {step}")),
+            None => two("Connecting", place),
+        },
+        Phase::Waiting(place) => two("Waiting to retry", place),
+        Phase::Connected(place) => two("Connected", place),
+        Phase::Reconnecting(place) => two("Reconnecting", place),
+        Phase::Failed(why) => two("Failed", why),
+        Phase::NoService(why) => two("No service", why),
+    }
+    if let (Phase::Connected(_) | Phase::Reconnecting(_), Some(stats)) = (&s.phase, &s.stats) {
+        // Always three parts, so the row keeps its width as figures arrive.
+        let ping = stats.ping_ms.map_or("– ms".to_owned(), |ms| format!("{ms} ms"));
+        let load = stats.load.map_or("load –".to_owned(), |l| format!("load {l}%"));
+        rows.push(format!("{} · {ping} · {load}", stats.host));
+    }
+    if s.kill_switch && !matches!(s.phase, Phase::NoService(_)) {
+        rows.push(if s.kill_switch_engaged { "Internet: VPN only" } else { "Internet: open" }.to_owned());
+    }
+    rows.iter().map(|r| shorten(r, 40)).collect()
+}
+
+/// Rewrite the status rows of the open menu, if they changed and there
+/// are as many as before (a change of state while it is open keeps the
+/// old rows until it is opened again).
+fn refresh_open_menu() {
+    let menu = OPEN_MENU.load(Ordering::Relaxed);
+    if menu.is_null() {
+        return;
+    }
+    let Some(now) = APP.get().and_then(|a| a.shared.lock().ok().map(|s| status_rows(&s))) else { return };
+    let Ok(mut shown) = STATUS_SHOWN.lock() else { return };
+    if *shown == now || shown.len() != now.len() {
+        return;
+    }
+    for (position, text) in now.iter().enumerate().filter(|(i, t)| shown[*i] != **t) {
+        let mut text = wide(text);
+        // SAFETY: zeroed is valid for this struct; the string outlives
+        // the call, which copies it.
+        unsafe {
+            let mut info: MENUITEMINFOW = std::mem::zeroed();
+            info.cbSize = std::mem::size_of::<MENUITEMINFOW>() as u32;
+            info.fMask = MIIM_STRING;
+            info.dwTypeData = text.as_mut_ptr();
+            SetMenuItemInfoW(menu, position as u32, 1, &info);
+        }
+    }
+    *shown = now;
+    // A menu does not repaint for a change of text: ask its windows to.
+    // SAFETY: a callback over this thread's own windows.
+    unsafe { EnumThreadWindows(GetCurrentThreadId(), Some(repaint_if_menu), 0) };
+}
+
+unsafe extern "system" fn repaint_if_menu(window: HWND, _: LPARAM) -> i32 {
+    let mut class = [0u16; 16];
+    let n = GetClassNameW(window, class.as_mut_ptr(), class.len() as i32).max(0) as usize;
+    // "#32768" is the class of every menu window.
+    if String::from_utf16_lossy(&class[..n]) == "#32768" {
+        windows_sys::Win32::Graphics::Gdi::InvalidateRect(window, std::ptr::null(), 1);
+    }
+    1
+}
+
+/// Windows' shield, the mark for "this asks for an administrator", as
+/// a bitmap a menu row can carry. Made once.
+fn shield_bitmap() -> *mut core::ffi::c_void {
+    use windows_sys::Win32::Graphics::Gdi::{CreateCompatibleDC, CreateDIBSection, DeleteDC, BITMAPINFO, DIB_RGB_COLORS};
+    use windows_sys::Win32::UI::Shell::{SHGetStockIconInfo, SHGSI_ICON, SHGSI_SMALLICON, SHSTOCKICONINFO, SIID_SHIELD};
+    static SHIELD: AtomicUsize = AtomicUsize::new(0);
+    if SHIELD.load(Ordering::Relaxed) == 0 {
+        // SAFETY: zeroed structs with their sizes set; the icon is drawn
+        // into a bitmap we own, then destroyed.
+        unsafe {
+            let mut stock: SHSTOCKICONINFO = std::mem::zeroed();
+            stock.cbSize = std::mem::size_of::<SHSTOCKICONINFO>() as u32;
+            if SHGetStockIconInfo(SIID_SHIELD, SHGSI_ICON | SHGSI_SMALLICON, &mut stock) == 0 && !stock.hIcon.is_null() {
+                let size = GetSystemMetrics(SM_CXSMICON);
+                let mut header: BITMAPINFO = std::mem::zeroed();
+                header.bmiHeader.biSize = std::mem::size_of_val(&header.bmiHeader) as u32;
+                header.bmiHeader.biWidth = size;
+                header.bmiHeader.biHeight = -size; // top-down
+                header.bmiHeader.biPlanes = 1;
+                header.bmiHeader.biBitCount = 32; // with transparency
+                let dc = CreateCompatibleDC(std::ptr::null_mut());
+                let mut bits = std::ptr::null_mut();
+                let bitmap = CreateDIBSection(dc, &header, DIB_RGB_COLORS, &mut bits, std::ptr::null_mut(), 0);
+                if !bitmap.is_null() {
+                    let before = SelectObject(dc, bitmap);
+                    DrawIconEx(dc, 0, 0, stock.hIcon, size, size, 0, std::ptr::null_mut(), DI_NORMAL);
+                    SelectObject(dc, before);
+                    SHIELD.store(bitmap as usize, Ordering::Relaxed);
+                }
+                DeleteDC(dc);
+                DestroyIcon(stock.hIcon);
+            }
+        }
+    }
+    SHIELD.load(Ordering::Relaxed) as *mut core::ffi::c_void
+}
+
 const WM_TRAY: u32 = WM_APP + 1;
 /// Posted by the worker thread when the shared state changed.
 const WM_STATE: u32 = WM_APP + 2;
@@ -476,10 +593,10 @@ fn shorten(text: &str, max: usize) -> String {
 
 fn show_menu(hwnd: HWND) {
     let Some(app) = APP.get() else { return };
-    let (offline, status, session, kill_switch, engaged, countries, recent, current, recover) = {
+    let (offline, status, session, kill_switch, countries, recent, current, recover) = {
         let Ok(s) = app.shared.lock() else { return };
         // With no service to ask, the entries that need it are greyed.
-        (if matches!(s.phase, Phase::NoService(_)) { MF_GRAYED } else { 0 }, s.phase.text(), s.session, s.kill_switch, s.kill_switch_engaged, s.countries.clone(), s.recent.clone(), s.current.clone(), s.recover)
+        (if matches!(s.phase, Phase::NoService(_)) { MF_GRAYED } else { 0 }, status_rows(&s), s.session, s.kill_switch, s.countries.clone(), s.recent.clone(), s.current.clone(), s.recover)
     };
     // What each dynamic menu entry connects to; its id is ID_TARGET + index.
     let mut targets: Vec<(Target, String)> = Vec::new();
@@ -502,30 +619,32 @@ fn show_menu(hwnd: HWND) {
             targets.push((target, label));
             AppendMenuW(m, MF_STRING | flags | offline, ID_TARGET + targets.len() - 1, wide(text).as_ptr());
         };
-        // The menu is as wide as its longest line, so the status is kept
-        // short here; the icon's tooltip has the whole of it.
-        // "Connected: Dominican Republic, Santo Domingo" is two rows: the
-        // state, then the place in full.
-        match status.split_once(": ") {
-            Some((state, rest)) => {
-                add(menu, MF_STRING | MF_GRAYED, 0, state);
-                add(menu, MF_STRING | MF_GRAYED, 0, &shorten(rest, 40));
-            }
-            None => add(menu, MF_STRING | MF_GRAYED, 0, &shorten(&status, 40)),
+        // The status: greyed rows at the top, rewritten while the menu
+        // is open (`refresh_open_menu`). The menu is as wide as its
+        // longest line, so each is kept short; the tooltip has the whole.
+        for row in &status {
+            add(menu, MF_STRING | MF_GRAYED, 0, row);
         }
-        if kill_switch && offline == 0 {
-            let note = if engaged { "Internet held to the VPN" } else { "Nothing held: not asked to connect" };
-            add(menu, MF_STRING | MF_GRAYED, 0, note);
+        if let Ok(mut shown) = STATUS_SHOWN.lock() {
+            *shown = status.clone();
         }
         AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
         target(menu, 0, "Quick connect", Target::Fastest, "fastest server".into());
         if !recent.is_empty() {
             let sub = CreatePopupMenu();
             for (t, label) in &recent {
-                target(sub, 0, label, t.clone(), label.clone());
+                // A tick on the one in use, as on the regions below.
+                let in_use = match (t, &current) {
+                    (Target::Country(id), Some(c)) => c.group.is_none() && c.country == *id,
+                    (Target::City(id), Some(c)) => c.group.is_none() && c.city == *id,
+                    (Target::Group(g), Some(c)) => c.group.as_ref() == Some(g),
+                    _ => false,
+                };
+                target(sub, if in_use { MF_CHECKED } else { 0 }, label, t.clone(), label.clone());
             }
             add(menu, MF_POPUP, sub as usize, "Recent");
         }
+        add(menu, MF_STRING | if session { 0 } else { MF_GRAYED }, ID_DISCONNECT, "Disconnect");
         AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
         if countries.is_empty() {
             add(menu, MF_STRING | MF_GRAYED, 0, "(server list not loaded)");
@@ -580,13 +699,21 @@ fn show_menu(hwnd: HWND) {
         }
         add(menu, MF_STRING, ID_MAP, "Map...");
         AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
-        add(menu, MF_STRING | offline | if kill_switch { MF_CHECKED } else { 0 }, ID_KILL_SWITCH, "Kill switch (admin)");
+        // Changing it asks for an administrator: Windows' shield says so.
+        add(menu, MF_STRING | offline | if kill_switch { MF_CHECKED } else { 0 }, ID_KILL_SWITCH, "Kill switch");
+        let shield = shield_bitmap();
+        if !shield.is_null() {
+            let mut info: MENUITEMINFOW = std::mem::zeroed();
+            info.cbSize = std::mem::size_of::<MENUITEMINFOW>() as u32;
+            info.fMask = MIIM_BITMAP;
+            info.hbmpItem = shield;
+            SetMenuItemInfoW(menu, ID_KILL_SWITCH as u32, 0, &info);
+        }
         let stops = CreatePopupMenu();
-        add(stops, MF_STRING | if recover { 0 } else { MF_CHECKED }, ID_STAY, "Keep trying it");
-        add(stops, MF_STRING | if recover { MF_CHECKED } else { 0 }, ID_RECOVER, "Move to a similar one (30 s)");
+        add(stops, MF_STRING | if recover { 0 } else { MF_CHECKED }, ID_STAY, "Keep trying");
+        add(stops, MF_STRING | if recover { MF_CHECKED } else { 0 }, ID_RECOVER, "Move to similar (30 s)");
         CheckMenuRadioItem(stops, 0, 1, if recover { 1 } else { 0 }, MF_BYPOSITION);
-        add(menu, MF_POPUP | offline, stops as usize, "If the server stops");
-        add(menu, MF_STRING | if session { 0 } else { MF_GRAYED }, ID_DISCONNECT, "Disconnect");
+        add(menu, MF_POPUP | offline, stops as usize, "On server loss");
         AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
         let autostart = crate::starts_at_sign_in();
         add(menu, MF_STRING | if autostart { MF_CHECKED } else { 0 }, ID_AUTOSTART, "Start at sign-in");
@@ -602,6 +729,11 @@ fn show_menu(hwnd: HWND) {
         }
         CLICKED_ENTRY.store(usize::MAX, Ordering::Relaxed);
         let hook = SetWindowsHookExW(WH_MSGFILTER, Some(menu_filter), std::ptr::null_mut(), GetCurrentThreadId());
+        // While the menu is open: a fresh round trip every second, and
+        // the status rows follow (`WM_TIMER`, `WM_STATE`).
+        OPEN_MENU.store(menu, Ordering::Relaxed);
+        SetTimer(hwnd, LOOKING_TIMER, 1000, None);
+        send(Command::Probe);
         let chosen = TrackPopupMenu(
             menu,
             TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY,
@@ -611,6 +743,8 @@ fn show_menu(hwnd: HWND) {
             hwnd,
             std::ptr::null(),
         );
+        KillTimer(hwnd, LOOKING_TIMER);
+        OPEN_MENU.store(std::ptr::null_mut(), Ordering::Relaxed);
         if !hook.is_null() {
             UnhookWindowsHookEx(hook);
         }
@@ -699,11 +833,16 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, wparam: WPARAM, 
             let notice = APP.get().and_then(|a| a.shared.lock().ok()?.notice.take());
             let quit = APP.get().and_then(|a| Some(a.shared.lock().ok()?.quit)).unwrap_or(false);
             notify(hwnd, NIM_MODIFY, notice.as_deref());
+            refresh_open_menu();
             crate::map::refresh();
             if quit {
                 // SAFETY: our own window.
                 unsafe { DestroyWindow(hwnd) };
             }
+            0
+        }
+        WM_TIMER if wparam == LOOKING_TIMER => {
+            send(Command::Probe);
             0
         }
         // A setting changed; light or dark may be the one.

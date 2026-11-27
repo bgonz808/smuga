@@ -137,6 +137,8 @@ fn start() -> Result<(mpsc::Sender<Command>, std::thread::JoinHandle<()>)> {
         // Numbered from the clock, not from 1, so that a message from a
         // service that has just restarted still counts as new to a tray
         // that saw the earlier service's messages.
+        step: None,
+        stats: None,
         notices: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0),
         last_notice: None,
     }));
@@ -161,6 +163,8 @@ fn start() -> Result<(mpsc::Sender<Command>, std::thread::JoinHandle<()>)> {
                     recover: s.recover,
                     notice: s.last_notice.clone(),
                     service_version: option_env!("SMUGA_COMMIT").unwrap_or("unknown").to_owned(),
+                    step: s.step.clone(),
+                    stats: s.stats.clone(),
                 }),
                 Err(_) => Response::Refused("status not available".into()),
             },
@@ -173,6 +177,7 @@ fn start() -> Result<(mpsc::Sender<Command>, std::thread::JoinHandle<()>)> {
                 send(Command::Connect(target, proto::tidy(&label, 80)))
             }
             Request::Disconnect => send(Command::Disconnect),
+            Request::Probe => send(Command::Probe),
             Request::Recover { on } => send(Command::Recover(on)),
             Request::KillSwitch { on } => {
                 if who.elevated {

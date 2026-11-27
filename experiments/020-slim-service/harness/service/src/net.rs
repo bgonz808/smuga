@@ -110,7 +110,11 @@ pub(crate) fn fetch_server(target: &Target) -> Result<Pick> {
 /// Echo to the server's own address inside the tunnel: one round trip to
 /// exactly the server we are connected to.
 pub(crate) fn tunnel_ping() -> Option<u32> {
-    crate::helpers::ping(telio_core::telio_model::constants::VPN_EXTERNAL_IPV4, 2000)
+    tunnel_ping_within(2000)
+}
+
+pub(crate) fn tunnel_ping_within(timeout_ms: u32) -> Option<u32> {
+    crate::helpers::ping(telio_core::telio_model::constants::VPN_EXTERNAL_IPV4, timeout_ms)
 }
 
 pub(crate) fn tunnel_round_trip() -> Option<Duration> {

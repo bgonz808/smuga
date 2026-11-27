@@ -42,6 +42,9 @@ pub(crate) enum Request {
     Recover { on: bool },
     /// Refused unless the caller is an elevated administrator.
     KillSwitch { on: bool },
+    /// Someone is looking at the figures: measure the tunnel's round trip
+    /// now. The service does so at most every two seconds, whoever asks.
+    Probe,
 }
 
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
@@ -81,6 +84,17 @@ pub(crate) struct Current {
     pub(crate) group: Option<String>,
 }
 
+/// Figures about the server in use, for the menu.
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub(crate) struct Stats {
+    /// The server's short name ("pt138").
+    pub(crate) host: String,
+    /// The last echo through the tunnel, ms; none if it went unanswered.
+    pub(crate) ping_ms: Option<u32>,
+    /// Nord's figure for the server, percent.
+    pub(crate) load: Option<u32>,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct Status {
     pub(crate) phase: Phase,
@@ -98,6 +112,12 @@ pub(crate) struct Status {
     /// message once, when the number changes.
     pub(crate) notice: Option<(u64, String)>,
     pub(crate) service_version: String,
+    /// While connecting: what is being waited for.
+    #[serde(default)]
+    pub(crate) step: Option<String>,
+    /// While a tunnel is up.
+    #[serde(default)]
+    pub(crate) stats: Option<Stats>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
