@@ -647,8 +647,14 @@ fn main() {
             }));
             run_as_service()
         }
-        "install" | "uninstall" | "unblock" if !helpers::is_elevated() => elevate(&argument),
+        "install" | "uninstall" | "unblock" | "drop-rule" if !helpers::is_elevated() => elevate(&argument),
         "unblock" => unblock(),
+        // A test: remove one rule from outside the service, to see that
+        // it notices and puts the set back.
+        "drop-rule" => wfp::drop_one().map(|id| match id {
+            Some(id) => log::event("test", &format!("drop-rule: removed filter {id} by hand, from outside the service")),
+            None => log::event("test", "drop-rule: no rules of ours are installed"),
+        }),
         "install" => install(),
         "uninstall" => uninstall(),
         _ => Err(anyhow::anyhow!("usage: smuga-service install | uninstall | unblock")),

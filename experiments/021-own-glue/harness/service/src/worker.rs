@@ -83,6 +83,9 @@ const BACKSTOP: Duration = Duration::from_secs(30);
 /// stays "due" without being done must not spin the processor.
 const SHORTEST_SLEEP: Duration = Duration::from_millis(200);
 const REFERENCE_CHECK_EVERY: Duration = Duration::from_secs(600);
+/// The backstop for the kill switch's rules: Windows reports a removal
+/// as it happens, and this recount finds one that was not reported.
+const RULES_CHECK_EVERY: Duration = Duration::from_secs(300);
 
 /// Signalled, with `Shared` locked, whenever it changes.
 pub(crate) static CHANGED: std::sync::Condvar = std::sync::Condvar::new();
@@ -333,7 +336,8 @@ fn sample(conn: u32, s: &mut Session) {
     }
 }
 
-fn engage(tunnel: &net::Tunnel, station: Ipv4Addr) -> Result<wfp::KillSwitch> {
+/// What is let out while a tunnel is up.
+fn engage_policy(tunnel: &net::Tunnel, station: Ipv4Addr) -> wfp::Policy {
     let mut policy = wfp::Policy { dhcp: true, ..Default::default() };
     policy.interfaces.push((net::ADAPTER_NAME.to_owned(), tunnel.luid));
     policy.udp_endpoints.push(SocketAddrV4::new(station, helpers::WIREGUARD_PORT));
@@ -346,7 +350,11 @@ fn engage(tunnel: &net::Tunnel, station: Ipv4Addr) -> Result<wfp::KillSwitch> {
     if daemon.exists() {
         policy.apps.push(daemon);
     }
-    let ks = wfp::KillSwitch::engage(&policy)?;
+    policy
+}
+
+fn engage(tunnel: &net::Tunnel, station: Ipv4Addr) -> Result<wfp::KillSwitch> {
+    let ks = wfp::KillSwitch::engage(&engage_policy(tunnel, station))?;
     log::event("kill-switch", &format!("engaged, {} filters", ks.filters));
     Ok(ks)
 }
@@ -356,6 +364,12 @@ fn engage(tunnel: &net::Tunnel, station: Ipv4Addr) -> Result<wfp::KillSwitch> {
 /// Nord's API), DHCP, and Tailscale. Port 53 is blocked too; the tunnel
 /// and its resolvers are admitted later with `permit_tunnel`.
 fn hold() -> Result<wfp::KillSwitch> {
+    let ks = wfp::KillSwitch::engage(&hold_policy()?)?;
+    log::event("kill-switch", &format!("holding from the request, before any tunnel: {} filters", ks.filters));
+    Ok(ks)
+}
+
+fn hold_policy() -> Result<wfp::Policy> {
     let mut policy = wfp::Policy { dhcp: true, block_dns: true, ..Default::default() };
     policy.apps.push(std::env::current_exe().context("cannot find our own program")?);
     if let Some(luid) = wfp::luid_by_alias(TAILSCALE_ALIAS) {
@@ -366,9 +380,38 @@ fn hold() -> Result<wfp::KillSwitch> {
     if daemon.exists() {
         policy.apps.push(daemon);
     }
-    let ks = wfp::KillSwitch::engage(&policy)?;
-    log::event("kill-switch", &format!("holding from the request, before any tunnel: {} filters", ks.filters));
-    Ok(ks)
+    Ok(policy)
+}
+
+/// Count our rules and, if any are gone, replace the whole set. `told`:
+/// Windows reported a removal; otherwise this is the slow recount.
+/// Returns what to tell the user, if anything was found.
+fn mend(ks: &mut wfp::KillSwitch, policy: Result<wfp::Policy>, told: bool) -> Option<String> {
+    let gone = match ks.missing() {
+        Ok(0) => {
+            if told {
+                log::event("kill-switch", "a rule of ours was reported removed, but the count is right: nothing done");
+            }
+            return None;
+        }
+        Ok(n) => n,
+        Err(e) => {
+            log::event("warning", &format!("could not count the kill switch's rules: {e:#}"));
+            return None;
+        }
+    };
+    let had = ks.filters;
+    let how = if told { "Windows reported it" } else { "found by the slow recount; no report of it came" };
+    match policy.and_then(|p| ks.rebuild(&p)) {
+        Ok(()) => {
+            log::event("kill-switch", &format!("{gone} of {had} rules had been removed, not by us ({how}); set replaced: {} filters", ks.filters));
+            Some(format!("Kill switch: {gone} of {had} rules had been removed by another program. They are back in place."))
+        }
+        Err(e) => {
+            log::event("error", &format!("{gone} of {had} kill switch rules are gone ({how}) and the set could not be replaced: {e:#}"));
+            Some(format!("Kill switch: {gone} of {had} rules were removed by another program and could not be put back."))
+        }
+    }
 }
 
 /// A first connection: new adapter and routes. With `held`, the rules
@@ -484,6 +527,7 @@ pub(crate) fn run(commands: mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>)
     let mut held: Option<wfp::KillSwitch> = None;
     let mut conn = 0u32;
     let mut last_reference_check = Instant::now() - Duration::from_secs(3600);
+    let mut last_rules_check = Instant::now();
 
     // Rules found at start were left by a run that ended without
     // releasing them: it died, or the computer lost power. If we know
@@ -539,6 +583,9 @@ pub(crate) fn run(commands: mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>)
         // similar server, a sample, the clock check.
         let recovering = shared.lock().map(|s| s.recover).unwrap_or(false);
         let mut due = vec![last_reference_check + REFERENCE_CHECK_EVERY];
+        if held.is_some() || session.as_ref().is_some_and(|s| s.kill_switch.is_some()) {
+            due.push(last_rules_check + RULES_CHECK_EVERY);
+        }
         if let Some(i) = intent.as_ref().filter(|i| i.pending) {
             due.push(i.next);
         }
@@ -570,6 +617,24 @@ pub(crate) fn run(commands: mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>)
                 log::event("warning", &format!("the backstop found {what} that no wake announced"));
             }
         };
+        // The kill switch's rules: told of a removal, or the recount is
+        // due. Not on the way to changing them anyway.
+        let told = wfp::disturbed();
+        let changing = matches!(command, Some(Command::Disconnect | Command::Quit | Command::KillSwitch(_)));
+        if !changing && (told || last_rules_check.elapsed() >= RULES_CHECK_EVERY) {
+            last_rules_check = Instant::now();
+            let said = match (session.as_mut(), held.as_mut()) {
+                (Some(s), _) => {
+                    let policy = engage_policy(&s.tunnel, s.station);
+                    s.kill_switch.as_mut().and_then(|ks| mend(ks, Ok(policy), told))
+                }
+                (None, Some(ks)) => mend(ks, hold_policy(), told),
+                (None, None) => None,
+            };
+            if let Some(text) = said {
+                update(&|s| s.notice = Some(text.clone()));
+            }
+        }
         match command {
             Some(Command::Connect(target, label)) => {
                 log::event("user", &format!("connect: {label}"));

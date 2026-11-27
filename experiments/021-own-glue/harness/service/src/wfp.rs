@@ -16,7 +16,12 @@
 //! Releasing is deliberate: `KillSwitch` deletes its rules when dropped,
 //! except while a panic is unwinding, when it leaves them.
 
-use std::{net::{Ipv4Addr, SocketAddrV4}, os::windows::ffi::OsStrExt, path::PathBuf};
+use std::{
+    net::{Ipv4Addr, SocketAddrV4},
+    os::windows::ffi::OsStrExt,
+    path::PathBuf,
+    sync::{atomic::{AtomicBool, Ordering}, Mutex},
+};
 
 use anyhow::{bail, Result};
 use windows_sys::{
@@ -51,6 +56,47 @@ const IPPROTO_ICMPV6: u8 = 58;
 const ICMP_TYPE: GUID = FWPM_CONDITION_IP_LOCAL_PORT;
 const ICMP_CODE: GUID = FWPM_CONDITION_IP_REMOTE_PORT;
 const RPC_C_AUTHN_DEFAULT: u32 = 0xFFFF_FFFF;
+
+// Being told when a rule of ours is removed
+//
+// Our rules can be removed by anything with administrator rights: another
+// VPN product tidying up, a security tool, a person with a firewall
+// utility. Windows reports removals to whoever subscribes, giving only
+// the rule's id. `OURS` holds the ids of the rules this process added and
+// has not itself taken away: an id leaves the list before we delete the
+// rule, so the only removals that match are somebody else's.
+
+static OURS: Mutex<Vec<u64>> = Mutex::new(Vec::new());
+static DISTURBED: AtomicBool = AtomicBool::new(false);
+
+/// Called by Windows, on a thread of its own, for every filter removed
+/// anywhere on the computer. It must be quick: it sets a flag and wakes
+/// the worker, which does the counting and the repair.
+unsafe extern "system" fn filter_changed(_context: *mut core::ffi::c_void, change: *const FWPM_FILTER_CHANGE0) {
+    // SAFETY: Windows passes a valid record for the length of the call.
+    let Some(change) = (unsafe { change.as_ref() }) else { return };
+    if change.changeType != FWPM_CHANGE_DELETE {
+        return;
+    }
+    let ours = OURS.lock().is_ok_and(|ids| ids.contains(&change.filterId));
+    if ours && !DISTURBED.swap(true, Ordering::SeqCst) {
+        crate::worker::wake();
+    }
+}
+
+/// Whether a rule of ours was reported removed since the last call.
+pub(crate) fn disturbed() -> bool {
+    DISTURBED.swap(false, Ordering::SeqCst)
+}
+
+fn forget(id: Option<u64>) {
+    if let Ok(mut ids) = OURS.lock() {
+        match id {
+            Some(id) => ids.retain(|i| *i != id),
+            None => ids.clear(),
+        }
+    }
+}
 
 /// What is allowed out while the kill switch is engaged.
 #[derive(Default)]
@@ -88,6 +134,8 @@ pub(crate) struct KillSwitch {
     /// Set once the rules are committed. Until then dropping the value
     /// removes nothing, so a failed attempt leaves an earlier run's rules.
     armed: bool,
+    /// The subscription to removals; null if it could not be made.
+    watch: HANDLE,
 }
 
 fn wide(s: &str) -> Vec<u16> {
@@ -190,6 +238,8 @@ fn our_filters(engine: HANDLE) -> Result<Vec<u64>> {
 /// transaction. Returns how many filters went.
 fn purge_in(engine: HANDLE) -> Result<usize> {
     let ids = our_filters(engine)?;
+    // These removals are our own.
+    forget(None);
     for id in &ids {
         // SAFETY: valid engine handle.
         check("FwpmFilterDeleteById0", unsafe { FwpmFilterDeleteById0(engine, *id) })?;
@@ -254,7 +304,7 @@ impl KillSwitch {
     /// neither the old set nor the new. Dropping the value removes it.
     pub(crate) fn engage(policy: &Policy) -> Result<Self> {
         let engine = open_engine()?;
-        let mut ks = KillSwitch { engine, filters: 0, last: 0, inbound: !policy.outbound_only, armed: false };
+        let mut ks = KillSwitch { engine, filters: 0, last: 0, inbound: !policy.outbound_only, armed: false, watch: std::ptr::null_mut() };
 
         // SAFETY: valid engine handle.
         check("FwpmTransactionBegin0", unsafe { FwpmTransactionBegin0(engine, 0) })?;
@@ -263,6 +313,7 @@ impl KillSwitch {
                 // SAFETY: valid engine handle with an open transaction.
                 check("FwpmTransactionCommit0", unsafe { FwpmTransactionCommit0(engine) })?;
                 ks.armed = true;
+                ks.watch();
                 Ok(ks)
             }
             Err(e) => {
@@ -271,6 +322,43 @@ impl KillSwitch {
                 Err(e)
             }
         }
+    }
+
+    /// Ask Windows to report removed filters. Without this the slow
+    /// recount still finds a missing rule, only later.
+    fn watch(&mut self) {
+        // No template: a template wants one layer, and ours are on four.
+        // SAFETY: plain-data struct; all-zero is valid before we fill it in.
+        let mut subscription: FWPM_FILTER_SUBSCRIPTION0 = unsafe { std::mem::zeroed() };
+        subscription.flags = FWPM_SUBSCRIPTION_FLAG_NOTIFY_ON_DELETE;
+        // SAFETY: valid engine; the callback is a plain function that
+        // lives as long as the program; the subscription ends in `drop`.
+        let status = unsafe {
+            FwpmFilterSubscribeChanges0(self.engine, &subscription, Some(filter_changed), std::ptr::null(), &mut self.watch)
+        };
+        if status != 0 {
+            self.watch = std::ptr::null_mut();
+            crate::log::event("warning", &format!("no reports of removed rules (WFP error 0x{status:08X}); the slow recount still runs"));
+        }
+    }
+
+    /// How many of the rules we installed are no longer there.
+    pub(crate) fn missing(&self) -> Result<usize> {
+        Ok(self.filters.saturating_sub(our_filters(self.engine)?.len()))
+    }
+
+    /// Replace the whole set with this policy, in one transaction: at no
+    /// point is there neither the old set nor the new.
+    pub(crate) fn rebuild(&mut self, policy: &Policy) -> Result<()> {
+        let (engine, before) = (self.engine, self.filters);
+        self.filters = 0;
+        self.inbound = !policy.outbound_only;
+        let done = transaction(engine, || purge_in(engine).and_then(|_| self.install(policy)));
+        if done.is_err() {
+            // Nothing changed, so the count to compare against is the old one.
+            self.filters = before;
+        }
+        done
     }
 
     fn install(&mut self, policy: &Policy) -> Result<()> {
@@ -495,6 +583,7 @@ impl KillSwitch {
 
     /// Take back one filter added with `permit_endpoint`.
     pub(crate) fn remove(&mut self, id: u64) {
+        forget(Some(id));
         // SAFETY: valid engine handle; an unknown id only fails.
         if unsafe { FwpmFilterDeleteById0(self.engine, id) } == 0 {
             self.filters -= 1;
@@ -583,12 +672,19 @@ impl KillSwitch {
         })?;
         self.filters += 1;
         self.last = id;
+        if let Ok(mut ids) = OURS.lock() {
+            ids.push(id);
+        }
         Ok(())
     }
 }
 
 impl Drop for KillSwitch {
     fn drop(&mut self) {
+        if !self.watch.is_null() {
+            // SAFETY: our subscription on our engine, ended once.
+            unsafe { FwpmFilterUnsubscribeChanges0(self.engine, self.watch) };
+        }
         // A panic is not a decision to release: leave the rules, so the
         // internet stays held until the service is back.
         if self.armed && !std::thread::panicking() {
@@ -600,6 +696,20 @@ impl Drop for KillSwitch {
         // SAFETY: the handle is valid and closed exactly once.
         unsafe { FwpmEngineClose0(self.engine) };
     }
+}
+
+/// A test, for an administrator: delete one of our rules from outside
+/// the service, as another program might. Returns the rule's id.
+pub(crate) fn drop_one() -> Result<Option<u64>> {
+    let engine = open_engine()?;
+    let result = our_filters(engine).and_then(|ids| match ids.first() {
+        // SAFETY: valid engine handle.
+        Some(id) => check("FwpmFilterDeleteById0", unsafe { FwpmFilterDeleteById0(engine, *id) }).map(|()| Some(*id)),
+        None => Ok(None),
+    });
+    // SAFETY: the handle is valid and closed exactly once.
+    unsafe { FwpmEngineClose0(engine) };
+    result
 }
 
 /// Look up an adapter's LUID by its friendly name; `None` if absent.
