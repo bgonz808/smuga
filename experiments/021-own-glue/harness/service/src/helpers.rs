@@ -509,6 +509,47 @@ pub(crate) fn set_dns(luid: u64, servers: &[Ipv4Addr]) -> Result<()> {
     Ok(())
 }
 
+/// The DNS servers set on the adapter, as Windows gives them: the
+/// entries of its comma-separated list, as text, so that anything set
+/// there shows, not only what parses as an IPv4 address.
+pub(crate) fn get_dns(luid: u64) -> Result<Vec<String>> {
+    use windows_sys::Win32::NetworkManagement::{
+        IpHelper::{
+            ConvertInterfaceLuidToGuid, FreeInterfaceDnsSettings, GetInterfaceDnsSettings, DNS_INTERFACE_SETTINGS,
+            DNS_INTERFACE_SETTINGS_VERSION1, DNS_SETTING_NAMESERVER,
+        },
+        Ndis::NET_LUID_LH,
+    };
+    // SAFETY: plain-data structs; the string Windows returns is read
+    // before it is freed, and freed once.
+    unsafe {
+        let mut l: NET_LUID_LH = std::mem::zeroed();
+        l.Value = luid;
+        let mut guid = std::mem::zeroed();
+        let status = ConvertInterfaceLuidToGuid(&l, &mut guid);
+        if status != 0 {
+            bail!("ConvertInterfaceLuidToGuid failed with Windows error {status}");
+        }
+        let mut settings: DNS_INTERFACE_SETTINGS = std::mem::zeroed();
+        settings.Version = DNS_INTERFACE_SETTINGS_VERSION1;
+        settings.Flags = DNS_SETTING_NAMESERVER as u64;
+        let status = GetInterfaceDnsSettings(guid, &mut settings);
+        if status != 0 {
+            bail!("GetInterfaceDnsSettings failed with Windows error {status}");
+        }
+        let mut text = String::new();
+        if !settings.NameServer.is_null() {
+            let mut len = 0;
+            while *settings.NameServer.add(len) != 0 {
+                len += 1;
+            }
+            text = String::from_utf16_lossy(std::slice::from_raw_parts(settings.NameServer, len));
+        }
+        FreeInterfaceDnsSettings(&mut settings);
+        Ok(text.split([',', ' ']).filter(|s| !s.is_empty()).map(str::to_owned).collect())
+    }
+}
+
 pub(crate) fn retry(f: impl Fn() -> Result<()>) -> Result<()> {
     let mut last = f();
     for _ in 0..6 {

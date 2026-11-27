@@ -170,3 +170,41 @@ Two changes followed, neither yet seen on screen:
   it heard had the rules holding. That last row is the last known state,
   not a fresh reading. The tray looks for the service every second for
   the first half minute, then every five seconds.
+
+## Guarding what other programs can undo (built 2026-11-27, not yet run)
+
+Three things of ours can be removed or changed by any program with
+administrator rights. For each, Windows reports the change and the
+service puts ours back; a check every 5 minutes finds what was not
+reported.
+
+| What | How the service is told | Repair | Test command |
+|---|---|---|---|
+| Kill switch rules | `FwpmFilterSubscribeChanges0`, removals only, matched against the ids this process added | whole set replaced in one transaction | `smuga-service drop-rule` |
+| The tunnel's two routes | `NotifyRouteChange2`, removals on our adapter only | the missing route added | `smuga-service drop-route` |
+| Resolvers on the adapter | `RegNotifyChangeKeyValue` on the adapter's key under `Tcpip\Parameters\Interfaces` | Nord's set again | `smuga-service change-dns` (sets 192.0.2.53, a documentation address) |
+
+- **After a failed repair** the next try is 10 s later, not at the next
+  5-minute check. The user is told at the first failure only.
+- **Our own removals do not count.** A rule's id leaves the list before
+  we delete it; the adapter is "not watched" before it is removed.
+- **`no_reports=1` in `data\options`** makes the service ask for no
+  reports, so the 5-minute checks can be tested by themselves.
+- **At each connect** the resolvers just set are read back and a warning
+  is logged if they differ: the repair relies on the two agreeing.
+
+Not known until it runs:
+
+- Whether the filter subscription reports removals made by another
+  session without a template (it is given none, because a template wants
+  one layer and ours are on four).
+- Whether `SetInterfaceDnsSettings` changes the registry key watched.
+  No adapter on this computer had resolvers set by hand to check against.
+
+Not covered:
+
+- A program that adds its own higher-priority permit rule, instead of
+  removing ours.
+- IPv6 resolvers set on the adapter (the tunnel carries IPv4 only).
+- More specific routes added by others. Tailscale adds its own, and
+  they are wanted.

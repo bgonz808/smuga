@@ -274,6 +274,14 @@ pub(crate) fn flag(name: &str) -> bool {
     text.lines().any(|l| l.trim() == format!("{name}=1"))
 }
 
+/// A test: with `no_reports=1` in `data\options` the service asks Windows
+/// for no reports of removed rules, removed routes or changed resolvers,
+/// so that only the slow checks can find them. Read when each would be
+/// asked for.
+pub(crate) fn deaf() -> bool {
+    flag("no_reports")
+}
+
 /// Whether the next `connect` asks for the post-quantum exchange.
 static POST_QUANTUM: AtomicBool = AtomicBool::new(false);
 
@@ -338,7 +346,31 @@ impl Tunnel {
         retry(|| add_route(luid, Ipv4Addr::new(0, 0, 0, 0), 1))?;
         retry(|| add_route(luid, Ipv4Addr::new(128, 0, 0, 0), 1))?;
         WATCHED_ADAPTER.store(luid, Ordering::SeqCst);
-        set_dns(luid, &NORD_DNS)
+        set_dns(luid, &NORD_DNS)?;
+        // Read back what was just set: `mend_dns` relies on the two
+        // agreeing, and would otherwise "repair" at every check.
+        match get_dns(luid) {
+            Ok(now) if now == nord_dns() => {}
+            Ok(now) => crate::log::event("warning", &format!("the resolvers just set read back as {now:?}")),
+            Err(e) => crate::log::event("warning", &format!("the resolvers just set could not be read back: {e:#}")),
+        }
+        if let Err(e) = watch_dns(luid) {
+            crate::log::event("warning", &format!("no reports of changed resolvers ({e:#}); the slow check still runs"));
+        }
+        Ok(())
+    }
+
+    /// Set Nord's resolvers on the adapter again if it has others.
+    /// Returns what was found there, if it was not ours.
+    pub(crate) fn mend_dns(&self) -> Result<Option<Vec<String>>> {
+        // First, so that a change made while we look is still reported.
+        rearm_dns();
+        let now = get_dns(self.luid)?;
+        if now == nord_dns() {
+            return Ok(None);
+        }
+        set_dns(self.luid, &NORD_DNS)?;
+        Ok(Some(now))
     }
 
     /// Put back whichever of the two routes is missing. Returns how many
@@ -369,6 +401,7 @@ impl Drop for Tunnel {
     fn drop(&mut self) {
         // The routes go with the adapter: that removal is our own.
         WATCHED_ADAPTER.store(0, Ordering::SeqCst);
+        unwatch_dns();
         // Dropping the client removes the adapter.
         self.client.disconnect();
         if let Some(b) = self.borrowed.take() {
@@ -412,6 +445,9 @@ unsafe extern "system" fn route_changed(
 /// Ask Windows to tell us of route changes. Called once; the
 /// registration lasts as long as the process.
 pub(crate) fn watch_routes() -> bool {
+    if deaf() {
+        return false;
+    }
     use windows_sys::Win32::{NetworkManagement::IpHelper::NotifyRouteChange2, Networking::WinSock::AF_INET};
     let mut handle = std::ptr::null_mut();
     // SAFETY: as in `watch_network`.
@@ -429,6 +465,141 @@ pub(crate) fn drop_route() -> Result<()> {
     let luid = crate::wfp::luid_by_alias(ADAPTER_NAME).context("there is no tunnel adapter: connect first")?;
     crate::helpers::delete_route_via(luid, HALVES[0], 1, Ipv4Addr::UNSPECIFIED);
     Ok(())
+}
+
+// ---- Being told when the adapter's resolvers are changed ----
+//
+// Nord's resolvers are set on the tunnel adapter. Anything with
+// administrator rights can set others. Windows keeps the setting in the
+// registry, under a key per adapter, and reports changes to a key to
+// whoever asks. The report is for the whole key and comes once, so each
+// one is followed by a look at the setting and a new request.
+
+fn nord_dns() -> Vec<String> {
+    NORD_DNS.iter().map(|s| s.to_string()).collect()
+}
+
+struct DnsWatch {
+    key: windows_sys::Win32::System::Registry::HKEY,
+    event: windows_sys::Win32::Foundation::HANDLE,
+    wait: windows_sys::Win32::Foundation::HANDLE,
+}
+// SAFETY: three kernel handles, usable from any thread.
+unsafe impl Send for DnsWatch {}
+
+static DNS_WATCH: std::sync::Mutex<Option<DnsWatch>> = std::sync::Mutex::new(None);
+static DNS_TOUCHED: AtomicBool = AtomicBool::new(false);
+
+/// Called by Windows, on one of its own threads, when the key changed.
+unsafe extern "system" fn dns_key_changed(_context: *mut core::ffi::c_void, _timed_out: bool) {
+    if !DNS_TOUCHED.swap(true, Ordering::SeqCst) {
+        crate::worker::wake();
+    }
+}
+
+fn arm(watch: &DnsWatch) -> bool {
+    use windows_sys::Win32::System::Registry::{RegNotifyChangeKeyValue, REG_NOTIFY_CHANGE_LAST_SET, REG_NOTIFY_THREAD_AGNOSTIC};
+    // SAFETY: our key and event. "Thread agnostic": the request outlives
+    // the thread that made it.
+    unsafe { RegNotifyChangeKeyValue(watch.key, 0, REG_NOTIFY_CHANGE_LAST_SET | REG_NOTIFY_THREAD_AGNOSTIC, watch.event, 1) == 0 }
+}
+
+fn rearm_dns() {
+    if let Ok(watch) = DNS_WATCH.lock() {
+        if let Some(w) = watch.as_ref() {
+            arm(w);
+        }
+    }
+}
+
+fn watch_dns(luid: u64) -> Result<()> {
+    use windows_sys::Win32::{
+        Foundation::CloseHandle,
+        NetworkManagement::{IpHelper::ConvertInterfaceLuidToGuid, Ndis::NET_LUID_LH},
+        System::{
+            Registry::{RegCloseKey, RegOpenKeyExW, HKEY_LOCAL_MACHINE, KEY_NOTIFY},
+            Threading::{CreateEventW, RegisterWaitForSingleObject, INFINITE, WT_EXECUTEDEFAULT},
+        },
+    };
+    unwatch_dns();
+    if deaf() {
+        bail!("no_reports is set in data\\options (a test)");
+    }
+    // SAFETY: plain-data structs and out-parameters; every handle made
+    // here is either stored for `unwatch_dns` or closed on the way out.
+    unsafe {
+        let mut l: NET_LUID_LH = std::mem::zeroed();
+        l.Value = luid;
+        let mut g: windows_sys::core::GUID = std::mem::zeroed();
+        if ConvertInterfaceLuidToGuid(&l, &mut g) != 0 {
+            bail!("the adapter has no GUID");
+        }
+        let d = g.data4;
+        let path = format!(
+            "SYSTEM\\CurrentControlSet\\Services\\Tcpip\\Parameters\\Interfaces\\{{{:08x}-{:04x}-{:04x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}}}",
+            g.data1, g.data2, g.data3, d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7]
+        );
+        let wide: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
+        let mut key = std::ptr::null_mut();
+        let status = RegOpenKeyExW(HKEY_LOCAL_MACHINE, wide.as_ptr(), 0, KEY_NOTIFY, &mut key);
+        if status != 0 {
+            bail!("cannot open the adapter's registry key: Windows error {status}");
+        }
+        // Resets itself each time it is signalled.
+        let event = CreateEventW(std::ptr::null(), 0, 0, std::ptr::null());
+        if event.is_null() {
+            RegCloseKey(key);
+            bail!("cannot create an event: {}", std::io::Error::last_os_error());
+        }
+        let mut watch = DnsWatch { key, event, wait: std::ptr::null_mut() };
+        if RegisterWaitForSingleObject(&mut watch.wait, event, Some(dns_key_changed), std::ptr::null(), INFINITE, WT_EXECUTEDEFAULT) == 0 || !arm(&watch) {
+            let why = std::io::Error::last_os_error();
+            release(watch);
+            bail!("cannot ask for reports on the adapter's registry key: {why}");
+        }
+        if let Ok(mut slot) = DNS_WATCH.lock() {
+            *slot = Some(watch);
+        } else {
+            CloseHandle(event);
+        }
+    }
+    Ok(())
+}
+
+fn release(watch: DnsWatch) {
+    use windows_sys::Win32::{
+        Foundation::{CloseHandle, INVALID_HANDLE_VALUE},
+        System::{Registry::RegCloseKey, Threading::UnregisterWaitEx},
+    };
+    // SAFETY: our handles, released once. Waiting for a callback in
+    // progress to finish before the event it watches is closed.
+    unsafe {
+        if !watch.wait.is_null() {
+            UnregisterWaitEx(watch.wait, INVALID_HANDLE_VALUE);
+        }
+        CloseHandle(watch.event);
+        RegCloseKey(watch.key);
+    }
+}
+
+fn unwatch_dns() {
+    let old = DNS_WATCH.lock().ok().and_then(|mut slot| slot.take());
+    if let Some(watch) = old {
+        release(watch);
+    }
+    DNS_TOUCHED.store(false, Ordering::SeqCst);
+}
+
+/// Whether the adapter's registry key was reported changed since the last call.
+pub(crate) fn dns_touched() -> bool {
+    DNS_TOUCHED.swap(false, Ordering::SeqCst)
+}
+
+/// A test, for an administrator: set another resolver on the tunnel
+/// adapter from outside the service, as another program might.
+pub(crate) fn change_dns() -> Result<()> {
+    let luid = crate::wfp::luid_by_alias(ADAPTER_NAME).context("there is no tunnel adapter: connect first")?;
+    set_dns(luid, &[Ipv4Addr::new(192, 0, 2, 53)])
 }
 
 // ---- Noticing that the network changed ----

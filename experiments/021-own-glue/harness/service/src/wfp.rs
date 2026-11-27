@@ -327,6 +327,10 @@ impl KillSwitch {
     /// Ask Windows to report removed filters. Without this the slow
     /// recount still finds a missing rule, only later.
     fn watch(&mut self) {
+        if crate::net::deaf() {
+            crate::log::event("warning", "no reports of removed rules: no_reports is set in data\\options (a test)");
+            return;
+        }
         // No template: a template wants one layer, and ours are on four.
         // SAFETY: plain-data struct; all-zero is valid before we fill it in.
         let mut subscription: FWPM_FILTER_SUBSCRIPTION0 = unsafe { std::mem::zeroed() };

@@ -86,6 +86,8 @@ const REFERENCE_CHECK_EVERY: Duration = Duration::from_secs(600);
 /// The backstop for the kill switch's rules: Windows reports a removal
 /// as it happens, and this recount finds one that was not reported.
 const RULES_CHECK_EVERY: Duration = Duration::from_secs(300);
+/// How soon to try again after a repair failed.
+const REPAIR_RETRY: Duration = Duration::from_secs(10);
 
 /// Signalled, with `Shared` locked, whenever it changes.
 pub(crate) static CHANGED: std::sync::Condvar = std::sync::Condvar::new();
@@ -383,34 +385,134 @@ fn hold_policy() -> Result<wfp::Policy> {
     Ok(policy)
 }
 
+// Guarding what others can undo
+//
+// Three things of ours can be removed or changed by any program with
+// administrator rights: the kill switch's rules, the tunnel's routes and
+// the resolvers on its adapter. For each, Windows reports the change as
+// it happens and we put ours back; a check every `RULES_CHECK_EVERY`
+// finds what was not reported. If putting it back fails, the next try
+// is `REPAIR_RETRY` later, not at the next slow check; the user is told
+// at the first failure and not at each retry.
+
+enum Mend {
+    Fine,
+    /// Log line and what to tell the user.
+    Mended(String, String),
+    Failed(String, String),
+}
+
+struct Guard {
+    /// The log category.
+    kind: &'static str,
+    checked: Instant,
+    failing: bool,
+}
+
+impl Guard {
+    fn new(kind: &'static str) -> Self {
+        Guard { kind, checked: Instant::now(), failing: false }
+    }
+    fn due(&self) -> Instant {
+        self.checked + if self.failing { REPAIR_RETRY } else { RULES_CHECK_EVERY }
+    }
+    fn is_due(&self) -> bool {
+        Instant::now() >= self.due()
+    }
+    /// Nothing of this kind is in place: nothing to check or retry.
+    fn idle(&mut self) {
+        self.failing = false;
+    }
+    /// Record a check. Returns what to tell the user, if anything.
+    fn settle(&mut self, outcome: Mend) -> Option<String> {
+        self.checked = Instant::now();
+        match outcome {
+            Mend::Fine => {
+                self.failing = false;
+                None
+            }
+            Mend::Mended(line, notice) => {
+                log::event(self.kind, &line);
+                self.failing = false;
+                Some(notice)
+            }
+            Mend::Failed(line, notice) => {
+                let first = !self.failing;
+                self.failing = true;
+                first.then(|| {
+                    log::event("error", &format!("{line}; trying again every {} s", REPAIR_RETRY.as_secs()));
+                    notice
+                })
+            }
+        }
+    }
+}
+
+fn how(told: bool) -> &'static str {
+    if told { "Windows reported it" } else { "found by the slow check; no report of it came" }
+}
+
 /// Count our rules and, if any are gone, replace the whole set. `told`:
 /// Windows reported a removal; otherwise this is the slow recount.
-/// Returns what to tell the user, if anything was found.
-fn mend(ks: &mut wfp::KillSwitch, policy: Result<wfp::Policy>, told: bool) -> Option<String> {
+fn mend_rules(ks: &mut wfp::KillSwitch, policy: Result<wfp::Policy>, told: bool) -> Mend {
     let gone = match ks.missing() {
-        Ok(0) => {
-            if told {
-                log::event("kill-switch", "a rule of ours was reported removed, but the count is right: nothing done");
-            }
-            return None;
-        }
+        Ok(0) => return Mend::Fine,
         Ok(n) => n,
         Err(e) => {
             log::event("warning", &format!("could not count the kill switch's rules: {e:#}"));
-            return None;
+            return Mend::Fine;
         }
     };
-    let had = ks.filters;
-    let how = if told { "Windows reported it" } else { "found by the slow recount; no report of it came" };
+    let (had, how) = (ks.filters, how(told));
     match policy.and_then(|p| ks.rebuild(&p)) {
-        Ok(()) => {
-            log::event("kill-switch", &format!("{gone} of {had} rules had been removed, not by us ({how}); set replaced: {} filters", ks.filters));
-            Some(format!("Kill switch: {gone} of {had} rules had been removed by another program. They are back in place."))
+        Ok(()) => Mend::Mended(
+            format!("{gone} of {had} rules had been removed, not by us ({how}); set replaced: {} filters", ks.filters),
+            format!("Kill switch: {gone} of {had} rules had been removed by another program. They are back in place."),
+        ),
+        Err(e) => Mend::Failed(
+            format!("{gone} of {had} kill switch rules are gone ({how}) and the set could not be replaced: {e:#}"),
+            format!("Kill switch: {gone} of {had} rules were removed by another program and could not be put back. Still trying."),
+        ),
+    }
+}
+
+/// The tunnel's two routes.
+fn mend_routes(s: &Session, told: bool) -> Mend {
+    let how = how(told);
+    let meanwhile = if s.kill_switch.is_some() {
+        "Traffic for those addresses was blocked meanwhile."
+    } else {
+        "Traffic for those addresses may have gone outside the tunnel meanwhile."
+    };
+    match s.tunnel.mend_routes() {
+        Ok(0) => Mend::Fine,
+        Ok(n) => Mend::Mended(
+            format!("{n} of the tunnel's 2 routes had been removed, not by us ({how}); put back"),
+            format!("A route through the tunnel had been removed by another program. It is back. {meanwhile}"),
+        ),
+        Err(e) => Mend::Failed(
+            format!("a route through the tunnel is gone ({how}) and could not be put back: {e:#}"),
+            format!("A route through the tunnel was removed by another program and could not be put back. Still trying. {meanwhile}"),
+        ),
+    }
+}
+
+/// The resolvers on the tunnel's adapter.
+fn mend_dns(s: &Session, told: bool) -> Mend {
+    let how = how(told);
+    match s.tunnel.mend_dns() {
+        Ok(None) => Mend::Fine,
+        Ok(Some(found)) => {
+            let found = if found.is_empty() { "none".to_owned() } else { found.join(", ") };
+            Mend::Mended(
+                format!("the adapter's resolvers had been changed, not by us, to {found} ({how}); Nord's set again"),
+                format!("The tunnel's DNS servers had been changed by another program (to {found}). Nord's are set again."),
+            )
         }
-        Err(e) => {
-            log::event("error", &format!("{gone} of {had} kill switch rules are gone ({how}) and the set could not be replaced: {e:#}"));
-            Some(format!("Kill switch: {gone} of {had} rules were removed by another program and could not be put back."))
-        }
+        Err(e) => Mend::Failed(
+            format!("the adapter's resolvers are not ours ({how}) and could not be set again: {e:#}"),
+            "The tunnel's DNS servers were changed by another program and could not be set back. Still trying.".to_owned(),
+        ),
     }
 }
 
@@ -530,8 +632,7 @@ pub(crate) fn run(commands: mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>)
     let mut held: Option<wfp::KillSwitch> = None;
     let mut conn = 0u32;
     let mut last_reference_check = Instant::now() - Duration::from_secs(3600);
-    let mut last_rules_check = Instant::now();
-    let mut last_routes_check = Instant::now();
+    let (mut rules, mut routes, mut resolvers) = (Guard::new("kill-switch"), Guard::new("route"), Guard::new("dns"));
 
     // Rules found at start were left by a run that ended without
     // releasing them: it died, or the computer lost power. If we know
@@ -588,10 +689,15 @@ pub(crate) fn run(commands: mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>)
         let recovering = shared.lock().map(|s| s.recover).unwrap_or(false);
         let mut due = vec![last_reference_check + REFERENCE_CHECK_EVERY];
         if held.is_some() || session.as_ref().is_some_and(|s| s.kill_switch.is_some()) {
-            due.push(last_rules_check + RULES_CHECK_EVERY);
+            due.push(rules.due());
+        } else {
+            rules.idle();
         }
         if session.is_some() {
-            due.push(last_routes_check + RULES_CHECK_EVERY);
+            due.extend([routes.due(), resolvers.due()]);
+        } else {
+            routes.idle();
+            resolvers.idle();
         }
         if let Some(i) = intent.as_ref().filter(|i| i.pending) {
             due.push(i.next);
@@ -624,51 +730,34 @@ pub(crate) fn run(commands: mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>)
                 log::event("warning", &format!("the backstop found {what} that no wake announced"));
             }
         };
-        // The kill switch's rules: told of a removal, or the recount is
-        // due. Not on the way to changing them anyway.
-        let told = wfp::disturbed();
+        // What others can undo: told of a change, or the slow check (or
+        // the retry of a failed repair) is due. Not when on the way to
+        // changing them anyway.
         let changing = matches!(command, Some(Command::Disconnect | Command::Quit | Command::KillSwitch(_)));
-        if !changing && (told || last_rules_check.elapsed() >= RULES_CHECK_EVERY) {
-            last_rules_check = Instant::now();
-            let said = match (session.as_mut(), held.as_mut()) {
-                (Some(s), _) => {
-                    let policy = engage_policy(&s.tunnel, s.station);
-                    s.kill_switch.as_mut().and_then(|ks| mend(ks, Ok(policy), told))
-                }
-                (None, Some(ks)) => mend(ks, hold_policy(), told),
-                (None, None) => None,
-            };
-            if let Some(text) = said {
-                update(&|s| s.notice = Some(text.clone()));
-            }
-        }
-        // The tunnel's two routes, the same way.
-        let told = net::route_removed();
-        if let Some(s) = session.as_mut().filter(|_| !changing && (told || last_routes_check.elapsed() >= RULES_CHECK_EVERY)) {
-            last_routes_check = Instant::now();
-            let how = if told { "Windows reported it" } else { "found by the slow check; no report of it came" };
-            let meanwhile = if s.kill_switch.is_some() {
-                "Traffic for those addresses was blocked meanwhile."
-            } else {
-                "Traffic for those addresses may have gone outside the tunnel meanwhile."
-            };
-            let said = match s.tunnel.mend_routes() {
-                Ok(0) => {
-                    if told {
-                        log::event("route", "a route on our adapter was reported removed, but both of ours are there: nothing done");
+        let (told_rules, told_routes, told_dns) = (wfp::disturbed(), net::route_removed(), net::dns_touched());
+        if !changing {
+            let mut said = Vec::new();
+            if told_rules || rules.is_due() {
+                let outcome = match (session.as_mut(), held.as_mut()) {
+                    (Some(s), _) => {
+                        let policy = engage_policy(&s.tunnel, s.station);
+                        s.kill_switch.as_mut().map(|ks| mend_rules(ks, Ok(policy), told_rules))
                     }
-                    None
+                    (None, Some(ks)) => Some(mend_rules(ks, hold_policy(), told_rules)),
+                    (None, None) => None,
+                };
+                said.extend(outcome.and_then(|o| rules.settle(o)));
+            }
+            if let Some(s) = session.as_ref() {
+                if told_routes || routes.is_due() {
+                    said.extend(routes.settle(mend_routes(s, told_routes)));
                 }
-                Ok(n) => {
-                    log::event("route", &format!("{n} of the tunnel's 2 routes had been removed, not by us ({how}); put back"));
-                    Some(format!("A route through the tunnel had been removed by another program. It is back. {meanwhile}"))
+                if told_dns || resolvers.is_due() {
+                    said.extend(resolvers.settle(mend_dns(s, told_dns)));
                 }
-                Err(e) => {
-                    log::event("error", &format!("a route through the tunnel is gone ({how}) and could not be put back: {e:#}"));
-                    Some(format!("A route through the tunnel was removed by another program and could not be put back. {meanwhile}"))
-                }
-            };
-            if let Some(text) = said {
+            }
+            if !said.is_empty() {
+                let text = said.join(" ");
                 update(&|s| s.notice = Some(text.clone()));
             }
         }
