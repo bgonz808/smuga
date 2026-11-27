@@ -1,0 +1,182 @@
+# Cuts made to the vendored libtelio before a slim build.
+#
+# Each rule names a file, the exact text to find, and what replaces it.
+# The text must occur exactly once or nothing is changed at all. Rules
+# anchor on code, not line numbers, so they survive unrelated edits
+# upstream; when upstream changes the anchored text itself, `slim.py
+# check` says which rule no longer fits.
+#
+# Two kinds of cut, both judged by the compiler and not by us:
+#
+#   constant  a condition is made constant, so the branch behind it and
+#             whatever only that branch reaches is dropped;
+#   never     a part is given a field of a type that has no values
+#             (`Never`), so the part cannot exist, and every "if it
+#             exists" elsewhere in libtelio is dropped without a rule of
+#             its own.
+#
+# The crates are still compiled and still listed in Cargo.lock.
+
+# The libtelio commit these rules were written against. A different
+# commit is a warning, not an error: the rules say themselves if they fit.
+commit = "daa0e49"
+
+[[rule]]
+name = "switch"
+why = "The constant and the two helpers the other rules use."
+file = "crates/telio-core/src/device.rs"
+find = """
+use telio_dns::{DnsResolver, LocalDnsResolver, Records};
+"""
+replace = """
+use telio_dns::{DnsResolver, LocalDnsResolver, Records};
+/// smuga: true builds a client for VPN servers only (see experiment 019).
+const SMUGA_SLIM: bool = true;
+/// smuga: a type with no values.
+type Never = std::convert::Infallible;
+/// smuga: a `T` that cannot exist. Used as `T` wherever it is read.
+#[derive(Clone)]
+pub struct Cut<T>(T, Never);
+impl<T> std::ops::Deref for Cut<T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        &self.0
+    }
+}
+impl<T> Default for Cut<T> {
+    fn default() -> Self {
+        unreachable!("cut from the smuga build")
+    }
+}
+/// smuga: stands where a cut part would have been made.
+fn cut<T>(_: T) -> Cut<T> {
+    unreachable!("cut from the smuga build")
+}
+"""
+
+[[rule]]
+name = "meshnet-start"
+kind = "constant"
+why = "Relay, UDP proxy, NAT traversal (STUN, UPnP) and multicast all start here, and only for meshnet."
+file = "crates/telio-core/src/device.rs"
+find = """
+    async fn start_meshnet_entities(&mut self) -> Result<MeshnetEntities> {
+"""
+replace = """
+    async fn start_meshnet_entities(&mut self) -> Result<MeshnetEntities> {
+        if SMUGA_SLIM {
+            return Err(ErrorVariant::MeshnetUnavailableWithPQ.into());
+        }
+"""
+
+[[rule]]
+name = "meshnet-never"
+kind = "never"
+why = "The meshnet parts cannot exist, so no code that uses them is kept."
+file = "crates/telio-core/src/device.rs"
+find = """
+    // Keepalive sender
+    session_keeper: Option<Arc<SessionKeeper>>,
+}
+"""
+replace = """
+    // Keepalive sender
+    session_keeper: Option<Arc<SessionKeeper>>,
+    cut: Never,
+}
+"""
+
+[[rule]]
+name = "meshnet-made"
+kind = "never"
+why = "The one place the meshnet parts are put together."
+file = "crates/telio-core/src/device.rs"
+find = """
+            starcast,
+            session_keeper,
+        })
+"""
+replace = """
+            starcast,
+            session_keeper,
+            cut: unreachable!("cut from the smuga build"),
+        })
+"""
+
+[[rule]]
+name = "dns-start"
+kind = "constant"
+why = "The DNS server for meshnet names. We hand Windows Nord's resolvers instead."
+file = "crates/telio-core/src/device.rs"
+find = """
+    async fn start_dns(&mut self, upstream_dns_servers: &[IpAddr]) -> Result {
+"""
+replace = """
+    async fn start_dns(&mut self, upstream_dns_servers: &[IpAddr]) -> Result {
+        if SMUGA_SLIM {
+            return Err(ErrorVariant::MeshnetUnavailableWithPQ.into());
+        }
+"""
+
+[[rule]]
+name = "dns-never"
+kind = "never"
+why = "The DNS server cannot exist."
+file = "crates/telio-core/src/device.rs"
+find = """
+    // DNS resolver instance
+    resolver: Option<D>,
+"""
+replace = """
+    // DNS resolver instance
+    resolver: Option<Cut<D>>,
+"""
+
+[[rule]]
+name = "dns-made"
+kind = "never"
+why = "The one place the DNS server is kept."
+file = "crates/telio-core/src/device.rs"
+find = """
+                dns_entity.resolver = Some(dns);
+"""
+replace = """
+                dns_entity.resolver = Some(cut(dns));
+"""
+
+[[rule]]
+name = "telemetry-start"
+kind = "constant"
+why = "Nurse collects figures for Nord's analytics library, which we do not have."
+file = "crates/telio-core/src/device.rs"
+find = """
+        let nurse = if telio_lana::is_lana_initialized() {
+"""
+replace = """
+        let nurse: Option<Cut<Arc<Nurse>>> = None;
+        let _nurse_cut = if !SMUGA_SLIM && telio_lana::is_lana_initialized() {
+"""
+
+[[rule]]
+name = "telemetry-never"
+kind = "never"
+why = "Nurse cannot exist."
+file = "crates/telio-core/src/device.rs"
+find = """
+    nurse: Option<Arc<Nurse>>,
+"""
+replace = """
+    nurse: Option<Cut<Arc<Nurse>>>,
+"""
+
+[[rule]]
+name = "telemetry-stop"
+kind = "never"
+why = "Stopping takes the part itself, not our wrapper."
+file = "crates/telio-core/src/device.rs"
+find = """
+            stop_arc_entity!(nurse, "Nurse");
+"""
+replace = """
+            stop_arc_entity!(nurse.0, "Nurse");
+"""
