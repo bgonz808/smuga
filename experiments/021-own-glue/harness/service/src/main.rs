@@ -647,10 +647,11 @@ fn main() {
             }));
             run_as_service()
         }
-        "install" | "uninstall" | "unblock" | "drop-rule" if !helpers::is_elevated() => elevate(&argument),
+        "install" | "uninstall" | "unblock" | "drop-rule" | "drop-route" if !helpers::is_elevated() => elevate(&argument),
         "unblock" => unblock(),
         // A test: remove one rule from outside the service, to see that
         // it notices and puts the set back.
+        "drop-route" => net::drop_route().map(|()| log::event("test", "drop-route: removed the tunnel's route for 0.0.0.0/1 by hand, from outside the service")),
         "drop-rule" => wfp::drop_one().map(|id| match id {
             Some(id) => log::event("test", &format!("drop-rule: removed filter {id} by hand, from outside the service")),
             None => log::event("test", "drop-rule: no rules of ours are installed"),

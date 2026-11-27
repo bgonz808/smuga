@@ -364,6 +364,21 @@ pub(crate) fn add_route_via(luid: u64, dest: Ipv4Addr, prefix: u8, next_hop: Ipv
     Ok(())
 }
 
+/// Whether the on-link route through the adapter is in the routing table.
+pub(crate) fn route_present(luid: u64, dest: Ipv4Addr, prefix: u8) -> bool {
+    use windows_sys::Win32::NetworkManagement::IpHelper::{GetIpForwardEntry2, InitializeIpForwardEntry, MIB_IPFORWARD_ROW2};
+    // SAFETY: as in add_route_via; the call fills in the row it finds.
+    unsafe {
+        let mut row: MIB_IPFORWARD_ROW2 = std::mem::zeroed();
+        InitializeIpForwardEntry(&mut row);
+        row.InterfaceLuid.Value = luid;
+        row.DestinationPrefix.Prefix = sockaddr_v4(dest);
+        row.DestinationPrefix.PrefixLength = prefix;
+        row.NextHop = sockaddr_v4(Ipv4Addr::UNSPECIFIED);
+        GetIpForwardEntry2(&mut row) == 0
+    }
+}
+
 /// Remove a route added with `add_route_via`.
 pub(crate) fn delete_route_via(luid: u64, dest: Ipv4Addr, prefix: u8, next_hop: Ipv4Addr) {
     use windows_sys::Win32::NetworkManagement::IpHelper::{

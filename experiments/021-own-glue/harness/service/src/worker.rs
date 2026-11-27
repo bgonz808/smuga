@@ -519,6 +519,9 @@ pub(crate) fn run(commands: mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>)
             CHANGED.notify_all();
         }
     };
+    if !net::watch_routes() {
+        log::event("warning", "no reports of removed routes; the slow check still runs");
+    }
     log::event("network", if net::watch_network() { "watching for address changes" } else { "could not watch for address changes; retries are by timer only" });
     let mut session: Option<Session> = None;
     // What the user asked for, kept until Disconnect.
@@ -528,6 +531,7 @@ pub(crate) fn run(commands: mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>)
     let mut conn = 0u32;
     let mut last_reference_check = Instant::now() - Duration::from_secs(3600);
     let mut last_rules_check = Instant::now();
+    let mut last_routes_check = Instant::now();
 
     // Rules found at start were left by a run that ended without
     // releasing them: it died, or the computer lost power. If we know
@@ -586,6 +590,9 @@ pub(crate) fn run(commands: mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>)
         if held.is_some() || session.as_ref().is_some_and(|s| s.kill_switch.is_some()) {
             due.push(last_rules_check + RULES_CHECK_EVERY);
         }
+        if session.is_some() {
+            due.push(last_routes_check + RULES_CHECK_EVERY);
+        }
         if let Some(i) = intent.as_ref().filter(|i| i.pending) {
             due.push(i.next);
         }
@@ -630,6 +637,36 @@ pub(crate) fn run(commands: mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>)
                 }
                 (None, Some(ks)) => mend(ks, hold_policy(), told),
                 (None, None) => None,
+            };
+            if let Some(text) = said {
+                update(&|s| s.notice = Some(text.clone()));
+            }
+        }
+        // The tunnel's two routes, the same way.
+        let told = net::route_removed();
+        if let Some(s) = session.as_mut().filter(|_| !changing && (told || last_routes_check.elapsed() >= RULES_CHECK_EVERY)) {
+            last_routes_check = Instant::now();
+            let how = if told { "Windows reported it" } else { "found by the slow check; no report of it came" };
+            let meanwhile = if s.kill_switch.is_some() {
+                "Traffic for those addresses was blocked meanwhile."
+            } else {
+                "Traffic for those addresses may have gone outside the tunnel meanwhile."
+            };
+            let said = match s.tunnel.mend_routes() {
+                Ok(0) => {
+                    if told {
+                        log::event("route", "a route on our adapter was reported removed, but both of ours are there: nothing done");
+                    }
+                    None
+                }
+                Ok(n) => {
+                    log::event("route", &format!("{n} of the tunnel's 2 routes had been removed, not by us ({how}); put back"));
+                    Some(format!("A route through the tunnel had been removed by another program. It is back. {meanwhile}"))
+                }
+                Err(e) => {
+                    log::event("error", &format!("a route through the tunnel is gone ({how}) and could not be put back: {e:#}"));
+                    Some(format!("A route through the tunnel was removed by another program and could not be put back. {meanwhile}"))
+                }
             };
             if let Some(text) = said {
                 update(&|s| s.notice = Some(text.clone()));

@@ -337,7 +337,21 @@ impl Tunnel {
         let luid = self.luid;
         retry(|| add_route(luid, Ipv4Addr::new(0, 0, 0, 0), 1))?;
         retry(|| add_route(luid, Ipv4Addr::new(128, 0, 0, 0), 1))?;
+        WATCHED_ADAPTER.store(luid, Ordering::SeqCst);
         set_dns(luid, &NORD_DNS)
+    }
+
+    /// Put back whichever of the two routes is missing. Returns how many
+    /// were.
+    pub(crate) fn mend_routes(&self) -> Result<usize> {
+        let mut mended = 0;
+        for half in HALVES {
+            if !crate::helpers::route_present(self.luid, half, 1) {
+                add_route(self.luid, half, 1)?;
+                mended += 1;
+            }
+        }
+        Ok(mended)
     }
 
     /// Changes of the exit node's state since the last call:
@@ -353,6 +367,8 @@ impl Tunnel {
 
 impl Drop for Tunnel {
     fn drop(&mut self) {
+        // The routes go with the adapter: that removal is our own.
+        WATCHED_ADAPTER.store(0, Ordering::SeqCst);
         // Dropping the client removes the adapter.
         self.client.disconnect();
         if let Some(b) = self.borrowed.take() {
@@ -361,6 +377,58 @@ impl Drop for Tunnel {
             }
         }
     }
+}
+
+// ---- Being told when a route of ours is removed ----
+//
+// Everything goes through the tunnel because of two routes, each for
+// half of all addresses. Anything with administrator rights can delete
+// them. With the kill switch on, traffic for that half is then blocked;
+// with it off, it leaves by the normal network, outside the tunnel, and
+// nothing looks different. Windows reports route changes to whoever
+// asks; we look only at removals on our own adapter.
+
+pub(crate) const HALVES: [Ipv4Addr; 2] = [Ipv4Addr::new(0, 0, 0, 0), Ipv4Addr::new(128, 0, 0, 0)];
+/// The tunnel adapter while its routes are in place; 0 otherwise.
+static WATCHED_ADAPTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static ROUTE_REMOVED: AtomicBool = AtomicBool::new(false);
+
+unsafe extern "system" fn route_changed(
+    _context: *const core::ffi::c_void,
+    row: *const windows_sys::Win32::NetworkManagement::IpHelper::MIB_IPFORWARD_ROW2,
+    kind: windows_sys::Win32::NetworkManagement::IpHelper::MIB_NOTIFICATION_TYPE,
+) {
+    use windows_sys::Win32::NetworkManagement::IpHelper::MibDeleteInstance;
+    // SAFETY: Windows passes a valid row for the length of the call; of
+    // its fields the adapter and the destination are filled in.
+    let Some(row) = (unsafe { row.as_ref() }) else { return };
+    let ours = WATCHED_ADAPTER.load(Ordering::SeqCst);
+    // SAFETY: reading the plain 64-bit form of the adapter's id.
+    if kind == MibDeleteInstance && ours != 0 && unsafe { row.InterfaceLuid.Value } == ours && !ROUTE_REMOVED.swap(true, Ordering::SeqCst) {
+        crate::worker::wake();
+    }
+}
+
+/// Ask Windows to tell us of route changes. Called once; the
+/// registration lasts as long as the process.
+pub(crate) fn watch_routes() -> bool {
+    use windows_sys::Win32::{NetworkManagement::IpHelper::NotifyRouteChange2, Networking::WinSock::AF_INET};
+    let mut handle = std::ptr::null_mut();
+    // SAFETY: as in `watch_network`.
+    unsafe { NotifyRouteChange2(AF_INET, Some(route_changed), std::ptr::null(), false, &mut handle) == 0 }
+}
+
+/// Whether a route on our adapter was reported removed since the last call.
+pub(crate) fn route_removed() -> bool {
+    ROUTE_REMOVED.swap(false, Ordering::SeqCst)
+}
+
+/// A test, for an administrator: delete one of the tunnel's two routes
+/// from outside the service, as another program might.
+pub(crate) fn drop_route() -> Result<()> {
+    let luid = crate::wfp::luid_by_alias(ADAPTER_NAME).context("there is no tunnel adapter: connect first")?;
+    crate::helpers::delete_route_via(luid, HALVES[0], 1, Ipv4Addr::UNSPECIFIED);
+    Ok(())
 }
 
 // ---- Noticing that the network changed ----
