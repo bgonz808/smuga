@@ -377,8 +377,18 @@ fn status_rows(s: &Shared) -> Vec<String> {
             three("Failed", &first, if rest.is_empty() { "–" } else { &rest });
         }
         Phase::NoService(why) => {
-            let (first, rest) = halves(why);
-            three("No service", &first, if rest.is_empty() { "–" } else { &rest });
+            // "Cannot find the file" is how a pipe that nobody serves
+            // reads: say what that means instead.
+            if why.contains("os error 2") {
+                three("Service not running", "Windows restarts it if it crashed", "–");
+            } else {
+                let (first, rest) = halves(why);
+                three("No service", &first, if rest.is_empty() { "–" } else { &rest });
+            }
+            // The last we heard, not a fresh reading: nobody is there to ask.
+            if s.kill_switch_engaged {
+                rows.push("Internet: blocked until it returns".to_owned());
+            }
         }
     }
     if s.kill_switch && !matches!(s.phase, Phase::NoService(_)) {

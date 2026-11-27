@@ -145,3 +145,28 @@ a second, in Nord's `telio-wg`.
 ```
 ./build.sh winhttp
 ```
+
+## Kill test on this build (2026-11-27)
+
+The user ended `smuga-service.exe` twice, the second time while connected
+to Des Moines. From `service.log` and `tray.log`:
+
+- Windows started the service again 5 s after the first kill and 30 s
+  after the second.
+- The second start found 50 of the previous run's rules still in place,
+  held again from the saved request, and was connected 5 s after starting
+  (post-quantum keys agreed).
+- For those 30 s the tray's menu read "No service / The system cannot
+  find the file specified. (os error 2)".
+
+Two changes followed, neither yet seen on screen:
+
+- **Restart delays** are 2 s, 5 s, then every 10 s (were 5 s, 5 s, 30 s),
+  and the failure count resets after an hour (was a day). While the
+  service is dead and the rules hold, the internet is blocked, so the
+  wait is the outage.
+- **The menu** says "Service not running / Windows restarts it if it
+  crashed", and "Internet: blocked until it returns" when the last status
+  it heard had the rules holding. That last row is the last known state,
+  not a fresh reading. The tray looks for the service every second for
+  the first half minute, then every five seconds.

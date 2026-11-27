@@ -197,6 +197,7 @@ fn follow(shared: Arc<Mutex<Shared>>) {
         tray::state_changed();
     };
     let mut said = String::new();
+    let mut misses = 0u32;
     loop {
         let ended = link::watch(&mut take);
         if shared.lock().is_ok_and(|s| s.quit) {
@@ -211,19 +212,27 @@ fn follow(shared: Arc<Mutex<Shared>>) {
         // them already), or between two services: ask the old way, once,
         // so the menu is right; and say "no service" only if that fails.
         match link::request(&Request::Status) {
-            Ok(Response::Status(status)) => take(status),
+            Ok(Response::Status(status)) => {
+                misses = 0;
+                take(status)
+            }
             _ => {
+                misses += 1;
                 if let Ok(mut s) = shared.lock() {
                     s.phase = Phase::NoService(why);
                     s.session = false;
                     s.at = None;
                     s.current = None;
-                    s.kill_switch_engaged = false;
+                    // `kill_switch_engaged` keeps its last value: the
+                    // rules outlive the service, so what was blocked
+                    // when it went is still blocked.
                 }
                 tray::state_changed();
             }
         }
-        std::thread::sleep(Duration::from_secs(5));
+        // A service that died is back within seconds: look every second
+        // for the first half minute, then every five.
+        std::thread::sleep(Duration::from_secs(if (1..=30).contains(&misses) { 1 } else { 5 }));
     }
 }
 

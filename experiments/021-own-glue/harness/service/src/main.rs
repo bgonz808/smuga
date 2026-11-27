@@ -475,20 +475,23 @@ fn make_dir(path: &Path, sddl: Option<&str>) -> Result<()> {
 }
 
 /// A description for the Services list, and: if the service dies, start
-/// it again after five seconds, up to the third time in a day.
+/// it again: after 2 s, then 5 s, then every 10 s. The count of failures
+/// starts again after an hour without one.
 fn describe(service: &Handle) {
     let mut text = wide("smuga proof of concept (experiment 021): VPN tunnel and kill switch. If the internet stays blocked: smuga-service unblock. Remove with: smuga-service uninstall");
     let description = SERVICE_DESCRIPTIONW { lpDescription: text.as_mut_ptr() };
     let mut actions = [
-        SC_ACTION { Type: SC_ACTION_RESTART, Delay: 5_000 },
+        SC_ACTION { Type: SC_ACTION_RESTART, Delay: 2_000 },
         SC_ACTION { Type: SC_ACTION_RESTART, Delay: 5_000 },
         // The last entry repeats for every later failure. A service that
         // stays dead with its rules in place would leave the computer
-        // offline with nothing working to fix it.
-        SC_ACTION { Type: SC_ACTION_RESTART, Delay: 30_000 },
+        // offline with nothing working to fix it. While it is dead and the
+        // rules hold, the internet is blocked, so the wait is kept short: a
+        // service that dies at every start costs one process start per 10 s.
+        SC_ACTION { Type: SC_ACTION_RESTART, Delay: 10_000 },
     ];
     let failure = SERVICE_FAILURE_ACTIONSW {
-        dwResetPeriod: 86_400,
+        dwResetPeriod: 3_600,
         lpRebootMsg: std::ptr::null_mut(),
         lpCommand: std::ptr::null_mut(),
         cActions: actions.len() as u32,
@@ -499,7 +502,7 @@ fn describe(service: &Handle) {
         ChangeServiceConfig2W(service.0, SERVICE_CONFIG_DESCRIPTION, (&description as *const SERVICE_DESCRIPTIONW).cast()) != 0
             && ChangeServiceConfig2W(service.0, SERVICE_CONFIG_FAILURE_ACTIONS, (&failure as *const SERVICE_FAILURE_ACTIONSW).cast()) != 0
     };
-    log::event("install", if ok { "restarts itself if it dies (after 5 s, 5 s, then every 30 s)" } else { "restart-on-failure could not be set" });
+    log::event("install", if ok { "restarts itself if it dies (after 2 s, 5 s, then every 10 s)" } else { "restart-on-failure could not be set" });
 }
 
 fn install() -> Result<()> {
