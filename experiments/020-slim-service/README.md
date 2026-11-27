@@ -100,6 +100,53 @@ What the figures say:
 Not measured: the tray with its menu open or its map open (they need a
 person at the screen), and anything over hours.
 
+## After the pipe and polling changes (2026-11-27, later)
+
+Three changes, then the same audit:
+
+- The pipe is served by a fixed set of instances and threads made at
+  start (four on the ordinary pipe, two on the administrators'), with
+  one thread per pipe that cuts a slow read or write and otherwise
+  sleeps. Before, each request made a pipe instance and two threads.
+- `Watch`: a connection the tray keeps, on which the service sends the
+  status when it changes. The tray no longer asks by timer or when the
+  pointer passes over its icon.
+- The tray asks Windows to take back unused memory three seconds after
+  its menu or map closes, or the country list arrives.
+
+`scripts/pipe_checks.py` (experiment 018's, with four checks added for
+`Watch`): 16 of 16 pass, run as an ordinary user. Not run: `Watch` on
+the administrators' pipe, which needs an administrator.
+
+Service, windows of about 69 s:
+
+| State | Context switches, before | now | Page faults, before | now | I/O operations, before | now |
+|---|---|---|---|---|---|---|
+| Idle | 42 | 16 | 130 | 0 | 130 | 0 |
+| Connected, nobody looking | 423 | 453 | 147 | 7 | 532 | 513 |
+| Connected, asked every second | 886 | 1,122 | 1,536 | 73 | 2,046 | 1,833 |
+| After disconnect | 225 | 23 | 967 | 0 | 960 | 0 |
+
+Tray:
+
+| | Before | Now |
+|---|---|---|
+| Working set | 32.8 MB | 3.7 to 5.2 MB |
+| Private working set | 4.1 MB | 1.3 to 1.4 MB |
+| Context switches, connected and unwatched | 112 | 0 |
+| Page faults, same | 4 | 0 |
+
+- The first idle window began 20 s after the tray started and shows it
+  settling (37 switches, 496 page faults, the trim among them). The two
+  later windows with nobody looking show 0 and 0.
+- The service has more threads than before when idle (13, of which 2
+  ran): the pipe threads now exist all the time instead of coming and
+  going. They sleep.
+- What is left in the idle service is its own worker waking every 5 s.
+- Connected, nothing changed, as expected: those are libtelio's threads.
+- "Asked every second" has more context switches than before because
+  each answer is now also sent on to the tray.
+
 ## The menu
 
 - Status rows at the top: state; place (with the step while connecting:
