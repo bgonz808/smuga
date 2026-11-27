@@ -220,6 +220,26 @@ has not run).
   Single-column menus are untouched and keep the Windows 11 style.
   Lost in the rows we draw: pressing a letter to jump to a name.
 
+## Size and memory (2026-11-27, owner's machine, not connected)
+
+| | File | Working set | Private working set | Threads |
+|---|---|---|---|---|
+| `smuga-service.exe` | 5.6 MB | 18.6 MB | 3.5 MB | 10 |
+| `smuga-tray.exe` | 0.58 MB | 22.0 MB | 2.8 MB | 5 |
+| `wireguard.dll` | 1.3 MB | | | |
+| Nord's three services, same moment, their window closed | 796 MB installed (measured in experiment 016) | 439 MB | 160 MB | 200 |
+
+Working set counts pages of Windows' own libraries that every program
+shares; private working set is what would be freed if the program
+ended. Connected, the service's working set was 19 to 20 MB (38
+threads); its private figure connected has not been read.
+
+Code by crate (`cargo bloat --crates`). Tray, 380 KiB: standard library
+155, ours 84, JSON 31. Service, 3.7 MiB: standard library 778, rustls
+301, telio_core 238, tokio 192, ours 186, telio_nurse 112, hyper and
+reqwest 296 together, telio_traversal 100, telio_wg 94, the DNS
+library 115, UPnP and its XML 87, and 143 smaller crates 555.
+
 ## Known gaps
 
 - The tray does not show the "service restarted" message if it was
