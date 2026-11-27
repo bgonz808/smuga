@@ -432,3 +432,54 @@ releases on a pinned nightly compiler.
 
 The compiler also reported `tracing-subscriber` as an unused dependency
 of the service.
+
+## Random tests of the pipe, and a dependency policy (2026-11-27)
+
+**The pipe.** It is the one place where a program without administrator
+rights hands bytes to the SYSTEM service. `./build.sh test` runs
+`harness/service/src/pipe_tests.rs`: valid requests of every kind,
+damaged at random (bits flipped, pieces of JSON spliced in, numbers past
+their limits, bytes that are not text, long runs to cross the length
+and nesting limits), given to the same two functions the service uses.
+
+- 10.3 million cases over three seeds, 2.2 million of them accepted as
+  requests: no panic, no crash; everything accepted could be written out
+  and read back to the same request.
+- 343,000 cases through a real Windows pipe, a quarter of them ending
+  within two bytes of the length limit, compared with the rule written
+  out plainly.
+- This is random testing from valid examples, not coverage-guided
+  fuzzing: nothing steers it towards code not yet reached. The surface
+  is small (one line of at most 1,024 bytes, seven kinds of request).
+
+Found and fixed:
+
+- **A line could be up to 255 bytes longer than the limit** if its
+  newline arrived in the same chunk that crossed it. Harmless in effect
+  (the parser took it or refused it as any other line) but not what the
+  constant says. The test fails with the fix taken out
+  ("1027 bytes, newline at 1026").
+- **Hidden characters in a label.** A label is shown in the menu and
+  written to the log. Control characters were already removed; the ones
+  that print nothing or reverse reading direction (U+202E and the like)
+  were not, and could make a log line or menu row read as something
+  else. Now removed too.
+
+Seen, not changed: any signed-in user's program chooses the label (80
+visible characters) that the log and every user's tray then show for
+that connection. The service could make the label itself from the
+target's number instead.
+
+**Dependency policy.** `harness/deny.toml`, checked with
+`cargo deny check` from `harness/`: all four checks pass.
+
+- Sources: crates.io and Nord's own GitHub repositories only.
+- Banned: OpenSSL and aws-lc (TLS must not bring a second cryptography
+  library).
+- Licences: the 14 present today are listed; any other fails.
+- Advisories: the one `url` finding above is listed as an exception,
+  with the reason, until the lock file is updated.
+- Reported, not failed: 17 crates present in two or three versions.
+
+Cackle (per-crate limits on what a dependency may use) was looked at:
+its README says Linux only.

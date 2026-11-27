@@ -133,7 +133,14 @@ pub(crate) enum Response {
     Refused(String),
 }
 
+/// Characters that print nothing but change how the text around them is
+/// shown: zero-width ones, and the ones that reverse reading direction
+/// (which can make a log line or a menu row read as something else).
+pub(crate) fn hidden(c: char) -> bool {
+    matches!(c, '\u{ad}' | '\u{61c}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
+}
+
 /// Keep a string that crossed the pipe short and printable.
 pub(crate) fn tidy(text: &str, max: usize) -> String {
-    text.chars().filter(|c| !c.is_control()).take(max).collect()
+    text.chars().filter(|c| !c.is_control() && !hidden(*c)).take(max).collect()
 }

@@ -143,6 +143,10 @@ fn read_line(pipe: HANDLE) -> Option<String> {
         }
         line.extend_from_slice(&chunk[..got as usize]);
         if let Some(end) = line.iter().position(|b| *b == b'\n') {
+            // The limit is on the line, wherever in a chunk it ends.
+            if end > MAX_REQUEST {
+                return None;
+            }
             line.truncate(end);
             return String::from_utf8(line).ok();
         }
@@ -317,6 +321,12 @@ pub(crate) fn serve(
     Ok(())
 }
 
+/// A request from its line. Everything a user's program can make the
+/// service interpret goes through here.
+fn parse(line: &str) -> serde_json::Result<Request> {
+    serde_json::from_str(line)
+}
+
 /// One client on one instance, from its request to the last line sent.
 fn serve_one(
     slots: &[Slot],
@@ -344,7 +354,7 @@ fn serve_one(
     let line = read_line(slot.pipe.0);
     limit(false);
     let Some(line) = line else { return };
-    let request = serde_json::from_str::<Request>(&line);
+    let request = parse(&line);
     if !matches!(request, Ok(Request::Watch)) || !ordinary {
         let reply = match request {
             Ok(request) => handler(request, caller(slot.pipe.0)),
@@ -386,3 +396,7 @@ fn serve_one(
         seen = version;
     }
 }
+
+#[cfg(test)]
+#[path = "pipe_tests.rs"]
+mod tests;
