@@ -32,6 +32,16 @@ export SMUGA_COMMIT="$(git -C "$repo" rev-parse --short HEAD)"
 # Also set in harness/.cargo/config.toml, for cargo run by hand.
 export CARGO_TARGET_DIR="$repo/target"
 triple=x86_64-pc-windows-msvc
+# The compiler writes the full path of every source file into the
+# program (for panic messages). Those paths name this computer's user
+# folder, so they are shortened: the repository to "smuga", cargo's and
+# rustup's folders to "cargo" and "rustup". Added to the flags in
+# harness/.cargo/config.toml, not in place of them.
+remap=""
+for pair in "$repo=smuga" "${CARGO_HOME:-$HOME/.cargo}=cargo" "${RUSTUP_HOME:-$HOME/.rustup}=rustup"; do
+    remap="$remap'--remap-path-prefix=$(cygpath -w "${pair%%=*}")=${pair#*=}', "
+done
+paths=(--config "target.$triple.rustflags=[$remap]")
 made="$CARGO_TARGET_DIR/$triple/release"
 
 # Copy the named programs out of cargo's folder, with wireguard.dll (as
@@ -49,22 +59,22 @@ keep() {
 
 case "${1:-}" in
 test)
-    cargo test --locked --offline --target $triple -p smuga-service --no-default-features --features winhttp,small -- --nocapture "${@:2}"
+    cargo test "${paths[@]}" --locked --offline --target $triple -p smuga-service --no-default-features --features winhttp,small -- --nocapture "${@:2}"
     ;;
 small-std)
     # Not what is installed. Needs a nightly compiler (pinned here) and
     # its rust-src component.
-    cargo +nightly-2026-10-09 build --locked --offline --release --target $triple -p smuga-service --no-default-features --features winhttp,small \
+    cargo +nightly-2026-10-09 build "${paths[@]}" --locked --offline --release --target $triple -p smuga-service --no-default-features --features winhttp,small \
         -Z build-std=std,panic_abort -Z build-std-features="${STD_FEATURES:-optimize_for_size}"
     keep small-std smuga-service.exe
     ;;
 winhttp)
-    cargo auditable build --locked --offline --release --target $triple -p smuga-tray
-    cargo auditable build --locked --offline --release --target $triple -p smuga-service --no-default-features --features winhttp,small
+    cargo auditable build "${paths[@]}" --locked --offline --release --target $triple -p smuga-tray
+    cargo auditable build "${paths[@]}" --locked --offline --release --target $triple -p smuga-service --no-default-features --features winhttp,small
     keep winhttp smuga-service.exe smuga-tray.exe
     ;;
 "")
-    cargo auditable build --locked --offline --release --target $triple
+    cargo auditable build "${paths[@]}" --locked --offline --release --target $triple
     keep own-tls smuga-service.exe smuga-tray.exe
     ;;
 *)

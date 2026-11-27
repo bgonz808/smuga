@@ -507,3 +507,17 @@ be installed with one built without the changes in `rules.toml`.
 `wireguard.dll` is now copied from `third_party/nord-bins/` at each
 build. Before, the only copy the installer could reach sat inside a
 build folder, where a clean-up would have removed it.
+
+## This computer's paths taken out of the programs (2026-11-27)
+
+The compiler writes the full path of each source file into a program,
+for panic messages. The service held this computer's user-folder path
+135 times and the tray 8: anyone given the programs could read the
+Windows user name. `build.sh` now shortens them (the repository to
+`smuga`, cargo's folder to `cargo`); none is left. Both programs were
+checked afterwards to still have control-flow guard on and the C
+runtime linked in, since the flag is added beside the others.
+
+Also checked: `cargo audit bin` reads the dependency list embedded in
+each built program (service 216 crates, tray 15) and finds no advisory
+in either.
