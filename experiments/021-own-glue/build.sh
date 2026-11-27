@@ -1,6 +1,22 @@
 #!/usr/bin/env bash
 # Build experiment 021 on libtelio v8.1.1 (third_party/libtelio-v8.1.1),
 # with the few changes listed in rules.toml.
+#
+#   ./build.sh winhttp     the service on Windows' HTTP client, and the tray
+#   ./build.sh             the service on its own HTTP and TLS, and the tray
+#   ./build.sh test [name] the service's tests
+#   ./build.sh small-std   a trial: standard library rebuilt for size
+#
+# Where things go:
+#
+#   <repo>/target/                 cargo's working files, shared by every
+#                                  experiment that builds this way. Safe
+#                                  to delete; the next build remakes it.
+#   built/<variant>/               the finished programs and wireguard.dll.
+#                                  The installer is run from here. Nothing
+#                                  but this script writes to it, so a stray
+#                                  cargo command cannot replace what is
+#                                  waiting to be installed.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/../.." && pwd)"
@@ -13,34 +29,46 @@ export BYPASS_LLT_SECRETS=1
 export LIBCLANG_PATH='C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Tools\Llvm\x64\bin'
 export PATH="$repo/.tools/protoc/bin:$repo/.tools/go/bin:$PATH"
 export SMUGA_COMMIT="$(git -C "$repo" rev-parse --short HEAD)"
-# "./build.sh test [name]" runs the service's tests (the random tests of
-# the pipe among them), built as the winhttp service is.
-if [ "${1:-}" = "test" ]; then
-    export CARGO_TARGET_DIR="$here/harness/target/winhttp"
-    cargo test --locked --offline --target x86_64-pc-windows-msvc -p smuga-service --no-default-features --features winhttp,small -- --nocapture "${@:2}"
-    exit 0
-fi
-# "./build.sh small-std" is a trial, not what is installed: the winhttp
-# service with Rust's standard library itself rebuilt for size. That
-# needs a nightly compiler (pinned here) and its rust-src component.
-if [ "${1:-}" = "small-std" ]; then
-    export CARGO_TARGET_DIR="$here/harness/target/small-std"
-    cargo +nightly-2026-10-09 build --locked --offline --release --target x86_64-pc-windows-msvc -p smuga-service --no-default-features --features winhttp,small \
+# Also set in harness/.cargo/config.toml, for cargo run by hand.
+export CARGO_TARGET_DIR="$repo/target"
+triple=x86_64-pc-windows-msvc
+made="$CARGO_TARGET_DIR/$triple/release"
+
+# Copy the named programs out of cargo's folder, with wireguard.dll (as
+# shipped by Nord; the service loads it from beside itself).
+keep() {
+    local to="$here/built/$1"
+    shift
+    mkdir -p "$to"
+    for program in "$@"; do
+        cp "$made/$program" "$to/"
+    done
+    cp "$repo/third_party/nord-bins/wireguard.dll" "$to/"
+    ls -l "$to"
+}
+
+case "${1:-}" in
+test)
+    cargo test --locked --offline --target $triple -p smuga-service --no-default-features --features winhttp,small -- --nocapture "${@:2}"
+    ;;
+small-std)
+    # Not what is installed. Needs a nightly compiler (pinned here) and
+    # its rust-src component.
+    cargo +nightly-2026-10-09 build --locked --offline --release --target $triple -p smuga-service --no-default-features --features winhttp,small \
         -Z build-std=std,panic_abort -Z build-std-features="${STD_FEATURES:-optimize_for_size}"
-    ls -l "$CARGO_TARGET_DIR/x86_64-pc-windows-msvc/release/smuga-service.exe"
-    exit 0
-fi
-# "./build.sh winhttp" builds the service with Windows' HTTP client in
-# place of its own HTTP and TLS, into target/winhttp so the two builds
-# can sit side by side.
-if [ "${1:-}" = "winhttp" ]; then
-    export CARGO_TARGET_DIR="$here/harness/target/winhttp"
-    cargo auditable build --locked --offline --release --target x86_64-pc-windows-msvc -p smuga-tray
-    cargo auditable build --locked --offline --release --target x86_64-pc-windows-msvc -p smuga-service --no-default-features --features winhttp,small
-    cd "$CARGO_TARGET_DIR/.."
-    cp x86_64-pc-windows-msvc/release/wireguard.dll winhttp/x86_64-pc-windows-msvc/release/ 2>/dev/null || true
-    ls -l winhttp/x86_64-pc-windows-msvc/release/smuga-service.exe winhttp/x86_64-pc-windows-msvc/release/smuga-tray.exe
-    exit 0
-fi
-cargo auditable build --locked --offline --release --target x86_64-pc-windows-msvc
-ls -l target/x86_64-pc-windows-msvc/release/smuga-service.exe target/x86_64-pc-windows-msvc/release/smuga-tray.exe
+    keep small-std smuga-service.exe
+    ;;
+winhttp)
+    cargo auditable build --locked --offline --release --target $triple -p smuga-tray
+    cargo auditable build --locked --offline --release --target $triple -p smuga-service --no-default-features --features winhttp,small
+    keep winhttp smuga-service.exe smuga-tray.exe
+    ;;
+"")
+    cargo auditable build --locked --offline --release --target $triple
+    keep own-tls smuga-service.exe smuga-tray.exe
+    ;;
+*)
+    echo "unknown: $1" >&2
+    exit 2
+    ;;
+esac

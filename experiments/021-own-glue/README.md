@@ -483,3 +483,27 @@ target's number instead.
 
 Cackle (per-crate limits on what a dependency may use) was looked at:
 its README says Linux only.
+
+## One build folder for the repository (2026-11-27)
+
+Each experiment had its own folder of cargo's working files, and this
+one had four (one per kind of build): 37 GB over the old experiments,
+deleted today, and 5 GB here. Now:
+
+- **`<repo>/target/`** holds cargo's working files for every experiment
+  built this way (`build.sh` sets it; `harness/.cargo/config.toml` says
+  the same for cargo run by hand). Safe to delete at any time.
+- **`built/<variant>/`** (not committed) holds the finished programs and
+  `wireguard.dll`, copied there by `build.sh` and by nothing else. The
+  installer is run from there:
+
+      experiments/021-own-glue/built/winhttp/smuga-service.exe install
+
+Why the second folder: the kinds of build share one cargo folder, so
+each overwrites the last one's program there. And earlier today a cargo
+command run by hand for a size report replaced the program waiting to
+be installed with one built without the changes in `rules.toml`.
+
+`wireguard.dll` is now copied from `third_party/nord-bins/` at each
+build. Before, the only copy the installer could reach sat inside a
+build folder, where a clean-up would have removed it.

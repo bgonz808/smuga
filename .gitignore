@@ -8,6 +8,9 @@
 # Large or binary-derived raw experiment output; summaries beside it are tracked
 /experiments/*/out/raw/
 
+# Finished programs copied out of cargo's folder by an experiment's build.sh
+/experiments/*/built/
+
 # Rust build output
 /target/
 **/target/
