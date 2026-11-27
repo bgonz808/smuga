@@ -208,3 +208,30 @@ Not covered:
 - IPv6 resolvers set on the adapter (the tunnel carries IPv4 only).
 - More specific routes added by others. Tailscale adds its own, and
   they are wanted.
+
+## Tests owed (as of 2026-11-27, build `8e57b2f` installed)
+
+Kept here so they are not lost while other work goes on. Tick each off
+with the date and what the log showed.
+
+Needing the user (elevation or hands):
+
+- [ ] `drop-rule` while connected, kill switch on: balloon; log says Windows reported it.
+- [ ] `drop-route`, kill switch on, then again with it off: the balloon's last sentence differs.
+- [ ] `change-dns` while connected: balloon; log says Windows reported it.
+- [ ] Kill the service while connected: menu rows "Service not running" and "Internet: blocked until it returns"; back in about 7 s.
+- [ ] Wi-Fi off and on while connected with the hold.
+- [ ] Q and D keys in the menu; the "service restarted" balloon.
+- [ ] `no_reports=1` in `C:\Program Files\smuga-poc\data\options`, restart the service, then each of the three test commands: repaired within 5 minutes, log says "no report of it came".
+- [ ] Packet capture showing the preshared key in use.
+
+Then, without the user:
+
+- [ ] Read the logs for each of the above; any backstop warning.
+- [ ] Audit again: the three subscriptions should add no wake-ups.
+
+No way to cause yet:
+
+- [ ] A server going silent (recovery with the waiting worker).
+- [ ] Link detection firing.
+- [ ] A repair that fails (the 10 s retry and its single notice).
