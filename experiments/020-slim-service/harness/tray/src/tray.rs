@@ -389,6 +389,22 @@ unsafe extern "system" fn repaint_if_menu(window: HWND, _: LPARAM) -> i32 {
     1
 }
 
+/// Mark a row as one that asks for an administrator when clicked.
+///
+/// The rule (owner, 2026-11-27): every row that raises Windows' elevation
+/// prompt carries the shield, and no other row does. Today that is the
+/// kill switch alone; a new row that elevates calls this.
+unsafe fn asks_for_admin(menu: HMENU, id: usize) {
+    let shield = shield_bitmap();
+    if !shield.is_null() {
+        let mut info: MENUITEMINFOW = std::mem::zeroed();
+        info.cbSize = std::mem::size_of::<MENUITEMINFOW>() as u32;
+        info.fMask = MIIM_BITMAP;
+        info.hbmpItem = shield;
+        SetMenuItemInfoW(menu, id as u32, 0, &info);
+    }
+}
+
 /// Windows' shield, the mark for "this asks for an administrator", as
 /// a bitmap a menu row can carry. Made once.
 fn shield_bitmap() -> *mut core::ffi::c_void {
@@ -699,16 +715,8 @@ fn show_menu(hwnd: HWND) {
         }
         add(menu, MF_STRING, ID_MAP, "Map...");
         AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
-        // Changing it asks for an administrator: Windows' shield says so.
         add(menu, MF_STRING | offline | if kill_switch { MF_CHECKED } else { 0 }, ID_KILL_SWITCH, "Kill switch");
-        let shield = shield_bitmap();
-        if !shield.is_null() {
-            let mut info: MENUITEMINFOW = std::mem::zeroed();
-            info.cbSize = std::mem::size_of::<MENUITEMINFOW>() as u32;
-            info.fMask = MIIM_BITMAP;
-            info.hbmpItem = shield;
-            SetMenuItemInfoW(menu, ID_KILL_SWITCH as u32, 0, &info);
-        }
+        asks_for_admin(menu, ID_KILL_SWITCH);
         let stops = CreatePopupMenu();
         add(stops, MF_STRING | if recover { 0 } else { MF_CHECKED }, ID_STAY, "Keep trying");
         add(stops, MF_STRING | if recover { MF_CHECKED } else { 0 }, ID_RECOVER, "Move to similar (30 s)");
