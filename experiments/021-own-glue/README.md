@@ -20,7 +20,7 @@ The harness is a copy of experiment 020's, with:
 |---|---|
 | libtelio v8.1.1 (tag, 2026-11-10), checked out beside the copy the earlier experiments build from | `third_party/libtelio-v8.1.1` (not committed, as all of `third_party`) |
 | `telio-core` no longer a dependency; `telio-wg`, `telio-pq`, `telio-sockets`, `telio-task`, `telio-crypto`, `telio-model` used directly | `harness/service/Cargo.toml` |
-| The glue | `harness/service/src/client.rs`, 219 lines with comments |
+| The glue | `harness/service/src/client.rs`, 238 lines with comments |
 | `Tunnel` uses it | `harness/service/src/net.rs` |
 | No rules applied to libtelio: it is used as tagged | `build.sh` |
 
