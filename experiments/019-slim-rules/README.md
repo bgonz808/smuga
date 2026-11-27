@@ -1,7 +1,7 @@
 # Experiment 019: cutting libtelio by rules
 
-Status: built, measured, and run once on the owner's machine. Not part
-of the product.
+Status: built, measured, and run once on the owner's machine (the ten-rule
+build). Not part of the product. Experiment 020 carries the result forward.
 
 ## Question
 
@@ -16,7 +16,8 @@ without a patch file that breaks when lines move?
 
 | File | What |
 |---|---|
-| `rules.toml` | The cuts: file, exact text to find, replacement, reason. Fifteen rules: ten in `telio-core/src/device.rs`, five in `device/wg_controller.rs` |
+| `rules.toml` | The cuts: file, exact text to find, replacement, reason. Thirteen rules now: eight in `telio-core/src/device.rs`, five in `device/wg_controller.rs` |
+| `who_refers.py` | Walks upward from a symbol in the linked program: what refers to it, and what refers to that |
 | `slim.py` | `check`, `apply`, `revert`, `status`. A rule whose text does not occur exactly once stops everything and nothing is changed |
 | `crates-after.txt` | Code by crate in the slim service (`cargo bloat --crates`), fifteen rules |
 | `winhttp_pin.py` | The WinHTTP test under "Windows' own HTTP client" below |
@@ -86,6 +87,51 @@ a call from live code keeps them. What, is not known: finding it needs a
 view of who refers to whom in the linked program, which `cargo bloat`
 does not give. Rules were not the limit here; knowing where to aim them
 was.
+
+## What was holding the code (later the same day)
+
+`who_refers.py` reads LLVM's text form of the whole linked program
+(`cargo rustc ... -- --emit=llvm-ir`, 64 to 89 MB) and walks upward from
+a symbol. It showed:
+
+- libtelio's start routine still contained the code that starts
+  telemetry, although the rule had made its condition constant-false.
+  The same form of cut at the top of two other functions had worked. Why
+  it did not here is not known; the routine is a large `async fn`.
+- A constant set inside a function ("this argument is none") does not
+  reach a closure or `async` block inside that function. The controller
+  still calls `UpnpEndpointProvider::get_current_endpoints` from such a
+  closure.
+
+So the rule forms, by how far they can be trusted:
+
+| Form | How | Trust |
+|---|---|---|
+| removed | `#[cfg(any())]` on a statement, or on a function after giving it a short stand-in of the same name. One added line; the code is never compiled | Certain |
+| never | A type with no values, holding nothing, in place of the part | Good outside `async` and closures |
+| constant | A condition or value fixed in place | Poor: worked in two places, not in a third |
+
+Changing the telemetry rule from constant to removed took a further
+96 KB off (measured on experiment 020's build: 2,672,128 to 2,575,872
+bytes). Doing the same to the meshnet and DNS start functions changed
+512 bytes: those were already gone. Two rules that edited code now not
+compiled were dropped, leaving thirteen.
+
+What still holds traversal and DNS code: the controller's closures,
+which call methods on the endpoint providers and the resolver through
+generic type parameters. Removing that needs either stand-in types that
+implement those traits and do nothing (not counted, not tried), or
+leaving `telio-core` altogether.
+
+## Names in the size tables
+
+`cargo bloat` and the symbol names are not a reliable guide to which
+crate code belongs to. The compiler merges functions with identical
+bodies and keeps one name: `who_refers.py` found a `Vec` drop named for
+a `stun_codec` type being called from our own `close_trays` and
+`service_main`. So "46 KiB of STUN" in the tables above is partly code
+that everything uses under a STUN name. The file size is the figure to
+trust.
 
 ## Standard library rebuilt for size (nightly)
 
