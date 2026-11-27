@@ -240,6 +240,25 @@ Code by crate (`cargo bloat --crates`). Tray, 380 KiB: standard library
 reqwest 296 together, telio_traversal 100, telio_wg 94, the DNS
 library 115, UPnP and its XML 87, and 143 smaller crates 555.
 
+## Installing over a running tray (2026-11-27)
+
+`install` and `uninstall` ask a running tray to quit (a close message to
+its hidden window), wait three seconds, and end it if it is still there.
+Only a program named `smuga-tray.exe` is touched. If a tray was running,
+the unelevated half of `install` starts the installed one again, so it
+runs as the user. `install` now exits 1 and says so when its elevated
+half fails.
+
+The service numbers its messages from the clock instead of from 1, so
+"The service restarted..." is new to a tray that had already seen
+messages from the earlier service.
+
+| Check | Result |
+|---|---|
+| Install over a tray from before this change | Log: "the running tray did not close when asked; ended it"; files replaced; tray started again and believed by the service |
+| Install over a tray that understands the request | Not run yet |
+| Restart message shown after the service is killed | Not run yet |
+
 ## Known gaps
 
 - The tray does not show the "service restarted" message if it was
