@@ -13,6 +13,16 @@ export BYPASS_LLT_SECRETS=1
 export LIBCLANG_PATH='C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Tools\Llvm\x64\bin'
 export PATH="$repo/.tools/protoc/bin:$repo/.tools/go/bin:$PATH"
 export SMUGA_COMMIT="$(git -C "$repo" rev-parse --short HEAD)"
+# "./build.sh small-std" is a trial, not what is installed: the winhttp
+# service with Rust's standard library itself rebuilt for size. That
+# needs a nightly compiler (pinned here) and its rust-src component.
+if [ "${1:-}" = "small-std" ]; then
+    export CARGO_TARGET_DIR="$here/harness/target/small-std"
+    cargo +nightly-2026-10-09 build --locked --offline --release --target x86_64-pc-windows-msvc -p smuga-service --no-default-features --features winhttp,small \
+        -Z build-std=std,panic_abort -Z build-std-features="${STD_FEATURES:-optimize_for_size}"
+    ls -l "$CARGO_TARGET_DIR/x86_64-pc-windows-msvc/release/smuga-service.exe"
+    exit 0
+fi
 # "./build.sh winhttp" builds the service with Windows' HTTP client in
 # place of its own HTTP and TLS, into target/winhttp so the two builds
 # can sit side by side.

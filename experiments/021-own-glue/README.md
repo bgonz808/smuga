@@ -411,3 +411,24 @@ a repair by any of the three guards, a network change.
 
 Owed: a longer session with the limits on (renewal, the guard tests);
 a first-time driver install with them on, in the virtual machine.
+
+## Dependency advisories and a smaller standard library (2026-11-27)
+
+**`cargo audit`** over the lock file (350 crates, 1,571 advisories):
+one finding, RUSTSEC-2026-0592 in `url` 2.5.8 (stack overflow in
+`Url::origin()` on nested `blob:` addresses; fixed in 2.5.9, published
+2026-11-20). `url` comes in through `reqwest` only, so it is in the
+default (own TLS) build and not in the WinHTTP build, which is the one
+installed, nor in the tray. Our code does not call `origin()`. Not yet
+updated: owed before the own-TLS build is used again.
+
+**Standard library rebuilt for size** (`./build.sh small-std`, a trial;
+nightly-2026-10-09, `-Z build-std=std,panic_abort` with
+`optimize_for_size`): service 1,127,424 to 1,023,488 bytes, 104 KB
+less. Built, not run. Not a like-for-like figure to the last few KB:
+the trial is built without `cargo auditable`, which embeds the
+dependency list in the program. Using it for real means building
+releases on a pinned nightly compiler.
+
+The compiler also reported `tracing-subscriber` as an unused dependency
+of the service.
