@@ -256,7 +256,7 @@ messages from the earlier service.
 | Check | Result |
 |---|---|
 | Install over a tray from before this change | Log: "the running tray did not close when asked; ended it"; files replaced; tray started again and believed by the service |
-| Install over a tray that understands the request | Not run yet |
+| Install over a tray that understands the request | Log: "the running tray closed when asked", 7 ms after the install began; tray started again, not elevated (token checked), believed by the service |
 | Restart message shown after the service is killed | Not run yet |
 
 ## Known gaps
