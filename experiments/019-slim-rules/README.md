@@ -20,7 +20,7 @@ without a patch file that breaks when lines move?
 | `who_refers.py` | Walks upward from a symbol in the linked program: what refers to it, and what refers to that |
 | `slim.py` | `check`, `apply`, `revert`, `status`. A rule whose text does not occur exactly once stops everything and nothing is changed |
 | `crates-after.txt` | Code by crate in the slim service (`cargo bloat --crates`), fifteen rules |
-| `winhttp_pin.py` | The WinHTTP test under "Windows' own HTTP client" below |
+| `winhttp_pin.py`, `winhttp_terminator.py` | The WinHTTP tests under "Windows' own HTTP client" below |
 
 Rules anchor on code text, not line numbers. They were written against
 libtelio `daa0e49`.
@@ -202,13 +202,19 @@ the name WinHTTP looks up, and an address is accepted there.
 Microsoft documents the option as taking a hostname; that an address
 works is observed, not promised.
 
-**It does not hold with lookups blocked.** Experiment 020 put this in
-the service and it failed under the kill switch with "name not
-resolved" (12007): WinHTTP still looks something up. Every case in the
-table above ran with working lookups, including the last one, where the
-lookup of the made-up name failed quickly instead of timing out. So the
-first sentence of this section is true only while Windows can look names
-up, which is not when the service needs it. See experiment 020.
+Experiment 020 put this in the service and requests failed some of the
+time with "name not resolved" (12007). First blamed on blocked lookups;
+the cause was ours. The address must end in a NUL: WinHTTP ignores the
+length it is given and reads on. `winhttp_terminator.py`:
+
+| What follows the address in memory (length given correctly) | Result |
+|---|---|
+| The end of the text | HTTP 200 |
+| "xyz" | 12007 after 93 ms |
+| ".junk.example" | 12007 after 109 ms |
+
+Every case here ran with working lookups. Whether a correct request
+works with lookups blocked is experiment 020's test.
 
 ## Not done
 

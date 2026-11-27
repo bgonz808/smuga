@@ -176,6 +176,13 @@ fn api_get(path: &str, query: &[(&str, String)]) -> Result<ApiReply> {
     let mut last = anyhow!("no address to try for Nord's API");
     for ip in candidates.into_iter().take(4) {
         let asked = Instant::now();
+        #[cfg(feature = "winhttp")]
+        let sent = {
+            let path = format!("/v1/{path}{}", crate::http::query(query));
+            crate::http::get(&crate::http::Ask { host: API_HOST, path: &path, address: Some(ip), timeout_ms: 8000, user_proxy: false })
+                .map(|reply| ApiReply { date: reply.date, body: reply.body })
+        };
+        #[cfg(not(feature = "winhttp"))]
         let sent = client_with(ip, Duration::from_secs(8)).and_then(|client| {
             let reply = client.get(format!("{API_BASE}/{path}")).query(query).send()?.error_for_status()?;
             let date = reply.headers().get("date").and_then(|d| d.to_str().ok()).map(str::to_owned);

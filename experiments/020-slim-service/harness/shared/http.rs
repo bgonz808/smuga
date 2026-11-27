@@ -1,13 +1,13 @@
 //! One HTTPS GET through Windows' own client (WinHTTP), which uses the
 //! system's TLS and certificate store. Used by the tray, which asks
-//! Nord for the country list and so carries no HTTP or TLS library.
+//! Nord for the country list and so carries no HTTP or TLS library, and
+//! by the service when built with the `winhttp` feature.
 //!
 //! A request can be sent to a given address (`Ask::address`), with the
-//! name in the URL still what TLS announces and checks. That works while
-//! Windows can look names up, and only then: with lookups blocked the
-//! request fails with "name not resolved" unless Windows happens to have
-//! the name cached. So the service, which must reach the API under the
-//! kill switch, does not use this module (experiment 020's README).
+//! name in the URL still what TLS announces and checks. Whether that
+//! holds while Windows cannot look names up (the kill switch holding, no
+//! tunnel) is what the `winhttp` build of the service is for testing;
+//! see experiment 020's README.
 
 use std::{ffi::c_void, net::Ipv4Addr};
 
@@ -144,9 +144,15 @@ pub(crate) fn get(ask: &Ask) -> Result<Reply> {
         if let Some(address) = ask.address {
             // Must not fail quietly: without it WinHTTP would look the
             // name up, which is the thing being avoided.
-            let text: Vec<u16> = address.to_string().encode_utf16().collect();
+            //
+            // The text MUST end in a NUL. WinHTTP is given a length and
+            // ignores it: it reads on to the first NUL, and whatever
+            // followed in memory became part of the name ("name not
+            // resolved", some of the time). Measured: experiment 019,
+            // `winhttp_terminator.py`.
+            let text = wide(&address.to_string());
             check(
-                WinHttpSetOption(request.0, OPTION_RESOLUTION_HOSTNAME, text.as_ptr().cast(), text.len() as u32),
+                WinHttpSetOption(request.0, OPTION_RESOLUTION_HOSTNAME, text.as_ptr().cast(), text.len() as u32 - 1),
                 "choosing the address",
             )?;
         }

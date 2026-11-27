@@ -5,16 +5,22 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+default = ["own-tls"]
+own-tls = ["dep:reqwest", "dep:rustls"]
+winhttp = []
+
 [dependencies]
 # Same feature choice as Nord's nordvpnlite: no ENS, no firewall.
 telio-core = { path = "../../../../third_party/libtelio/crates/telio-core", default-features = false }
-# The service keeps its own HTTP and TLS. Windows' client was tried here
-# and failed under the kill switch: see the README ("WinHTTP in the
-# service: withdrawn").
-reqwest = { version = "0.13.3", default-features = false, features = ["json", "blocking", "rustls-no-provider", "query"] }
+# The service's requests to Nord's API go either through its own HTTP
+# and TLS (`own-tls`, the default, proven under the kill switch in
+# experiment 018) or through Windows' client (`winhttp`, smaller, being
+# tested). See the README.
+reqwest = { version = "0.13.3", default-features = false, features = ["json", "blocking", "rustls-no-provider", "query"], optional = true }
 # TLS uses ring, which libtelio's WireGuard already links; without this
 # line a second cryptography library (aws-lc) comes in for TLS alone.
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"], optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 anyhow = "1"
@@ -24,6 +30,7 @@ windows-sys = { version = "0.61", features = [
   "Win32_Foundation",
   "Win32_NetworkManagement_IpHelper",
   "Win32_NetworkManagement_Ndis",
+  "Win32_Networking_WinHttp",
   "Win32_NetworkManagement_WindowsFilteringPlatform",
   "Win32_Security",
   "Win32_Security_Authorization",

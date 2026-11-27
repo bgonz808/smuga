@@ -72,7 +72,38 @@ Not measured: any of this while connected.
   no other row does (`asks_for_admin`). Today that is the kill switch.
 - "On server loss" with "Keep trying" and "Move to similar (30 s)".
 
-## WinHTTP in the service: withdrawn (2026-11-27)
+## WinHTTP in the service: the failure was our bug (2026-11-27, later)
+
+The section after this one blamed blocked lookups. That was wrong. The
+log it quotes also has a 12007 with the kill switch off and the tunnel
+up, when lookups worked, which that explanation cannot cover.
+
+The cause: the address was handed to WinHTTP as text with a length and
+no terminating NUL. WinHTTP ignores the length and reads on to the first
+NUL, so whatever followed in memory became part of the name. Sometimes
+that was a NUL (it worked), sometimes not (12007 at once, or after a
+lookup of the garbage name timed out). `../019-slim-rules/winhttp_terminator.py`
+shows it: the same address followed by "xyz" in the buffer, with the
+correct length given, fails with 12007.
+
+Fixed in `harness/shared/http.rs`. Still unproven, and the point of the
+next test: that a correct request works with lookups blocked and the
+name not in Windows' cache.
+
+The HTTP client is now a build choice:
+
+| Build | Command | Service file |
+|---|---|---|
+| Own HTTP and TLS (default; as in experiment 018) | `./build.sh` | 3,278,336 bytes |
+| Windows' client | `./build.sh winhttp` (into `harness/target/winhttp`) | 2,578,432 bytes |
+
+The test that decides it: install the `winhttp` build, kill switch on,
+disconnected; empty Windows' name cache (`ipconfig /flushdns`); connect.
+The API request is then made with the rules holding, no tunnel, and no
+cached name. Repeat several times. Any "api: no answer" line with 12007
+means WinHTTP does need a lookup and the default build stays.
+
+## WinHTTP in the service: withdrawn (2026-11-27) [explanation superseded above]
 
 The service used WinHTTP with `WINHTTP_OPTION_RESOLUTION_HOSTNAME` set
 to the API's address for about an hour. Under the kill switch, with
