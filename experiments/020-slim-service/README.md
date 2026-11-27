@@ -1,6 +1,7 @@
 # Experiment 020: a slim service
 
-Status: built; not yet installed or run. Not part of the product.
+Status: installed and run on the owner's machine (connect, disconnect). The
+menu rework is built and not yet seen. Not part of the product.
 
 ## Question
 
@@ -34,6 +35,42 @@ before.
 
 `crates.txt` has the service's code by crate. Names there are a guide
 only: see "Names in the size tables" in experiment 019.
+
+## Run (2026-11-27, owner's machine)
+
+Connect to France 2.4 s and to Portugal 12.6 s, both with post-quantum
+and held from the request; disconnects clean. So the API request works
+through WinHTTP, as SYSTEM, with the kill switch already holding. The
+Portugal delay was 11 s in the step that asks Nord's API; the cause is
+unknown because a failed attempt was not logged then. It is now.
+
+Memory and activity, not connected, over 30 s
+(`Win32_PerfRawData_PerfProc_Process` and `_Thread`):
+
+| | Working set | Private working set | Threads | Context switches | Page faults |
+|---|---|---|---|---|---|
+| Service, experiment 018 | 18.6 MB | 3.5 MB | 10 | 22 | not noted |
+| Service, experiment 020 | 10.7 MB | 1.6 MB | 5 | 15 | 70 |
+| Tray, experiment 020 | 21.2 MB | 2.6 MB | 5 | 58 | 4 |
+| Nord's main service, same moment | 260.3 MB | 96.0 MB | 90 | | |
+
+Not measured: any of this while connected.
+
+## The menu (built, not yet seen)
+
+- Status rows at the top: state; place (with the step while connecting:
+  "asking Nord", "handshake, pt138"); when connected, a figures row
+  ("pt138 · 139 ms · load 11%"); and "Internet: VPN only" or
+  "Internet: open".
+- While the menu is open the tray asks the service for a fresh echo
+  through the tunnel each second (the service sends at most one every
+  two seconds, and does not write these to the history), and the rows
+  are rewritten in place.
+- Disconnect sits with Quick connect and Recent. Recent ticks the place
+  in use.
+- Every row that raises the elevation prompt carries Windows' shield and
+  no other row does (`asks_for_admin`). Today that is the kill switch.
+- "On server loss" with "Keep trying" and "Move to similar (30 s)".
 
 ## To check when it runs
 
