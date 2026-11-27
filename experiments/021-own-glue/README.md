@@ -216,9 +216,10 @@ with the date and what the log showed.
 
 Needing the user (elevation or hands):
 
-- [ ] `drop-rule` while connected, kill switch on: balloon; log says Windows reported it.
-- [ ] `drop-route`, kill switch on, then again with it off: the balloon's last sentence differs.
-- [ ] `change-dns` while connected: balloon; log says Windows reported it.
+- [x] `drop-rule` while connected, kill switch on. 2026-11-27, build `8697cb5`: "1 of 50 rules had been removed, not by us (Windows reported it); set replaced: 46 filters". The balloon was not confirmed on screen. 46, not 50: the replacement set is the one for a tunnel already up, without the four rules that let the service itself out before there is one.
+- [x] `drop-route`, kill switch on. 2026-11-27: "1 of the tunnel's 2 routes had been removed, not by us (Windows reported it); put back".
+- [ ] `drop-route` with the kill switch off: the balloon's last sentence differs.
+- [x] `change-dns` while connected. 2026-11-27: "the adapter's resolvers had been changed, not by us, to 192.0.2.53 (Windows reported it); Nord's set again". So the registry key watched is the one the setting lives in.
 - [ ] Kill the service while connected: menu rows "Service not running" and "Internet: blocked until it returns"; back in about 7 s.
 - [ ] Wi-Fi off and on while connected with the hold.
 - [ ] Q and D keys in the menu; the "service restarted" balloon.
@@ -304,3 +305,12 @@ Not done:
   unload.
 - wireguard-nt's README: "Install the wireguard.dll file side-by-side
   with your application."
+
+First connect on build `8697cb5` (the reworked worker, blake3 without its
+processor-specific versions, System32-only library search, control-flow
+guard): connected in 2.4 s, post-quantum keys agreed, a renewal 90 s
+later, no warnings, and the resolvers read back as set.
+
+Owed as well: `scripts/dns_parity.py`, elevated, while connected. It
+compares what libtelio's `netsh` command leaves on the adapter with
+what one native call leaves, before that command is replaced.
