@@ -102,6 +102,32 @@ Audit (`scripts/audit.py`, windows of about 69 s), service:
 The tray was at 0 context switches in three of four windows, 2.3 to
 5.8 MB working set, 0.9 to 1.4 MB private.
 
+## The worker waits instead of polling (2026-11-27, later)
+
+The service's worker used to wake every half second with a tunnel up
+(every 5 s without) to look for news and for timed jobs falling due.
+Now it sleeps until a command, a `Wake` (sent by the tunnel task when
+the server's state changes, and by Windows' address-change callback), or
+the moment its next timed job is due. Every 30 s with a tunnel up or a
+connection wanted it wakes regardless, and logs a warning if it then
+finds news that no wake announced. It never loops faster than 200 ms.
+
+Service, context switches per window of about 69 s:
+
+| State | Before | Now |
+|---|---|---|
+| Idle | 15 | 2 |
+| Connected, nobody looking | 395 | 265 |
+| Connected, asked every second | 1,096 | 1,023 |
+| After disconnect | 17 | 9 |
+
+No backstop warning in the log over this run (connect, one key renewal,
+three minutes, disconnect). Not yet run with this worker: a server going
+silent, a change of network while waiting to connect, the kill test.
+
+What remains while connected is mostly the adapter's own polling, once
+a second, in Nord's `telio-wg`.
+
 ## To check when it runs
 
 | Check | Why |
