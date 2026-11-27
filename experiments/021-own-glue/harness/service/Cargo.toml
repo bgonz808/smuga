@@ -9,8 +9,17 @@ publish.workspace = true
 default = ["own-tls"]
 own-tls = ["dep:reqwest", "dep:rustls"]
 winhttp = []
+# Smaller before faster, where a dependency offers the choice. Today:
+# blake3 in its plain version only. It otherwise carries four versions
+# for particular processors (AVX-512, AVX2, SSE4.1, SSE2) and picks one
+# at run time. `pure` drops the assembly ones but keeps the same four
+# written in Rust, so each is also switched off by name. We hash a few
+# bytes per key exchange. Measured: 46 KB off the service.
+small = ["blake3/pure", "blake3/no_avx512", "blake3/no_avx2", "blake3/no_sse41", "blake3/no_sse2"]
 
 [dependencies]
+# Named only so that `small` can set its feature; telio-pq is what uses it.
+blake3 = { version = "1.8", default-features = false }
 # Nord's libtelio v8.1.1, but not its core: the WireGuard adapter and the
 # post-quantum exchange, used directly (see src/client.rs).
 telio-wg = { path = "../../../../third_party/libtelio-v8.1.1/crates/telio-wg" }

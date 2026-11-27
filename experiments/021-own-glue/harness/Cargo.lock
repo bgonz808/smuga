@@ -2257,6 +2257,7 @@ name = "smuga-service"
 version = "0.0.0"
 dependencies = [
  "anyhow",
+ "blake3",
  "reqwest",
  "rustls",
  "serde",

@@ -94,20 +94,37 @@ pub(crate) fn event(kind: &str, detail: &str) {
 /// on every kind of start (fast startup, resume from hibernation) has not
 /// been checked.
 pub(crate) fn boot_id() -> u32 {
-    use std::os::windows::process::CommandExt;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    let key = r"HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management\PrefetchParameters";
-    std::process::Command::new("reg")
-        .args(["query", key, "/v", "BootId"])
-        .creation_flags(CREATE_NO_WINDOW)
-        .output()
-        .ok()
-        .and_then(|o| {
-            let text = String::from_utf8_lossy(&o.stdout).into_owned();
-            let hex = text.split_whitespace().last()?.trim_start_matches("0x").to_owned();
-            u32::from_str_radix(&hex, 16).ok()
-        })
-        .unwrap_or(0)
+    // Read from the registry directly. It used to run `reg query`: a
+    // SYSTEM service starting a program by its bare name.
+    use windows_sys::Win32::System::Registry::{RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD};
+    let wide = |s: &str| s.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>();
+    let key = wide(r"SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management\PrefetchParameters");
+    let (mut value, mut size) = (0u32, 4u32);
+    // SAFETY: NUL-terminated names; a four-byte buffer for a number the
+    // flag restricts to four bytes.
+    let status = unsafe {
+        RegGetValueW(HKEY_LOCAL_MACHINE, key.as_ptr(), wide("BootId").as_ptr(), RRF_RT_REG_DWORD, std::ptr::null_mut(), (&mut value as *mut u32).cast(), &mut size)
+    };
+    if status == 0 {
+        value
+    } else {
+        0
+    }
+}
+
+/// A path for the log without the name of the user's folder: every user
+/// of the computer can read the log.
+pub(crate) fn discreet(path: &std::path::Path) -> String {
+    let text = path.display().to_string();
+    let marker = r"\users\";
+    match text.to_ascii_lowercase().find(marker) {
+        Some(at) => {
+            let name = at + marker.len();
+            let end = text[name..].find('\\').map_or(text.len(), |i| name + i);
+            format!("{}(user){}", &text[..name], &text[end..])
+        }
+        None => text,
+    }
 }
 
 /// How long an outside time reference is good for.

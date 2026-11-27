@@ -15,7 +15,7 @@ export SMUGA_COMMIT="$(git -C "$repo" rev-parse --short HEAD)"
 if [ "${1:-}" = "winhttp" ]; then
     export CARGO_TARGET_DIR="$here/harness/target/winhttp"
     cargo auditable build --locked --offline --release --target x86_64-pc-windows-msvc -p smuga-tray
-    cargo auditable build --locked --offline --release --target x86_64-pc-windows-msvc -p smuga-service --no-default-features --features winhttp
+    cargo auditable build --locked --offline --release --target x86_64-pc-windows-msvc -p smuga-service --no-default-features --features winhttp,small
     cd "$CARGO_TARGET_DIR/.."
     cp x86_64-pc-windows-msvc/release/wireguard.dll winhttp/x86_64-pc-windows-msvc/release/ 2>/dev/null || true
     ls -l winhttp/x86_64-pc-windows-msvc/release/smuga-service.exe winhttp/x86_64-pc-windows-msvc/release/smuga-tray.exe

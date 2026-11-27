@@ -385,10 +385,16 @@ fn elevate(argument: &str) -> Result<()> {
     // as the user and not as an administrator.
     if tray_was_running {
         let tray = install_dir()?.join(TRAY_FILE);
-        let null = std::process::Stdio::null;
-        match std::process::Command::new(&tray).stdin(null()).stdout(null()).stderr(null()).spawn() {
-            Ok(_) => println!("the tray was running: closed, replaced and started again"),
-            Err(e) => println!("the tray was closed and replaced but did not start again: {e}"),
+        let (verb, file) = (wide("open"), wide(&tray.to_string_lossy()));
+        // SAFETY: NUL-terminated strings; a full path, so nothing is
+        // searched for. A result above 32 means it started.
+        let started = unsafe {
+            windows_sys::Win32::UI::Shell::ShellExecuteW(std::ptr::null_mut(), verb.as_ptr(), file.as_ptr(), std::ptr::null(), std::ptr::null(), 1) as usize > 32
+        };
+        if started {
+            println!("the tray was running: closed, replaced and started again");
+        } else {
+            println!("the tray was closed and replaced but did not start again: {}", std::io::Error::last_os_error());
         }
     }
     Ok(())
@@ -445,9 +451,48 @@ fn stop(service: &Handle) -> Result<()> {
     Ok(())
 }
 
+/// Set a folder's permissions to exactly these, and those of what is in
+/// it by inheritance: nothing from the folder above carries over.
+fn set_permissions(path: &Path, sddl: &str) -> Result<()> {
+    use windows_sys::Win32::Security::{
+        Authorization::{SetNamedSecurityInfoW, SE_FILE_OBJECT},
+        GetSecurityDescriptorDacl, DACL_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION,
+    };
+    let mut descriptor = std::ptr::null_mut();
+    // SAFETY: NUL-terminated strings; the access list points into the
+    // descriptor, which is freed after its last use.
+    unsafe {
+        if ConvertStringSecurityDescriptorToSecurityDescriptorW(wide(sddl).as_ptr(), 1, &mut descriptor, std::ptr::null_mut()) == 0 {
+            bail!("folder permissions could not be built: {}", std::io::Error::last_os_error());
+        }
+        let (mut present, mut defaulted, mut list) = (0, 0, std::ptr::null_mut());
+        let mut status = 1;
+        if GetSecurityDescriptorDacl(descriptor, &mut present, &mut list, &mut defaulted) != 0 && present != 0 {
+            status = SetNamedSecurityInfoW(
+                wide(&path.to_string_lossy()).as_ptr(),
+                SE_FILE_OBJECT,
+                DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                list,
+                std::ptr::null(),
+            );
+        }
+        LocalFree(descriptor);
+        if status != 0 {
+            bail!("cannot set the permissions of {}: Windows error {status}", path.display());
+        }
+    }
+    Ok(())
+}
+
 fn make_dir(path: &Path, sddl: Option<&str>) -> Result<()> {
     if path.is_dir() {
-        return Ok(());
+        // There already: do not take its permissions on trust.
+        return match sddl {
+            Some(sddl) => set_permissions(path, sddl),
+            None => Ok(()),
+        };
     }
     let mut descriptor = std::ptr::null_mut();
     // SAFETY: NUL-terminated strings; the descriptor is freed after use.
@@ -503,6 +548,14 @@ fn describe(service: &Handle) {
             && ChangeServiceConfig2W(service.0, SERVICE_CONFIG_FAILURE_ACTIONS, (&failure as *const SERVICE_FAILURE_ACTIONSW).cast()) != 0
     };
     log::event("install", if ok { "restarts itself if it dies (after 2 s, 5 s, then every 10 s)" } else { "restart-on-failure could not be set" });
+    // An identity of its own (NT SERVICE followed by the service's name)
+    // beside SYSTEM, so that permissions can later name this service
+    // and not every program that runs as SYSTEM. It changes nothing
+    // about what the service may do today.
+    let own = SERVICE_SID_INFO { dwServiceSidType: SERVICE_SID_TYPE_UNRESTRICTED };
+    // SAFETY: a plain struct that outlives the call.
+    let ok = unsafe { ChangeServiceConfig2W(service.0, SERVICE_CONFIG_SERVICE_SID_INFO, (&own as *const SERVICE_SID_INFO).cast()) != 0 };
+    log::event("install", if ok { "the service has its own identity beside SYSTEM" } else { "the service's own identity could not be set" });
 }
 
 fn install() -> Result<()> {
@@ -517,7 +570,7 @@ fn install() -> Result<()> {
     make_dir(&target.join("data").join("secret"), Some(SECRET_SDDL))?;
     let _ = DATA_DIR.set(target.join("data"));
     let _ = log::init();
-    log::event("install", &format!("from {}", source.display()));
+    log::event("install", &format!("from {}", log::discreet(&source)));
     close_trays();
     for (file, required) in [("smuga-service.exe", true), ("wireguard.dll", true), ("smuga-tray.exe", false)] {
         // A service that has just reported "stopped" can hold its own
