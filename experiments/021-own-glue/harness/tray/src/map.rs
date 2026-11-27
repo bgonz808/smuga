@@ -606,6 +606,11 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, wparam: WPARAM, 
         WM_DESTROY => {
             KillTimer(hwnd, CLICK_TIMER);
             WINDOW.store(std::ptr::null_mut(), Ordering::Relaxed);
+            // Nothing of the map outlives its window except the coast
+            // outline (about 20 KB, decoded once) and this view state.
+            if let Ok(mut state) = STATE.lock() {
+                *state = None;
+            }
             crate::tray::trim_soon();
             0
         }

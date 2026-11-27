@@ -687,7 +687,8 @@ fn show_menu(hwnd: HWND) {
             *shown = status.clone();
         }
         AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
-        target(menu, 0, "Quick connect", Target::Fastest, "fastest server".into());
+        // "&" marks the key that picks a row while the menu is open: Q, D.
+        target(menu, 0, "&Quick connect", Target::Fastest, "fastest server".into());
         if !recent.is_empty() {
             let sub = CreatePopupMenu();
             for (t, label) in &recent {
@@ -702,7 +703,7 @@ fn show_menu(hwnd: HWND) {
             }
             add(menu, MF_POPUP, sub as usize, "Recent");
         }
-        add(menu, MF_STRING | if session { 0 } else { MF_GRAYED }, ID_DISCONNECT, "Disconnect");
+        add(menu, MF_STRING | if session { 0 } else { MF_GRAYED }, ID_DISCONNECT, "&Disconnect");
         AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
         if countries.is_empty() {
             add(menu, MF_STRING | MF_GRAYED, 0, "(server list not loaded)");
