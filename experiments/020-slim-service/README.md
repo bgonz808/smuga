@@ -103,6 +103,24 @@ The API request is then made with the rules holding, no tunnel, and no
 cached name. Repeat several times. Any "api: no answer" line with 12007
 means WinHTTP does need a lookup and the default build stays.
 
+### The test, run (2026-11-27, owner's machine, `winhttp` build)
+
+Kill switch on, name cache emptied by the owner. `cached.py` asks
+Windows' cache without sending a query (no elevation needed) and showed
+`api.nordvpn.com` absent before the run and after it, for A, AAAA and
+HTTPS records.
+
+| Connection | Conditions | Result |
+|---|---|---|
+| Panama, from disconnected | Rules holding, no tunnel, name not cached | Connected in 2.4 s |
+| New Orleans, Kuwait, Slovenia, Zambia | Switches, asked through the tunnel | 0.4 to 1.6 s each |
+| Quick connect, from disconnected | Rules holding, no tunnel, name not cached | Chicago in 2.1 s |
+
+No "api: no answer" line on this build; the build with the bug had 13.
+Two of the six connections are the case that matters. That is evidence
+that a correct request needs no lookup, not yet a long record: the
+default build is unchanged until the owner decides.
+
 ## WinHTTP in the service: withdrawn (2026-11-27) [explanation superseded above]
 
 The service used WinHTTP with `WINHTTP_OPTION_RESOLUTION_HOSTNAME` set
