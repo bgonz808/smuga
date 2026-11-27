@@ -311,6 +311,48 @@ processor-specific versions, System32-only library search, control-flow
 guard): connected in 2.4 s, post-quantum keys agreed, a renewal 90 s
 later, no warnings, and the resolvers read back as set.
 
-Owed as well: `scripts/dns_parity.py`, elevated, while connected. It
-compares what libtelio's `netsh` command leaves on the adapter with
-what one native call leaves, before that command is replaced.
+`scripts/dns_parity.py` has been run: see "netsh replaced by a native call".
+
+Owed as well: a connect and a disconnect on the build with that rule,
+and how long the disconnect takes (it was 1.5 to 1.8 s with netsh).
+
+## netsh replaced by a native call (2026-11-27; built, not yet installed)
+
+At every disconnect libtelio ran `netsh.exe` twice, by bare name, from
+the SYSTEM service, to clear the adapter's DNS servers.
+
+**What netsh's command leaves** (`scripts/dns_parity.py`, run elevated
+on the live tunnel adapter, every value under the adapter's keys in
+`Tcpip` and `Tcpip6` recorded):
+
+- IPv6: the name-server value goes from the test address to empty.
+  Nothing else changes. Seen directly.
+- IPv4: nothing else changes either. The name-server value itself could
+  not be read in time: the service's own watcher had set Nord's
+  resolvers again before the record was taken. The service log shows it
+  finding "none" there twice, once after each way of clearing.
+- `register=both` did not change the two registration values: they were
+  set to 0 beforehand and were 0 afterwards.
+
+So parity is: set the name servers to empty and touch nothing else. My
+first native version also set the two registration values to 1, and
+the script reported DIFFERENT for that reason; the rule does not.
+
+**The rules** (`rules.toml`, applied by `build.sh` with experiment
+019's tool and taken off again after the build): the call to
+`netsh::flush_dns` becomes one call to `SetInterfaceDnsSettings`, and
+the `netsh` module is no longer compiled.
+
+**Result:** service 1,189,376 to 1,124,864 bytes (64 KB, twice the
+estimate: the standard library's program launcher and what it pulls in
+go too). The strings "netsh" and "dnsservers" are no longer in the
+file. Nothing in the service starts another program now.
+
+**Not yet seen:** a disconnect on this build. The clearing happens just
+before the adapter is removed; if the call failed, libtelio ignores the
+result, as it did with netsh's.
+
+**What the test left behind:** putting things back, the script set the
+two registration values to 1 and an empty IPv6 name-server value where
+there had been none. The adapter has since been removed and no adapter
+key on the computer has those values now.

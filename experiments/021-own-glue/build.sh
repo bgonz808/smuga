@@ -1,9 +1,13 @@
 #!/usr/bin/env bash
-# Build experiment 021. libtelio v8.1.1 is used as it is, from
-# third_party/libtelio-v8.1.1: nothing is applied to it or cut from it.
+# Build experiment 021 on libtelio v8.1.1 (third_party/libtelio-v8.1.1),
+# with the few changes listed in rules.toml.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/../.." && pwd)"
+# The changes in rules.toml go onto libtelio for the build and come off
+# again after it, whether or not the build succeeds.
+python -I "$here/slim.py" apply
+trap 'python -I "$here/slim.py" revert' EXIT
 cd "$here/harness"
 export BYPASS_LLT_SECRETS=1
 export LIBCLANG_PATH='C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Tools\Llvm\x64\bin'

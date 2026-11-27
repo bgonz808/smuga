@@ -1,0 +1,92 @@
+# Changes made to the vendored libtelio v8.1.1 before a build, and undone
+# after it. The format and the tool are experiment 019's: each rule names
+# a file, the exact text to find (it must occur exactly once) and what
+# replaces it.
+
+# The libtelio commit these rules were written against.
+commit = "0fc0172a"
+
+[[rule]]
+name = "dns-flush-native"
+why = """
+At every disconnect libtelio clears the adapter's DNS servers by running
+netsh.exe, twice, by bare name, from our SYSTEM service. One Windows call
+does the same. Compared on the live adapter with scripts/dns_parity.py:
+netsh's command changes the name-server value and nothing else under the
+adapter's two registry keys (its "register=both" left the two
+registration values as they were), so this sets the name servers only.
+"""
+file = "crates/telio-wg/src/windows/tunnel/winipcfg/luid.rs"
+find = """
+        netsh::flush_dns(family, ip_itf.InterfaceIndex)
+"""
+replace = """
+        // smuga: SetInterfaceDnsSettings in place of running netsh.exe
+        // (experiment 021, rules.toml).
+        let _ = ip_itf;
+        #[repr(C)]
+        struct DnsInterfaceSettings {
+            version: u32,
+            flags: u64,
+            domain: *const u16,
+            name_server: *const u16,
+            search_list: *const u16,
+            registration_enabled: u32,
+            register_adapter_name: u32,
+            enable_llmnr: u32,
+            query_adapter_name: u32,
+            profile_name_server: *const u16,
+        }
+        #[link(name = "iphlpapi")]
+        extern "system" {
+            fn SetInterfaceDnsSettings(interface: GUID, settings: *const DnsInterfaceSettings) -> u32;
+        }
+        const NAMESERVER: u64 = 2;
+        const IPV6: u64 = 1;
+        let guid = self
+            .get_guid()
+            .map_err(|_| String::from("Failed to obtain the interface's GUID"))?;
+        let none = [0u16];
+        let settings = DnsInterfaceSettings {
+            version: 1,
+            flags: NAMESERVER | if family == AF_INET6 as ADDRESS_FAMILY { IPV6 } else { 0 },
+            domain: ptr::null(),
+            name_server: none.as_ptr(),
+            search_list: ptr::null(),
+            registration_enabled: 0,
+            register_adapter_name: 0,
+            enable_llmnr: 0,
+            query_adapter_name: 0,
+            profile_name_server: ptr::null(),
+        };
+        // SAFETY: a plain struct and an empty NUL-terminated string, both
+        // alive for the call; only the fields named in `flags` are read.
+        match unsafe { SetInterfaceDnsSettings(guid, &settings) } {
+            0 => Ok(()),
+            status => Err(format!("SetInterfaceDnsSettings failed with {status}")),
+        }
+"""
+
+[[rule]]
+name = "netsh-unused"
+why = "Nothing calls it now; not importing it lets the next rule drop the file."
+file = "crates/telio-wg/src/windows/tunnel/winipcfg/luid.rs"
+find = """
+use super::netsh;
+"""
+replace = """
+#[cfg(any())]
+use super::netsh;
+"""
+
+[[rule]]
+name = "netsh-removed"
+why = "The file is not compiled, so nothing in the service can start a program through it."
+file = "crates/telio-wg/src/windows/tunnel/winipcfg.rs"
+find = """
+pub(crate) mod netsh;
+"""
+replace = """
+#[cfg(any())]
+pub(crate) mod netsh;
+"""
