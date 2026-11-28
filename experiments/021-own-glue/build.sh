@@ -6,6 +6,7 @@
 #   ./build.sh             the service on its own HTTP and TLS, and the tray
 #   ./build.sh test [name] the service's tests
 #   ./build.sh small-std   a trial: standard library rebuilt for size
+#   ./build.sh fetch       download the crates in the lock file
 #
 # Where things go:
 #
@@ -74,6 +75,12 @@ case "$signed" in
 esac
 
 case "${1:-}" in
+fetch)
+    # Download the crates in the lock file, for a computer that has none
+    # (the builds below are offline). Under the rules, like everything
+    # else: the lock file describes libtelio as patched.
+    cargo fetch --locked --target $triple
+    ;;
 test)
     cargo test "${paths[@]}" --locked --offline --target $triple -p smuga-service --no-default-features --features winhttp,small -- --nocapture "${@:2}"
     ;;

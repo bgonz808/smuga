@@ -60,9 +60,8 @@ jobs:
         run: |
           experiments/021-own-glue/scripts/fetch-libtelio.sh
           experiments/021-own-glue/scripts/fetch-wireguard.sh
-          cd experiments/021-own-glue/harness
-          rustup toolchain install
-          cargo fetch --locked
+          (cd experiments/021-own-glue/harness && rustup toolchain install)
+          experiments/021-own-glue/build.sh fetch
       - run: experiments/021-own-glue/check.sh test
       - run: experiments/021-own-glue/build.sh winhttp
       - run: experiments/021-own-glue/check.sh programs
