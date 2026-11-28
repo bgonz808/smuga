@@ -5,7 +5,6 @@
 #   ./build.sh winhttp     the service on Windows' HTTP client, and the tray
 #   ./build.sh             the service on its own HTTP and TLS, and the tray
 #   ./build.sh test [name] the service's tests
-#   ./build.sh small-std   a trial: standard library rebuilt for size
 #   ./build.sh fetch       download the crates in the lock file
 #   ./build.sh bloat [fn]  where the service's bytes are
 #
@@ -47,6 +46,13 @@ for pair in "$repo=smuga" "${CARGO_HOME:-$HOME/.cargo}=cargo" "${RUSTUP_HOME:-$H
 done
 paths=(--config "target.$triple.rustflags=[$remap]")
 made="$CARGO_TARGET_DIR/$triple/release"
+# The standard library is compiled with the programs, from the source
+# that comes with the compiler (rust-toolchain.toml asks for it), and
+# told to prefer small over fast. The one that comes ready-made is built
+# for speed. Compiled here it also gets our own flags. This is why the
+# compiler is a pinned nightly: the stable one does not offer it.
+# Release builds only; the tests use the ready-made library.
+std=(-Z build-std=std,panic_abort -Z build-std-features=optimize_for_size)
 
 # Copy the named programs out of cargo's folder, with wireguard.dll (as
 # shipped by Nord; the service loads it from beside itself).
@@ -83,7 +89,7 @@ bloat)
     # Where the service's bytes are: by crate, or with "fn" by function.
     # Under the rules, into cargo's folder only: built/ is not touched.
     if [ "${2:-}" = "fn" ]; then how=(-n "${3:-40}"); else how=(--crates -n "${3:-30}"); fi
-    cargo bloat "${paths[@]}" --locked --offline --release --target $triple -p smuga-service --no-default-features --features winhttp,small "${how[@]}"
+    cargo bloat "${paths[@]}" "${std[@]}" --locked --offline --release --target $triple -p smuga-service --no-default-features --features winhttp,small "${how[@]}"
     ;;
 fetch)
     # Download the crates in the lock file, for a computer that has none
@@ -94,22 +100,14 @@ fetch)
 test)
     cargo test "${paths[@]}" --locked --offline --target $triple -p smuga-service --no-default-features --features winhttp,small -- --nocapture "${@:2}"
     ;;
-small-std)
-    # Not what is installed. Needs a nightly compiler (pinned here) and
-    # its rust-src component.
-    cargo +nightly-2026-10-09 build "${paths[@]}" --locked --offline --release --target $triple -p smuga-service --no-default-features --features winhttp,small \
-        -Z build-std=std,panic_abort -Z build-std-features="${STD_FEATURES:-optimize_for_size}"
-    vex_features=(-p smuga-service --no-default-features --features winhttp,small)
-    keep small-std smuga-service.exe
-    ;;
 winhttp)
-    cargo auditable build "${paths[@]}" --locked --offline --release --target $triple -p smuga-tray
-    cargo auditable build "${paths[@]}" --locked --offline --release --target $triple -p smuga-service --no-default-features --features winhttp,small
+    cargo auditable build "${paths[@]}" "${std[@]}" --locked --offline --release --target $triple -p smuga-tray
+    cargo auditable build "${paths[@]}" "${std[@]}" --locked --offline --release --target $triple -p smuga-service --no-default-features --features winhttp,small
     vex_features=(-p smuga-service --no-default-features --features winhttp,small)
     keep winhttp smuga-service.exe smuga-tray.exe
     ;;
 "")
-    cargo auditable build "${paths[@]}" --locked --offline --release --target $triple
+    cargo auditable build "${paths[@]}" "${std[@]}" --locked --offline --release --target $triple
     vex_features=(-p smuga-service)
     keep own-tls smuga-service.exe smuga-tray.exe
     ;;

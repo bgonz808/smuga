@@ -1,2 +1,8 @@
+# A nightly compiler, pinned to one day, because the release builds
+# compile the standard library themselves (build.sh, "std="), which the
+# stable compiler does not offer. rust-src is that library's source.
+# Moving to a newer day is a deliberate change: rebuild, run the tests,
+# compare sizes.
 [toolchain]
-channel = "1.99.1"
+channel = "nightly-2026-10-09"
+components = ["rust-src"]
