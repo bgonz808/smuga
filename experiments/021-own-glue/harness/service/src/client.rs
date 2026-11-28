@@ -56,6 +56,8 @@ pub(crate) struct Client {
     pub(crate) luid: u64,
     /// Link detection's "the network changed" flag, when it is on.
     network_change: Option<Arc<LinkDetectionObserver>>,
+    /// The task that looks after the adapter, to wait for at the end.
+    task: Option<tokio::task::JoinHandle<()>>,
 }
 
 impl Client {
@@ -68,7 +70,7 @@ impl Client {
         let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).thread_name("wg").enable_all().build()?;
         let (asks, asked) = mpsc::channel(8);
         let name = name.to_owned();
-        let (luid, network_change) = runtime.block_on(async {
+        let (luid, network_change, task) = runtime.block_on(async {
             let pool = Arc::new(SocketPool::new(NativeProtector::new()?));
             let observer = if link_detection { Some(Arc::new(LinkDetectionObserver::new(false, pool.clone())?)) } else { None };
             let link = observer.clone().map(|observer| LinkDetection::new(FeatureLinkDetection::default(), observer));
@@ -107,10 +109,10 @@ impl Client {
             let luid = wg.get_adapter_luid().await.map_err(|e| anyhow!("reading the adapter's LUID: {e:?}"))?;
             let pq_events = Chan::default();
             let pq = telio_pq::Entity::new(FeaturePostQuantumVPN::default(), pool, pq_events.tx);
-            tokio::spawn(look_after(wg, pq, key, asked, wg_events.rx, pq_events.rx, ports.rx, news));
-            anyhow::Ok((luid, observer))
+            let task = tokio::spawn(look_after(wg, pq, key, asked, wg_events.rx, pq_events.rx, ports.rx, news));
+            anyhow::Ok((luid, observer, task))
         })?;
-        Ok(Self { runtime: Some(runtime), asks, luid, network_change })
+        Ok(Self { runtime: Some(runtime), asks, luid, network_change, task: Some(task) })
     }
 
     /// Tell link detection that the network changed.
@@ -149,7 +151,15 @@ impl Drop for Client {
     fn drop(&mut self) {
         let _ = self.asks.blocking_send(Ask::Stop);
         if let Some(runtime) = self.runtime.take() {
-            // The task removes the adapter as it ends; give it the time.
+            // The task stops the exchange and the adapter as it ends:
+            // wait for it. Shutting the runtime down does not wait for a
+            // task, it drops it where it stands, and libtelio then
+            // removed the adapter anyway but said so in the log: "Task
+            // [Wg] was not stopped" (first seen 2026-11-28, once its
+            // warnings were listened to).
+            if let Some(task) = self.task.take() {
+                let _ = runtime.block_on(async { tokio::time::timeout(Duration::from_secs(10), task).await });
+            }
             runtime.shutdown_timeout(Duration::from_secs(10));
         }
     }

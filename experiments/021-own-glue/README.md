@@ -1176,3 +1176,26 @@ covered:
   linker had already left that code out; now it is not compiled. The
   RFC 7748 test of our public key passes as before. The other seven are
   owed a reading.
+
+## First connection with ring gone and the standard library rebuilt (2026-11-28)
+
+Installed as commit `2b93ac7` and connected by the owner (fastest
+server, Chicago): adapter created, "post-quantum: keys agreed with the
+server" 141 ms later, connected in 2.3 s on the first attempt, kill
+switch held from the request. So Nord's server accepts the handshake
+made with the RustCrypto cipher, and the programs built with the
+rebuilt standard library run. Disconnected after 4 s: no key renewal
+seen yet, and the routes on the adapter were not listed.
+
+The listener's first catch, at the disconnect:
+`libtelio: WARN telio_task::task: Task [Wg] was not stopped.` Cause, in
+our code: `Client`'s end sent "stop" to the task and then shut the
+runtime down, which does not wait for a task but drops it where it
+stands. The adapter was removed all the same (by libtelio's clean-up
+when its objects are dropped, 1.2 s later), but not by the orderly stop
+we meant. Almost certainly so since experiment 021 began; nothing
+showed it. `Client` now waits for the task (up to 10 s) before shutting
+the runtime down. Built and tests pass; not yet installed.
+
+- [ ] after the next install: a disconnect without that warning
+- [ ] a session long enough for a key renewal
