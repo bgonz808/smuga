@@ -204,7 +204,7 @@ pub(crate) fn route_present(luid: u64, dest: Ipv4Addr, prefix: u8) -> bool {
 }
 
 /// Remove a route added with `add_route_via`.
-#[cfg(feature = "fault-injection")]
+#[cfg(feature = "tamper-test")]
 pub(crate) fn delete_route_via(luid: u64, dest: Ipv4Addr, prefix: u8, next_hop: Ipv4Addr) {
     use windows_sys::Win32::NetworkManagement::IpHelper::{
         DeleteIpForwardEntry2, InitializeIpForwardEntry, MIB_IPFORWARD_ROW2,

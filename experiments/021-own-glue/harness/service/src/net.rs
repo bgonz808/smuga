@@ -514,7 +514,7 @@ pub(crate) fn route_removed() -> bool {
 
 /// A test, for an administrator: delete one of the tunnel's two routes
 /// from outside the service, as another program might.
-#[cfg(feature = "fault-injection")]
+#[cfg(feature = "tamper-test")]
 pub(crate) fn drop_route() -> Result<()> {
     let luid = crate::wfp::luid_by_alias(ADAPTER_NAME).context("there is no tunnel adapter: connect first")?;
     crate::helpers::delete_route_via(luid, HALVES[0], 1, Ipv4Addr::UNSPECIFIED);
@@ -649,7 +649,7 @@ pub(crate) fn dns_touched() -> bool {
 
 /// A test, for an administrator: set another resolver on the tunnel
 /// adapter from outside the service, as another program might.
-#[cfg(feature = "fault-injection")]
+#[cfg(feature = "tamper-test")]
 pub(crate) fn change_dns() -> Result<()> {
     let luid = crate::wfp::luid_by_alias(ADAPTER_NAME).context("there is no tunnel adapter: connect first")?;
     set_dns(luid, &[Ipv4Addr::new(192, 0, 2, 53)])

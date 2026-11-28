@@ -461,7 +461,7 @@ impl Drop for KillSwitch {
 
 /// A test, for an administrator: delete one of our rules from outside
 /// the service, as another program might. Returns the rule's id.
-#[cfg(feature = "fault-injection")]
+#[cfg(feature = "tamper-test")]
 pub(crate) fn drop_one() -> Result<Option<u64>> {
     let engine = open_engine()?;
     let result = our_filters(engine).and_then(|ids| match ids.first() {

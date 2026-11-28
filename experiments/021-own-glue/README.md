@@ -1549,3 +1549,18 @@ run.
 - [ ] connect and disconnect
 - [ ] `smuga-setup unblock`
 - [ ] uninstall from the built copy, and from the installed copy (VM)
+
+**Renamed** (same day, the owner's question): the feature is
+`tamper-test`, not `fault-injection`. The commands act as an outside
+program with administrator rights that removes a rule, a route or the
+resolver; that is interference, not a fault, and "fault injection" also
+means glitching hardware. Where this file says `fault-injection` above,
+read `tamper-test`.
+
+Decided with it: the service repairs what it manages (rules, routes,
+resolver, tunnel) and never its own installation (files, registration,
+folder permissions). For that it is to detect and report, as it already
+does for `wireguard.dll`, and a person starts the set-up program. Being
+restarted if it dies is Windows' job (set at install). To build: the
+service reporting a damaged installation in its status, and the tray
+offering the set-up program for it.

@@ -9,7 +9,7 @@
 //! carry the code or the Windows libraries that needs: the shell, the
 //! window system, starting a program with another user's token.
 //!
-//! Built with the feature `fault-injection` (never for a release) it also
+//! Built with the feature `tamper-test` (never for a release) it also
 //! takes `drop-rule`, `drop-route` and `change-dns`: each breaks one
 //! thing the service looks after, from outside it, to see that it
 //! notices and repairs. Run those elevated.
@@ -344,11 +344,11 @@ fn main() {
             }));
             run_as_service()
         }
-        #[cfg(feature = "fault-injection")]
+        #[cfg(feature = "tamper-test")]
         "change-dns" => net::change_dns().map(|()| log::event("test", "change-dns: set 192.0.2.53 as the tunnel adapter's resolver by hand, from outside the service")),
-        #[cfg(feature = "fault-injection")]
+        #[cfg(feature = "tamper-test")]
         "drop-route" => net::drop_route().map(|()| log::event("test", "drop-route: removed the tunnel's route for 0.0.0.0/1 by hand, from outside the service")),
-        #[cfg(feature = "fault-injection")]
+        #[cfg(feature = "tamper-test")]
         "drop-rule" => wfp::drop_one().map(|id| match id {
             Some(id) => log::event("test", &format!("drop-rule: removed filter {id} by hand, from outside the service")),
             None => log::event("test", "drop-rule: no rules of ours are installed"),

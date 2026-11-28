@@ -19,7 +19,7 @@ winhttp = []
 # service, one thing it looks after (a rule, a route, the resolver), to
 # test that it notices and repairs. A program that ships must not carry
 # a ready-made way to weaken the kill switch.
-fault-injection = []
+tamper-test = []
 small = ["blake3/pure", "blake3/no_avx512", "blake3/no_avx2", "blake3/no_sse41", "blake3/no_sse2"]
 
 [dependencies]
