@@ -766,7 +766,7 @@ impl Worker {
     fn next_job(&mut self) -> Instant {
         let recovering = self.shared.lock().map(|s| s.recover).unwrap_or(false);
         let mut due = vec![self.last_reference_check + REFERENCE_CHECK_EVERY];
-        if self.held.is_some() || self.session.as_ref().is_some_and(|s| s.kill_switch.is_some()) {
+        if self.engaged() {
             due.push(self.rules.due());
         } else {
             self.rules.idle();
@@ -910,7 +910,7 @@ impl Worker {
             }
             net::lookups_work(self.held.is_none());
         }
-        let engaged = self.held.is_some() || self.session.as_ref().is_some_and(|s| s.kill_switch.is_some());
+        let engaged = self.engaged();
         if let Some(why) = &problem {
             log::event("error", &format!("kill switch failed: {why}"));
         }
@@ -922,6 +922,17 @@ impl Worker {
             }
         });
         save_settings(&self.shared);
+    }
+
+    /// The kill switch's rules are installed, by either owner: held
+    /// while there is no tunnel, or belonging to the session.
+    fn engaged(&self) -> bool {
+        self.held.is_some() || self.guards_tunnel()
+    }
+
+    /// There is a tunnel and the kill switch belongs to it.
+    fn guards_tunnel(&self) -> bool {
+        self.session.as_ref().is_some_and(|s| s.kill_switch.is_some())
     }
 
     /// The network changed. While we wait to connect: do not sit out the
@@ -1057,7 +1068,7 @@ impl Worker {
             s.alternatives.clear();
             s.group = group.clone();
         }
-        let engaged = self.session.as_ref().is_some_and(|s| s.kill_switch.is_some());
+        let engaged = self.guards_tunnel();
         crate::history::note(
             if switching { crate::history::Kind::Switch } else { crate::history::Kind::Connect },
             started.elapsed().as_millis(),
@@ -1101,7 +1112,7 @@ impl Worker {
             if let Some(i) = self.intent.as_mut() {
                 i.pending = false;
             }
-            let holding = self.session.as_ref().is_some_and(|s| s.kill_switch.is_some());
+            let holding = self.guards_tunnel();
             update(&self.shared, &|s| {
                 s.phase = Phase::Failed(why.to_owned());
                 s.session = true;
