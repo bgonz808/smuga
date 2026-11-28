@@ -342,6 +342,11 @@ pub(crate) fn post_quantum_asked() -> bool {
 }
 
 impl Tunnel {
+    /// See `Client::network_changed`.
+    pub(crate) fn network_changed(&self) -> bool {
+        self.client.network_changed()
+    }
+
     pub(crate) fn create(key: SecretKey) -> Result<Self> {
         let (tx, rx) = mpsc::channel::<bool>();
         // Link detection: the adapter's byte counters are watched and the

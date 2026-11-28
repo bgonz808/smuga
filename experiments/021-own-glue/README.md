@@ -1087,3 +1087,66 @@ What this does not do:
   ring stays in `Cargo.lock` and in the cargo-vet list.
 - `cc` is still compiled: blake3 names it as a build dependency, though
   with our `small` feature its build script compiles nothing.
+
+## Link detection's network-change trigger connected, behind a switch (2026-11-28)
+
+What it is for. Link detection reports the link down when we have sent
+and nothing has come back. A disabled adapter sends nothing: its
+counters stand still and the link looks up for ever. libtelio's answer
+(its issue LLT-5073) is to treat any change of network as a reason to
+check: start the countdown as if something had been sent, and ping the
+server's two inner addresses through the tunnel. A reply stops the
+countdown. With none, the link is reported down after about 25 s
+(10 + 15) and 3 more, and our service then reconnects as for any other
+lost link.
+
+In Nord's client the flag is set by the network monitor of libtelio's
+core. We do not run the core, so nothing set it. Now our own address
+watcher (`net.rs`, `NotifyUnicastIpAddressChange`) does, through
+`Client::network_changed`, when there is a tunnel.
+
+Off unless `link_on_network_change=1` is in `data\options`. Reason: it
+changes when a working tunnel can be declared down, and an address
+changes on some adapter more often than one would think (a lease
+renewed, Tailscale). If the ping were not answered on a tunnel that is
+idle but in order, a good connection would be dropped. Two runs decide
+whether it becomes the default:
+
+- [ ] tunnel up and idle, switch on, change an address on another
+      adapter: the log says link detection will check, and the tunnel
+      stays up (the ping was answered);
+- [ ] tunnel up, switch on, disable the `smuga` adapter by hand: the
+      link is reported down within about half a minute and the service
+      reconnects. Then the same with the switch off, to see what
+      happens today.
+
+Changes of address during our own connection attempt are not passed on
+(the worker discards them, as before).
+
+## The standard library compiled with the programs (2026-11-28)
+
+Asked for by the owner. Release builds now pass
+`-Z build-std=std,panic_abort -Z build-std-features=optimize_for_size`,
+and `rust-toolchain.toml` names `nightly-2026-10-09` with `rust-src`
+in place of stable 1.99.1. `./build.sh small-std` (the trial) is gone.
+
+| `winhttp` build, bytes | ready-made std | compiled here |
+|---|---|---|
+| service | 1,128,448 | 1,014,272 (111 KB less) |
+| tray | 518,144 | 434,688 (81 KB less) |
+
+Same day's source for both columns. Tests (14), `check.sh deps` and
+`check.sh programs` pass with the new compiler; the `own-tls` build
+compiles too (service 2,395,136). Built, not run.
+
+What comes with it, said plainly:
+
+- a nightly compiler has had less testing than a stable one. It is
+  pinned to one day, and moving the day is a deliberate change;
+- some crates' build scripts ask the compiler what it can do and turn on
+  code that uses unstable features when it is a nightly. Which of ours
+  do has not been listed;
+- the tests still run against the ready-made library (they need
+  unwinding panics), so they do not exercise the library as shipped;
+- the standard library now gets our compiler flags, control-flow guard
+  among them. Not checked in the built file.

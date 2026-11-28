@@ -54,6 +54,8 @@ pub(crate) struct Client {
     runtime: Option<tokio::runtime::Runtime>,
     asks: mpsc::Sender<Ask>,
     pub(crate) luid: u64,
+    /// Link detection's "the network changed" flag, when it is on.
+    network_change: Option<Arc<LinkDetectionObserver>>,
 }
 
 impl Client {
@@ -66,14 +68,10 @@ impl Client {
         let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).thread_name("wg").enable_all().build()?;
         let (asks, asked) = mpsc::channel(8);
         let name = name.to_owned();
-        let luid = runtime.block_on(async {
+        let (luid, network_change) = runtime.block_on(async {
             let pool = Arc::new(SocketPool::new(NativeProtector::new()?));
-            let link = if link_detection {
-                let observer = Arc::new(LinkDetectionObserver::new(false, pool.clone())?);
-                Some(LinkDetection::new(FeatureLinkDetection::default(), observer))
-            } else {
-                None
-            };
+            let observer = if link_detection { Some(Arc::new(LinkDetectionObserver::new(false, pool.clone())?)) } else { None };
+            let link = observer.clone().map(|observer| LinkDetection::new(FeatureLinkDetection::default(), observer));
             let wg_events = Chan::default();
             let ports = Chan::default();
             let polling = FeaturePolling::default();
@@ -110,9 +108,32 @@ impl Client {
             let pq_events = Chan::default();
             let pq = telio_pq::Entity::new(FeaturePostQuantumVPN::default(), pool, pq_events.tx);
             tokio::spawn(look_after(wg, pq, key, asked, wg_events.rx, pq_events.rx, ports.rx, news));
-            anyhow::Ok(luid)
+            anyhow::Ok((luid, observer))
         })?;
-        Ok(Self { runtime: Some(runtime), asks, luid })
+        Ok(Self { runtime: Some(runtime), asks, luid, network_change })
+    }
+
+    /// Tell link detection that the network changed.
+    ///
+    /// Link detection reports the link down when we have sent and nothing
+    /// has come back. A disabled adapter sends nothing, so its counters
+    /// stand still and the link would look up for ever. libtelio's answer
+    /// (its issue LLT-5073): on a change of network, start the countdown
+    /// as if something had been sent, and ping the server's inner
+    /// addresses. A reply stops the countdown; with none, the link is
+    /// reported down after about 25 s (10 + 15) and 3 more.
+    ///
+    /// In Nord's client the network monitor of libtelio's core sets this
+    /// flag. We do not run the core, so until this was written nothing
+    /// set it. False: link detection is off.
+    pub(crate) fn network_changed(&self) -> bool {
+        match &self.network_change {
+            Some(observer) => {
+                observer.occurred.store(true, std::sync::atomic::Ordering::Release);
+                true
+            }
+            None => false,
+        }
     }
 
     pub(crate) fn connect(&self, endpoint: SocketAddr, server: PublicKey, post_quantum: bool) -> Result<()> {

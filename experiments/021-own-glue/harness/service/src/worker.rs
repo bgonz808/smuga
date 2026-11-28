@@ -924,13 +924,22 @@ impl Worker {
         save_settings(&self.shared);
     }
 
-    /// The network changed while we wait to connect: do not sit out the
-    /// timer, try now (in a second, to let the adapter settle).
+    /// The network changed. While we wait to connect: do not sit out the
+    /// timer, try now (in a second, to let the adapter settle). With a
+    /// tunnel up, and `link_on_network_change=1` in `data\options`: have
+    /// link detection check that the server still answers. A test switch,
+    /// off unless asked for, until it has been run against a disabled
+    /// adapter and against an idle tunnel that is in order (README).
     fn network_moved(&mut self, by_backstop: bool) {
         if !net::network_changed() {
             return;
         }
         untold(by_backstop, "a change of network");
+        if let Some(session) = &self.session {
+            if net::flag("link_on_network_change") && session.tunnel.network_changed() {
+                log::event("network", "an adapter's address changed; link detection will check that the server answers");
+            }
+        }
         if self.session.is_none() {
             if let Some(i) = self.intent.as_mut().filter(|i| i.pending) {
                 let soon = Instant::now() + Duration::from_secs(1);
