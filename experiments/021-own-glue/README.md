@@ -691,3 +691,44 @@ of the service. Nothing in our code used either. Six crates left the
 lock file (`tracing-subscriber`, `tracing-log`, `nu-ansi-term`,
 `sharded-slab`, `thread_local`, `valuable`); the service is built from
 211 crates, was 216. `tracing` itself stays: libtelio's crates use it.
+
+## First carve of libtelio, and build scripts on an allowlist (2026-11-27)
+
+**`telio-crypto` without the meshnet encryption library.** Four rules
+in `rules.toml` ("crypto-box-*") stop two modules from being compiled
+(`chachabox`, `encryption`: how meshnet peers encrypt to each other,
+which nothing we build calls) and remove the `crypto_box` library.
+
+- One rule touches code we do use: the public key for a private key was
+  derived through `crypto_box`. It is now the same X25519 multiplication
+  through `x25519-dalek`, which the crate already used. A test against
+  the published values of RFC 7748 was written first and passes before
+  the change and after it.
+- Three crates left the lock file: `crypto_box`, `crypto_secretbox`,
+  `salsa20`. The service is built from 208 crates (was 211) and is
+  1,125,888 bytes (was 1,127,936). An earlier guess of 28 crates was
+  wrong: most of what `crypto_box` uses, other crates use too.
+- The lock file now describes libtelio as patched. So `check.sh deps`
+  puts the rules on before it runs and takes them off after, as the
+  build does.
+- Not yet run as installed.
+
+What a carve does and does not give: the code is not in the program and
+the crate is not in its dependency list. A crate we still link, with
+part of it cut out, stays on the list, and its build script still runs.
+
+**Build scripts are on an allowlist** (`[bans.build]` in
+`harness/deny.toml`, so part of `cargo deny check` and of every push).
+Only the 28 crates named there may have a build script: the 23 in the
+winhttp build (read as described above), the Windows import libraries,
+and four that only the own-TLS build has (listed, not yet read). A new
+dependency with a build script, or one that gains a build script in an
+update, fails the check until its name is added by hand. Native programs
+shipped inside a crate are refused (there are none). Script files
+shipped inside crates are reported, not refused: 47 today, 40 of them
+the Perl that generated `ring`'s assembly; cargo runs none of them.
+
+What this does not do: it does not notice an allowed crate's build
+script changing in an update (the update policy's reading of the
+difference is what covers that), and it does not confine a script while
+it runs.

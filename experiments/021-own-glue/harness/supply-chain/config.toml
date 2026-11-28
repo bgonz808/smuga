@@ -163,14 +163,6 @@ criteria = "safe-to-deploy"
 version = "0.2.2"
 criteria = "safe-to-deploy"
 
-[[exemptions.crypto_box]]
-version = "0.9.1"
-criteria = "safe-to-deploy"
-
-[[exemptions.crypto_secretbox]]
-version = "0.1.1"
-criteria = "safe-to-deploy"
-
 [[exemptions.ctutils]]
 version = "0.4.6"
 criteria = "safe-to-deploy"
@@ -669,10 +661,6 @@ criteria = "safe-to-deploy"
 
 [[exemptions.safe_pqc_kyber]]
 version = "0.6.3"
-criteria = "safe-to-deploy"
-
-[[exemptions.salsa20]]
-version = "0.10.2"
 criteria = "safe-to-deploy"
 
 [[exemptions.same-file]]

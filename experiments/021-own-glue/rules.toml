@@ -90,3 +90,131 @@ replace = """
 #[cfg(any())]
 pub(crate) mod netsh;
 """
+
+# --- telio-crypto without the meshnet encryption library -------------
+#
+# telio-crypto holds the key types we use (SecretKey, PublicKey,
+# PresharedKey) and, beside them, the encryption meshnet peers use to
+# talk to each other (the `chachabox` and `encryption` modules, on the
+# `crypto_box` library). Nothing we build calls those two modules: no
+# other telio crate we use refers to them (searched 2026-11-27). The
+# four rules below take them and the library out.
+#
+# One of them touches something we do use: SecretKey::public() derived
+# the public key through crypto_box. It now does the same X25519
+# multiplication through x25519-dalek, which telio-crypto already uses
+# for shared secrets. harness/service/src/net_tests.rs checks the result
+# against the published values of RFC 7748, and passed before this
+# change and after it.
+
+[[rule]]
+name = "crypto-box-modules"
+why = """
+The meshnet encryption modules. Not compiled, so not in the program.
+"""
+file = "crates/telio-crypto/src/lib.rs"
+find = """
+pub mod chachabox;
+pub mod encryption;
+"""
+replace = """
+// smuga: `chachabox` and `encryption` (meshnet) are not compiled
+// (experiment 021, rules.toml).
+"""
+
+[[rule]]
+name = "crypto-box-public-key"
+why = """
+The public key for a private key: the same X25519 multiplication by the
+base point, through the library telio-crypto keeps.
+"""
+file = "crates/telio-crypto/src/lib.rs"
+find = """
+        crypto_box::SecretKey::from(self.0 .0).public_key().into()
+"""
+replace = """
+        // smuga: was crypto_box (experiment 021, rules.toml).
+        PublicKey(x25519(self.0 .0, x25519_dalek::X25519_BASEPOINT_BYTES))
+"""
+
+[[rule]]
+name = "crypto-box-conversions"
+why = """
+Conversions between our key types and crypto_box's. Only the one from
+32 bytes is kept, written with our own constant.
+"""
+file = "crates/telio-crypto/src/lib.rs"
+find = """
+impl From<crypto_box::SecretKey> for SecretKey {
+    fn from(sk: crypto_box::SecretKey) -> Self {
+        Self(sk.to_bytes().into())
+    }
+}
+
+impl From<&crypto_box::SecretKey> for SecretKey {
+    fn from(sk: &crypto_box::SecretKey) -> Self {
+        Self(sk.to_bytes().into())
+    }
+}
+
+impl From<&SecretKey> for crypto_box::SecretKey {
+    fn from(sk: &SecretKey) -> Self {
+        Self::from(sk.0 .0)
+    }
+}
+
+impl From<SecretKey> for crypto_box::SecretKey {
+    fn from(sk: SecretKey) -> Self {
+        Self::from(sk.0 .0)
+    }
+}
+
+impl From<&[u8; crypto_box::KEY_SIZE]> for PublicKey {
+    fn from(pk: &[u8; crypto_box::KEY_SIZE]) -> Self {
+        Self(*pk)
+    }
+}
+
+impl From<crypto_box::PublicKey> for PublicKey {
+    fn from(pk: crypto_box::PublicKey) -> Self {
+        Self(*pk.as_bytes())
+    }
+}
+
+impl From<&crypto_box::PublicKey> for PublicKey {
+    fn from(pk: &crypto_box::PublicKey) -> Self {
+        Self(*pk.as_bytes())
+    }
+}
+
+impl From<&PublicKey> for crypto_box::PublicKey {
+    fn from(sk: &PublicKey) -> Self {
+        Self::from(sk.0)
+    }
+}
+
+impl From<PublicKey> for crypto_box::PublicKey {
+    fn from(sk: PublicKey) -> Self {
+        Self::from(sk.0)
+    }
+}
+"""
+replace = """
+impl From<&[u8; KEY_SIZE]> for PublicKey {
+    fn from(pk: &[u8; KEY_SIZE]) -> Self {
+        Self(*pk)
+    }
+}
+"""
+
+[[rule]]
+name = "crypto-box-dependency"
+why = """
+With the three rules above nothing in telio-crypto names the library.
+"""
+file = "crates/telio-crypto/Cargo.toml"
+find = """
+crypto_box.workspace = true
+"""
+replace = """
+"""

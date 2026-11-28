@@ -128,3 +128,25 @@ fn damaged_dates_are_refused_or_sound() {
     println!("{cases} dates: {read} read as a moment");
     assert!(read > 0 && read < cases);
 }
+
+/// The public key that goes with a private key, against the published
+/// test values for X25519 (RFC 7748, section 6.1; both parties). The
+/// service derives its own public key this way. Written before libtelio's
+/// key code was changed to drop a library (rules.toml, "crypto-box-*"),
+/// passing before the change and after it.
+#[test]
+fn public_key_matches_the_published_values() {
+    fn bytes(hex: &str) -> [u8; 32] {
+        let mut out = [0u8; 32];
+        for (i, byte) in out.iter_mut().enumerate() {
+            *byte = u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap();
+        }
+        out
+    }
+    for (private, public) in [
+        ("77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a", "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a"),
+        ("5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb", "de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f"),
+    ] {
+        assert_eq!(SecretKey::new(bytes(private)).public().0, bytes(public));
+    }
+}

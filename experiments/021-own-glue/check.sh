@@ -16,6 +16,13 @@ here="$(cd "$(dirname "$0")" && pwd)"
 "$here/scripts/fetch-libtelio.sh"
 
 deps() {
+    # The lock file describes libtelio as built, that is, with the
+    # changes in rules.toml (some of which remove a dependency). So the
+    # changes go on for these checks too, and come off after.
+    local python
+    python="$(command -v python || command -v python3)"
+    "$python" -I "$here/slim.py" apply
+    trap "'$python' -I '$here/slim.py' revert" EXIT
     cd "$here/harness"
     cargo deny check
     # --locked: against the reviews already imported, fetching nothing.

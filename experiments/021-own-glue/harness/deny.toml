@@ -45,3 +45,26 @@ allow = [
     "Apache-2.0", "Apache-2.0 WITH LLVM-exception", "BSD-2-Clause", "BSD-3-Clause", "BSL-1.0", "CC0-1.0",
     "GPL-3.0-only", "ISC", "MIT", "MIT-0", "MPL-2.0", "Unicode-3.0", "Unlicense", "Zlib",
 ]
+
+# Build scripts: programs that run on the build computer. Only the
+# crates named here may have one. A new dependency with a build script,
+# or an existing one that gains one, fails the check until someone has
+# read the script and added the name. What each of these does is in the
+# README ("Build scripts"); scripts/build_scripts.py lists them afresh.
+[bans.build]
+executables = "deny"
+# Script files (shell, Perl, Python) that a crate ships are reported,
+# not refused: cargo runs none of them. 47 are present today, 40 of them
+# the Perl that generated ring's assembly. Only a build script could run
+# one, and build scripts are what the list below controls. Native
+# programs shipped inside a crate are refused outright (none today).
+interpreted = "warn"
+include-dependencies = true
+allow-build-scripts = [
+    "anyhow", "blake3", "crossbeam-utils", "curve25519-dalek", "generic-array", "getrandom", "libc", "memoffset",
+    "neptun", "nix", "parking_lot_core", "proc-macro2", "quote", "ring", "rustversion", "serde", "serde_core",
+    "serde_json", "slog", "syn", "thiserror", "winapi", "zmij",
+    # Windows import libraries, in every build; and four that only the
+    # own-TLS build has. Listed so the check passes; not yet read.
+    "windows_x86_64_msvc", "rustls", "httparse", "icu_normalizer_data", "icu_properties_data",
+]
