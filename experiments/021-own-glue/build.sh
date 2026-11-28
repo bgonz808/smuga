@@ -98,6 +98,12 @@ fetch)
     # With the standard library's own dependencies ("std=" above): they
     # are listed in a lock file that comes with the compiler's source.
     cargo fetch "${std[@]}" --locked --target $triple
+    # Once more without our compiler flags. One of them keeps the curve
+    # library to its plain version, which needs one crate fewer
+    # (curve25519-dalek-derive), and the fetch above therefore leaves
+    # that crate out. But cargo asks for it before a test build all the
+    # same (seen on GitHub's runner, where nothing was cached).
+    RUSTFLAGS= cargo fetch --locked --target $triple
     ;;
 test)
     cargo test "${paths[@]}" --locked --offline --target $triple -p smuga-service --no-default-features --features winhttp,small -- --nocapture "${@:2}"
