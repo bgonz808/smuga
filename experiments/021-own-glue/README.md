@@ -1199,3 +1199,39 @@ the runtime down. Built and tests pass; not yet installed.
 
 - [ ] after the next install: a disconnect without that warning
 - [ ] a session long enough for a key renewal
+
+## Live tests done and still owed (2026-11-28)
+
+Installed as `a991032` (service 1,019,904 bytes, tray 434,688).
+
+Done today, on this computer, by the owner connecting:
+
+- [x] key exchange and connection with ring gone and the standard
+      library rebuilt (three sessions; no warning or error)
+- [x] key renewals: every 90 s, three in a five-minute session
+- [x] routes on the adapter: our two `/1` routes (metric 0) and only
+      Windows' own beside them; interface metric 5, MTU 1420
+- [x] disconnect without "Task [Wg] was not stopped" (07:51:58 UTC; down
+      in 1.1 s)
+- [x] install started elevated (`sudo`): tray closed, replaced and
+      started again in the user's session, token not elevated
+
+Owed. The owner cannot disturb the network now; the first two interrupt
+it and each needs elevation, so warn before starting:
+
+- [ ] link detection, healthy tunnel: `link_on_network_change=1` in
+      `data\options`, connect, change an address on another adapter
+      (Tailscale off and on): the log says link detection will check,
+      and the tunnel is still up a minute later. A libtelio "Failed to
+      ping peer" warning would mean the ping itself does not work.
+      Weaker than it sounds: any traffic coming in stops the countdown
+      as the ping's reply would.
+- [ ] link detection, adapter disabled by hand: reported down within
+      about half a minute and reconnected. Then the same with the
+      switch off, to learn what happens today.
+- [ ] install by a standard user who gives an administrator's password
+      (needs a second account: the VM): the tray comes back as the
+      standard user.
+- [ ] an ordinary unelevated install (our own prompt), which now takes
+      the same path for the tray.
+- [ ] `drop-rule`, `drop-route`, `change-dns`, from before.
