@@ -295,3 +295,179 @@ replace = """
 mockall = { workspace = true, optional = true }
 # smuga: nix is not named here (experiment 021, rules.toml).
 """
+
+# --- The network monitor: used by nothing we run -----------------------
+#
+# telio-network-monitors watches the computer's network interfaces and
+# tells whoever registered. The registering and the watching are started
+# by telio-core, which we do not use. telio-wg takes one thing from the
+# crate: the trait through which its link detection would be told "the
+# network changed". With nobody to call it, the rest of the crate was
+# left out of the program by the linker. These rules make that a fact of
+# the source: the crate, and `if-addrs` which only it uses, are not
+# built.
+#
+# What this shows about link detection on Windows: its "the network
+# changed, so start the countdown" trigger has never been wired up in
+# our service, before these rules or after. The flag it sets
+# (`LinkDetectionObserver::occurred`) stays public, so our own watcher
+# could set it. See the README.
+
+[[rule]]
+name = "wg-monitor-trait"
+why = """
+The only implementation of the monitor's trait in telio-wg: one method
+that sets a flag, called by a monitor we do not run.
+"""
+file = "crates/telio-wg/src/windows/link_detection_observer.rs"
+find = """
+impl LocalInterfacesObserver for LinkDetectionObserver {
+    fn notify(&self, _addrs: &[IpAddr]) {
+        telio_log_debug!("Notified about local interfaces change");
+        self.occurred.store(true, Ordering::Release);
+    }
+}
+"""
+replace = """
+// smuga: the network monitor's trait was implemented here (experiment
+// 021, rules.toml). `occurred` is public and can be set directly.
+"""
+
+[[rule]]
+name = "wg-monitor-import-observer"
+why = """
+The import for the implementation removed above.
+"""
+file = "crates/telio-wg/src/windows/link_detection_observer.rs"
+find = """
+use telio_network_monitors::monitor::LocalInterfacesObserver;
+use telio_pinger::Pinger;
+"""
+replace = """
+use telio_pinger::Pinger; // smuga: one import fewer (rules.toml)
+"""
+
+[[rule]]
+name = "wg-monitor-import-detection"
+why = """
+An import used only by this file's tests.
+"""
+file = "crates/telio-wg/src/link_detection.rs"
+find = """
+use telio_network_monitors::monitor::LocalInterfacesObserver;
+use telio_sockets::SocketPool;
+"""
+replace = """
+use telio_sockets::SocketPool; // smuga: one import fewer (rules.toml)
+"""
+
+[[rule]]
+name = "wg-monitor-dependency"
+why = """
+Nothing in telio-wg names the crate any more.
+"""
+file = "crates/telio-wg/Cargo.toml"
+find = """
+telio-network-monitors.workspace = true
+"""
+replace = """
+# smuga: telio-network-monitors is not named here (experiment 021, rules.toml).
+"""
+
+# --- telio-model: three derives nothing uses ---------------------------
+#
+# telio-model describes libtelio's settings and events. Two of its
+# meshnet enums carry generated code nobody calls in the crates we
+# build: a count of variants (`strum`) and conversion to and from
+# numbers (`num_enum`). The generated code was not in the program, but
+# generating it meant building and running, at every build, two macro
+# crates and what they need: `num_enum_derive` brings a helper that
+# starts `cargo locate-project` from inside the compiler and a TOML
+# parser to read the answer. These rules take the derives and the
+# libraries out.
+
+[[rule]]
+name = "model-derive-imports"
+why = """
+Imports of the derives removed below.
+"""
+file = "crates/telio-model/src/features.rs"
+find = """
+use num_enum::{IntoPrimitive, TryFromPrimitive};
+use serde::{de::IntoDeserializer, Deserialize, Deserializer, Serialize};
+use smart_default::SmartDefault;
+use strum_macros::EnumCount;
+"""
+replace = """
+// smuga: num_enum and strum_macros are not used (experiment 021, rules.toml).
+use serde::{de::IntoDeserializer, Deserialize, Deserializer, Serialize};
+use smart_default::SmartDefault;
+"""
+
+[[rule]]
+name = "model-path-type-count"
+why = """
+`PathType::COUNT` is read by telio-core's statistics only.
+"""
+file = "crates/telio-model/src/features.rs"
+find = """
+#[derive(Clone, Copy, Debug, Default, EnumCount, PartialEq, Eq, Hash, Serialize, Deserialize)]
+"""
+replace = """
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)] // smuga: no EnumCount
+"""
+
+[[rule]]
+name = "model-endpoint-provider-numbers"
+why = """
+The count and the number conversions of `EndpointProvider` are used by
+meshnet code in crates we do not build.
+"""
+file = "crates/telio-model/src/features.rs"
+find = """
+    EnumCount,
+    IntoPrimitive,
+    TryFromPrimitive,
+"""
+replace = """
+    // smuga: no EnumCount, IntoPrimitive or TryFromPrimitive (rules.toml).
+"""
+
+[[rule]]
+name = "model-strum-macros"
+why = """
+No longer named in the crate.
+"""
+file = "crates/telio-model/Cargo.toml"
+find = """
+strum_macros = "0.28"
+"""
+replace = """
+# smuga: strum_macros is not named here (experiment 021, rules.toml).
+"""
+
+[[rule]]
+name = "model-num-enum"
+why = """
+As above.
+"""
+file = "crates/telio-model/Cargo.toml"
+find = """
+num_enum.workspace = true
+"""
+replace = """
+# smuga: num_enum is not named here (experiment 021, rules.toml).
+"""
+
+[[rule]]
+name = "model-strum"
+why = """
+As above. (The manifest itself lists it as unused.)
+"""
+file = "crates/telio-model/Cargo.toml"
+find = """
+strum.workspace = true
+"""
+replace = """
+# smuga: strum is not named here (experiment 021, rules.toml).
+"""

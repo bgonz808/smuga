@@ -902,3 +902,61 @@ still 104 KB.
 A caution learned while checking this: a list of the functions in the
 program can mislead. `configure_interface` does not appear in it, and is
 there all the same, merged into its one caller.
+
+## Two "the linker left it out" items made into rules (2026-11-27)
+
+The last section listed two things as absent from the program only
+because the linker found nothing calling them. Both are now cut in the
+source (rules.toml, 22 rules).
+
+| Rule group | What goes | Crates no longer built |
+|---|---|---|
+| `wg-monitor-*` (4) | telio-wg's one use of the network monitor: a trait with one method | `telio-network-monitors`, `if-addrs` |
+| `model-*` (6) | three derives on two meshnet enums in telio-model | `num_enum`, `num_enum_derive`, `proc-macro-crate`, `toml_edit`, `toml_datetime`, `toml_parser`, `winnow`, `indexmap`, `hashbrown`, `equivalent`, `rustversion`, `strum`, `strum_macros`, `heck` |
+
+Measured after the change (winhttp build, commit of this section):
+
+- service: 184 crates (was 199), 1,187,328 bytes (was 1,189,888);
+- both programs: 182 crates, 20 build scripts (was 21), 17 macro crates
+  (was 20);
+- lock file: 484 lines shorter; `cargo vet`: 234 exemptions (was 257);
+- 12 tests pass; `check.sh deps` and `check.sh programs` pass.
+
+The size hardly moves, as expected: this code was not in the program.
+What changes is what runs on the build computer. The helper that started
+`cargo locate-project` from inside the compiler (noted in the build
+script review) is gone with `num_enum`.
+
+Not run: this build has not been installed or connected.
+
+### Found on the way: link detection's network-change trigger was never connected
+
+On Windows, WireGuard's driver does not count sent packets while the
+adapter is disabled, so libtelio's link detection cannot see that case
+from counters alone. Its workaround: when the network changes, a flag
+(`LinkDetectionObserver::occurred`) is set, and at the next poll link
+detection starts its countdown and sends one ping.
+
+The flag is set by `LocalInterfacesObserver::notify`, called by the
+network monitor, which telio-core starts. We do not use telio-core, so
+in our service nothing has ever set the flag. This was so before these
+rules; the rules only made it visible. The rest of link detection
+(counters: sent but nothing received within the allowed time) is
+unaffected.
+
+The flag is still public. Our own address-change watcher (`net.rs`,
+`NotifyUnicastIpAddressChange`) could set it, which would give the
+behaviour libtelio's own client has. Not done: it changes when the
+tunnel is declared down, and that wants a test with the adapter disabled
+by hand first. Added to the tests owed.
+
+### Not cut
+
+- `modifier` (telio-model's event builder): telio-wg uses it in running
+  code, to report "Interface gone".
+- The rest of telio-model's meshnet settings (`features.rs`, 1,288
+  lines of structures): cutting them drops no crate and no build step,
+  and the rules would be many. Left to the linker, and said so.
+- `neptun`'s build script (runs `git`): neptun comes from Nord's
+  repository, not from the vendored tree, so rules.toml cannot reach
+  it. It would need its own vendored copy.

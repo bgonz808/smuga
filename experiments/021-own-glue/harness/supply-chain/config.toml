@@ -176,10 +176,6 @@ version = "0.12.4"
 criteria = "safe-to-deploy"
 
 [[exemptions.darling]]
-version = "0.20.11"
-criteria = "safe-to-deploy"
-
-[[exemptions.darling]]
 version = "0.24.1"
 criteria = "safe-to-deploy"
 
@@ -188,19 +184,11 @@ version = "0.12.4"
 criteria = "safe-to-deploy"
 
 [[exemptions.darling_core]]
-version = "0.20.11"
-criteria = "safe-to-deploy"
-
-[[exemptions.darling_core]]
 version = "0.24.1"
 criteria = "safe-to-deploy"
 
 [[exemptions.darling_macro]]
 version = "0.12.4"
-criteria = "safe-to-deploy"
-
-[[exemptions.darling_macro]]
-version = "0.20.11"
 criteria = "safe-to-deploy"
 
 [[exemptions.darling_macro]]
@@ -215,24 +203,12 @@ criteria = "safe-to-deploy"
 version = "0.10.2"
 criteria = "safe-to-deploy"
 
-[[exemptions.derive_builder]]
-version = "0.20.2"
-criteria = "safe-to-deploy"
-
 [[exemptions.derive_builder_core]]
 version = "0.10.2"
 criteria = "safe-to-deploy"
 
-[[exemptions.derive_builder_core]]
-version = "0.20.2"
-criteria = "safe-to-deploy"
-
 [[exemptions.derive_builder_macro]]
 version = "0.10.2"
-criteria = "safe-to-deploy"
-
-[[exemptions.derive_builder_macro]]
-version = "0.20.2"
 criteria = "safe-to-deploy"
 
 [[exemptions.digest]]
@@ -281,10 +257,6 @@ criteria = "safe-to-deploy"
 
 [[exemptions.getrandom]]
 version = "0.3.4"
-criteria = "safe-to-deploy"
-
-[[exemptions.getset]]
-version = "0.1.7"
 criteria = "safe-to-deploy"
 
 [[exemptions.glob]]
@@ -371,14 +343,6 @@ criteria = "safe-to-deploy"
 version = "1.2.2"
 criteria = "safe-to-deploy"
 
-[[exemptions.if-addrs]]
-version = "0.15.0"
-criteria = "safe-to-deploy"
-
-[[exemptions.indexmap]]
-version = "2.14.2"
-criteria = "safe-to-deploy"
-
 [[exemptions.ip_network]]
 version = "0.4.1"
 criteria = "safe-to-deploy"
@@ -463,24 +427,8 @@ criteria = "safe-to-deploy"
 version = "0.6.5"
 criteria = "safe-to-deploy"
 
-[[exemptions.neli]]
-version = "0.7.4"
-criteria = "safe-to-deploy"
-
 [[exemptions.neli-proc-macros]]
 version = "0.1.4"
-criteria = "safe-to-deploy"
-
-[[exemptions.neli-proc-macros]]
-version = "0.2.2"
-criteria = "safe-to-deploy"
-
-[[exemptions.netlink-packet-core]]
-version = "0.9.0"
-criteria = "safe-to-deploy"
-
-[[exemptions.netlink-packet-route]]
-version = "0.33.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.network-framework-sys]]
@@ -497,14 +445,6 @@ criteria = "safe-to-deploy"
 
 [[exemptions.num_cpus]]
 version = "1.17.0"
-criteria = "safe-to-deploy"
-
-[[exemptions.num_enum]]
-version = "0.7.6"
-criteria = "safe-to-deploy"
-
-[[exemptions.num_enum_derive]]
-version = "0.7.6"
 criteria = "safe-to-deploy"
 
 [[exemptions.objc2]]
@@ -557,10 +497,6 @@ criteria = "safe-to-deploy"
 
 [[exemptions.potential_utf]]
 version = "0.1.6"
-criteria = "safe-to-deploy"
-
-[[exemptions.proc-macro-crate]]
-version = "3.5.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.proc-macro2]]
@@ -731,14 +667,6 @@ criteria = "safe-to-deploy"
 version = "1.2.1"
 criteria = "safe-to-deploy"
 
-[[exemptions.strum]]
-version = "0.28.0"
-criteria = "safe-to-deploy"
-
-[[exemptions.strum_macros]]
-version = "0.28.0"
-criteria = "safe-to-deploy"
-
 [[exemptions.surge-ping]]
 version = "0.9.0"
 criteria = "safe-to-deploy"
@@ -793,14 +721,6 @@ criteria = "safe-to-deploy"
 
 [[exemptions.tokio-rustls]]
 version = "0.26.6"
-criteria = "safe-to-deploy"
-
-[[exemptions.toml_edit]]
-version = "0.25.15+spec-1.1.0"
-criteria = "safe-to-deploy"
-
-[[exemptions.toml_parser]]
-version = "1.1.3+spec-1.1.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.tower]]
@@ -999,10 +919,6 @@ criteria = "safe-to-deploy"
 version = "0.52.6"
 criteria = "safe-to-deploy"
 
-[[exemptions.winnow]]
-version = "1.0.4"
-criteria = "safe-to-deploy"
-
 [[exemptions.winreg]]
 version = "0.56.0"
 criteria = "safe-to-deploy"
@@ -1029,14 +945,6 @@ criteria = "safe-to-deploy"
 
 [[exemptions.yoke-derive]]
 version = "0.8.4"
-criteria = "safe-to-deploy"
-
-[[exemptions.zerocopy]]
-version = "0.8.59"
-criteria = "safe-to-deploy"
-
-[[exemptions.zerocopy-derive]]
-version = "0.8.59"
 criteria = "safe-to-deploy"
 
 [[exemptions.zerofrom]]
