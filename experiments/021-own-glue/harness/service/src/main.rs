@@ -111,7 +111,7 @@ fn dll_defences() -> Result<()> {
 /// Name of the thread that owns the tunnel and the rules.
 const WORKER: &str = "worker";
 
-type Handler = Arc<dyn Fn(Request, pipe::Caller) -> Response + Send + Sync>;
+type Handler = Arc<pipe::Handler>;
 
 /// Start the worker and the pipes. Returns the way to stop the worker
 /// and the thread to wait for.

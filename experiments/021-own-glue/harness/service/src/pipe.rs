@@ -212,6 +212,9 @@ struct Doing {
     deadline: Option<Instant>,
 }
 
+/// What answers a request: given it and who sent it.
+pub(crate) type Handler = dyn Fn(Request, Caller) -> Response + Send + Sync;
+
 /// Start serving one pipe: `instances` threads, each with an instance,
 /// and one more that cuts any read or write that outlasts its limit.
 /// Returns once they are started. `ordinary` is the users' pipe, with
@@ -220,7 +223,7 @@ pub(crate) fn serve(
     name: &'static str,
     sddl: &str,
     ordinary: bool,
-    handler: Arc<dyn Fn(Request, Caller) -> Response + Send + Sync>,
+    handler: Arc<Handler>,
     feed: Arc<Feed>,
 ) -> Result<()> {
     let instances = if ordinary { ORDINARY_INSTANCES } else { ADMIN_INSTANCES };
@@ -233,15 +236,26 @@ pub(crate) fn serve(
         slots.push(Slot { pipe: Pipe(handle), state: Mutex::new(Doing::default()), stop: AtomicBool::new(false) });
     }
     let slots = Arc::new(slots);
-    // The minder sleeps until a deadline is set, then until the nearest
-    // one. With nothing in progress it does not wake at all.
     let (deadline_set, wake_minder) = mpsc::channel::<()>();
     let for_minder = slots.clone();
-    std::thread::Builder::new().name("pipe-minder".into()).spawn(move || loop {
-        let nearest = for_minder.iter().filter_map(|s| s.state.lock().ok()?.deadline).min();
+    std::thread::Builder::new().name("pipe-minder".into()).spawn(move || mind_deadlines(&for_minder, &wake_minder))?;
+    for index in 0..instances {
+        let (slots, handler, feed, deadline_set) = (slots.clone(), handler.clone(), feed.clone(), deadline_set.clone());
+        std::thread::Builder::new().name("pipe".into()).spawn(move || serve_instance(&slots, index, ordinary, handler.as_ref(), &feed, &deadline_set))?;
+    }
+    Ok(())
+}
+
+/// The minder: cuts any read or write that outlasts its limit. It
+/// sleeps until a deadline is set, then until the nearest one; with
+/// nothing in progress it does not wake at all. Ends when every sender
+/// of `wake` is gone.
+fn mind_deadlines(slots: &[Slot], wake: &mpsc::Receiver<()>) {
+    loop {
+        let nearest = slots.iter().filter_map(|s| s.state.lock().ok()?.deadline).min();
         let woken = match nearest {
-            None => wake_minder.recv().map_err(|_| ()),
-            Some(at) => match wake_minder.recv_timeout(at.saturating_duration_since(Instant::now())) {
+            None => wake.recv().map_err(|_| ()),
+            Some(at) => match wake.recv_timeout(at.saturating_duration_since(Instant::now())) {
                 Ok(()) | Err(mpsc::RecvTimeoutError::Timeout) => Ok(()),
                 Err(mpsc::RecvTimeoutError::Disconnected) => Err(()),
             },
@@ -249,7 +263,7 @@ pub(crate) fn serve(
         if woken.is_err() {
             return;
         }
-        for slot in for_minder.iter() {
+        for slot in slots {
             // Held while cancelling: the worker clears the deadline under
             // the same lock before it starts anything else, so only the
             // read or write the deadline was set for can be cut.
@@ -261,45 +275,52 @@ pub(crate) fn serve(
                 }
             }
         }
-    })?;
-    for index in 0..instances {
-        let (slots, handler, feed, deadline_set) = (slots.clone(), handler.clone(), feed.clone(), deadline_set.clone());
-        std::thread::Builder::new().name("pipe".into()).spawn(move || {
-            let slot = &slots[index];
-            let limit = |on: bool| {
-                if let Ok(mut doing) = slot.state.lock() {
-                    doing.deadline = on.then(|| Instant::now() + REQUEST_TIME_LIMIT);
-                }
-                if on {
-                    let _ = deadline_set.send(());
-                }
-            };
-            loop {
-                // SAFETY: our handle; "already connected" is success.
-                let connected = unsafe { ConnectNamedPipe(slot.pipe.0, std::ptr::null_mut()) != 0 || GetLastError() == ERROR_PIPE_CONNECTED };
-                if connected {
-                    serve_one(&slots, index, ordinary, handler.as_ref(), &feed, &limit);
-                } else {
-                    // Should not happen; do not spin if it does.
-                    std::thread::sleep(Duration::from_millis(200));
-                }
-                // Wait for the client to take the reply, but not for
-                // ever: this too is cut at the limit.
-                limit(true);
-                // SAFETY: our handle.
-                unsafe { FlushFileBuffers(slot.pipe.0) };
-                limit(false);
-                if let Ok(mut doing) = slot.state.lock() {
-                    *doing = Doing::default();
-                }
-                slot.stop.store(false, Ordering::Relaxed);
-                // SAFETY: our handle; the client's end is closed by this,
-                // and the instance is ready for the next client.
-                unsafe { DisconnectNamedPipe(slot.pipe.0) };
-            }
-        })?;
     }
-    Ok(())
+}
+
+/// One instance of the pipe, for the life of the service: wait for a
+/// client, serve it, make the instance ready for the next.
+fn serve_instance(slots: &[Slot], index: usize, ordinary: bool, handler: &Handler, feed: &Feed, deadline_set: &mpsc::Sender<()>) {
+    let slot = &slots[index];
+    // Start (true) or end (false) the time limit on what this instance
+    // is doing.
+    let limit = |on: bool| {
+        if let Ok(mut doing) = slot.state.lock() {
+            doing.deadline = on.then(|| Instant::now() + REQUEST_TIME_LIMIT);
+        }
+        if on {
+            let _ = deadline_set.send(());
+        }
+    };
+    loop {
+        // SAFETY: our handle; "already connected" is success.
+        let connected = unsafe { ConnectNamedPipe(slot.pipe.0, std::ptr::null_mut()) != 0 || GetLastError() == ERROR_PIPE_CONNECTED };
+        if connected {
+            serve_one(slots, index, ordinary, handler, feed, &limit);
+        } else {
+            // Should not happen; do not spin if it does.
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        // Wait for the client to take the reply, but not for ever: this
+        // too is cut at the limit.
+        // SAFETY: our handle.
+        within(&limit, || unsafe { FlushFileBuffers(slot.pipe.0) });
+        if let Ok(mut doing) = slot.state.lock() {
+            *doing = Doing::default();
+        }
+        slot.stop.store(false, Ordering::Relaxed);
+        // SAFETY: our handle; the client's end is closed by this, and
+        // the instance is ready for the next client.
+        unsafe { DisconnectNamedPipe(slot.pipe.0) };
+    }
+}
+
+/// Do one read or write under the time limit.
+fn within<T>(limit: &dyn Fn(bool), io: impl FnOnce() -> T) -> T {
+    limit(true);
+    let done = io();
+    limit(false);
+    done
 }
 
 /// A request from its line. Everything a user's program can make the
@@ -313,7 +334,7 @@ fn serve_one(
     slots: &[Slot],
     index: usize,
     ordinary: bool,
-    handler: &(dyn Fn(Request, Caller) -> Response + Send + Sync),
+    handler: &Handler,
     feed: &Feed,
     limit: &dyn Fn(bool),
 ) {
@@ -331,21 +352,23 @@ fn serve_one(
     if let Ok(mut doing) = slot.state.lock() {
         doing.who = Some(who);
     }
-    limit(true);
-    let line = read_line(slot.pipe.0);
-    limit(false);
-    let Some(line) = line else { return };
+    let Some(line) = within(limit, || read_line(slot.pipe.0)) else { return };
     let request = parse(&line);
     if !matches!(request, Ok(Request::Watch)) || !ordinary {
         let reply = match request {
             Ok(request) => handler(request, Caller { elevated: !ordinary }),
             Err(_) => Response::Refused("request not understood".into()),
         };
-        limit(true);
-        send(slot.pipe.0, &reply);
-        limit(false);
+        within(limit, || send(slot.pipe.0, &reply));
         return;
     }
+    watch(slots, index, who, feed, limit);
+}
+
+/// A client that asked to be sent every change of status, until it goes
+/// or is ended.
+fn watch(slots: &[Slot], index: usize, who: (u32, u32), feed: &Feed, limit: &dyn Fn(bool)) {
+    let slot = &slots[index];
     // A watcher. Any earlier one from the same sign-in session is ended:
     // it is most likely a tray that has gone, which we would otherwise
     // only notice at the next change.
@@ -355,10 +378,9 @@ fn serve_one(
         }
     }
     (feed.wake)();
-    if others(&|d| d.watching && d.who.is_some_and(|w| w.1 != who.1)) >= WATCHERS {
-        limit(true);
-        send(slot.pipe.0, &Response::Refused("too many watchers".into()));
-        limit(false);
+    let others_watching = slots.iter().enumerate().filter(|(i, s)| *i != index && s.state.lock().is_ok_and(|d| d.watching && d.who.is_some_and(|w| w.1 != who.1))).count();
+    if others_watching >= WATCHERS {
+        within(limit, || send(slot.pipe.0, &Response::Refused("too many watchers".into())));
         return;
     }
     if let Ok(mut doing) = slot.state.lock() {
@@ -368,10 +390,7 @@ fn serve_one(
     while let Some((version, status)) = (feed.next)(seen, &slot.stop) {
         // A client that does not take what it is sent is cut like one
         // that sends nothing.
-        limit(true);
-        let sent = send(slot.pipe.0, &status);
-        limit(false);
-        if !sent {
+        if !within(limit, || send(slot.pipe.0, &status)) {
             return;
         }
         seen = version;
