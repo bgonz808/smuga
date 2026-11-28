@@ -5,8 +5,6 @@
 //! (ALE_AUTH_RECV_ACCEPT v4/v6). A low-weight "block everything" filter,
 //! plus higher-weight permits. See docs/dev/design/kill-switch-wfp-research.md.
 //!
-//! `Policy::outbound_only` reproduces the first version of this prototype.
-//!
 //! The rules are PERSISTENT (experiment 018): they stay if this process
 //! dies and across a reboot, until something deletes them. Every object
 //! carries our provider, so they can be found and removed without a list
@@ -119,8 +117,6 @@ pub(crate) struct Policy {
     /// Block port 53 even with no resolver to permit yet: the hold put
     /// in place before any tunnel exists.
     pub(crate) block_dns: bool,
-    /// Filter outbound connections only, as the first prototype did.
-    pub(crate) outbound_only: bool,
 }
 
 pub(crate) struct KillSwitch {
@@ -129,8 +125,6 @@ pub(crate) struct KillSwitch {
     pub(crate) filters: usize,
     /// Id of the filter added last.
     last: u64,
-    /// Whether inbound layers are filtered too.
-    inbound: bool,
     /// Set once the rules are committed. Until then dropping the value
     /// removes nothing, so a failed attempt leaves an earlier run's rules.
     armed: bool,
@@ -304,7 +298,7 @@ impl KillSwitch {
     /// neither the old set nor the new. Dropping the value removes it.
     pub(crate) fn engage(policy: &Policy) -> Result<Self> {
         let engine = open_engine()?;
-        let mut ks = KillSwitch { engine, filters: 0, last: 0, inbound: !policy.outbound_only, armed: false, watch: std::ptr::null_mut() };
+        let mut ks = KillSwitch { engine, filters: 0, last: 0, armed: false, watch: std::ptr::null_mut() };
 
         // SAFETY: valid engine handle.
         check("FwpmTransactionBegin0", unsafe { FwpmTransactionBegin0(engine, 0) })?;
@@ -356,7 +350,6 @@ impl KillSwitch {
     pub(crate) fn rebuild(&mut self, policy: &Policy) -> Result<()> {
         let (engine, before) = (self.engine, self.filters);
         self.filters = 0;
-        self.inbound = !policy.outbound_only;
         let done = transaction(engine, || purge_in(engine).and_then(|_| self.install(policy)));
         if done.is_err() {
             // Nothing changed, so the count to compare against is the old one.
@@ -396,11 +389,7 @@ impl KillSwitch {
         let out6 = FWPM_LAYER_ALE_AUTH_CONNECT_V6;
         let in4 = FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4;
         let in6 = FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V6;
-        let inbound = !policy.outbound_only;
-        let mut layers = vec![out4, out6];
-        if inbound {
-            layers.extend([in4, in6]);
-        }
+        let layers = [out4, out6, in4, in6];
 
         for &layer in &layers {
             self.add("block all", layer, FWP_ACTION_BLOCK, WEIGHT_BLOCK, &mut [])?;
@@ -453,12 +442,12 @@ impl KillSwitch {
 
         if policy.dhcp {
             // (name, layer, local port, remote port)
-            let mut udp = vec![("permit DHCP request", out4, 68, 67)];
-            if inbound {
-                udp.push(("permit DHCP reply", in4, 68, 67));
-                udp.push(("permit DHCPv6 request", out6, 546, 547));
-                udp.push(("permit DHCPv6 reply", in6, 546, 547));
-            }
+            let udp = [
+                ("permit DHCP request", out4, 68, 67),
+                ("permit DHCP reply", in4, 68, 67),
+                ("permit DHCPv6 request", out6, 546, 547),
+                ("permit DHCPv6 reply", in6, 546, 547),
+            ];
             for (name, layer, local, remote) in udp {
                 self.add(
                     name,
@@ -477,24 +466,22 @@ impl KillSwitch {
             // 133 router solicitation, 134 router advertisement,
             // 135 neighbour solicitation, 136 neighbour advertisement,
             // 137 redirect.
-            if inbound {
-                let ndp: [(u8, GUID); 7] = [
-                    (133, out6), (135, out6), (136, out6),
-                    (134, in6), (135, in6), (136, in6), (137, in6),
-                ];
-                for (kind, layer) in ndp {
-                    self.add(
-                        &format!("permit IPv6 discovery type {kind}"),
-                        layer,
-                        FWP_ACTION_PERMIT,
-                        WEIGHT_PERMIT,
-                        &mut [
-                            cond_u8(FWPM_CONDITION_IP_PROTOCOL, IPPROTO_ICMPV6),
-                            cond_u16(ICMP_TYPE, kind.into()),
-                            cond_u16(ICMP_CODE, 0),
-                        ],
-                    )?;
-                }
+            let ndp: [(u8, GUID); 7] = [
+                (133, out6), (135, out6), (136, out6),
+                (134, in6), (135, in6), (136, in6), (137, in6),
+            ];
+            for (kind, layer) in ndp {
+                self.add(
+                    &format!("permit IPv6 discovery type {kind}"),
+                    layer,
+                    FWP_ACTION_PERMIT,
+                    WEIGHT_PERMIT,
+                    &mut [
+                        cond_u8(FWPM_CONDITION_IP_PROTOCOL, IPPROTO_ICMPV6),
+                        cond_u16(ICMP_TYPE, kind.into()),
+                        cond_u16(ICMP_CODE, 0),
+                    ],
+                )?;
             }
         }
 
@@ -598,10 +585,12 @@ impl KillSwitch {
     /// adapter on every layer, and the given resolvers through it only.
     pub(crate) fn permit_tunnel(&mut self, alias: &str, luid: u64, resolvers: &[Ipv4Addr]) -> Result<()> {
         let mut value = luid;
-        let mut layers = vec![FWPM_LAYER_ALE_AUTH_CONNECT_V4, FWPM_LAYER_ALE_AUTH_CONNECT_V6];
-        if self.inbound {
-            layers.extend([FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4, FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V6]);
-        }
+        let layers = [
+            FWPM_LAYER_ALE_AUTH_CONNECT_V4,
+            FWPM_LAYER_ALE_AUTH_CONNECT_V6,
+            FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4,
+            FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V6,
+        ];
         for layer in layers {
             // SAFETY: plain-data struct; all-zero is valid before we fill it in.
             let mut c: FWPM_FILTER_CONDITION0 = unsafe { std::mem::zeroed() };

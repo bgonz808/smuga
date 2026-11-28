@@ -1030,5 +1030,16 @@ Worth doing for the kill switch's readability more than for size:
 6. `wide()` is defined four times; LUID-to-GUID three times; security
    descriptor set-up three times.
 
-None of it is done yet. Each is checked against the code before it is
-changed.
+Done so far, each checked against the code first (12 tests pass, both
+feature sets build; not installed or run):
+
+- item 1: the `outbound_only` option, the `inbound` field and their
+  branches are gone from wfp.rs. The rules installed, their names,
+  weights, layers and order are the same as before: the option was
+  never set, so every branch was always taken.
+- item 3: helpers.rs no longer silences unused-code warnings; the seven
+  unused items the compiler then named are removed (60 lines), and
+  `API_BASE` is compiled only for the build that uses it.
+
+Service after these: 1,185,792 bytes (was 1,186,816). Items 2, 4, 5
+and 6 are not done.

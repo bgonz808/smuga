@@ -1,9 +1,8 @@
 //! Helpers lifted unchanged in behaviour from experiment 007: Nord API
 //! calls, the DPAPI key cache, and adapter address and route setup.
-#![allow(dead_code)]
 
 use std::{
-    net::{IpAddr, Ipv4Addr},
+    net::Ipv4Addr,
     time::Duration,
 };
 
@@ -12,21 +11,10 @@ use serde::Deserialize;
 use telio_crypto::SecretKey;
 
 pub(crate) const API_HOST: &str = "api.nordvpn.com";
+#[cfg(feature = "own-tls")]
 pub(crate) const API_BASE: &str = "https://api.nordvpn.com/v1";
 pub(crate) const WIREGUARD_TECH_ID: u64 = 35;
 pub(crate) const WIREGUARD_PORT: u16 = 51820;
-
-#[derive(Deserialize)]
-pub(crate) struct Credentials {
-    pub(crate) nordlynx_private_key: String,
-}
-
-#[derive(Deserialize)]
-pub(crate) struct Server {
-    pub(crate) station: IpAddr,
-    pub(crate) hostname: String,
-    pub(crate) technologies: Vec<Technology>,
-}
 
 #[derive(Deserialize)]
 pub(crate) struct Technology {
@@ -39,44 +27,6 @@ pub(crate) struct Technology {
 pub(crate) struct Metadata {
     pub(crate) name: String,
     pub(crate) value: String,
-}
-
-#[derive(Deserialize)]
-pub(crate) struct Insights {
-    pub(crate) ip: String,
-    pub(crate) protected: bool,
-}
-
-#[derive(Clone, Copy)]
-pub(crate) struct Mem {
-    pub(crate) working_set: usize,
-    pub(crate) private: usize,
-}
-
-pub(crate) fn mem_now() -> Mem {
-    use windows_sys::Win32::System::{
-        ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX},
-        Threading::GetCurrentProcess,
-    };
-    // SAFETY: plain out-parameter call on our own process handle.
-    unsafe {
-        let mut c: PROCESS_MEMORY_COUNTERS_EX = std::mem::zeroed();
-        let size = std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32;
-        c.cb = size;
-        K32GetProcessMemoryInfo(
-            GetCurrentProcess(),
-            &mut c as *mut _ as *mut PROCESS_MEMORY_COUNTERS,
-            size,
-        );
-        Mem {
-            working_set: c.WorkingSetSize,
-            private: c.PrivateUsage,
-        }
-    }
-}
-
-pub(crate) fn mb(bytes: usize) -> f64 {
-    bytes as f64 / (1024.0 * 1024.0)
 }
 
 pub(crate) fn is_elevated() -> bool {
@@ -218,15 +168,6 @@ pub(crate) fn client_with(pinned: Ipv4Addr, timeout: Duration) -> Result<reqwest
         .pool_max_idle_per_host(0)
         .resolve(API_HOST, std::net::SocketAddr::new(pinned.into(), 443))
         .build()?)
-}
-
-pub(crate) fn store_key(key: &SecretKey) -> Result<()> {
-    let path = key_cache_path()?;
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    let blob = dpapi(key.as_bytes(), true)?;
-    std::fs::write(&path, blob).with_context(|| format!("cannot write {}", path.display()))
 }
 
 pub(crate) fn sockaddr_v4(ip: Ipv4Addr) -> windows_sys::Win32::Networking::WinSock::SOCKADDR_INET {
