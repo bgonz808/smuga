@@ -1302,3 +1302,45 @@ downloaded and not used: the program loads the one build.sh copies from
 The list inside each program (`cargo audit bin`) names every crate in
 the dependency tree, these included. It says what could have influenced
 the build, not what code is in it: it cannot show "not compiled in".
+
+## What each program can ask Windows for, recorded and checked (2026-11-28)
+
+`scripts/imports.py` reads a built program's import table and
+`./check.sh programs` compares it with `harness/imports-service.txt`
+(273 functions from 18 libraries) and `harness/imports-tray.txt` (212).
+A function that appears or goes fails the check until a person records
+the new list. So a libtelio update that made the service able to do a
+new kind of thing would be seen. The script's own notes say what the
+table cannot show. Its reading was compared with `llvm-readobj` on the
+service: the same 273.
+
+The service's table, by kind (it holds the installer too, which is the
+same file run another way):
+
+| Kind | Functions | Whose |
+|---|---|---|
+| start a program, open or end another process | CreateProcessWithTokenW, ShellExecuteExW, OpenProcess, TerminateProcess | the installer (tray restart, elevation, closing the tray). The running service forbids itself child processes (`harden.rs`) |
+| tokens | OpenProcessToken, DuplicateTokenEx | the installer; the caller check |
+| load code | LoadLibraryExW, LoadLibraryA, LoadLibraryExA, GetProcAddress, SetDefaultDllDirectories | ours (wireguard.dll by full path) and the wireguard-nt wrapper |
+| registry | 5 to read; RegDeleteTreeW to write | libtelio's adapter code |
+| services, devices, drivers | 27 | the installer (service registration) and libtelio's adapter set-up (SetupDi*, CM_*) |
+| firewall | 18 Fwpm* | ours |
+| addresses, routes, DNS | 24 | ours and libtelio's |
+| sockets | 16; no `listen`, no `accept` | tokio, libtelio. The service accepts no network connections |
+| HTTP | 10 WinHttp* | ours |
+| ICMP | 3 | ours (ping) |
+| secrets and random numbers | CryptProtectData, CryptUnprotectData, BCrypt*, ProcessPrng | ours and the crypto crates |
+| pipes | 5 | ours |
+
+Two things learned from it:
+
+- the `windows` crate does cost something at run time, which the size
+  table above did not show: its error type makes the service import
+  `oleaut32.dll` (GetErrorInfo, SysFreeString, SysStringLen) and
+  `RoOriginateErrorW`. So Windows loads the COM automation library into
+  the SYSTEM service at every start, to report errors. Loaded from
+  System32 only (our link flag). This is a reason to revisit the
+  decision above, not yet a change to it.
+- `RegDeleteTreeW`, `SetupDiCallClassInstaller` (removing a device) and
+  `VirtualProtect` are there and I cannot yet say from where and when
+  each is called. Owed.

@@ -9,7 +9,9 @@
 #                         (works on any system; builds nothing)
 #   ./check.sh test       the service's tests (Windows; builds)
 #   ./check.sh programs   advisories against the dependency list inside
-#                         each built program (after ./build.sh winhttp)
+#                         each built program, and what each can ask
+#                         Windows for against the recorded list (after
+#                         ./build.sh winhttp)
 #   ./check.sh            all three
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -31,6 +33,12 @@ deps() {
 }
 programs() {
     cargo audit bin "$here"/built/winhttp/*.exe
+    # What each program can ask Windows for, against the recorded list
+    # (scripts/imports.py says what this does and does not show).
+    local python
+    python="$(command -v python || command -v python3)"
+    "$python" -I "$here/scripts/imports.py" check "$here/built/winhttp/smuga-service.exe" "$here/harness/imports-service.txt"
+    "$python" -I "$here/scripts/imports.py" check "$here/built/winhttp/smuga-tray.exe" "$here/harness/imports-tray.txt"
 }
 
 case "${1:-all}" in
