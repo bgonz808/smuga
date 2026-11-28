@@ -557,3 +557,28 @@ in 23, the build time and an identifier the linker stamps in. With
 byte-identical across the two builds. Tried on this computer only, with
 both builds at the same folder path; another computer is the real test,
 which the path shortening above was needed for.
+
+## The Windows build on GitHub's runner (2026-11-27)
+
+`.github/workflows/checks.yml` now has a second job, on a Windows
+runner: fetch libtelio at its commit and `wireguard.dll` from
+WireGuard's site, run the tests, build as `./build.sh winhttp` does,
+check the built programs' dependency lists for advisories, and keep the
+programs for 7 days (unsigned). First run passed, in 5.5 minutes. It
+needed none of `.tools/` (protoc, Go): this build uses only the C
+compiler the runner has. Pushes that change documentation alone do not
+start it.
+
+- **`wireguard.dll` from WireGuard's own site is our file.** The runner
+  downloaded `wireguard-nt-0.10.1.zip` (SHA-256 `772c0b14...b81605`) and
+  the x64 library in it has the SHA-256 pinned in `verify.rs`. So the
+  copy we took from Nord's installer is WireGuard's release, unchanged.
+- **The runner's programs are not the same bytes as ours.** Built from
+  the same commit: service 1,124,864 bytes there against 1,125,888
+  here, tray 516,096 against 518,144, and different throughout. Two
+  builds on one computer match (above); two computers do not. Not yet
+  looked into. The likely cause is a different version of Microsoft's
+  compiler and linker, whose C runtime is linked into both programs.
+  Until that is pinned, "anyone can rebuild and compare" holds only for
+  someone with the runner's exact tools; the runner's build is the
+  reference.
