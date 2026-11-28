@@ -173,6 +173,31 @@ fn cond_u32(field: GUID, match_type: FWP_MATCH_TYPE, v: u32) -> FWPM_FILTER_COND
     c
 }
 
+/// Traffic of this computer to itself.
+fn loopback() -> FWPM_FILTER_CONDITION0 {
+    cond_u32(FWPM_CONDITION_FLAGS, FWP_MATCH_FLAGS_ALL_SET, FWP_CONDITION_FLAG_IS_LOOPBACK)
+}
+
+/// Traffic through one adapter. The condition points at `luid`, which
+/// must stay where it is until the filter has been added.
+fn on_adapter(luid: &mut u64) -> FWPM_FILTER_CONDITION0 {
+    // SAFETY: plain-data struct; all-zero is valid before we fill it in.
+    let mut c: FWPM_FILTER_CONDITION0 = unsafe { std::mem::zeroed() };
+    c.fieldKey = FWPM_CONDITION_IP_LOCAL_INTERFACE;
+    c.matchType = FWP_MATCH_EQUAL;
+    c.conditionValue.r#type = FWP_UINT64;
+    c.conditionValue.Anonymous.uint64 = luid;
+    c
+}
+
+// The four places a connection is decided: leaving and arriving, IPv4
+// and IPv6. Rules are added in this order.
+const OUT4: GUID = FWPM_LAYER_ALE_AUTH_CONNECT_V4;
+const OUT6: GUID = FWPM_LAYER_ALE_AUTH_CONNECT_V6;
+const IN4: GUID = FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4;
+const IN6: GUID = FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V6;
+const LAYERS: [GUID; 4] = [OUT4, OUT6, IN4, IN6];
+
 fn same(a: &GUID, b: &GUID) -> bool {
     a.data1 == b.data1 && a.data2 == b.data2 && a.data3 == b.data3 && a.data4 == b.data4
 }
@@ -299,23 +324,10 @@ impl KillSwitch {
     pub(crate) fn engage(policy: &Policy) -> Result<Self> {
         let engine = open_engine()?;
         let mut ks = KillSwitch { engine, filters: 0, last: 0, armed: false, watch: std::ptr::null_mut() };
-
-        // SAFETY: valid engine handle.
-        check("FwpmTransactionBegin0", unsafe { FwpmTransactionBegin0(engine, 0) })?;
-        match purge_in(engine).and_then(|_| ks.install(policy)) {
-            Ok(()) => {
-                // SAFETY: valid engine handle with an open transaction.
-                check("FwpmTransactionCommit0", unsafe { FwpmTransactionCommit0(engine) })?;
-                ks.armed = true;
-                ks.watch();
-                Ok(ks)
-            }
-            Err(e) => {
-                // SAFETY: valid engine handle with an open transaction.
-                unsafe { FwpmTransactionAbort0(engine) };
-                Err(e)
-            }
-        }
+        transaction(engine, || purge_in(engine).and_then(|_| ks.install(policy)))?;
+        ks.armed = true;
+        ks.watch();
+        Ok(ks)
     }
 
     /// Ask Windows to report removed filters. Without this the slow
@@ -358,14 +370,44 @@ impl KillSwitch {
         done
     }
 
+    /// Every rule of the policy. Inside a transaction, after `purge_in`.
     fn install(&mut self, policy: &Policy) -> Result<()> {
+        self.add_provider_and_sublayer()?;
+        for layer in LAYERS {
+            self.add("block all", layer, FWP_ACTION_BLOCK, WEIGHT_BLOCK, &mut [])?;
+            self.permit("permit loopback", layer, &mut [loopback()])?;
+        }
+        for (alias, luid) in &policy.interfaces {
+            self.permit_adapter(alias, *luid)?;
+        }
+        for endpoint in &policy.udp_endpoints {
+            self.permit_endpoint(*endpoint)?;
+        }
+        if policy.dhcp {
+            self.permit_addressing()?;
+        }
+        if policy.block_dns || !policy.dns_servers.is_empty() {
+            self.block_dns()?;
+            for (server, luid) in &policy.dns_servers {
+                self.permit_dns(*server, *luid)?;
+            }
+        }
+        for app in &policy.apps {
+            self.permit_program(app)?;
+        }
+        Ok(())
+    }
+
+    /// Our provider (it stays between runs) and the sublayer the rules
+    /// go in.
+    fn add_provider_and_sublayer(&mut self) -> Result<()> {
         let mut provider_name = wide("smuga");
         // SAFETY: plain-data struct; all-zero is valid before we fill it in.
         let mut provider: FWPM_PROVIDER0 = unsafe { std::mem::zeroed() };
         provider.providerKey = PROVIDER;
         provider.displayData.name = provider_name.as_mut_ptr();
         provider.flags = FWPM_PROVIDER_FLAG_PERSISTENT;
-        // SAFETY: pointers outlive the call. It stays between runs.
+        // SAFETY: pointers outlive the call.
         match unsafe { FwpmProviderAdd0(self.engine, &provider, std::ptr::null_mut()) } {
             0 | ALREADY_EXISTS => {}
             status => check("FwpmProviderAdd0", status)?,
@@ -381,194 +423,90 @@ impl KillSwitch {
         sublayer.flags = FWPM_SUBLAYER_FLAG_PERSISTENT;
         sublayer.weight = 0xF000;
         // SAFETY: pointers outlive the call.
-        check("FwpmSubLayerAdd0", unsafe {
-            FwpmSubLayerAdd0(self.engine, &sublayer, std::ptr::null_mut())
-        })?;
+        check("FwpmSubLayerAdd0", unsafe { FwpmSubLayerAdd0(self.engine, &sublayer, std::ptr::null_mut()) })
+    }
 
-        let out4 = FWPM_LAYER_ALE_AUTH_CONNECT_V4;
-        let out6 = FWPM_LAYER_ALE_AUTH_CONNECT_V6;
-        let in4 = FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4;
-        let in6 = FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V6;
-        let layers = [out4, out6, in4, in6];
-
-        for &layer in &layers {
-            self.add("block all", layer, FWP_ACTION_BLOCK, WEIGHT_BLOCK, &mut [])?;
-            self.add(
-                "permit loopback",
-                layer,
-                FWP_ACTION_PERMIT,
-                WEIGHT_PERMIT,
-                &mut [cond_u32(
-                    FWPM_CONDITION_FLAGS,
-                    FWP_MATCH_FLAGS_ALL_SET,
-                    FWP_CONDITION_FLAG_IS_LOOPBACK,
-                )],
-            )?;
+    /// What a computer needs to get and keep an address: DHCP both ways
+    /// for IPv4 and IPv6, and IPv6 neighbour and router discovery.
+    fn permit_addressing(&mut self) -> Result<()> {
+        // (name, layer, local port, remote port)
+        let dhcp = [
+            ("permit DHCP request", OUT4, 68, 67),
+            ("permit DHCP reply", IN4, 68, 67),
+            ("permit DHCPv6 request", OUT6, 546, 547),
+            ("permit DHCPv6 reply", IN6, 546, 547),
+        ];
+        for (name, layer, local, remote) in dhcp {
+            let mut conditions =
+                [cond_u8(FWPM_CONDITION_IP_PROTOCOL, IPPROTO_UDP), cond_u16(FWPM_CONDITION_IP_LOCAL_PORT, local), cond_u16(FWPM_CONDITION_IP_REMOTE_PORT, remote)];
+            self.permit(name, layer, &mut conditions)?;
         }
-
-        for (alias, luid) in &policy.interfaces {
-            let mut luid = *luid;
-            for &layer in &layers {
-                // SAFETY: plain-data struct; all-zero is valid before we fill it in.
-                let mut c: FWPM_FILTER_CONDITION0 = unsafe { std::mem::zeroed() };
-                c.fieldKey = FWPM_CONDITION_IP_LOCAL_INTERFACE;
-                c.matchType = FWP_MATCH_EQUAL;
-                c.conditionValue.r#type = FWP_UINT64;
-                c.conditionValue.Anonymous.uint64 = &mut luid;
-                self.add(
-                    &format!("permit adapter {alias}"),
-                    layer,
-                    FWP_ACTION_PERMIT,
-                    WEIGHT_PERMIT,
-                    &mut [c],
-                )?;
-            }
-        }
-
-        // Outbound only: replies belong to the flow this authorises.
-        for ep in &policy.udp_endpoints {
-            self.add(
-                "permit VPN server endpoint",
-                out4,
-                FWP_ACTION_PERMIT,
-                WEIGHT_PERMIT,
-                &mut [
-                    cond_u8(FWPM_CONDITION_IP_PROTOCOL, IPPROTO_UDP),
-                    cond_u32(FWPM_CONDITION_IP_REMOTE_ADDRESS, FWP_MATCH_EQUAL, u32::from(*ep.ip())),
-                    cond_u16(FWPM_CONDITION_IP_REMOTE_PORT, ep.port()),
-                ],
-            )?;
-        }
-
-        if policy.dhcp {
-            // (name, layer, local port, remote port)
-            let udp = [
-                ("permit DHCP request", out4, 68, 67),
-                ("permit DHCP reply", in4, 68, 67),
-                ("permit DHCPv6 request", out6, 546, 547),
-                ("permit DHCPv6 reply", in6, 546, 547),
-            ];
-            for (name, layer, local, remote) in udp {
-                self.add(
-                    name,
-                    layer,
-                    FWP_ACTION_PERMIT,
-                    WEIGHT_PERMIT,
-                    &mut [
-                        cond_u8(FWPM_CONDITION_IP_PROTOCOL, IPPROTO_UDP),
-                        cond_u16(FWPM_CONDITION_IP_LOCAL_PORT, local),
-                        cond_u16(FWPM_CONDITION_IP_REMOTE_PORT, remote),
-                    ],
-                )?;
-            }
-            // IPv6 neighbour and router discovery, as the three reference
-            // clients permit it. Looser than theirs: no address conditions.
-            // 133 router solicitation, 134 router advertisement,
-            // 135 neighbour solicitation, 136 neighbour advertisement,
-            // 137 redirect.
-            let ndp: [(u8, GUID); 7] = [
-                (133, out6), (135, out6), (136, out6),
-                (134, in6), (135, in6), (136, in6), (137, in6),
-            ];
-            for (kind, layer) in ndp {
-                self.add(
-                    &format!("permit IPv6 discovery type {kind}"),
-                    layer,
-                    FWP_ACTION_PERMIT,
-                    WEIGHT_PERMIT,
-                    &mut [
-                        cond_u8(FWPM_CONDITION_IP_PROTOCOL, IPPROTO_ICMPV6),
-                        cond_u16(ICMP_TYPE, kind.into()),
-                        cond_u16(ICMP_CODE, 0),
-                    ],
-                )?;
-            }
-        }
-
-        if policy.block_dns || !policy.dns_servers.is_empty() {
-            for layer in [out4, out6] {
-                for proto in [IPPROTO_UDP, IPPROTO_TCP] {
-                    self.add(
-                        "block DNS",
-                        layer,
-                        FWP_ACTION_BLOCK,
-                        WEIGHT_DNS_BLOCK,
-                        &mut [
-                            cond_u8(FWPM_CONDITION_IP_PROTOCOL, proto),
-                            cond_u16(FWPM_CONDITION_IP_REMOTE_PORT, 53),
-                        ],
-                    )?;
-                    // A resolver on this machine stays usable.
-                    self.add(
-                        "permit DNS on loopback",
-                        layer,
-                        FWP_ACTION_PERMIT,
-                        WEIGHT_DNS_PERMIT,
-                        &mut [
-                            cond_u8(FWPM_CONDITION_IP_PROTOCOL, proto),
-                            cond_u16(FWPM_CONDITION_IP_REMOTE_PORT, 53),
-                            cond_u32(
-                                FWPM_CONDITION_FLAGS,
-                                FWP_MATCH_FLAGS_ALL_SET,
-                                FWP_CONDITION_FLAG_IS_LOOPBACK,
-                            ),
-                        ],
-                    )?;
-                }
-            }
-            for (server, luid) in &policy.dns_servers {
-                self.permit_dns(*server, *luid)?;
-            }
-        }
-
-        for app in &policy.apps {
-            let path: Vec<u16> = app.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
-            let mut blob: *mut FWP_BYTE_BLOB = std::ptr::null_mut();
-            // SAFETY: path is NUL-terminated; blob is allocated by the API
-            // and freed below.
-            check("FwpmGetAppIdFromFileName0", unsafe {
-                FwpmGetAppIdFromFileName0(path.as_ptr(), &mut blob)
-            })?;
-            let mut result = Ok(());
-            for &layer in &layers {
-                // SAFETY: plain-data struct; all-zero is valid before we fill it in.
-                let mut c: FWPM_FILTER_CONDITION0 = unsafe { std::mem::zeroed() };
-                c.fieldKey = FWPM_CONDITION_ALE_APP_ID;
-                c.matchType = FWP_MATCH_EQUAL;
-                c.conditionValue.r#type = FWP_BYTE_BLOB_TYPE;
-                c.conditionValue.Anonymous.byteBlob = blob;
-                result = self.add(
-                    &format!("permit program {}", app.display()),
-                    layer,
-                    FWP_ACTION_PERMIT,
-                    WEIGHT_PERMIT,
-                    &mut [c],
-                );
-                if result.is_err() {
-                    break;
-                }
-            }
-            // SAFETY: blob came from FwpmGetAppIdFromFileName0.
-            unsafe { FwpmFreeMemory0(&mut blob as *mut _ as *mut *mut core::ffi::c_void) };
-            result?;
+        // As the three reference clients permit it. Looser than theirs:
+        // no address conditions. 133 router solicitation, 134 router
+        // advertisement, 135 neighbour solicitation, 136 neighbour
+        // advertisement, 137 redirect.
+        let discovery: [(u8, GUID); 7] = [(133, OUT6), (135, OUT6), (136, OUT6), (134, IN6), (135, IN6), (136, IN6), (137, IN6)];
+        for (kind, layer) in discovery {
+            let mut conditions = [cond_u8(FWPM_CONDITION_IP_PROTOCOL, IPPROTO_ICMPV6), cond_u16(ICMP_TYPE, kind.into()), cond_u16(ICMP_CODE, 0)];
+            self.permit(&format!("permit IPv6 discovery type {kind}"), layer, &mut conditions)?;
         }
         Ok(())
     }
 
-    /// Also permit UDP to one more VPN server, in the same session.
-    /// Returns the filter's id, for `remove`.
+    /// Port 53 blocked on every adapter, above the ordinary permits, but
+    /// not to a resolver on this computer.
+    fn block_dns(&mut self) -> Result<()> {
+        for layer in [OUT4, OUT6] {
+            for proto in [IPPROTO_UDP, IPPROTO_TCP] {
+                let to_port_53 = || [cond_u8(FWPM_CONDITION_IP_PROTOCOL, proto), cond_u16(FWPM_CONDITION_IP_REMOTE_PORT, 53)];
+                self.add("block DNS", layer, FWP_ACTION_BLOCK, WEIGHT_DNS_BLOCK, &mut to_port_53())?;
+                let [protocol, port] = to_port_53();
+                self.add("permit DNS on loopback", layer, FWP_ACTION_PERMIT, WEIGHT_DNS_PERMIT, &mut [protocol, port, loopback()])?;
+            }
+        }
+        Ok(())
+    }
+
+    /// One program, on every adapter and layer.
+    fn permit_program(&mut self, app: &std::path::Path) -> Result<()> {
+        let path: Vec<u16> = app.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+        let mut blob: *mut FWP_BYTE_BLOB = std::ptr::null_mut();
+        // SAFETY: path is NUL-terminated; blob is allocated by the API
+        // and freed below.
+        check("FwpmGetAppIdFromFileName0", unsafe { FwpmGetAppIdFromFileName0(path.as_ptr(), &mut blob) })?;
+        // SAFETY: plain-data struct; all-zero is valid before we fill it in.
+        let mut is_program: FWPM_FILTER_CONDITION0 = unsafe { std::mem::zeroed() };
+        is_program.fieldKey = FWPM_CONDITION_ALE_APP_ID;
+        is_program.matchType = FWP_MATCH_EQUAL;
+        is_program.conditionValue.r#type = FWP_BYTE_BLOB_TYPE;
+        is_program.conditionValue.Anonymous.byteBlob = blob;
+        let name = format!("permit program {}", app.display());
+        // Stops at the first layer that fails; the blob is freed either way.
+        let result = LAYERS.into_iter().try_for_each(|layer| self.permit(&name, layer, &mut [is_program]));
+        // SAFETY: blob came from FwpmGetAppIdFromFileName0.
+        unsafe { FwpmFreeMemory0(&mut blob as *mut _ as *mut *mut core::ffi::c_void) };
+        result
+    }
+
+    /// One adapter, on every layer.
+    fn permit_adapter(&mut self, alias: &str, luid: u64) -> Result<()> {
+        let mut luid = luid;
+        for layer in LAYERS {
+            self.permit(&format!("permit adapter {alias}"), layer, &mut [on_adapter(&mut luid)])?;
+        }
+        Ok(())
+    }
+
+    /// Permit UDP to a VPN server, on any adapter. Outbound only: replies
+    /// belong to the flow this authorises. Also used to add one more
+    /// server in the same session; returns the filter's id, for `remove`.
     pub(crate) fn permit_endpoint(&mut self, ep: SocketAddrV4) -> Result<u64> {
-        self.add(
-            "permit VPN server endpoint",
-            FWPM_LAYER_ALE_AUTH_CONNECT_V4,
-            FWP_ACTION_PERMIT,
-            WEIGHT_PERMIT,
-            &mut [
-                cond_u8(FWPM_CONDITION_IP_PROTOCOL, IPPROTO_UDP),
-                cond_u32(FWPM_CONDITION_IP_REMOTE_ADDRESS, FWP_MATCH_EQUAL, u32::from(*ep.ip())),
-                cond_u16(FWPM_CONDITION_IP_REMOTE_PORT, ep.port()),
-            ],
-        )?;
+        let mut conditions = [
+            cond_u8(FWPM_CONDITION_IP_PROTOCOL, IPPROTO_UDP),
+            cond_u32(FWPM_CONDITION_IP_REMOTE_ADDRESS, FWP_MATCH_EQUAL, u32::from(*ep.ip())),
+            cond_u16(FWPM_CONDITION_IP_REMOTE_PORT, ep.port()),
+        ];
+        self.permit("permit VPN server endpoint", OUT4, &mut conditions)?;
         Ok(self.last)
     }
 
@@ -584,22 +522,7 @@ impl KillSwitch {
     /// Admit a tunnel that came up after the rules were installed: its
     /// adapter on every layer, and the given resolvers through it only.
     pub(crate) fn permit_tunnel(&mut self, alias: &str, luid: u64, resolvers: &[Ipv4Addr]) -> Result<()> {
-        let mut value = luid;
-        let layers = [
-            FWPM_LAYER_ALE_AUTH_CONNECT_V4,
-            FWPM_LAYER_ALE_AUTH_CONNECT_V6,
-            FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4,
-            FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V6,
-        ];
-        for layer in layers {
-            // SAFETY: plain-data struct; all-zero is valid before we fill it in.
-            let mut c: FWPM_FILTER_CONDITION0 = unsafe { std::mem::zeroed() };
-            c.fieldKey = FWPM_CONDITION_IP_LOCAL_INTERFACE;
-            c.matchType = FWP_MATCH_EQUAL;
-            c.conditionValue.r#type = FWP_UINT64;
-            c.conditionValue.Anonymous.uint64 = &mut value;
-            self.add(&format!("permit adapter {alias}"), layer, FWP_ACTION_PERMIT, WEIGHT_PERMIT, &mut [c])?;
-        }
+        self.permit_adapter(alias, luid)?;
         for server in resolvers {
             self.permit_dns(*server, luid)?;
         }
@@ -610,26 +533,20 @@ impl KillSwitch {
     fn permit_dns(&mut self, server: Ipv4Addr, luid: u64) -> Result<()> {
         let mut luid = luid;
         for proto in [IPPROTO_UDP, IPPROTO_TCP] {
-            // SAFETY: plain-data struct; all-zero is valid before we fill it in.
-            let mut on_adapter: FWPM_FILTER_CONDITION0 = unsafe { std::mem::zeroed() };
-            on_adapter.fieldKey = FWPM_CONDITION_IP_LOCAL_INTERFACE;
-            on_adapter.matchType = FWP_MATCH_EQUAL;
-            on_adapter.conditionValue.r#type = FWP_UINT64;
-            on_adapter.conditionValue.Anonymous.uint64 = &mut luid;
-            self.add(
-                &format!("permit DNS to {server}"),
-                FWPM_LAYER_ALE_AUTH_CONNECT_V4,
-                FWP_ACTION_PERMIT,
-                WEIGHT_DNS_PERMIT,
-                &mut [
-                    cond_u8(FWPM_CONDITION_IP_PROTOCOL, proto),
-                    cond_u16(FWPM_CONDITION_IP_REMOTE_PORT, 53),
-                    cond_u32(FWPM_CONDITION_IP_REMOTE_ADDRESS, FWP_MATCH_EQUAL, u32::from(server)),
-                    on_adapter,
-                ],
-            )?;
+            let mut conditions = [
+                cond_u8(FWPM_CONDITION_IP_PROTOCOL, proto),
+                cond_u16(FWPM_CONDITION_IP_REMOTE_PORT, 53),
+                cond_u32(FWPM_CONDITION_IP_REMOTE_ADDRESS, FWP_MATCH_EQUAL, u32::from(server)),
+                on_adapter(&mut luid),
+            ];
+            self.add(&format!("permit DNS to {server}"), OUT4, FWP_ACTION_PERMIT, WEIGHT_DNS_PERMIT, &mut conditions)?;
         }
         Ok(())
+    }
+
+    /// An ordinary permit: above "block all", below the DNS rules.
+    fn permit(&mut self, name: &str, layer: GUID, conditions: &mut [FWPM_FILTER_CONDITION0]) -> Result<()> {
+        self.add(name, layer, FWP_ACTION_PERMIT, WEIGHT_PERMIT, conditions)
     }
 
     fn add(
