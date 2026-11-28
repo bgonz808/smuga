@@ -30,14 +30,10 @@ use windows_sys::Win32::{
 
 use crate::{net::Target, tray::wide, Command};
 
-// Declared here so the build needs no further Windows features.
-#[link(name = "user32")]
-extern "system" {
-    fn GetDpiForSystem() -> u32;
-    fn GetDoubleClickTime() -> u32;
-    fn SetCapture(hwnd: HWND) -> HWND;
-    fn ReleaseCapture() -> i32;
-}
+use windows_sys::Win32::UI::{
+    HiDpi::GetDpiForSystem,
+    Input::KeyboardAndMouse::{GetDoubleClickTime, ReleaseCapture, SetCapture},
+};
 
 /// Size at 96 dots per inch; multiplied by the screen's scale.
 const MAP_W: f64 = 560.0;

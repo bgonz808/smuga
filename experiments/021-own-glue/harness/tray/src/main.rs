@@ -236,16 +236,9 @@ fn follow(shared: Arc<Mutex<Shared>>) {
     }
 }
 
-// The registry calls, declared here so the build needs no further
-// Windows feature. The "Run" key of the signed-in user: Windows starts
-// what it lists at sign-in. It is the user's own, so no elevation.
-#[link(name = "advapi32")]
-extern "system" {
-    fn RegSetKeyValueW(key: isize, subkey: *const u16, value: *const u16, kind: u32, data: *const core::ffi::c_void, bytes: u32) -> i32;
-    fn RegDeleteKeyValueW(key: isize, subkey: *const u16, value: *const u16) -> i32;
-    fn RegGetValueW(key: isize, subkey: *const u16, value: *const u16, flags: u32, kind: *mut u32, data: *mut core::ffi::c_void, bytes: *mut u32) -> i32;
-}
-const CURRENT_USER: isize = 0x8000_0001u32 as i32 as isize;
+// The "Run" key of the signed-in user: Windows starts what it lists at
+// sign-in. It is the user's own, so no elevation.
+use windows_sys::Win32::System::Registry::{RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_DWORD, RRF_RT_REG_SZ};
 const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const RUN_VALUE: &str = "smuga-tray";
 
@@ -254,9 +247,9 @@ pub(crate) fn apps_are_dark() -> bool {
     let (mut value, mut bytes) = (1u32, 4u32);
     let key = tray::wide(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
     // SAFETY: NUL-terminated names; a four-byte buffer and its size.
-    // 0x10 = accept only a 32-bit number.
+    // Accepts only a 32-bit number.
     let found = unsafe {
-        RegGetValueW(CURRENT_USER, key.as_ptr(), tray::wide("AppsUseLightTheme").as_ptr(), 0x10, std::ptr::null_mut(), (&mut value as *mut u32).cast(), &mut bytes)
+        RegGetValueW(HKEY_CURRENT_USER, key.as_ptr(), tray::wide("AppsUseLightTheme").as_ptr(), RRF_RT_REG_DWORD, std::ptr::null_mut(), (&mut value as *mut u32).cast(), &mut bytes)
     } == 0;
     found && value == 0
 }
@@ -272,9 +265,9 @@ pub(crate) fn starts_at_sign_in() -> bool {
     let mut text = [0u16; 600];
     let mut bytes = (text.len() * 2) as u32;
     // SAFETY: NUL-terminated names; the buffer and its size in bytes are
-    // passed together. 2 = accept only a string value.
+    // passed together. Accepts only a string value.
     let found = unsafe {
-        RegGetValueW(CURRENT_USER, tray::wide(RUN_KEY).as_ptr(), tray::wide(RUN_VALUE).as_ptr(), 2, std::ptr::null_mut(), text.as_mut_ptr().cast(), &mut bytes)
+        RegGetValueW(HKEY_CURRENT_USER, tray::wide(RUN_KEY).as_ptr(), tray::wide(RUN_VALUE).as_ptr(), RRF_RT_REG_SZ, std::ptr::null_mut(), text.as_mut_ptr().cast(), &mut bytes)
     } == 0;
     let length = text.iter().position(|c| *c == 0).unwrap_or(0);
     found && String::from_utf16_lossy(&text[..length]).eq_ignore_ascii_case(&wanted)
@@ -283,14 +276,14 @@ pub(crate) fn starts_at_sign_in() -> bool {
 pub(crate) fn set_start_at_sign_in(on: bool) {
     let (key, value) = (tray::wide(RUN_KEY), tray::wide(RUN_VALUE));
     // SAFETY: NUL-terminated strings; the data length is in bytes and
-    // includes the terminator. 1 = a string value.
+    // includes the terminator.
     let status = unsafe {
         match (on, run_command()) {
             (true, Some(command)) => {
                 let data = tray::wide(&command);
-                RegSetKeyValueW(CURRENT_USER, key.as_ptr(), value.as_ptr(), 1, data.as_ptr().cast(), (data.len() * 2) as u32)
+                RegSetKeyValueW(HKEY_CURRENT_USER, key.as_ptr(), value.as_ptr(), REG_SZ, data.as_ptr().cast(), (data.len() * 2) as u32)
             }
-            _ => RegDeleteKeyValueW(CURRENT_USER, key.as_ptr(), value.as_ptr()),
+            _ => RegDeleteKeyValueW(HKEY_CURRENT_USER, key.as_ptr(), value.as_ptr()),
         }
     };
     log::event("setting", &format!("start at sign-in {}: {}", if on { "on" } else { "off" }, if status == 0 { "done".to_owned() } else { format!("error {status}") }));
@@ -310,16 +303,11 @@ fn already_running() -> bool {
     }
 }
 
-#[link(name = "user32")]
-extern "system" {
-    fn SetProcessDpiAwarenessContext(context: isize) -> i32;
-}
-
 fn main() {
-    // Tell Windows we draw at the screen's real resolution (-4 is "per
-    // monitor, version 2"), so the map is sharp instead of stretched.
+    // Tell Windows we draw at the screen's real resolution, so the map is
+    // sharp instead of stretched.
     // SAFETY: a documented constant; failure leaves the default.
-    unsafe { SetProcessDpiAwarenessContext(-4) };
+    unsafe { windows_sys::Win32::UI::HiDpi::SetProcessDpiAwarenessContext(windows_sys::Win32::UI::HiDpi::DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
     // Libraries asked for by name while running come from System32 only.
     // SAFETY: a documented flag; failure leaves the default.
     unsafe {
