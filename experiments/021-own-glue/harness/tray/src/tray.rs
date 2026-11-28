@@ -667,6 +667,170 @@ fn shorten(text: &str, max: usize) -> String {
     short
 }
 
+/// A menu being built, and what its entries will do when chosen.
+struct Building {
+    /// What each connect entry connects to; its id is ID_TARGET + index.
+    targets: Vec<(Target, String)>,
+    /// Countries that open a list of cities: (menu holding the entry, its
+    /// position, target, label). See `menu_filter`.
+    country_clicks: Vec<(usize, i32, Target, String)>,
+    /// MF_GRAYED when there is no service to ask, for the entries that
+    /// need it; otherwise nothing.
+    offline: u32,
+    /// The flag that starts a new column.
+    column_break: u32,
+}
+
+fn tick(on: bool) -> u32 {
+    if on {
+        MF_CHECKED
+    } else {
+        0
+    }
+}
+
+// SAFETY, for all of `Building` and the menu functions below: menu
+// handles are created here and destroyed with the top menu in
+// `show_menu`; strings are NUL-terminated and outlive each call.
+impl Building {
+    unsafe fn row(menu: HMENU, flags: u32, id: usize, text: &str) {
+        AppendMenuW(menu, flags, id, wide(text).as_ptr());
+    }
+
+    unsafe fn line(menu: HMENU) {
+        AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
+    }
+
+    /// An entry that connects somewhere when chosen.
+    unsafe fn connects(&mut self, menu: HMENU, flags: u32, text: &str, target: Target, label: String) {
+        self.targets.push((target, label));
+        AppendMenuW(menu, MF_STRING | flags | self.offline, ID_TARGET + self.targets.len() - 1, wide(text).as_ptr());
+    }
+
+    /// The places connected to lately, with a tick on the one in use.
+    unsafe fn recent(&mut self, recent: &[(Target, String)], current: &Option<crate::proto::Current>) -> HMENU {
+        let sub = CreatePopupMenu();
+        for (t, label) in recent {
+            let in_use = match (t, current) {
+                (Target::Country(id), Some(c)) => c.group.is_none() && c.country == *id,
+                (Target::City(id), Some(c)) => c.group.is_none() && c.city == *id,
+                (Target::Group(g), Some(c)) => c.group.as_ref() == Some(g),
+                _ => false,
+            };
+            self.connects(sub, tick(in_use), label, t.clone(), label.clone());
+        }
+        sub
+    }
+
+    /// One region's countries, in columns. `here` is the country and
+    /// city in use (0: none). Returns the menu and whether the country
+    /// in use is in it; nothing for a region with no countries.
+    unsafe fn region(&mut self, countries: &[crate::net::Country], index: usize, here: (u64, u64)) -> Option<(HMENU, bool)> {
+        let in_region = || countries.iter().filter(|c| c.region == index);
+        let rows = rows_per_column(in_region().count());
+        let sub = CreatePopupMenu();
+        let mut region_in_use = false;
+        let mut n = 0;
+        for c in in_region() {
+            let column = if n > 0 && n % rows == 0 { self.column_break } else { 0 };
+            n += 1;
+            let in_use = here.0 != 0 && c.id == here.0;
+            region_in_use |= in_use;
+            if c.cities.len() > 1 {
+                // A country with a choice of cities: hovering opens the
+                // cities; clicking the country itself connects to Nord's
+                // recommendation in it (see `menu_filter`).
+                self.country_clicks.push((sub as usize, n as i32 - 1, Target::Country(c.id), c.name.clone()));
+                let cities = self.cities(c, if in_use { here.1 } else { 0 });
+                AppendMenuW(sub, MF_POPUP | column | tick(in_use), cities as usize, wide(&c.name).as_ptr());
+            } else {
+                self.connects(sub, column | tick(in_use), &c.name, Target::Country(c.id), c.name.clone());
+            }
+        }
+        if n == 0 {
+            DestroyMenu(sub);
+            return None;
+        }
+        condense(sub, rows);
+        Some((sub, region_in_use))
+    }
+
+    /// One country's cities, in columns (the United States has 55).
+    /// `here_city` is the city in use if it is in this country, or 0.
+    unsafe fn cities(&mut self, country: &crate::net::Country, here_city: u64) -> HMENU {
+        let cities = CreatePopupMenu();
+        let rows = rows_per_column(country.cities.len());
+        for (row, city) in country.cities.iter().enumerate() {
+            let column = if row > 0 && row % rows == 0 { self.column_break } else { 0 };
+            let shown = city.shown();
+            self.connects(cities, column | tick(here_city != 0 && city.id == here_city), &shown, Target::City(city.id), format!("{}, {shown}", country.name));
+        }
+        condense(cities, rows);
+        cities
+    }
+
+    /// The rows below the places: the kill switch, what to do when the
+    /// server is lost, and the tray's own.
+    unsafe fn settings(&self, menu: HMENU, kill_switch: bool, recover: bool) {
+        // The shield takes the place of the tick, so the state is said
+        // in words.
+        Self::row(menu, MF_STRING | self.offline, ID_KILL_SWITCH, if kill_switch { "Kill switch: on" } else { "Kill switch: off" });
+        asks_for_admin(menu, ID_KILL_SWITCH);
+        let stops = CreatePopupMenu();
+        Self::row(stops, MF_STRING | tick(!recover), ID_STAY, "Keep trying");
+        Self::row(stops, MF_STRING | tick(recover), ID_RECOVER, "Move to similar (30 s)");
+        CheckMenuRadioItem(stops, 0, 1, if recover { 1 } else { 0 }, MF_BYPOSITION);
+        Self::row(menu, MF_POPUP | self.offline, stops as usize, "On server loss");
+        Self::line(menu);
+        Self::row(menu, MF_STRING | tick(crate::starts_at_sign_in()), ID_AUTOSTART, "Start at sign-in");
+        Self::row(menu, MF_STRING, ID_LOG, "Open log");
+        Self::row(menu, MF_STRING, ID_QUIT, "Close icon (VPN stays)");
+    }
+}
+
+/// Show the menu at the pointer and wait for a choice. Returns the id
+/// chosen, or 0. While it is open the status rows are kept fresh and
+/// clicks on countries are watched for (`menu_filter`).
+unsafe fn track(hwnd: HWND, menu: HMENU, country_clicks: &[(usize, i32, Target, String)]) -> usize {
+    let mut at = POINT { x: 0, y: 0 };
+    GetCursorPos(&mut at);
+    // Without this the menu does not close when the user clicks away.
+    SetForegroundWindow(hwnd);
+    if let Ok(mut spots) = SUBMENU_ENTRIES.lock() {
+        *spots = country_clicks.iter().map(|(menu, position, _, _)| (*menu, *position)).collect();
+    }
+    CLICKED_ENTRY.store(usize::MAX, Ordering::Relaxed);
+    let hook = SetWindowsHookExW(WH_MSGFILTER, Some(menu_filter), std::ptr::null_mut(), GetCurrentThreadId());
+    // While the menu is open: a fresh round trip every second, and the
+    // status rows follow (`WM_TIMER`, `WM_STATE`).
+    OPEN_MENU.store(menu, Ordering::Relaxed);
+    SetTimer(hwnd, LOOKING_TIMER, 1000, None);
+    send(Command::Probe);
+    let chosen = TrackPopupMenu(menu, TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY, at.x, at.y, 0, hwnd, std::ptr::null());
+    KillTimer(hwnd, LOOKING_TIMER);
+    OPEN_MENU.store(std::ptr::null_mut(), Ordering::Relaxed);
+    trim_soon();
+    if !hook.is_null() {
+        UnhookWindowsHookEx(hook);
+    }
+    PostMessageW(hwnd, WM_NULL, 0, 0);
+    chosen as usize
+}
+
+/// The service's log in Windows' own Notepad, by full path, as the user:
+/// the log is the service's, and users can read it but not change it.
+fn open_log(hwnd: HWND) {
+    let mut system = [0u16; 260];
+    // SAFETY: the buffer length is passed; the result is NUL-terminated.
+    let n = unsafe { windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW(system.as_mut_ptr(), system.len() as u32) } as usize;
+    if n > 0 && n < system.len() {
+        let notepad = wide(&format!("{}\\notepad.exe", String::from_utf16_lossy(&system[..n])));
+        let argument = wide(&format!("\"{}\"", crate::log::path().to_string_lossy()));
+        // SAFETY: NUL-terminated strings that outlive the call.
+        unsafe { ShellExecuteW(hwnd, wide("open").as_ptr(), notepad.as_ptr(), argument.as_ptr(), std::ptr::null(), SW_SHOWNORMAL) };
+    }
+}
+
 fn show_menu(hwnd: HWND) {
     let Some(app) = APP.get() else { return };
     let (offline, status, session, kill_switch, countries, recent, current, recover) = {
@@ -674,159 +838,64 @@ fn show_menu(hwnd: HWND) {
         // With no service to ask, the entries that need it are greyed.
         (if matches!(s.phase, Phase::NoService(_)) { MF_GRAYED } else { 0 }, status_rows(&s), s.session, s.kill_switch, s.countries.clone(), s.recent.clone(), s.current.clone(), s.recover)
     };
-    // What each dynamic menu entry connects to; its id is ID_TARGET + index.
-    let mut targets: Vec<(Target, String)> = Vec::new();
-    // Countries that are submenus: (menu holding the entry, its position, target, label).
-    let mut country_clicks: Vec<(usize, i32, Target, String)> = Vec::new();
-    // SAFETY: menu handles are created and destroyed here; strings are
-    // NUL-terminated and outlive each call; the window is ours.
     if let Ok(mut table) = ROWS.lock() {
         table.clear();
     }
     DARK.store(FLUSH_MENU_THEMES.load(Ordering::Relaxed) != 0 && crate::apps_are_dark(), Ordering::Relaxed);
     // Between columns Windows can draw a line, but only a light one.
     let column_break = if DARK.load(Ordering::Relaxed) { MF_MENUBREAK } else { MF_MENUBARBREAK };
+    let mut b = Building { targets: Vec::new(), country_clicks: Vec::new(), offline, column_break };
+    // A tick on the region, country and city in use; a specialty
+    // connection ticks its own entry instead.
+    let (here, here_group) = match &current {
+        Some(c) if c.group.is_none() => ((c.country, c.city), None),
+        Some(c) => ((0, 0), c.group.clone()),
+        None => ((0, 0), None),
+    };
+    // SAFETY: see `Building`; the window is ours.
     let chosen = unsafe {
         let menu = CreatePopupMenu();
-        let add = |m, flags, id: usize, text: &str| {
-            AppendMenuW(m, flags, id, wide(text).as_ptr());
-        };
-        let mut target = |m, flags, text: &str, target: Target, label: String| {
-            targets.push((target, label));
-            AppendMenuW(m, MF_STRING | flags | offline, ID_TARGET + targets.len() - 1, wide(text).as_ptr());
-        };
         // The status: greyed rows at the top, rewritten while the menu
         // is open (`refresh_open_menu`). The menu is as wide as its
         // longest line, so each is kept short; the tooltip has the whole.
         for row in &status {
-            add(menu, MF_STRING | MF_GRAYED, 0, row);
+            Building::row(menu, MF_STRING | MF_GRAYED, 0, row);
         }
         if let Ok(mut shown) = STATUS_SHOWN.lock() {
             *shown = status.clone();
         }
-        AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
+        Building::line(menu);
         // "&" marks the key that picks a row while the menu is open: Q, D.
-        target(menu, 0, "&Quick connect", Target::Fastest, "fastest server".into());
+        b.connects(menu, 0, "&Quick connect", Target::Fastest, "fastest server".into());
         if !recent.is_empty() {
-            let sub = CreatePopupMenu();
-            for (t, label) in &recent {
-                // A tick on the one in use, as on the regions below.
-                let in_use = match (t, &current) {
-                    (Target::Country(id), Some(c)) => c.group.is_none() && c.country == *id,
-                    (Target::City(id), Some(c)) => c.group.is_none() && c.city == *id,
-                    (Target::Group(g), Some(c)) => c.group.as_ref() == Some(g),
-                    _ => false,
-                };
-                target(sub, if in_use { MF_CHECKED } else { 0 }, label, t.clone(), label.clone());
-            }
-            add(menu, MF_POPUP, sub as usize, "Recent");
+            let sub = b.recent(&recent, &current);
+            Building::row(menu, MF_POPUP, sub as usize, "Recent");
         }
-        add(menu, MF_STRING | if session { 0 } else { MF_GRAYED }, ID_DISCONNECT, "&Disconnect");
-        AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
+        Building::row(menu, MF_STRING | if session { 0 } else { MF_GRAYED }, ID_DISCONNECT, "&Disconnect");
+        Building::line(menu);
         if countries.is_empty() {
-            add(menu, MF_STRING | MF_GRAYED, 0, "(server list not loaded)");
+            Building::row(menu, MF_STRING | MF_GRAYED, 0, "(server list not loaded)");
         }
-        // A tick on the region, country and city in use; a specialty
-        // connection ticks its own entry instead.
-        let (here_country, here_city, here_group) = match &current {
-            Some(c) if c.group.is_none() => (c.country, c.city, None),
-            Some(c) => (0, 0, c.group.clone()),
-            None => (0, 0, None),
-        };
-        let tick = |on: bool| if on { MF_CHECKED } else { 0 };
         for (index, region) in crate::net::REGIONS.iter().enumerate() {
-            let sub = CreatePopupMenu();
-            let mut n = 0;
-            let mut region_in_use = false;
-            let rows = rows_per_column(countries.iter().filter(|c| c.region == index).count());
-            for c in countries.iter().filter(|c| c.region == index) {
-                let column = if n > 0 && n % rows == 0 { column_break } else { 0 };
-                n += 1;
-                let in_use = here_country != 0 && c.id == here_country;
-                region_in_use |= in_use;
-                if c.cities.len() > 1 {
-                    // A country with a choice of cities: hovering opens the
-                    // cities; clicking the country itself connects to Nord's
-                    // recommendation in it (see `menu_filter`).
-                    let cities = CreatePopupMenu();
-                    country_clicks.push((sub as usize, n as i32 - 1, Target::Country(c.id), c.name.clone()));
-                    let city_rows = rows_per_column(c.cities.len());
-                    for (row, city) in c.cities.iter().enumerate() {
-                        // The United States has 55: break into columns.
-                        let column = if row > 0 && row % city_rows == 0 { column_break } else { 0 };
-                        let shown = city.shown();
-                        target(cities, column | tick(in_use && city.id == here_city), &shown, Target::City(city.id), format!("{}, {shown}", c.name));
-                    }
-                    condense(cities, city_rows);
-                    AppendMenuW(sub, MF_POPUP | column | tick(in_use), cities as usize, wide(&c.name).as_ptr());
-                } else {
-                    target(sub, column | tick(in_use), &c.name, Target::Country(c.id), c.name.clone());
-                }
-            }
-            if n > 0 {
-                condense(sub, rows);
-                add(menu, MF_POPUP | tick(region_in_use), sub as usize, region);
-            } else {
-                DestroyMenu(sub);
+            if let Some((sub, in_use)) = b.region(&countries, index, here) {
+                Building::row(menu, MF_POPUP | tick(in_use), sub as usize, region);
             }
         }
-        AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
+        Building::line(menu);
         for (text, group) in [("Double VPN", "legacy_double_vpn"), ("Onion over VPN", "legacy_onion_over_vpn")] {
-            target(menu, tick(here_group.as_deref() == Some(group)), text, Target::Group(group.into()), text.into());
+            b.connects(menu, tick(here_group.as_deref() == Some(group)), text, Target::Group(group.into()), text.into());
         }
-        add(menu, MF_STRING, ID_MAP, "Map...");
-        AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
-        // The shield takes the place of the tick, so the state is said
-        // in words.
-        add(menu, MF_STRING | offline, ID_KILL_SWITCH, if kill_switch { "Kill switch: on" } else { "Kill switch: off" });
-        asks_for_admin(menu, ID_KILL_SWITCH);
-        let stops = CreatePopupMenu();
-        add(stops, MF_STRING | if recover { 0 } else { MF_CHECKED }, ID_STAY, "Keep trying");
-        add(stops, MF_STRING | if recover { MF_CHECKED } else { 0 }, ID_RECOVER, "Move to similar (30 s)");
-        CheckMenuRadioItem(stops, 0, 1, if recover { 1 } else { 0 }, MF_BYPOSITION);
-        add(menu, MF_POPUP | offline, stops as usize, "On server loss");
-        AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
-        let autostart = crate::starts_at_sign_in();
-        add(menu, MF_STRING | if autostart { MF_CHECKED } else { 0 }, ID_AUTOSTART, "Start at sign-in");
-        add(menu, MF_STRING, ID_LOG, "Open log");
-        add(menu, MF_STRING, ID_QUIT, "Close icon (VPN stays)");
+        Building::row(menu, MF_STRING, ID_MAP, "Map...");
+        Building::line(menu);
+        b.settings(menu, kill_switch, recover);
 
-        let mut at = POINT { x: 0, y: 0 };
-        GetCursorPos(&mut at);
-        // Without this the menu does not close when the user clicks away.
-        SetForegroundWindow(hwnd);
-        if let Ok(mut spots) = SUBMENU_ENTRIES.lock() {
-            *spots = country_clicks.iter().map(|(menu, position, _, _)| (*menu, *position)).collect();
-        }
-        CLICKED_ENTRY.store(usize::MAX, Ordering::Relaxed);
-        let hook = SetWindowsHookExW(WH_MSGFILTER, Some(menu_filter), std::ptr::null_mut(), GetCurrentThreadId());
-        // While the menu is open: a fresh round trip every second, and
-        // the status rows follow (`WM_TIMER`, `WM_STATE`).
-        OPEN_MENU.store(menu, Ordering::Relaxed);
-        SetTimer(hwnd, LOOKING_TIMER, 1000, None);
-        send(Command::Probe);
-        let chosen = TrackPopupMenu(
-            menu,
-            TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY,
-            at.x,
-            at.y,
-            0,
-            hwnd,
-            std::ptr::null(),
-        );
-        KillTimer(hwnd, LOOKING_TIMER);
-        OPEN_MENU.store(std::ptr::null_mut(), Ordering::Relaxed);
-        trim_soon();
-        if !hook.is_null() {
-            UnhookWindowsHookEx(hook);
-        }
-        PostMessageW(hwnd, WM_NULL, 0, 0);
+        let chosen = track(hwnd, menu, &b.country_clicks);
         DestroyMenu(menu);
-        chosen as usize
+        chosen
     };
     // A click on a country that has a list of cities.
     let clicked = CLICKED_ENTRY.swap(usize::MAX, Ordering::Relaxed);
-    if let Some((_, _, target, label)) = country_clicks.into_iter().nth(clicked) {
+    if let Some((_, _, target, label)) = b.country_clicks.into_iter().nth(clicked) {
         send(Command::Connect(target, label));
         return;
     }
@@ -837,26 +906,10 @@ fn show_menu(hwnd: HWND) {
         ID_STAY => send(Command::Recover(false)),
         ID_RECOVER => send(Command::Recover(true)),
         ID_MAP => crate::map::show(),
-        ID_LOG => {
-            // Windows' own Notepad by full path, as the user: the log is
-            // the service's, and users can read it but not change it.
-            let mut system = [0u16; 260];
-            // SAFETY: the buffer length is passed; the result is NUL-terminated.
-            let n = unsafe {
-                windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW(system.as_mut_ptr(), system.len() as u32)
-            } as usize;
-            if n > 0 && n < system.len() {
-                let notepad = wide(&format!("{}\\notepad.exe", String::from_utf16_lossy(&system[..n])));
-                let argument = wide(&format!("\"{}\"", crate::log::path().to_string_lossy()));
-                // SAFETY: NUL-terminated strings that outlive the call.
-                unsafe {
-                    ShellExecuteW(hwnd, wide("open").as_ptr(), notepad.as_ptr(), argument.as_ptr(), std::ptr::null(), SW_SHOWNORMAL)
-                };
-            }
-        }
+        ID_LOG => open_log(hwnd),
         ID_QUIT => send(Command::Quit),
         id if id >= ID_TARGET => {
-            if let Some((target, label)) = targets.into_iter().nth(id - ID_TARGET) {
+            if let Some((target, label)) = b.targets.into_iter().nth(id - ID_TARGET) {
                 send(Command::Connect(target, label));
             }
         }
