@@ -1150,3 +1150,29 @@ What comes with it, said plainly:
   unwinding panics), so they do not exercise the library as shipped;
 - the standard library now gets our compiler flags, control-flow guard
   among them. Not checked in the built file.
+
+**After the first push of the above** (same day). Two things it had not
+covered:
+
+- GitHub's build failed: "no matching package named `wasip1`". The
+  standard library has dependencies of its own (50 packages in the lock
+  file that comes with its source), and an offline build needs them
+  downloaded first. They were on this computer from the trial.
+  `./build.sh fetch` now fetches them too. They are the crates the
+  ready-made library was built from, at the versions the compiler's
+  authors locked; they are not in our `Cargo.lock`, so cargo-deny and
+  cargo-vet do not see them, and the list inside each program
+  (`cargo audit bin`) does not name them.
+- Which build scripts behave differently for a nightly compiler, by
+  searching the ones in the two programs: anyhow, proc-macro2, thiserror
+  (1 and 2), libc, parking_lot_core, syn 1 and curve25519-dalek mention
+  it. Read so far: curve25519-dalek only. For a nightly it also compiles
+  an AVX-512 version of its point arithmetic, written with unstable
+  compiler features, beside the AVX2 and plain ones, and picks at run
+  time. `--cfg curve25519_dalek_backend="serial"` (harness/.cargo/
+  config.toml) now keeps the plain one alone, as for the two ciphers.
+  The build script's output confirms the setting took (and that it had
+  seen a nightly). The programs' sizes did not change by a byte, so the
+  linker had already left that code out; now it is not compiled. The
+  RFC 7748 test of our public key passes as before. The other seven are
+  owed a reading.

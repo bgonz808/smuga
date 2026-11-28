@@ -95,7 +95,9 @@ fetch)
     # Download the crates in the lock file, for a computer that has none
     # (the builds below are offline). Under the rules, like everything
     # else: the lock file describes libtelio as patched.
-    cargo fetch --locked --target $triple
+    # With the standard library's own dependencies ("std=" above): they
+    # are listed in a lock file that comes with the compiler's source.
+    cargo fetch "${std[@]}" --locked --target $triple
     ;;
 test)
     cargo test "${paths[@]}" --locked --offline --target $triple -p smuga-service --no-default-features --features winhttp,small -- --nocapture "${@:2}"
