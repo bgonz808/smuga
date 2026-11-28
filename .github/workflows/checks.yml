@@ -62,6 +62,9 @@ jobs:
           experiments/021-own-glue/scripts/fetch-wireguard.sh
           (cd experiments/021-own-glue/harness && rustup toolchain install)
           experiments/021-own-glue/build.sh fetch
+          # The advisory database, where cargo audit keeps it: the build
+          # writes a VEX document that names advisories by crate.
+          [ -d ~/.cargo/advisory-db ] || git clone --quiet https://github.com/RustSec/advisory-db.git ~/.cargo/advisory-db
       - run: experiments/021-own-glue/check.sh test
       - run: experiments/021-own-glue/build.sh winhttp
       - run: experiments/021-own-glue/check.sh programs

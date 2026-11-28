@@ -39,9 +39,11 @@ ADVISORY_DB = pathlib.Path.home() / ".cargo" / "advisory-db"
 
 def crate_of(advisory):
     """The crate an advisory is filed under, from the local advisory database."""
+    if not (ADVISORY_DB / "crates").is_dir():
+        sys.exit(f"vex: no advisory database at {ADVISORY_DB}; `cargo audit` fetches it")
     for found in ADVISORY_DB.glob(f"crates/*/{advisory}.md"):
         return found.parent.name
-    return None
+    sys.exit(f"vex: {advisory} is listed in deny.toml but is not in the advisory database")
 
 
 def in_tree(crate, features):
