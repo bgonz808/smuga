@@ -1452,3 +1452,28 @@ What this says:
 The tray (248 handles, readable without elevation): about a dozen of
 its 21 registry keys are certificate stores and network settings, held
 by the libraries behind its one HTTPS request (the country list).
+
+**The libraries loaded in the running service** (elevated read, same
+build, idle): 34, of which 32 from System32 and two from our folder
+(the program and `wireguard.dll`). 11 threads.
+
+Who brings what, set against the import table:
+
+| Loaded | Size mapped | Because of |
+|---|---|---|
+| shell32.dll | 8.0 MB (the largest of all) | `ShellExecuteExW`, `IsUserAnAdmin`: the installer's elevation step |
+| user32.dll, gdi32.dll, gdi32full.dll, win32u.dll | 3.4 MB | `FindWindowW`, `PostMessageW`, `GetWindowThreadProcessId`, `GetShellWindow`: the installer finding and closing the tray |
+| userenv.dll | 0.2 MB | the installer starting the tray as the user |
+| oleaut32.dll, combase.dll | 4.6 MB | the `windows` crate's error type (libtelio). The guess above is confirmed: COM's runtime is in the service |
+| setupapi.dll, cfgmgr32.dll, devobj.dll | 5.2 MB | libtelio's adapter set-up |
+| wintrust.dll, msasn1.dll, crypt32.dll | 2.1 MB | DPAPI for the key (crypt32); the others come with it or with wireguard.dll |
+| the rest | | the C runtime, RPC, sockets, WinHTTP, the firewall API, ntdll, kernel32 |
+
+So the service, which runs as SYSTEM all day, has the Windows shell and
+the window system loaded for six functions that only the installer ever
+calls, because the installer is the same file. A separate installer
+program would take shell32, user32, the three gdi/win32u libraries and
+userenv out of the service, and is also what the "no window-system
+calls" restriction on the service's process needs (on the hardening
+list since experiment 019). That is the largest reduction in sight, and
+the code is already in a file of its own (`install.rs`).
