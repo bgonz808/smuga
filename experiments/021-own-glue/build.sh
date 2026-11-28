@@ -7,6 +7,7 @@
 #   ./build.sh test [name] the service's tests
 #   ./build.sh small-std   a trial: standard library rebuilt for size
 #   ./build.sh fetch       download the crates in the lock file
+#   ./build.sh bloat [fn]  where the service's bytes are
 #
 # Where things go:
 #
@@ -57,6 +58,9 @@ keep() {
         cp "$made/$program" "$to/"
     done
     cp "$repo/third_party/nord-bins/wireguard.dll" "$to/"
+    # What is known about known vulnerabilities, for this build. Dated
+    # by the commit, so that building twice gives the same file.
+    python -I "$here/scripts/vex.py" "$to/smuga.openvex.json" "$SMUGA_COMMIT" "$(git -C "$repo" log -1 --format=%ct)" "${vex_features[@]}"
     ls -l "$to"
 }
 
@@ -75,6 +79,12 @@ case "$signed" in
 esac
 
 case "${1:-}" in
+bloat)
+    # Where the service's bytes are: by crate, or with "fn" by function.
+    # Under the rules, into cargo's folder only: built/ is not touched.
+    if [ "${2:-}" = "fn" ]; then how=(-n "${3:-40}"); else how=(--crates -n "${3:-30}"); fi
+    cargo bloat "${paths[@]}" --locked --offline --release --target $triple -p smuga-service --no-default-features --features winhttp,small "${how[@]}"
+    ;;
 fetch)
     # Download the crates in the lock file, for a computer that has none
     # (the builds below are offline). Under the rules, like everything
@@ -89,15 +99,18 @@ small-std)
     # its rust-src component.
     cargo +nightly-2026-10-09 build "${paths[@]}" --locked --offline --release --target $triple -p smuga-service --no-default-features --features winhttp,small \
         -Z build-std=std,panic_abort -Z build-std-features="${STD_FEATURES:-optimize_for_size}"
+    vex_features=(-p smuga-service --no-default-features --features winhttp,small)
     keep small-std smuga-service.exe
     ;;
 winhttp)
     cargo auditable build "${paths[@]}" --locked --offline --release --target $triple -p smuga-tray
     cargo auditable build "${paths[@]}" --locked --offline --release --target $triple -p smuga-service --no-default-features --features winhttp,small
+    vex_features=(-p smuga-service --no-default-features --features winhttp,small)
     keep winhttp smuga-service.exe smuga-tray.exe
     ;;
 "")
     cargo auditable build "${paths[@]}" --locked --offline --release --target $triple
+    vex_features=(-p smuga-service)
     keep own-tls smuga-service.exe smuga-tray.exe
     ;;
 *)

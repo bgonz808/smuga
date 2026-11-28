@@ -765,3 +765,60 @@ and DNS ourselves.
 
 Since the first carve: counts by crate for the service, 216 at the
 start of the day, 199 now. Not yet run as installed.
+
+## Where the bytes are now, what the adapter code does unasked, and a VEX document (2026-11-27)
+
+**Size by crate** (`./build.sh bloat`, and `./build.sh bloat fn` by
+function; both under the rules, and neither touches `built/`). Code
+section 822 KB of a 1,125,376-byte file:
+
+| | KB |
+|---|---|
+| Rust's standard library | 236 |
+| our own code | 139 |
+| tokio | 55 |
+| telio-wg | 48 |
+| telio-pq, Kyber, blake3, neptun | 59 |
+| link detection (telio-pinger, surge-ping) | 12 |
+
+The first report this morning (874 KB of code, standard library 285 KB)
+was of a build made without the rules, so the two are not a clean
+before and after. Seen in the by-function list: 12.6 KB of the standard
+library is number formatting and parsing for decimals (we format and
+read positions as decimals); 3 KB is upper-casing; our largest
+functions are `Worker::attempt` (23 KB) and the client task (20 KB).
+`blake3` still carries an SSE4.1 routine although the `small` feature
+asks for none: to be looked at.
+
+**Connection figures do not depend on libtelio.** The round trip, the
+tunnel ping and the server load in the menu and the log come from our
+own code (`helpers::ping`, a TCP connect, Nord's API). libtelio's pinger
+is used only by its link detection.
+
+**The adapter set-up code in telio-wg is not dead.** Read to see whether
+it could be cut. It cannot be, as it stands:
+
+- starting the WireGuardNT adapter starts an "interface watcher", and
+  that starts a monitor that keeps the adapter's MTU in step with the
+  network's;
+- when Windows reports the adapter's IP interface as added and a peer
+  has been set, the watcher runs `configure_interface`, which adds a
+  route for each of the peer's allowed addresses (for us that is
+  0.0.0.0/0, at metric 0) and sets the interface's own metric to 0;
+- removing the adapter flushes its routes, addresses and DNS (where the
+  netsh call replaced earlier lives).
+
+So libtelio may be adding a route of its own beside our two. Whether it
+does depends on the order of events at connect, which reading does not
+settle. **Owed at the next connect:** list every route on the adapter
+and its metric, and compare with what the service set. It bears on what
+"one of our two routes was removed" means.
+
+**A VEX document** (`scripts/vex.py`, written by `build.sh` beside the
+programs as `smuga.openvex.json`). One statement per advisory listed as
+an exception in `deny.toml`, so that file stays the one place a
+decision is written. For the winhttp build today: RUSTSEC-2026-0592,
+"not affected, component not present". For a build that does contain
+the crate the script says "under investigation" and gives the reason:
+"not affected" there is a person's judgement. OpenVEX 0.2.0 as I
+understand the specification; not yet checked with a validator.
