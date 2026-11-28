@@ -310,6 +310,8 @@ fn flush_menu_themes() {
 // ---- The status rows, and keeping them current while the menu is open ----
 
 /// The menu now open, or null; the status rows it was given.
+/// True from a click on the icon until its menu has closed.
+static MENU_SHOWING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static OPEN_MENU: AtomicPtr<core::ffi::c_void> = AtomicPtr::new(std::ptr::null_mut());
 static STATUS_SHOWN: Mutex<Vec<String>> = Mutex::new(Vec::new());
 const LOOKING_TIMER: usize = 1;
@@ -587,7 +589,13 @@ fn icon_for(phase: &Phase) -> HICON {
 
 fn notify(hwnd: HWND, action: u32, balloon: Option<&str>) {
     let Some(app) = APP.get() else { return };
-    let Ok(shared) = app.shared.lock() else { return };
+    // Copied out and the lock let go before Windows is called: the call
+    // goes to Explorer and can take seconds if Explorer is busy, and the
+    // other threads need the lock meanwhile.
+    let (icon, tip) = {
+        let Ok(shared) = app.shared.lock() else { return };
+        (icon_for(&shared.phase), format!("smuga: {}", shared.phase.text()))
+    };
     // SAFETY: zeroed is a valid NOTIFYICONDATAW; fields set below.
     let mut data: NOTIFYICONDATAW = unsafe { std::mem::zeroed() };
     data.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
@@ -595,8 +603,8 @@ fn notify(hwnd: HWND, action: u32, balloon: Option<&str>) {
     data.uID = 1;
     data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
     data.uCallbackMessage = WM_TRAY;
-    data.hIcon = icon_for(&shared.phase);
-    copy_into(&mut data.szTip, &format!("smuga: {}", shared.phase.text()));
+    data.hIcon = icon;
+    copy_into(&mut data.szTip, &tip);
     if let Some(text) = balloon {
         data.uFlags |= NIF_INFO;
         data.dwInfoFlags = NIIF_WARNING;
@@ -878,8 +886,14 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, wparam: WPARAM, 
             // The status is always current (the service sends changes),
             // so the pointer passing over the icon costs nothing.
             let event = (lparam & 0xFFFF) as u32;
-            if event == WM_RBUTTONUP || event == WM_LBUTTONUP {
+            // One menu at a time. While a menu is open Windows goes on
+            // delivering messages to this function, so a second click on
+            // the icon (or the same message posted by another program)
+            // would start a second menu inside the first and replace the
+            // first one's lists under it. Found in review, 2026-11-27.
+            if (event == WM_RBUTTONUP || event == WM_LBUTTONUP) && !MENU_SHOWING.swap(true, Ordering::SeqCst) {
                 show_menu(hwnd);
+                MENU_SHOWING.store(false, Ordering::SeqCst);
             }
             0
         }

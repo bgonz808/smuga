@@ -9,6 +9,8 @@
 //! `install` and `uninstall` ask for elevation themselves.
 
 #[allow(dead_code)]
+#[cfg(test)]
+mod fuzz;
 mod harden;
 mod client;
 mod helpers;
@@ -219,7 +221,19 @@ fn start() -> Result<(mpsc::Sender<Command>, std::thread::JoinHandle<()>)> {
     });
     for (name, sddl, ordinary) in [(proto::PIPE, pipe::USER_SDDL, true), (proto::PIPE_ADMIN, pipe::ADMIN_SDDL, false)] {
         if let Err(e) = pipe::serve(name, sddl, ordinary, handler.clone(), feed.clone()) {
-            log::event("error", &format!("pipe {name}: {e:#}"));
+            // Most likely another program made a pipe of this name while
+            // we were not running. We do not join it (it could then pose
+            // as us), and we do not give up either: when that program
+            // goes, the name is ours again.
+            log::event("error", &format!("pipe {name}: {e:#}; trying again every 5 s"));
+            let (handler, feed) = (handler.clone(), feed.clone());
+            std::thread::spawn(move || loop {
+                std::thread::sleep(Duration::from_secs(5));
+                if pipe::serve(name, sddl, ordinary, handler.clone(), feed.clone()).is_ok() {
+                    log::event("pipe", &format!("{name} is ours now"));
+                    break;
+                }
+            });
         }
     }
     Ok((tx, worker))

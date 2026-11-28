@@ -122,6 +122,10 @@ impl View {
 
     /// The nearest copy of the point: the world repeats east and west.
     fn project(&self, lat: f64, lon: f64) -> POINT {
+        // A position off the globe (from a damaged list of cities) is
+        // drawn at its edge; unchecked, it overflowed the arithmetic on
+        // the points.
+        let (lat, lon) = (lat.clamp(-90.0, 90.0), lon.clamp(-180.0, 180.0));
         let (sx, sy) = self.per_degree();
         POINT {
             x: (f64::from(self.w) / 2.0 + wrap(lon - self.cx) * sx).round() as i32,

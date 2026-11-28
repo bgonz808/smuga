@@ -33,6 +33,10 @@ pub(crate) const WIREGUARD_DLL_SHA256: &str = "d2ad6ce25634776f5067fd9d5750a5e3d
 /// SHA-256 of a file, in lowercase hex, by Windows' own implementation.
 fn sha256(path: &Path) -> Result<String> {
     let bytes = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
+    // The length is passed to Windows as 32 bits. The real file is 1.3 MB.
+    if bytes.len() > 64 * 1024 * 1024 {
+        bail!("{} is far too large to be the library", path.display());
+    }
     let mut digest = [0u8; 32];
     // SAFETY: no key; the input and output buffers are the sizes given
     // and outlive the call.

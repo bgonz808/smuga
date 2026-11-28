@@ -181,6 +181,9 @@ pub(crate) fn dpapi_scope(data: &[u8], protect: bool, machine: bool) -> Result<V
                 std::io::Error::last_os_error()
             );
         }
+        if output.pbData.is_null() {
+            bail!("DPAPI returned nothing");
+        }
         let out = std::slice::from_raw_parts(output.pbData, output.cbData as usize).to_vec();
         if !protect {
             // Wipe the API's plaintext copy before releasing it.
@@ -296,7 +299,7 @@ pub(crate) fn free_address(ours: u64, ip: Ipv4Addr) -> Result<Option<Borrowed>> 
         if status != 0 {
             bail!("GetUnicastIpAddressTable failed with Windows error {status}");
         }
-        let rows = std::slice::from_raw_parts((*table).Table.as_ptr(), (*table).NumEntries as usize);
+        let rows = std::slice::from_raw_parts(std::ptr::addr_of!((*table).Table).cast::<windows_sys::Win32::NetworkManagement::IpHelper::MIB_UNICASTIPADDRESS_ROW>(), (*table).NumEntries as usize);
         let mut result = Ok(None);
         for row in rows {
             let luid = row.InterfaceLuid.Value;
@@ -420,7 +423,9 @@ pub(crate) fn ping(dest: Ipv4Addr, timeout_ms: u32) -> Option<u32> {
             timeout_ms,
         );
         IcmpCloseHandle(handle);
-        let first = &*(reply.as_ptr() as *const ICMP_ECHO_REPLY);
+        // Copied out, not referred to in place: a byte array need not sit
+        // at an address the structure's fields may be read from.
+        let first = std::ptr::read_unaligned(reply.as_ptr().cast::<ICMP_ECHO_REPLY>());
         (answers > 0 && first.Status == 0).then_some(first.RoundTripTime)
     }
 }
@@ -437,7 +442,7 @@ pub(crate) fn default_gateway(not_luid: u64) -> Option<Ipv4Addr> {
         if GetIpForwardTable2(AF_INET, &mut table) != 0 || table.is_null() {
             return None;
         }
-        let rows = std::slice::from_raw_parts((*table).Table.as_ptr(), (*table).NumEntries as usize);
+        let rows = std::slice::from_raw_parts(std::ptr::addr_of!((*table).Table).cast::<windows_sys::Win32::NetworkManagement::IpHelper::MIB_IPFORWARD_ROW2>(), (*table).NumEntries as usize);
         let found = rows
             .iter()
             .filter(|r| r.DestinationPrefix.PrefixLength == 0 && r.InterfaceLuid.Value != not_luid)

@@ -91,7 +91,31 @@ fn http_date(s: &str) -> Option<i64> {
         + 1;
     let t: Vec<i64> = time.split(':').filter_map(|x| x.parse().ok()).collect();
     let [h, m, sec] = t.as_slice() else { return None };
-    Some(crate::log::days_from_civil(year.parse().ok()?, month, day.parse().ok()?) * 86_400 + h * 3600 + m * 60 + sec)
+    let (year, day): (i64, i64) = (year.parse().ok()?, day.parse().ok()?);
+    // The header is the server's to write: numbers outside a real date
+    // are refused, not multiplied: a year of nineteen digits would
+    // overflow.
+    if !(1970..=9999).contains(&year) || !(1..=31).contains(&day) || !(0..24).contains(h) || !(0..60).contains(m) || !(0..=60).contains(sec) {
+        return None;
+    }
+    Some(crate::log::days_from_civil(year, month, day) * 86_400 + h * 3600 + m * 60 + sec)
+}
+
+/// Whether an address can be a VPN server's: a public one. A reply naming
+/// this computer, the local network, a tailnet (100.64.0.0/10) or a
+/// multicast address as "the server" is refused, since the kill switch
+/// would then be opened towards it.
+fn public_address(ip: Ipv4Addr) -> bool {
+    let o = ip.octets();
+    !(o[0] == 0
+        || ip.is_loopback()
+        || ip.is_private()
+        || ip.is_link_local()
+        || ip.is_multicast()
+        || ip.is_broadcast()
+        || ip.is_documentation()
+        || (o[0] == 100 && o[1] & 0xc0 == 64)
+        || o[0] >= 240)
 }
 
 /// The server Nord recommends for the target.
@@ -227,7 +251,17 @@ pub(crate) fn fetch_servers(target: &Target, limit: u32) -> Result<Vec<Pick>> {
         .as_deref()
         .and_then(http_date)
         .map(|server| server - crate::log::unix_now());
-    let servers: Vec<Recommended> = serde_json::from_slice(&resp.body)?;
+    picks_from(&resp.body, clock_offset)
+}
+
+/// The servers in a reply from the recommendations API. The reply is
+/// authenticated by TLS as Nord's, and still treated as something that
+/// could be wrong: every text is cut to length and to printable
+/// characters before it reaches the log or a menu, the address has to be
+/// a public one, and a position has to be on the globe.
+fn picks_from(body: &[u8], clock_offset: Option<i64>) -> Result<Vec<Pick>> {
+    use crate::proto::tidy;
+    let servers: Vec<Recommended> = serde_json::from_slice(body)?;
     let mut picks = Vec::new();
     for s in servers {
         let key = s
@@ -238,17 +272,31 @@ pub(crate) fn fetch_servers(target: &Target, limit: u32) -> Result<Vec<Pick>> {
             .find(|m| m.name == "public_key")
             .and_then(|m| m.value.parse::<PublicKey>().ok());
         let (Some(key), IpAddr::V4(station)) = (key, s.station) else { continue };
+        if !public_address(station) {
+            continue;
+        }
+        let hostname = tidy(&s.hostname, 64);
+        if hostname.is_empty() {
+            continue;
+        }
         let place = s
             .locations
             .first()
-            .map(|l| match l.country.subdivision.as_ref().map(|s| s.code.as_str()).filter(|c| !c.is_empty()) {
-                Some(code) => format!("{}, {}, {}", l.country.name, l.country.city.name, crate::proto::tidy(code, 4)),
-                None => format!("{}, {}", l.country.name, l.country.city.name),
+            .map(|l| {
+                let (country, city) = (tidy(&l.country.name, 40), tidy(&l.country.city.name, 40));
+                match l.country.subdivision.as_ref().map(|s| tidy(&s.code, 4)).filter(|c| !c.is_empty()) {
+                    Some(code) => format!("{country}, {city}, {code}"),
+                    None => format!("{country}, {city}"),
+                }
             })
-            .unwrap_or_else(|| s.hostname.clone());
-        let at = s.locations.first().map(|l| (l.latitude, l.longitude));
+            .unwrap_or_else(|| hostname.clone());
+        let at = s
+            .locations
+            .first()
+            .map(|l| (l.latitude, l.longitude))
+            .filter(|(lat, lon)| (-90.0..=90.0).contains(lat) && (-180.0..=180.0).contains(lon));
         let (country_id, city_id) = s.locations.first().map(|l| (l.country.id, l.country.city.id)).unwrap_or((0, 0));
-        picks.push(Pick { hostname: s.hostname, station, key, place, country_id, city_id, load: s.load, at, clock_offset });
+        picks.push(Pick { hostname, station, key, place, country_id, city_id, load: s.load.min(100), at, clock_offset });
     }
     Ok(picks)
 }
@@ -514,7 +562,6 @@ fn rearm_dns() {
 
 fn watch_dns(luid: u64) -> Result<()> {
     use windows_sys::Win32::{
-        Foundation::CloseHandle,
         NetworkManagement::{IpHelper::ConvertInterfaceLuidToGuid, Ndis::NET_LUID_LH},
         System::{
             Registry::{RegCloseKey, RegOpenKeyExW, HKEY_LOCAL_MACHINE, KEY_NOTIFY},
@@ -557,10 +604,9 @@ fn watch_dns(luid: u64) -> Result<()> {
             release(watch);
             bail!("cannot ask for reports on the adapter's registry key: {why}");
         }
-        if let Ok(mut slot) = DNS_WATCH.lock() {
-            *slot = Some(watch);
-        } else {
-            CloseHandle(event);
+        match DNS_WATCH.lock() {
+            Ok(mut slot) => *slot = Some(watch),
+            Err(_) => release(watch),
         }
     }
     Ok(())
@@ -695,3 +741,7 @@ pub(crate) fn remembered_server(target: &Target) -> Option<Pick> {
         clock_offset: None,
     })
 }
+
+#[cfg(test)]
+#[path = "net_tests.rs"]
+mod tests;

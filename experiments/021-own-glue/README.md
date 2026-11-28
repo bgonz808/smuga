@@ -582,3 +582,80 @@ start it.
   Until that is pinned, "anyone can rebuild and compare" holds only for
   someone with the runner's exact tools; the runner's build is the
   reference.
+
+## Independent review of the unsafe code, and the API reply tested (2026-11-27)
+
+Two reviewers that had not seen the code before read every `unsafe`
+block: 100 in the service (with 6 callbacks) and 36 in the tray (with 7
+`unsafe fn` and 4 callbacks). Neither found memory unsafety that a
+user's program or the network can reach. What they found, and what was
+done:
+
+Fixed in the service:
+
+- **Who counts as an administrator** (rated high, not demonstrated).
+  The kill switch could be changed on the users' pipe if the caller's
+  token showed an elevated administrator. A client can present a token
+  that only identifies someone without being them, so that test can in
+  principle be passed with a borrowed identity. Now decided by the pipe
+  alone: a request is an administrator's if it arrived on the
+  administrators' pipe, which Windows will not open for anyone else.
+  The service no longer impersonates anyone. The tray's elevated copy
+  already used that pipe.
+- **A pipe that could not be created was only logged.** If another
+  program holds the name when the service starts (possible in the 2 s
+  after a crash), the service ran on without that pipe. It now tries
+  again every 5 s.
+- **The ping reply was read through a misaligned reference** (correct
+  on x64 in practice, undefined by the language, a crash in a debug
+  build). Copied out instead.
+- Smaller: a table read through a pointer that formally covers one row
+  (two places); a null check before reading DPAPI's output; a leak on a
+  path that cannot be reached in a release build; an oversize file
+  refused before hashing.
+
+Fixed in the tray:
+
+- **A second menu could start inside the first** (a second click, or
+  the same message posted by another program of the user's), replacing
+  the first one's lists under it. One at a time now.
+- **A lock was held across the call that updates the icon**, which goes
+  to Explorer and can take seconds. Copied out first.
+- **A city position off the globe** overflowed the map's arithmetic.
+  Clamped.
+
+Reported and not changed (all rated low unless said):
+
+- The service's per-program and per-session limits on the users' pipe
+  rest on ids the client may be able to set (medium at most: denial of
+  that pipe only).
+- After a failed rebuild of the rules, the list of our rule ids is out
+  of step until the next successful one; the 5-minute recount still
+  catches a removal.
+- The tray believes it is talking to the service because the pipe's
+  server process id equals the service's. No way to forge that is
+  published; the tray opens the pipe so the other end can identify it
+  but not act as it.
+- The tray calls two undocumented theme functions without checking the
+  Windows build (right since Windows 10 1903).
+- A click on a city might be read as a click on the country under it
+  where a cities list overlaps its parent menu: needs a look on screen.
+- Texts from the service reach the tray's menu unfiltered; several
+  results of Windows calls go unchecked where failure only costs a
+  clearer error; instances left unserved if creating a later one fails.
+
+**The reply from Nord's API** (`harness/service/src/net_tests.rs`). It
+decides where the tunnel goes and which address the kill switch opens
+towards. 6.3 million damaged replies and 6.3 million damaged `Date`
+headers over three seeds: no panic. Changed on the way, from reading:
+
+- a server address must be a public one: loopback, the local network,
+  a tailnet (100.64.0.0/10), link-local, multicast and reserved
+  addresses are refused;
+- host, country and city names are cut to length and to printable
+  characters before they reach the log or a menu;
+- a position must be on the globe, a load at most 100;
+- a `Date` header with numbers outside a real date is refused (a year
+  of nineteen digits would have overflowed).
+
+None of this has been run as installed yet.

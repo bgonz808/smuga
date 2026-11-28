@@ -1,0 +1,130 @@
+//! Random tests of what Nord's API can send us.
+//!
+//! The reply to "which server?" decides where the tunnel goes and which
+//! address the kill switch is opened towards, and its texts reach the log
+//! and every user's menu. TLS says the reply is Nord's; these tests ask
+//! what happens if it is wrong anyway. Valid replies are damaged at
+//! random and given to the same function the service uses.
+//!
+//! Random testing from valid examples, as in `pipe_tests.rs`: nothing
+//! steers it towards code not yet reached.
+
+use super::*;
+use crate::fuzz::{mutate, setting, Rng};
+use crate::proto::hidden;
+
+/// Replies in the API's shape. The key is 32 bytes of 0x01, not a real
+/// server's; the addresses are public ones Nord does not use.
+const VALID: [&str; 3] = [
+    r#"[{"station":"198.18.7.1","hostname":"us1234.nordvpn.com","load":11,"technologies":[{"id":35,"metadata":[{"name":"public_key","value":"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="}]}],"locations":[{"latitude":41.6,"longitude":-93.6,"country":{"id":228,"name":"United States","city":{"id":8787782,"name":"Des Moines"},"subdivision":{"code":"IA"}}}]}]"#,
+    r#"[{"station":"203.0.114.9","hostname":"pt138.nordvpn.com","load":7,"technologies":[{"id":3,"metadata":[]},{"id":35,"metadata":[{"name":"public_key","value":"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="}]}],"locations":[{"latitude":38.7,"longitude":-9.1,"country":{"id":174,"name":"Portugal","city":{"id":6906665,"name":"Lisbon"}}}]}]"#,
+    r#"[{"station":"198.18.7.1","hostname":"a.nordvpn.com","technologies":[{"id":35,"metadata":[{"name":"public_key","value":"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="}]}]},{"station":"2001:db8::1","hostname":"b.nordvpn.com","technologies":[]}]"#,
+];
+
+/// Addresses a reply must never get the service to treat as a server.
+const NOT_SERVERS: [&str; 10] =
+    ["127.0.0.1", "10.0.0.1", "192.168.1.1", "172.16.0.1", "169.254.1.1", "100.100.100.100", "224.0.0.1", "0.0.0.0", "255.255.255.255", "240.0.0.1"];
+
+#[test]
+fn valid_replies_give_servers() {
+    assert_eq!(picks_from(VALID[0].as_bytes(), None).unwrap().len(), 1);
+    let pick = &picks_from(VALID[0].as_bytes(), None).unwrap()[0];
+    assert_eq!(pick.place, "United States, Des Moines, IA");
+    assert_eq!(pick.at, Some((41.6, -93.6)));
+    assert_eq!(picks_from(VALID[1].as_bytes(), None).unwrap()[0].place, "Portugal, Lisbon");
+    // No location: the host name stands in. No IPv4 address or key: left out.
+    let third = picks_from(VALID[2].as_bytes(), None).unwrap();
+    assert_eq!(third.len(), 1);
+    assert_eq!(third[0].place, "a.nordvpn.com");
+}
+
+#[test]
+fn local_addresses_are_never_servers() {
+    for address in NOT_SERVERS {
+        let reply = VALID[0].replace("198.18.7.1", address);
+        assert!(picks_from(reply.as_bytes(), None).unwrap().is_empty(), "{address} was accepted as a server");
+    }
+}
+
+/// Whatever the reply, `picks_from` returns, and every server it gives
+/// has a public address, short printable texts and a position on the
+/// globe or none.
+#[test]
+fn damaged_replies_are_refused_or_sound() {
+    let mut rng = Rng(setting("SMUGA_FUZZ_SEED", 0x5eed_0f_5a17) ^ 0x22);
+    let cases = setting("SMUGA_FUZZ_CASES", 300_000);
+    let (mut understood, mut servers) = (0u64, 0u64);
+    for _ in 0..cases {
+        let mut reply = VALID[rng.below(VALID.len())].as_bytes().to_vec();
+        for _ in 0..rng.below(5) {
+            mutate(&mut rng, &mut reply, &VALID);
+        }
+        // Now and then, an address that must be refused.
+        if rng.below(8) == 0 {
+            let swapped = String::from_utf8_lossy(&reply).replace("198.18.7.1", NOT_SERVERS[rng.below(NOT_SERVERS.len())]);
+            reply = swapped.into_bytes();
+        }
+        let Ok(picks) = picks_from(&reply, None) else { continue };
+        understood += 1;
+        for pick in picks {
+            servers += 1;
+            assert!(public_address(pick.station), "{} from {:?}", pick.station, String::from_utf8_lossy(&reply));
+            for (text, most) in [(&pick.hostname, 64), (&pick.place, 40 + 2 + 40 + 2 + 4)] {
+                assert!(!text.is_empty() && text.chars().count() <= most, "{text:?}");
+                assert!(!text.chars().any(|c| c.is_control() || hidden(c)), "{text:?}");
+            }
+            assert!(pick.load <= 100);
+            if let Some((lat, lon)) = pick.at {
+                assert!((-90.0..=90.0).contains(&lat) && (-180.0..=180.0).contains(&lon), "{lat} {lon}");
+            }
+        }
+    }
+    println!("{cases} replies: {understood} understood, giving {servers} servers");
+    assert!(understood > 0 && understood < cases && servers > 0);
+}
+
+/// The `Date` header: a real one gives the right second; a damaged one
+/// gives nothing or a moment between 1970 and the year 10000, never a
+/// panic. (In a test build an overflow panics, so this would catch one.)
+#[test]
+fn damaged_dates_are_refused_or_sound() {
+    let real = "Wed, 25 Nov 2026 09:12:33 GMT";
+    assert_eq!(http_date(real), Some(1_795_597_953));
+    let mut rng = Rng(setting("SMUGA_FUZZ_SEED", 0x5eed_0f_5a17) ^ 0x33);
+    let cases = setting("SMUGA_FUZZ_CASES", 300_000);
+    let numbers = ["0", "00", "9", "31", "32", "99", "1969", "10000", "9223372036854775807", "-1", "-9223372036854775808", "18446744073709551616"];
+    let mut read = 0u64;
+    for _ in 0..cases {
+        let mut parts: Vec<String> = real.split(' ').map(str::to_owned).collect();
+        for _ in 0..rng.below(4) {
+            let number = numbers[rng.below(numbers.len())];
+            // Earlier changes may have removed parts.
+            if parts.len() < 5 {
+                parts.push(number.into());
+                continue;
+            }
+            match rng.below(6) {
+                0 => parts[1] = number.into(),
+                1 => parts[3] = number.into(),
+                2 => {
+                    let mut time: Vec<String> = parts[4].split(':').map(str::to_owned).collect();
+                    let at = rng.below(time.len());
+                    time[at] = number.into();
+                    parts[4] = time.join(":");
+                }
+                3 => parts[2] = ["Feb", "Dec", "Foo", ""][rng.below(4)].into(),
+                4 => {
+                    let at = rng.below(parts.len());
+                    parts.remove(at);
+                }
+                _ => parts.push(number.into()),
+            }
+        }
+        if let Some(seconds) = http_date(&parts.join(" ")) {
+            read += 1;
+            assert!((0..253_402_300_800 + 31 * 86_400).contains(&seconds), "{seconds} from {parts:?}");
+        }
+    }
+    println!("{cases} dates: {read} read as a moment");
+    assert!(read > 0 && read < cases);
+}

@@ -36,11 +36,10 @@ use std::{
 use anyhow::{bail, Result};
 use windows_sys::Win32::{
     Foundation::{
-        CloseHandle, GetLastError, LocalFree, ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED, HANDLE, INVALID_HANDLE_VALUE,
+        GetLastError, LocalFree, ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED, HANDLE, INVALID_HANDLE_VALUE,
     },
     Security::{
-        Authorization::ConvertStringSecurityDescriptorToSecurityDescriptorW, CheckTokenMembership, CreateWellKnownSid,
-        RevertToSelf, WinBuiltinAdministratorsSid, SECURITY_ATTRIBUTES, TOKEN_QUERY,
+        Authorization::ConvertStringSecurityDescriptorToSecurityDescriptorW, SECURITY_ATTRIBUTES,
     },
     Storage::FileSystem::{
         FlushFileBuffers, ReadFile, WriteFile, FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_DUPLEX,
@@ -48,10 +47,9 @@ use windows_sys::Win32::{
     System::{
         Pipes::{
             GetNamedPipeClientProcessId, GetNamedPipeClientSessionId,
-            ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, ImpersonateNamedPipeClient, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS,
+            ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS,
             PIPE_TYPE_BYTE, PIPE_WAIT,
         },
-        Threading::{GetCurrentThread, OpenThreadToken},
         IO::CancelIoEx,
     },
 };
@@ -78,7 +76,17 @@ const REQUEST_TIME_LIMIT: Duration = Duration::from_secs(5);
 
 /// What the service knows about who sent a request.
 pub(crate) struct Caller {
-    /// An administrator running elevated (or SYSTEM).
+    /// An administrator running elevated (or SYSTEM). Decided by which
+    /// pipe the request came in on, and by nothing the client says or
+    /// presents: Windows itself refuses to open the administrators' pipe
+    /// for anyone else.
+    ///
+    /// It used to be decided by impersonating the client and looking at
+    /// its token, on either pipe. A review (2026-11-27) pointed out that
+    /// a client can present a token that only identifies someone, without
+    /// being them, and that such a token of an administrator's can be come
+    /// by; whether that works on this Windows was not tested. The pipe a
+    /// request arrived on cannot be borrowed.
     pub(crate) elevated: bool,
 }
 
@@ -154,33 +162,6 @@ fn read_line(pipe: HANDLE) -> Option<String> {
             return None;
         }
     }
-}
-
-/// Whether the program at the other end runs as an elevated administrator.
-/// Call after reading from the pipe. The client lets us identify it, not
-/// act as it.
-fn caller(pipe: HANDLE) -> Caller {
-    let mut elevated = 0i32;
-    // SAFETY: impersonation is undone before returning; the token handle
-    // is closed; the SID buffer is the documented maximum size.
-    unsafe {
-        if ImpersonateNamedPipeClient(pipe) != 0 {
-            let mut token: HANDLE = std::ptr::null_mut();
-            let opened = OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, 1, &mut token);
-            RevertToSelf();
-            if opened != 0 {
-                let mut sid = [0u8; 68];
-                let mut size = sid.len() as u32;
-                if CreateWellKnownSid(WinBuiltinAdministratorsSid, std::ptr::null_mut(), sid.as_mut_ptr().cast(), &mut size) != 0 {
-                    // True only if the group is enabled in the token: an
-                    // administrator who is not elevated does not count.
-                    CheckTokenMembership(token, sid.as_mut_ptr().cast(), &mut elevated);
-                }
-                CloseHandle(token);
-            }
-        }
-    }
-    Caller { elevated: elevated != 0 }
 }
 
 /// Send one reply line. False if the client has gone or the write was
@@ -357,7 +338,7 @@ fn serve_one(
     let request = parse(&line);
     if !matches!(request, Ok(Request::Watch)) || !ordinary {
         let reply = match request {
-            Ok(request) => handler(request, caller(slot.pipe.0)),
+            Ok(request) => handler(request, Caller { elevated: !ordinary }),
             Err(_) => Response::Refused("request not understood".into()),
         };
         limit(true);
