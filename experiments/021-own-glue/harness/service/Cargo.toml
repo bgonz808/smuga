@@ -40,6 +40,14 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 anyhow = "1"
+# The interface libtelio's crates log through. Named here only for the
+# small listener in src/telio_log.rs; it is in the build regardless.
+# release_max_level_warn: messages below a warning are not compiled into
+# a release build at all, in our code or libtelio's (features of one
+# crate apply to every user of it in the build). Measured: the listener
+# with every level compiled in made the service 127 KB larger; see the
+# README.
+tracing = { version = "0.1", default-features = false, features = ["std", "release_max_level_warn"] }
 windows-sys = { version = "0.61", features = [
   "Win32_Foundation",
   "Win32_NetworkManagement_IpHelper",

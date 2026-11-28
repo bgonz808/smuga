@@ -17,4 +17,9 @@ target-dir = "../../../target"
 # /Brepro: the linker otherwise stamps the time of the build (and a
 # random identifier) into the program, so two builds of the same source
 # differ by a few bytes. With it, they are the same file.
-rustflags = ["-C", "target-feature=+crt-static", "-C", "link-arg=/DEPENDENTLOADFLAG:0x800", "-C", "control-flow-guard=yes", "-C", "link-arg=/Brepro"]
+# chacha20_force_soft, poly1305_force_soft: those two libraries carry
+# versions for AVX2 and SSE2 processors beside the plain one and pick at
+# run time. We encrypt a handful of packets per key exchange in the
+# program (the tunnel's traffic is the kernel driver's), so the plain
+# version alone is kept: smaller before faster, as with blake3.
+rustflags = ["-C", "target-feature=+crt-static", "-C", "link-arg=/DEPENDENTLOADFLAG:0x800", "-C", "control-flow-guard=yes", "-C", "link-arg=/Brepro", "--cfg", "chacha20_force_soft", "--cfg", "poly1305_force_soft"]

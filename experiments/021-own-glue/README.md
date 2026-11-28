@@ -822,3 +822,83 @@ decision is written. For the winhttp build today: RUSTSEC-2026-0592,
 the crate the script says "under investigation" and gives the reason:
 "not affected" there is a person's judgement. OpenVEX 0.2.0 as I
 understand the specification; not yet checked with a validator.
+
+## Build scripts and macro crates read; libtelio's messages heard; what "compiled in" costs (2026-11-27)
+
+**The 21 build scripts and 20 macro crates** were examined by a
+reviewer that had not seen them. Nothing was rated a concern: no network
+use, no downloads, no encoded data, nothing unrelated to building. All
+21 build scripts were read in full; the 20 macro crates (34,000 lines)
+were searched by pattern and the hits read, not read line by line. For
+all 38 crates from crates.io the downloaded archive matches the lock
+file's checksum and the unpacked files match the archive. Four notes:
+
+- **`libc`'s build script runs `emcc.bat` from PATH** on every Windows
+  build, to ask a compiler we do not have for its version. Harmless
+  unless something by that name is on PATH.
+- **`neptun`'s runs `git` from PATH** (known).
+- **A helper of `num_enum`'s macro starts `cargo locate-project`** from
+  inside the compiler and reads the workspace's Cargo.toml. It is what
+  the helper is for; it is the one macro path that does more than
+  rewrite code.
+- **`ring` links 13 prebuilt object files**; their assembly sources sit
+  beside them but nothing checks that they match.
+
+Not examined: the helper crates `cc` and `find-msvc-tools` (which find
+and start Microsoft's compiler), and the C and assembly that `ring` and
+`blake3` compile.
+
+**libtelio's warnings and errors now reach our log**
+(`harness/service/src/telio_log.rs`, about 60 lines of logic): a
+listener on the `tracing` interface, in place of the six-crate
+`tracing-subscriber`. Keys and private addresses are replaced before
+writing, lines are cut to 300 characters, and at most 30 a minute are
+written. `telio_log=0` in `data\options` switches it off. Tested on
+made-up events; what libtelio really says has not been seen yet.
+
+**What that costs, and what it showed.** Service size:
+
+| | bytes |
+|---|---|
+| no listener (before) | 1,125,376 |
+| listener, no messages compiled in | 1,135,104 |
+| errors only | 1,160,192 |
+| warnings and errors (chosen for now) | 1,203,712 |
+| every level | 1,252,352 |
+
+With no listener the compiler had been removing all of libtelio's
+message formatting, having worked out that no message could ever be
+delivered. That was 127 KB we were not paying for by accident, not by
+decision, and any change that registered a listener would have brought
+it back. The level is now fixed in the manifest
+(`release_max_level_warn`): messages below a warning are not compiled
+into a release build, in our code or libtelio's.
+
+**Plain versions of two ciphers** (`chacha20_force_soft`,
+`poly1305_force_soft`): 13 KB less. They otherwise carry AVX2 and SSE2
+versions and choose at run time; the program encrypts a handful of
+packets per key exchange, the tunnel's traffic being the kernel
+driver's. Service now 1,189,888 bytes. This changes which code performs
+the exchange's encryption: not yet run.
+
+**Standard library rebuilt for size** (`./build.sh small-std`), measured
+again before the listener went in: 1,021,440 against 1,125,376, so
+still 104 KB.
+
+**"Not compiled in" against "never run"**, for what has been called out:
+
+| | State |
+|---|---|
+| Meshnet encryption (`crypto_box`) | not compiled: removed by rule |
+| netsh | not compiled: removed by rule |
+| slog, nix and the rest of the Unix-only libraries | not built for Windows: removed by rule |
+| The in-program WireGuard adapter in telio-wg | not compiled on Windows: libtelio's own condition |
+| Messages below a warning | not compiled: manifest setting |
+| `url` | not in this build |
+| telio-model's meshnet types, telio-network-monitors | no function of theirs is in the program, by the linker's choice, not by a rule |
+| Adapter set-up in telio-wg (routes, metric, MTU monitor) | compiled in and running |
+| Link detection | compiled in and running, wanted |
+
+A caution learned while checking this: a list of the functions in the
+program can mislead. `configure_interface` does not appear in it, and is
+there all the same, merged into its one caller.
