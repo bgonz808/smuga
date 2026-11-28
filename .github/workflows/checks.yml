@@ -1,0 +1,37 @@
+# Runs the same script a person runs by hand: experiments/021-own-glue/check.sh.
+# No check is defined here; this file only prepares the runner.
+#
+# Every action is pinned to a commit, not a tag: a tag can be moved to
+# different code after we have read it.
+name: checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    # Mondays 09:00 UTC: a new advisory can concern code that has not changed.
+    - cron: "0 9 * * 1"
+  workflow_dispatch:
+
+# The token this workflow gets can read the repository and nothing else.
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  deps:
+    name: dependencies
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        with:
+          tool: cargo-deny@0.20.2,cargo-vet@0.10.3
+      - run: experiments/021-own-glue/check.sh deps
