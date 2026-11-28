@@ -1278,3 +1278,27 @@ Not done. Moving those three files to windows-sys by rule would take
 sixty call sites in the code that creates the adapter (the two crates
 differ in how handles, strings and errors are typed), so it wants its
 own plan and a connect test, not a quick rule.
+
+**The `windows` crate, measured, and left in** (same day). Asked whether
+taking it out is worth the risk of rewriting adapter code:
+
+- downloaded: 114 MB for `windows`, under 1 MB for its nine companions;
+- at build time: none of the ten has a build script or a prebuilt file;
+  two are macro crates (windows-implement, windows-interface), which are
+  compiled, and run only where their macros are used (not checked);
+- in the program: 78 bytes attributed to `windows` and 949 to
+  windows-result, by cargo bloat. Code the compiler merged into
+  telio-wg's functions is counted there instead.
+
+So the cost is review surface and two macro crates, not code in a SYSTEM
+service. Not worth changing the code that creates the adapter for. Left
+as it is, by decision.
+
+Seen on the way: the `wireguard-nt` wrapper crate (Nord's, from git)
+carries three copies of `wireguard.dll` in its package. They are
+downloaded and not used: the program loads the one build.sh copies from
+`third_party/nord-bins`, after checking its hash.
+
+The list inside each program (`cargo audit bin`) names every crate in
+the dependency tree, these included. It says what could have influenced
+the build, not what code is in it: it cannot show "not compiled in".
