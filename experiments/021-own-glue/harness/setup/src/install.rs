@@ -157,9 +157,14 @@ fn start_tray_as_desktop_user() -> Result<()> {
     Ok(())
 }
 
+/// The options `install` takes. Passed on to the elevated half as
+/// they are, so only these exact words are.
+pub(crate) const OPTIONS: [&str; 2] = ["--without-key", "--few-privileges"];
+
 pub(crate) fn elevate(argument: &str) -> Result<()> {
     let exe = wide(&std::env::current_exe()?.to_string_lossy());
-    let (verb, argument) = (wide("runas"), wide(argument));
+    let options: Vec<String> = std::env::args().skip(2).filter(|a| OPTIONS.contains(&a.as_str())).collect();
+    let (verb, argument) = (wide("runas"), wide(&[&[argument.to_owned()][..], &options[..]].concat().join(" ")));
     // SAFETY: zeroed is valid for this struct; the strings outlive the
     // call; the process handle is closed after the wait.
     unsafe {
@@ -340,6 +345,37 @@ fn describe(service: &Handle) {
     // SAFETY: a plain struct that outlives the call.
     let ok = unsafe { ChangeServiceConfig2W(service.0, SERVICE_CONFIG_SERVICE_SID_INFO, (&own as *const SERVICE_SID_INFO).cast()) != 0 };
     log::event("install", if ok { "the service has its own identity beside SYSTEM" } else { "the service's own identity could not be set" });
+    few_privileges(service);
+}
+
+/// A trial, on only with `install --few-privileges`: tell Windows which
+/// privileges the service needs, so that it starts the service without
+/// the others. As installed otherwise, the service has every privilege
+/// SYSTEM has (act as part of the operating system, debug any program,
+/// take ownership of anything, and some thirty more), and uses few.
+///
+/// Which few is not established. This list is a first guess: pass
+/// through folders (every program needs it), load a driver (WireGuard's)
+/// and make objects all sessions can see (Windows' own libraries do).
+/// If the guess is short, the adapter will not come up. To go back:
+/// `smuga-setup uninstall`, then `install` without the option
+/// (removing the registration is what clears the list).
+const FEW_PRIVILEGES: [&str; 3] = ["SeChangeNotifyPrivilege", "SeLoadDriverPrivilege", "SeCreateGlobalPrivilege"];
+
+fn few_privileges(service: &Handle) {
+    if !std::env::args().any(|a| a == "--few-privileges") {
+        return;
+    }
+    // Names one after another, each ended by a NUL, the list by one more.
+    let mut list: Vec<u16> = FEW_PRIVILEGES.iter().flat_map(|name| name.encode_utf16().chain(std::iter::once(0))).collect();
+    list.push(0);
+    let wanted = SERVICE_REQUIRED_PRIVILEGES_INFOW { pmszRequiredPrivileges: list.as_mut_ptr() };
+    // SAFETY: a plain struct pointing at a list that outlives the call.
+    let ok = unsafe { ChangeServiceConfig2W(service.0, SERVICE_CONFIG_REQUIRED_PRIVILEGES_INFO, (&wanted as *const SERVICE_REQUIRED_PRIVILEGES_INFOW).cast()) != 0 };
+    log::event(
+        "install",
+        &if ok { format!("a trial: the service is started with these privileges only: {}", FEW_PRIVILEGES.join(", ")) } else { format!("the privilege list could not be set: {}", std::io::Error::last_os_error()) },
+    );
 }
 
 pub(crate) fn install() -> Result<()> {

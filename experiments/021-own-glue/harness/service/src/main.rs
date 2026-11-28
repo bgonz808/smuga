@@ -24,6 +24,7 @@ mod helpers;
 #[path = "../../shared/http.rs"]
 mod http;
 mod history;
+mod intact;
 // Shared with the set-up program; each uses its part.
 #[path = "../../shared/keys.rs"]
 #[allow(dead_code)]
@@ -127,6 +128,19 @@ fn start() -> Result<(mpsc::Sender<Command>, std::thread::JoinHandle<()>)> {
     let _ = rustls::crypto::ring::default_provider().install_default();
 
     let shared = new_shared();
+    // Looked at, reported, not repaired: see intact.rs.
+    let damage = intact::problems();
+    if damage.is_empty() {
+        log::event("installation", "as the set-up program left it (key folder's permissions; set-up program present)");
+    } else {
+        for problem in &damage {
+            log::event("warning", &format!("installation: {problem}"));
+        }
+        if let Ok(mut s) = shared.lock() {
+            s.notices += 1;
+            s.last_notice = Some((s.notices, format!("The installation needs attention: {}. Run smuga-setup install again.", damage.join("; "))));
+        }
+    }
     let (tx, rx) = mpsc::channel();
     let for_worker = shared.clone();
     let worker = std::thread::Builder::new().name(WORKER.into()).spawn(move || worker::run(rx, for_worker))?;

@@ -1,4 +1,6 @@
+advapi32.dll!ConvertSecurityDescriptorToStringSecurityDescriptorW
 advapi32.dll!ConvertStringSecurityDescriptorToSecurityDescriptorW
+advapi32.dll!GetNamedSecurityInfoW
 advapi32.dll!OpenSCManagerW
 advapi32.dll!OpenServiceW
 advapi32.dll!QueryServiceStatus

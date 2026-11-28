@@ -6,9 +6,9 @@
 //! is a Windows "process mitigation policy": once set it cannot be taken
 //! off again for the life of the process, by us or by anyone inside it.
 //!
-//! Applied in service mode only. The same program run as `install`,
-//! `uninstall` or `unblock` has to raise the elevation prompt and start
-//! the tray, so it sets none of this.
+//! Installing and removing are another program's work (`setup/`), which
+//! sets none of this: it has to raise the elevation prompt and start the
+//! tray.
 //!
 //! Each was first tried in a throwaway process (2026-11-27): all six
 //! could be set by a process on itself, and with the first in place
@@ -18,8 +18,8 @@
 //!
 //! - "Microsoft-signed libraries only": wireguard.dll is signed by
 //!   WireGuard, not Microsoft.
-//! - "No window-system calls": refused once user32 is loaded, and the
-//!   install half of this program imports it.
+//! - "No window-system calls" is not among the six but can be asked
+//!   for: see `NO_WINDOW_SYSTEM` below.
 //! - "Strict handle checks": turns any use of a stale handle into a
 //!   crash, with no audit mode to find such uses first. With the kill
 //!   switch holding, a crash is an outage.
@@ -32,6 +32,7 @@
 use windows_sys::Win32::System::Threading::{
     GetCurrentProcess, GetProcessMitigationPolicy, ProcessChildProcessPolicy, ProcessDynamicCodePolicy,
     ProcessExtensionPointDisablePolicy, ProcessFontDisablePolicy, ProcessImageLoadPolicy, ProcessRedirectionTrustPolicy,
+    ProcessSystemCallDisablePolicy,
     SetProcessMitigationPolicy, PROCESS_MITIGATION_POLICY,
 };
 
@@ -57,6 +58,20 @@ const LIMITS: [(&str, PROCESS_MITIGATION_POLICY, u32); 6] = [
     ("loads no outside fonts", ProcessFontDisablePolicy, 0x1),
 ];
 
+/// "No window-system calls": the process gives up the part of Windows
+/// that draws and takes input (win32k), a large and often-attacked part
+/// of the kernel that a service drawing nothing has no use for.
+///
+/// Possible since 2026-11-28, when the installer left this program and
+/// took user32 out of its import table. Not on by default: Windows'
+/// device-installation library (setupapi) and wireguard.dll name user32
+/// and the shell among the libraries they load at first use, and what
+/// they do when those cannot work has not been seen. That path is the
+/// one that creates the adapter. On only with `no_window_system=1` in
+/// `data\options`, until a connect has been run with it, on a computer
+/// that already has the driver and on one that has not.
+const NO_WINDOW_SYSTEM: (&str, PROCESS_MITIGATION_POLICY, u32) = ("makes no window-system calls", ProcessSystemCallDisablePolicy, 0x1);
+
 /// Set every limit and say in the log which are in place. A limit that
 /// cannot be set is reported and the service carries on without it.
 pub(crate) fn apply() {
@@ -66,7 +81,8 @@ pub(crate) fn apply() {
         return;
     }
     let (mut set, mut failed) = (Vec::new(), Vec::new());
-    for (name, policy, bits) in LIMITS {
+    let asked = crate::net::flag("no_window_system").then_some(NO_WINDOW_SYSTEM);
+    for (name, policy, bits) in LIMITS.into_iter().chain(asked) {
         let mut now = 0u32;
         // SAFETY: each of these policies is one 32-bit set of flags; the
         // buffers are that size and outlive the calls.
