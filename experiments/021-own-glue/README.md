@@ -521,3 +521,39 @@ runtime linked in, since the flag is added beside the others.
 Also checked: `cargo audit bin` reads the dependency list embedded in
 each built program (service 216 crates, tray 15) and finds no advisory
 in either.
+
+## Supply chain work of 2026-11-27 (evening)
+
+**`wireguard.dll` is checked before it is trusted.**
+`harness/service/src/verify.rs` holds the SHA-256 of the one file we
+chose (0.10.1, x64). `install` checks the file it is about to copy; the
+service checks the installed file before loading it, and refuses to
+start on any other. The hash is narrower than "signed by WireGuard" on
+purpose: an older signed file with a known flaw would pass a signature
+check. The signature (valid, WireGuard LLC, timestamped) is checked by
+`build.sh`, which also refuses to build if `third_party`'s copy is not
+the file the constant names. Tested: the hash function against the
+standard value for "abc"; another file is refused. Not yet run as
+installed.
+
+**Reviews of dependencies (`cargo vet`)**, in `harness/supply-chain/`.
+With the published reviews of Mozilla, Google, the Bytecode Alliance,
+ISRG, Zcash and Embark imported: 70 crates fully reviewed by one of
+them, 1 partly, 267 recorded as exemptions (unread, accepted as the
+starting point). How new versions are taken from here on is
+`docs/dev/decisions/0011-dependency-updates.md`, with `url` 2.5.9 read
+as its worked example.
+
+**One script for the checks**: `./check.sh` (`deps`, `test`,
+`programs`). GitHub runs the same script on every push and each Monday
+(`.github/workflows/checks.yml`, which defines no check of its own).
+Today it runs `deps` there, on Linux; first run passed. `test` and
+`programs` need the Windows build on the runner, not yet set up.
+
+**Two builds give the same file.** Built twice, the second time from
+nothing in another folder: the service differed in 20 bytes and the tray
+in 23, the build time and an identifier the linker stamps in. With
+`/Brepro` (in `harness/.cargo/config.toml`) both programs are
+byte-identical across the two builds. Tried on this computer only, with
+both builds at the same folder path; another computer is the real test,
+which the path shortening above was needed for.

@@ -14,4 +14,7 @@ target-dir = "../../../target"
 # control-flow-guard: Windows checks, at each indirect call in our code
 # and our dependencies' code, that the target is a real function start.
 # The standard library comes prebuilt without those checks.
-rustflags = ["-C", "target-feature=+crt-static", "-C", "link-arg=/DEPENDENTLOADFLAG:0x800", "-C", "control-flow-guard=yes"]
+# /Brepro: the linker otherwise stamps the time of the build (and a
+# random identifier) into the program, so two builds of the same source
+# differ by a few bytes. With it, they are the same file.
+rustflags = ["-C", "target-feature=+crt-static", "-C", "link-arg=/DEPENDENTLOADFLAG:0x800", "-C", "control-flow-guard=yes", "-C", "link-arg=/Brepro"]
