@@ -1344,3 +1344,36 @@ Two things learned from it:
 - `RegDeleteTreeW`, `SetupDiCallClassInstaller` (removing a device) and
   `VirtualProtect` are there and I cannot yet say from where and when
   each is called. Owed.
+
+**The three imports, traced** (same day).
+
+- `SetupDiCallClassInstaller`: libtelio, `WindowsNativeWg::
+  cleanup_orphaned_devices` (`adapter/windows_native_wg.rs:348`), called
+  at every adapter start, before the adapter is created. It lists every
+  device made by the WireGuard software enumerator (`SWD\WireGuard`) on
+  the computer and removes each one that has the "has a problem" flag,
+  or whose status cannot be read. Its own comment calls it a port of
+  WireGuard-NT's `AdapterCleanupOrphanedDevices`. **It is not limited to
+  our adapter.** Any product that uses the WireGuard-NT driver makes its
+  devices under the same enumerator. This is against the project's rule
+  (we report other products' adapters and never remove them). Not yet
+  changed: see below.
+- `RegDeleteTreeW`: the `winreg` crate, for libtelio's
+  `cleanup_pool_guid_netcfg` (same file, line 499), called from the
+  function above. It deletes four registry keys of network settings for
+  each of seven identifiers derived from our adapter's name, and only
+  when the key's own `PnpInstanceID` begins `SWD\WIREGUARD\`. Bounded to
+  ours.
+- `VirtualProtect`: not libtelio. It is in the tray's table too (no
+  libtelio there), and nowhere in the Rust standard library's source or
+  in ours. By elimination the C runtime that is linked in; not traced to
+  the object file.
+
+Open, for the owner: what to do about the first. Not known here: whether
+a device the user has disabled carries that flag (Microsoft's
+documentation says a disabled device has problem code 22; no disabled
+device on this computer to look at), and how often another product's
+WireGuard device is in a problem state in practice. A narrower version
+is possible by rule: libtelio derives our adapter's identifiers from its
+name (a pool of eight), and a device's instance id contains its
+identifier, so the removal could be kept to those eight.
