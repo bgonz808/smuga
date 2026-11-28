@@ -1415,3 +1415,40 @@ problem device here to try it on.
 - [ ] another product's WireGuard device in a problem state: left
       alone, and the warning appears in the log. Needs such a device:
       the VM.
+
+## What the running programs hold open (2026-11-28)
+
+`scripts/handles.ps1`, run elevated once (it only reads), service
+`f4d8cd8` idle and not connected: 179 handles.
+
+| Type | Count | Named ones |
+|---|---|---|
+| type 56 (no name obtainable; cannot be copied, as ETW registrations cannot) | 70 | |
+| Event | 36 | none |
+| File | 13 | `data\service.log`; the System32 folder; 11 pipes or devices (not asked their names: asking a pipe can wait for ever) |
+| Thread pool and timers (WaitCompletionPacket, IRTimer, IoCompletion, TpWorkerFactory) | 25 | |
+| Registry key | 8 | `HKLM` twice; `...\Microsoft\Ole`; `Image File Execution Options`; `Nls\Sorting\Versions`; `Session Manager`; `.DEFAULT\...\Classes\Local Settings` and `...\Software\Microsoft` under it |
+| Semaphore, Mutant | 12 | `SM0:<pid>:304:WilStaging_02` and its two semaphores, in the global namespace |
+| Thread | 4 | |
+| ALPC Port | 4 | |
+| Directory, WindowStation, Desktop, SchedulerSharedData | 6 | `\BaseNamedObjects`, `\KnownDlls` |
+| Token | 1 | (tokens have no name) |
+
+What this says:
+
+- no handle to another process, and no section (shared memory);
+- the only file of ours held open is the log;
+- every named object is one Windows' own libraries make. None is ours,
+  so there is none of ours for another program to open or to create
+  first. (The pipes are ours; their permissions are set in `pipe.rs`.)
+- not explained: the one token. Our service code opens none while
+  running.
+- a guess, not checked: the `Ole` key, the `Classes\Local Settings` keys
+  and the `WilStaging` objects are what COM's libraries open, and COM's
+  libraries are in the service because of the `windows` crate's error
+  type (see the import table). The list of libraries loaded in the
+  service would settle it; it needs another elevated read.
+
+The tray (248 handles, readable without elevation): about a dozen of
+its 21 registry keys are certificate stores and network settings, held
+by the libraries behind its one HTTPS request (the country list).
