@@ -1564,3 +1564,109 @@ does for `wireguard.dll`, and a person starts the set-up program. Being
 restarted if it dies is Windows' job (set at install). To build: the
 service reporting a damaged installation in its status, and the tray
 offering the set-up program for it.
+
+## Eight things that needed no network (2026-11-28)
+
+**Bans** (`harness/deny.toml`). The crates the rules took out
+(telio-core, telio-network-monitors, if-addrs, crypto_box, slog,
+num_enum, proc-macro-crate, strum, tracing-subscriber,
+crossbeam-channel, ip_network_table) are banned, and `ring` is allowed
+only under rustls. An update of libtelio, or a rule that stops
+matching, now fails `./check.sh deps` instead of bringing one back
+unseen. Tried: a ban on a crate that is in the tree failed the check.
+
+**The standard library's own dependencies.** `./check.sh programs` now
+runs `cargo audit` on the lock file that comes with the compiler's
+source: 50 crates, no advisory today. Advisories only: they are still
+outside cargo-deny's source and licence checks and cargo-vet.
+
+**An update watch** (`./check.sh updates`, `scripts/updates.sh`; weekly
+on GitHub, where a failure is the notice). First run:
+
+- libtelio: v8.1.1 is the newest tag;
+- NepTUN: **v3.0.8 exists**; we build from v3.0.6, the one libtelio
+  v8.1.1 names;
+- the WireGuard-NT wrapper: **v1.6.0 exists**; we build from v1.5.0,
+  likewise;
+- 76 changes to the lock file on offer from crates.io.
+
+What changed in those two has not been read. Moving ahead of what
+libtelio itself pins is a decision.
+
+**"No window-system calls"** (`harden.rs`), on only with
+`no_window_system=1` in `data\options`. Why not by default, from the
+import tables of Windows' own files (read with `scripts/imports.py`):
+setupapi.dll names user32 (27 functions) and gdi32 among the libraries
+it loads at first use, newdev.dll user32 (43) and the shell, and
+wireguard.dll loads setupapi, ole32 and the shell at first use. That is
+the path that installs the driver and creates the adapter, and what
+those do when the window system is refused has not been seen.
+
+**Fewer privileges** (`smuga-setup install --few-privileges`), a trial.
+Tells Windows to start the service with three privileges
+(SeChangeNotify, SeLoadDriver, SeCreateGlobal) in place of everything
+SYSTEM has. The three are a first guess. The way back is uninstall and
+install.
+
+**The service looks at its installation** (`intact.rs`) at start: the
+key folder's permissions are SYSTEM and administrators only with
+nothing inherited, and the set-up program is beside it. It says so in
+the log either way, and if something is wrong, once as a notice in the
+tray, telling the person to run the set-up program. It repairs
+nothing. The comparison is against what Windows itself writes for such
+a folder (a test makes one with `icacls` and reads it back): Windows
+writes `D:PAI(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)`, not the
+`D:P(...SY)(...BA)` the set-up program passes in, so an exact
+comparison would have reported every sound installation as damaged.
+Two imports added to the service, both for reading (250 now).
+
+**What uninstall leaves** (read, and looked at on this computer; no
+uninstall was run):
+
+| Left behind | Whose | Note |
+|---|---|---|
+| `%LOCALAPPDATA%\smuga\dev\nordlynx-key.dpapi` | each user who set it up | **a second copy of the private key**, protected to the user and not to SYSTEM and administrators: any program running as that user can ask Windows to decrypt it. `install` copies it to the service's folder and leaves it. It is how a reinstall finds the key |
+| `%LOCALAPPDATA%\smuga\` (tray log, recent places, country list) | each user | says where the user has connected |
+| the "start at sign-in" entry | each user who turned it on | points at a program that is gone |
+| the WireGuard kernel driver (`wireguard.sys`, service `WireGuard`) | Windows, shared | installed by wireguard.dll at first use. Other WireGuard-NT products use the same driver, so removing it is not ours to do unasked |
+| Windows' own records (device-install log) | Windows | |
+
+Removed by uninstall: the service's registration, every firewall rule
+with the sublayer and provider, and the install folder with the log,
+settings and the service's copy of the key. An elevated uninstall runs
+as one user and cannot simply reach the others' folders and settings.
+
+**The one token in the service.** Not answered. `scripts/handles.ps1`
+now says of a token whose it is and whether it is the process's own or
+one standing in for somebody else; that takes an elevated run.
+
+Seen while at it: the service's handles went from 179 to 265 between
+two reads, with no connection in between. One HTTPS request had been
+made (the six-hourly clock check), and the growth is in semaphores,
+registry keys and one section: what the tray shows for the same reason,
+Windows' HTTP and certificate libraries staying open after first use.
+Expected to stay there and not grow; a third read would show.
+
+## Waiting for the owner (kept in one place)
+
+Each needs a prompt, the network, or a second computer:
+
+- [ ] install with `smuga-setup.exe`; then the loaded-libraries and
+      handles reads again, elevated (shell and window system gone from
+      the service? whose is the token? do the handles stay at about 265?)
+- [ ] connect and disconnect on that build: 41 and 50 filters; the menu
+      (country click-through, ticks); "installation: as the set-up
+      program left it" in the log; no libtelio warning about a device
+      that is not ours
+- [ ] link detection: the two runs (`link_on_network_change=1`)
+- [ ] a traced session: everything the service touches over a connect,
+      an idle stretch and a disconnect
+- [ ] `no_window_system=1`, then a connect; and on a computer without
+      the driver (VM)
+- [ ] `install --few-privileges`, then a connect (VM first)
+- [ ] damage the installation on purpose (open the key folder to
+      users): the warning and the notice appear (VM)
+- [ ] tamper tests again with a `tamper-test` build
+- [ ] VM: install by a standard user with an administrator's password;
+      uninstall from the built and from the installed copy; another
+      product's WireGuard device in a problem state

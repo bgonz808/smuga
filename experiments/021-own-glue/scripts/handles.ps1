@@ -8,7 +8,8 @@
 # its objects takes an elevated run. A type whose name is not found is
 # shown by its number (Windows numbers them per version); the largest
 # such group in any process is normally ETW registrations, which cannot
-# be copied to be asked their name.
+# be copied to be asked their name. A token is shown with whose it is
+# and of which kind, since tokens have no names.
 $src = @'
 using System; using System.Collections.Generic; using System.Runtime.InteropServices;
 public class SmugaHandles {
@@ -19,6 +20,16 @@ public class SmugaHandles {
  [DllImport("kernel32")] static extern IntPtr GetCurrentProcess();
  [DllImport("kernel32")] static extern bool CloseHandle(IntPtr h);
  [DllImport("kernel32")] static extern int GetFileType(IntPtr h);
+ [DllImport("advapi32")] static extern bool GetTokenInformation(IntPtr t, int c, IntPtr b, int l, out int r);
+ [DllImport("advapi32", CharSet=CharSet.Unicode)] static extern bool ConvertSidToStringSidW(IntPtr sid, out IntPtr s);
+ [DllImport("kernel32")] static extern IntPtr LocalFree(IntPtr p);
+ // Whose token, and of which kind: a token has no name, and the question
+ // for a service is whether it is its own or somebody else's.
+ static string Token(IntPtr t){ IntPtr b=Marshal.AllocHGlobal(512); int r; string s="";
+  if(GetTokenInformation(t,1,b,512,out r)){ IntPtr str; if(ConvertSidToStringSidW(Marshal.ReadIntPtr(b),out str)){ s="user "+Marshal.PtrToStringUni(str); LocalFree(str);} } else s="(cannot be asked: no query right on this handle)";
+  if(GetTokenInformation(t,8,b,512,out r)) s+=Marshal.ReadInt32(b)==1?", primary (a process's own)":", impersonation (standing in for someone)";
+  if(GetTokenInformation(t,9,b,512,out r)) s+=", level "+Marshal.ReadInt32(b);
+  Marshal.FreeHGlobal(b); return s; }
  static string UStr(IntPtr p){ int len=(ushort)Marshal.ReadInt16(p); IntPtr buf=Marshal.ReadIntPtr(p,8); return (buf==IntPtr.Zero||len==0)?"":Marshal.PtrToStringUni(buf,len/2); }
  public static Dictionary<int,string> TypeNames=new Dictionary<int,string>();
  // One row per handle: type number | name | access mask.
@@ -35,7 +46,7 @@ public class SmugaHandles {
      if(NtQueryObject(dup,2,nb,8192,out rr)==0) TypeNames[ti]=UStr(nb);
      string t=TypeNames.ContainsKey(ti)?TypeNames[ti]:"";
      // Asking a pipe for its name can wait for ever: not asked.
-     if(t=="File" && GetFileType(dup)!=1) name="(pipe or device)"; else if(NtQueryObject(dup,1,nb,8192,out rr)==0) name=UStr(nb);
+     if(t=="Token") name=Token(dup); else if(t=="File" && GetFileType(dup)!=1) name="(pipe or device)"; else if(NtQueryObject(dup,1,nb,8192,out rr)==0) name=UStr(nb);
      CloseHandle(dup); }
    rows.Add(ti+"|"+name+"|0x"+access.ToString("X")); }
   Marshal.FreeHGlobal(nb); Marshal.FreeHGlobal(b); if(proc!=IntPtr.Zero) CloseHandle(proc); return rows; }
