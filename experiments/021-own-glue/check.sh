@@ -12,7 +12,11 @@
 #                         each built program, and what each can ask
 #                         Windows for against the recorded list (after
 #                         ./build.sh winhttp)
-#   ./check.sh            all three
+#   ./check.sh updates    is there a newer libtelio, NepTUN or wrapper
+#                         than the one pinned? (asks GitHub; not part
+#                         of "all", since a new release upstream is not
+#                         a fault in what we have)
+#   ./check.sh            the first three
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 "$here/scripts/fetch-libtelio.sh"
@@ -40,12 +44,18 @@ programs() {
     "$python" -I "$here/scripts/imports.py" check "$here/built/winhttp/smuga-service.exe" "$here/harness/imports-service.txt"
     "$python" -I "$here/scripts/imports.py" check "$here/built/winhttp/smuga-tray.exe" "$here/harness/imports-tray.txt"
     "$python" -I "$here/scripts/imports.py" check "$here/built/winhttp/smuga-setup.exe" "$here/harness/imports-setup.txt"
+    # The standard library is compiled into the programs (build.sh), and
+    # has dependencies of its own that are in no lock file of ours and
+    # so not in the list inside each program. Advisories against them,
+    # from the lock file that comes with the compiler's source.
+    cargo audit --file "$(cd "$here/harness" && rustc --print sysroot)/lib/rustlib/src/rust/library/Cargo.lock"
 }
 
 case "${1:-all}" in
 deps) deps ;;
 test) "$here/build.sh" test ;;
 programs) programs ;;
+updates) "$here/scripts/updates.sh" ;;
 all)
     (deps)
     "$here/build.sh" test

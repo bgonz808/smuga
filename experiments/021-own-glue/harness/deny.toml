@@ -34,6 +34,23 @@ deny = [
     # TLS must not bring in a second cryptography library or OpenSSL.
     { crate = "openssl-sys" },
     { crate = "aws-lc-sys" },
+    # Taken out of libtelio by rules.toml. An update of libtelio, or a
+    # rule that stops matching, must not bring one back unnoticed: the
+    # check fails and a person decides.
+    { crate = "telio-core", reason = "we use libtelio's adapter and key exchange, not its core" },
+    { crate = "telio-network-monitors", reason = "removed by rule: its network monitor is not used" },
+    { crate = "if-addrs", reason = "came with telio-network-monitors" },
+    { crate = "crypto_box", reason = "removed by rule: meshnet encryption" },
+    { crate = "slog", reason = "removed by rule: Unix-only logging" },
+    { crate = "num_enum", reason = "removed by rule: unused derives; its macro helper ran cargo" },
+    { crate = "proc-macro-crate", reason = "ran `cargo locate-project` from inside the compiler" },
+    { crate = "strum", reason = "removed by rule: unused derives" },
+    { crate = "tracing-subscriber", reason = "replaced by the small listener in telio_log.rs" },
+    { crate = "crossbeam-channel", reason = "removed by rule: NepTUN's device part" },
+    { crate = "ip_network_table", reason = "removed by rule: NepTUN's device part" },
+    # ring is in the own-tls build for rustls and nowhere else. NepTUN
+    # used it until rules.toml gave it the RustCrypto cipher.
+    { crate = "ring", wrappers = ["rustls", "rustls-webpki"], reason = "only TLS may use ring; NepTUN no longer does" },
 ]
 
 [licenses]

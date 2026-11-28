@@ -39,6 +39,19 @@ jobs:
           tool: cargo-deny@0.20.2,cargo-vet@0.10.3
       - run: experiments/021-own-glue/check.sh deps
 
+  updates:
+    # Weekly and on request only: a newer release upstream is news, not
+    # a fault in a push. A failure here is how the owner hears of one.
+    name: newer releases upstream
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: experiments/021-own-glue/check.sh updates
+
   build:
     name: build and test (Windows)
     runs-on: windows-latest
