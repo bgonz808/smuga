@@ -307,7 +307,7 @@ fn make_dir(path: &Path, sddl: Option<&str>) -> Result<()> {
 /// it again: after 2 s, then 5 s, then every 10 s. The count of failures
 /// starts again after an hour without one.
 fn describe(service: &Handle) {
-    let mut text = wide("smuga proof of concept (experiment 021): VPN tunnel and kill switch. If the internet stays blocked: smuga-setup unblock. Remove with: smuga-service uninstall");
+    let mut text = wide("smuga proof of concept (experiment 021): VPN tunnel and kill switch. If the internet stays blocked: smuga-setup unblock. Remove with: smuga-setup uninstall");
     let description = SERVICE_DESCRIPTIONW { lpDescription: text.as_mut_ptr() };
     let mut actions = [
         SC_ACTION { Type: SC_ACTION_RESTART, Delay: 2_000 },
