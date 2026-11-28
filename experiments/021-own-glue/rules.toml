@@ -5,6 +5,9 @@
 
 # The libtelio commit these rules were written against.
 commit = "0fc0172a"
+# The NepTUN commit (tag v3.0.6, the one libtelio v8.1.1 names) for the
+# rules that say `tree = "neptun"`.
+neptun_commit = "ce185155"
 
 [[rule]]
 name = "dns-flush-native"
@@ -470,4 +473,99 @@ strum.workspace = true
 """
 replace = """
 # smuga: strum is not named here (experiment 021, rules.toml).
+"""
+
+# --- NepTUN: the key exchange's part only ------------------------------
+#
+# NepTUN is Nord's WireGuard written in Rust. libtelio uses it in two
+# ways: as a whole WireGuard running in the program (the `device` part,
+# compiled for Unix systems only), and, in telio-pq, as the WireGuard
+# handshake and encryption (`noise`) under which the post-quantum key is
+# fetched from the server. On Windows only the second is compiled.
+#
+# cargo fetched NepTUN from Nord's repository, where rules could not
+# reach it. scripts/fetch-neptun.sh now puts the same commit in
+# third_party/, the first rule points libtelio at that copy, and the
+# others remove what the Windows build compiled or ran for nothing: the
+# build script that started `git`, and six libraries only the `device`
+# part uses.
+#
+# The patched tree no longer builds NepTUN for other systems.
+
+[[rule]]
+name = "neptun-from-third-party"
+why = """
+Use the copy in third_party/, at the commit the tag named, and do not
+ask for the `device` part (compiled for Unix only).
+"""
+file = "Cargo.toml"
+find = """
+neptun = { git = "https://github.com/NordSecurity/neptun.git", tag = "v3.0.6", features = [
+  "device",
+] }
+"""
+replace = """
+# smuga: the copy in third_party, without `device` (experiment 021, rules.toml).
+neptun = { path = "../neptun-v3.0.6/neptun" }
+"""
+
+[[rule]]
+name = "neptun-build-script"
+why = """
+The build script runs `git log` (whichever `git` is first on PATH) to
+put the commit into a start-up message of the `device` part. Nothing
+compiled for Windows reads the result.
+"""
+tree = "neptun"
+file = "neptun/Cargo.toml"
+find = """
+edition = "2018"
+build = "build.rs"
+"""
+replace = """
+edition = "2018"
+# smuga: no build script (experiment 021, rules.toml). "false" and not
+# just the line removed: cargo runs a build.rs it finds beside the
+# manifest unless told not to.
+build = false
+"""
+
+[[rule]]
+name = "neptun-device-libraries"
+why = """
+crossbeam-channel, libc, ip_network and ip_network_table are used by
+the `device` part only (libc also by Unix clock code). `untrusted` is
+used by nothing in the crate.
+"""
+tree = "neptun"
+file = "neptun/Cargo.toml"
+find = """
+crossbeam-channel = "0.5.15"
+hex = { version = "0.4" }
+untrusted = "0.9.0"
+libc = { version = "0.2", default-features = false }
+parking_lot = "0.12"
+tracing =  { version = "0.1.44", default-features = false }
+ip_network = "0.4.1"
+ip_network_table = "0.2.0"
+"""
+replace = """
+# smuga: five libraries of the `device` part are not named here (rules.toml).
+hex = { version = "0.4" }
+parking_lot = "0.12"
+tracing =  { version = "0.1.44", default-features = false }
+"""
+
+[[rule]]
+name = "neptun-num-cpus"
+why = """
+Used by the `device` part only.
+"""
+tree = "neptun"
+file = "neptun/Cargo.toml"
+find = """
+num_cpus = "1.17.0"
+"""
+replace = """
+# smuga: num_cpus is not named here (rules.toml).
 """

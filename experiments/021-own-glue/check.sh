@@ -14,6 +14,7 @@
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 "$here/scripts/fetch-libtelio.sh"
+"$here/scripts/fetch-neptun.sh"
 
 deps() {
     # The lock file describes libtelio as built, that is, with the

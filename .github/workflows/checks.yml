@@ -59,6 +59,7 @@ jobs:
       - name: fetch what the build is made from
         run: |
           experiments/021-own-glue/scripts/fetch-libtelio.sh
+          experiments/021-own-glue/scripts/fetch-neptun.sh
           experiments/021-own-glue/scripts/fetch-wireguard.sh
           (cd experiments/021-own-glue/harness && rustup toolchain install)
           experiments/021-own-glue/build.sh fetch

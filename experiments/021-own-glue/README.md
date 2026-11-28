@@ -960,3 +960,75 @@ by hand first. Added to the tests owed.
 - `neptun`'s build script (runs `git`): neptun comes from Nord's
   repository, not from the vendored tree, so rules.toml cannot reach
   it. It would need its own vendored copy.
+
+## NepTUN brought into third_party, and cut to the key exchange's part (2026-11-27)
+
+NepTUN (Nord's WireGuard in Rust) was fetched by cargo from Nord's
+repository, where rules.toml could not reach it. On Windows the only
+thing compiled from it is `noise`, the WireGuard handshake and
+encryption under which telio-pq fetches the post-quantum key. Its
+other half, a whole WireGuard running in the program, is for Unix.
+
+- `scripts/fetch-neptun.sh` puts the commit libtelio's tag named
+  (`ce185155`) in `third_party/neptun-v3.0.6`. `check.sh` and the
+  GitHub workflow call it.
+- `slim.py` takes rules for more than one tree (`tree = "neptun"`).
+- Four rules: libtelio uses the copy, without the `device` feature; the
+  build script is off; six libraries of the `device` part are not
+  named.
+
+Measured (winhttp build):
+
+- service: 179 crates (was 184), 1,186,816 bytes (was 1,187,328);
+- both programs: 177 crates, 18 build scripts (was 20);
+- gone: `crossbeam-channel`, `crossbeam-utils` (a build script),
+  `ip_network`, `ip_network_table` and its helper; NepTUN's own build
+  script, the one that started `git`;
+- `cargo vet`: 229 exemptions (was 234); 12 tests pass; both checks
+  pass.
+
+No source file compiled for Windows changed: manifests only. Not run:
+the key exchange has not been tried with this build.
+
+**The allowlist earned its keep.** My first version of the rule removed
+the line `build = "build.rs"`. cargo runs a `build.rs` it finds beside
+the manifest whether or not it is named, so the script would still have
+run. `cargo deny` refused the build ("has a build script but is not
+allowed to have one") because I had taken NepTUN off the allowlist in
+the same change. The rule now says `build = false`.
+
+### Still there, and why
+
+- `libc`: telio-sockets uses it on Windows (`setsockopt`). Its build
+  script's `emcc.bat` note stands.
+- `ring`: NepTUN's handshake and session use it for ChaCha20-Poly1305,
+  and nothing else in the service uses `ring`. NepTUN also carries the
+  RustCrypto `chacha20poly1305` crate (for its cookie messages).
+  Moving the handshake to that crate would drop `ring`, `untrusted`,
+  and `ring`'s build (C and assembly compiled, 13 prebuilt objects
+  linked). It would also replace the most-reviewed cipher code in the
+  program with another implementation, in the key exchange. Not done:
+  the owner's decision.
+
+### Review of our own code for reductions
+
+A separate read of the service's sources (tests and the tray not read;
+no sizes measured). Its judgement: close to minimal for what it does;
+all it found comes to about 200 lines of 5,500 and perhaps 5 to 8 KB.
+Worth doing for the kill switch's readability more than for size:
+
+1. `Policy::outbound_only` is never set: the field and six branches in
+   wfp.rs can go.
+2. `KillSwitch::install` writes out rules that `permit_endpoint` and the
+   adapter conditions already build; `engage` hand-writes a transaction
+   that `transaction()` covers.
+3. helpers.rs has unused items under `#![allow(dead_code)]`.
+4. "Is the kill switch engaged" is worked out in six places in
+   worker.rs.
+5. About 90 `log::event(kind, &format!(..))` sites format twice and
+   write the file in several small pieces.
+6. `wide()` is defined four times; LUID-to-GUID three times; security
+   descriptor set-up three times.
+
+None of it is done yet. Each is checked against the code before it is
+changed.

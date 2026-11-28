@@ -143,14 +143,6 @@ criteria = "safe-to-deploy"
 version = "0.2.17"
 criteria = "safe-to-deploy"
 
-[[exemptions.crossbeam-channel]]
-version = "0.5.17"
-criteria = "safe-to-deploy"
-
-[[exemptions.crossbeam-utils]]
-version = "0.8.23"
-criteria = "safe-to-deploy"
-
 [[exemptions.crypto-common]]
 version = "0.1.7"
 criteria = "safe-to-deploy"
@@ -341,18 +333,6 @@ criteria = "safe-to-deploy"
 
 [[exemptions.idna_adapter]]
 version = "1.2.2"
-criteria = "safe-to-deploy"
-
-[[exemptions.ip_network]]
-version = "0.4.1"
-criteria = "safe-to-deploy"
-
-[[exemptions.ip_network_table]]
-version = "0.2.0"
-criteria = "safe-to-deploy"
-
-[[exemptions.ip_network_table-deps-treebitmap]]
-version = "0.5.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.ipnet]]
