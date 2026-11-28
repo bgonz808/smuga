@@ -659,3 +659,35 @@ headers over three seeds: no panic. Changed on the way, from reading:
   of nineteen digits would have overflowed).
 
 None of this has been run as installed yet.
+
+## Build scripts, and two dependencies dropped (2026-11-27)
+
+A crate's `build.rs` is a program run on the build computer with the
+builder's rights. `scripts/build_scripts.py` lists every one among the
+crates the two programs are built from and sorts them by pattern (starts
+programs, network, files, environment, encoded data). It is a first
+sorting to say which need reading; a hostile script could hide from it.
+
+Of 214 crates, 24 have a build script and 20 are macro crates (which
+also run at build time, inside the compiler, and were not examined).
+
+- 10 of the 24 match no pattern.
+- 11 start a program, and for each the command line was read: it is the
+  compiler itself, asked for its version or to try compiling a few
+  lines (`anyhow`, `libc`, `proc-macro2`, `quote`, `rustversion`,
+  `serde`, `serde_core`, `syn`, `thiserror` twice, `zmij`).
+- `ring` and `blake3` compile C or assembly through Microsoft's
+  compiler (`blake3` not in our `small` build, though its script runs).
+- **`neptun` (Nord's, from git) runs `git log`**, by bare name from
+  PATH, to put its commit into the program. Harmless in what it asks,
+  but it is the one script that starts a program other than the
+  compiler. A candidate for a rule in `rules.toml`.
+- The one "network" match is an address in an error message.
+
+Not done: reading all 24 in full, and the 20 macro crates.
+
+**Dropped:** `tracing` and `tracing-subscriber` as direct dependencies
+of the service. Nothing in our code used either. Six crates left the
+lock file (`tracing-subscriber`, `tracing-log`, `nu-ansi-term`,
+`sharded-slab`, `thread_local`, `valuable`); the service is built from
+211 crates, was 216. `tracing` itself stays: libtelio's crates use it.
