@@ -1929,6 +1929,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "smuga-setup"
+version = "0.0.0"
+dependencies = [
+ "anyhow",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "smuga-tray"
 version = "0.0.0"
 dependencies = [

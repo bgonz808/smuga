@@ -39,6 +39,7 @@ programs() {
     python="$(command -v python || command -v python3)"
     "$python" -I "$here/scripts/imports.py" check "$here/built/winhttp/smuga-service.exe" "$here/harness/imports-service.txt"
     "$python" -I "$here/scripts/imports.py" check "$here/built/winhttp/smuga-tray.exe" "$here/harness/imports-tray.txt"
+    "$python" -I "$here/scripts/imports.py" check "$here/built/winhttp/smuga-setup.exe" "$here/harness/imports-setup.txt"
 }
 
 case "${1:-all}" in

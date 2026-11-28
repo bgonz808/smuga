@@ -522,7 +522,7 @@ fn mend_dns(s: &Session, told: bool) -> Mend {
 /// Without it, and with the kill switch wanted, the rules go in after
 /// the tunnel as before.
 fn connect(conn: u32, pick: &net::Pick, held: &mut Option<wfp::KillSwitch>, wanted: bool, limit: Duration) -> Result<Session> {
-    let key = helpers::load_machine_key()?.context("no key installed; run `smuga-service install`")?;
+    let key = helpers::load_machine_key()?.context("no key installed; run `smuga-setup install`")?;
     crate::history::server(&pick.hostname);
     let mut tunnel = net::Tunnel::create(key)?;
     log::event("adapter", &format!("conn={conn} created '{}'", net::ADAPTER_NAME));

@@ -18,26 +18,19 @@ use std::{
     net::{Ipv4Addr, SocketAddrV4},
     os::windows::ffi::OsStrExt,
     path::PathBuf,
-    sync::{atomic::{AtomicBool, Ordering}, Mutex},
+    sync::atomic::{AtomicBool, Ordering},
 };
 
-use anyhow::{bail, Result};
+use anyhow::Result;
 use windows_sys::{
     core::GUID,
-    Win32::{
-        Foundation::HANDLE,
-        NetworkManagement::WindowsFilteringPlatform::*,
-    },
+    Win32::{Foundation::HANDLE, NetworkManagement::WindowsFilteringPlatform::*},
 };
 
-/// Identifies our sublayer. Arbitrary, fixed.
-const SUBLAYER: GUID = GUID::from_u128(0x7d0c3a52_91b4_4e0e_a3a8_5d1f6b2c0008);
-/// Marks everything we add. Arbitrary, fixed; `netsh wfp show filters`
-/// lists it on each filter.
-const PROVIDER: GUID = GUID::from_u128(0x7d0c3a52_91b4_4e0e_a3a8_5d1f6b2c0018);
-const ALREADY_EXISTS: u32 = 0x8032_0009;
-const SUBLAYER_NOT_FOUND: u32 = 0x8032_0007;
-const PROVIDER_NOT_FOUND: u32 = 0x8032_0005;
+// Finding and removing our rules is in a file shared with the set-up
+// program (`shared/wfp_engine.rs`).
+pub(crate) use crate::wfp_engine::{leftover, purge};
+use crate::wfp_engine::{check, forget, open_engine, our_filters, purge_in, transaction, wide, ALREADY_EXISTS, OURS, PROVIDER, SUBLAYER};
 
 const WEIGHT_BLOCK: u8 = 1;
 const WEIGHT_PERMIT: u8 = 10;
@@ -53,8 +46,6 @@ const IPPROTO_ICMPV6: u8 = 58;
 /// and _CODE are aliases of these in the Windows headers).
 const ICMP_TYPE: GUID = FWPM_CONDITION_IP_LOCAL_PORT;
 const ICMP_CODE: GUID = FWPM_CONDITION_IP_REMOTE_PORT;
-const RPC_C_AUTHN_DEFAULT: u32 = 0xFFFF_FFFF;
-
 // Being told when a rule of ours is removed
 //
 // Our rules can be removed by anything with administrator rights: another
@@ -64,7 +55,6 @@ const RPC_C_AUTHN_DEFAULT: u32 = 0xFFFF_FFFF;
 // has not itself taken away: an id leaves the list before we delete the
 // rule, so the only removals that match are somebody else's.
 
-static OURS: Mutex<Vec<u64>> = Mutex::new(Vec::new());
 static DISTURBED: AtomicBool = AtomicBool::new(false);
 
 /// Called by Windows, on a thread of its own, for every filter removed
@@ -85,15 +75,6 @@ unsafe extern "system" fn filter_changed(_context: *mut core::ffi::c_void, chang
 /// Whether a rule of ours was reported removed since the last call.
 pub(crate) fn disturbed() -> bool {
     DISTURBED.swap(false, Ordering::SeqCst)
-}
-
-fn forget(id: Option<u64>) {
-    if let Ok(mut ids) = OURS.lock() {
-        match id {
-            Some(id) => ids.retain(|i| *i != id),
-            None => ids.clear(),
-        }
-    }
 }
 
 /// What is allowed out while the kill switch is engaged.
@@ -130,17 +111,6 @@ pub(crate) struct KillSwitch {
     armed: bool,
     /// The subscription to removals; null if it could not be made.
     watch: HANDLE,
-}
-
-fn wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(std::iter::once(0)).collect()
-}
-
-fn check(what: &str, status: u32) -> Result<()> {
-    if status != 0 {
-        bail!("{what} failed with WFP error 0x{status:08X}");
-    }
-    Ok(())
 }
 
 fn cond_u8(field: GUID, v: u8) -> FWPM_FILTER_CONDITION0 {
@@ -197,125 +167,6 @@ const OUT6: GUID = FWPM_LAYER_ALE_AUTH_CONNECT_V6;
 const IN4: GUID = FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4;
 const IN6: GUID = FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V6;
 const LAYERS: [GUID; 4] = [OUT4, OUT6, IN4, IN6];
-
-fn same(a: &GUID, b: &GUID) -> bool {
-    a.data1 == b.data1 && a.data2 == b.data2 && a.data3 == b.data3 && a.data4 == b.data4
-}
-
-/// An ordinary (not dynamic) session: what it adds stays when it closes.
-fn open_engine() -> Result<HANDLE> {
-    let mut session_name = wide("smuga");
-    // SAFETY: plain-data struct; all-zero is valid before we fill it in.
-    let mut session: FWPM_SESSION0 = unsafe { std::mem::zeroed() };
-    session.displayData.name = session_name.as_mut_ptr();
-    let mut engine: HANDLE = std::ptr::null_mut();
-    // SAFETY: all pointers outlive the call.
-    check("FwpmEngineOpen0", unsafe {
-        FwpmEngineOpen0(std::ptr::null(), RPC_C_AUTHN_DEFAULT, std::ptr::null(), &session, &mut engine)
-    })?;
-    Ok(engine)
-}
-
-/// Ids of every filter carrying our provider, whoever added it and
-/// whenever: this run, a run that died, or an older version.
-fn our_filters(engine: HANDLE) -> Result<Vec<u64>> {
-    let mut handle: HANDLE = std::ptr::null_mut();
-    // SAFETY: valid engine; a null template enumerates every filter.
-    check("FwpmFilterCreateEnumHandle0", unsafe {
-        FwpmFilterCreateEnumHandle0(engine, std::ptr::null(), &mut handle)
-    })?;
-    let mut found = Vec::new();
-    let result = loop {
-        let mut entries: *mut *mut FWPM_FILTER0 = std::ptr::null_mut();
-        let mut count = 0u32;
-        // SAFETY: valid handles and out-parameters.
-        let status = unsafe { FwpmFilterEnum0(engine, handle, 256, &mut entries, &mut count) };
-        if status != 0 {
-            break check("FwpmFilterEnum0", status);
-        }
-        for i in 0..count as usize {
-            // SAFETY: the engine returned `count` valid pointers.
-            let f = unsafe { &**entries.add(i) };
-            // SAFETY: a non-null provider key points at a GUID owned by the entry.
-            if !f.providerKey.is_null() && same(unsafe { &*f.providerKey }, &PROVIDER) {
-                found.push(f.filterId);
-            }
-        }
-        // SAFETY: the array came from FwpmFilterEnum0.
-        unsafe { FwpmFreeMemory0(&mut entries as *mut _ as *mut *mut core::ffi::c_void) };
-        if count < 256 {
-            break Ok(());
-        }
-    };
-    // SAFETY: valid handles.
-    unsafe { FwpmFilterDestroyEnumHandle0(engine, handle) };
-    result?;
-    Ok(found)
-}
-
-/// Delete every filter of ours and our sublayer. Call inside a
-/// transaction. Returns how many filters went.
-fn purge_in(engine: HANDLE) -> Result<usize> {
-    let ids = our_filters(engine)?;
-    // These removals are our own.
-    forget(None);
-    for id in &ids {
-        // SAFETY: valid engine handle.
-        check("FwpmFilterDeleteById0", unsafe { FwpmFilterDeleteById0(engine, *id) })?;
-    }
-    // SAFETY: valid engine handle and key.
-    match unsafe { FwpmSubLayerDeleteByKey0(engine, &SUBLAYER) } {
-        0 | SUBLAYER_NOT_FOUND => Ok(ids.len()),
-        status => check("FwpmSubLayerDeleteByKey0", status).map(|()| 0),
-    }
-}
-
-fn transaction<T>(engine: HANDLE, body: impl FnOnce() -> Result<T>) -> Result<T> {
-    // SAFETY: valid engine handle.
-    check("FwpmTransactionBegin0", unsafe { FwpmTransactionBegin0(engine, 0) })?;
-    match body() {
-        Ok(value) => {
-            // SAFETY: valid engine handle with an open transaction.
-            check("FwpmTransactionCommit0", unsafe { FwpmTransactionCommit0(engine) })?;
-            Ok(value)
-        }
-        Err(e) => {
-            // SAFETY: valid engine handle with an open transaction.
-            unsafe { FwpmTransactionAbort0(engine) };
-            Err(e)
-        }
-    }
-}
-
-/// How many filters of ours are installed right now. More than none at
-/// service start means the last run ended without releasing them.
-pub(crate) fn leftover() -> Result<usize> {
-    let engine = open_engine()?;
-    let found = our_filters(engine).map(|ids| ids.len());
-    // SAFETY: the handle is valid and closed exactly once.
-    unsafe { FwpmEngineClose0(engine) };
-    found
-}
-
-/// Remove everything of ours, in one transaction: filters, sublayer and,
-/// with `provider`, the provider too (uninstall). Safe to run twice.
-pub(crate) fn purge(provider: bool) -> Result<usize> {
-    let engine = open_engine()?;
-    let result = transaction(engine, || {
-        let gone = purge_in(engine)?;
-        if provider {
-            // SAFETY: valid engine handle and key.
-            match unsafe { FwpmProviderDeleteByKey0(engine, &PROVIDER) } {
-                0 | PROVIDER_NOT_FOUND => {}
-                status => check("FwpmProviderDeleteByKey0", status)?,
-            }
-        }
-        Ok(gone)
-    });
-    // SAFETY: the handle is valid and closed exactly once.
-    unsafe { FwpmEngineClose0(engine) };
-    result
-}
 
 impl KillSwitch {
     /// Install the policy in one transaction, replacing whatever of ours
@@ -610,6 +461,7 @@ impl Drop for KillSwitch {
 
 /// A test, for an administrator: delete one of our rules from outside
 /// the service, as another program might. Returns the rule's id.
+#[cfg(feature = "fault-injection")]
 pub(crate) fn drop_one() -> Result<Option<u64>> {
     let engine = open_engine()?;
     let result = our_filters(engine).and_then(|ids| match ids.first() {

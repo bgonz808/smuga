@@ -1,6 +1,6 @@
 # Standalone workspace: an experiment, never a dependency of the product.
 [workspace]
-members = ["service", "tray"]
+members = ["service", "setup", "tray"]
 resolver = "2"
 
 [workspace.package]

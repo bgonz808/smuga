@@ -30,7 +30,7 @@ use windows_sys::Win32::{
     },
 };
 
-use crate::{helpers, install_dir, log, verify, wfp, wide, DATA_DIR, DISPLAY_NAME, SECRET_SDDL, SERVICE_NAME};
+use crate::{install_dir, keys, log, verify, wfp, wide, DATA_DIR, DISPLAY_NAME, SECRET_SDDL, SERVICE_NAME};
 
 /// Run this program again elevated with the same argument and wait.
 /// The tray's hidden window (`tray.rs`), by its class name.
@@ -307,7 +307,7 @@ fn make_dir(path: &Path, sddl: Option<&str>) -> Result<()> {
 /// it again: after 2 s, then 5 s, then every 10 s. The count of failures
 /// starts again after an hour without one.
 fn describe(service: &Handle) {
-    let mut text = wide("smuga proof of concept (experiment 021): VPN tunnel and kill switch. If the internet stays blocked: smuga-service unblock. Remove with: smuga-service uninstall");
+    let mut text = wide("smuga proof of concept (experiment 021): VPN tunnel and kill switch. If the internet stays blocked: smuga-setup unblock. Remove with: smuga-service uninstall");
     let description = SERVICE_DESCRIPTIONW { lpDescription: text.as_mut_ptr() };
     let mut actions = [
         SC_ACTION { Type: SC_ACTION_RESTART, Delay: 2_000 },
@@ -345,6 +345,13 @@ fn describe(service: &Handle) {
 pub(crate) fn install() -> Result<()> {
     let target = install_dir()?;
     let source = std::env::current_exe()?.parent().context("exe has no folder")?.to_path_buf();
+    // The installed copy of this program can remove the product but not
+    // install it: there is nothing beside it to install but itself.
+    if let (Ok(from), Ok(to)) = (source.canonicalize(), target.canonicalize()) {
+        if from == to {
+            bail!("this is the installed copy; run the smuga-setup that came with the new files");
+        }
+    }
     let manager = manager()?;
     if let Some(existing) = open(&manager) {
         stop(&existing)?;
@@ -360,7 +367,9 @@ pub(crate) fn install() -> Result<()> {
     verify::wireguard_dll(&source.join("wireguard.dll"))?;
     log::event("install", "wireguard.dll is the expected file (SHA-256 matches)");
     let tray_was_running = close_trays();
-    for (file, required) in [("smuga-service.exe", true), ("wireguard.dll", true), ("smuga-tray.exe", false)] {
+    // This program too: it stays as the way to remove the product, and
+    // for `unblock`.
+    for (file, required) in [("smuga-service.exe", true), ("wireguard.dll", true), ("smuga-setup.exe", true), ("smuga-tray.exe", false)] {
         // A service that has just reported "stopped" can hold its own
         // file for a moment longer: try for a few seconds.
         let mut copied = std::fs::copy(source.join(file), target.join(file));
@@ -389,12 +398,14 @@ pub(crate) fn install() -> Result<()> {
     // The key experiment 007 cached is encrypted to the user. We are
     // elevated but still that user, so we can read it and store it again
     // encrypted to the machine, where SYSTEM can read it.
-    match helpers::load_cached_key()? {
-        Some(key) => {
-            helpers::store_machine_key(&key)?;
+    match keys::load_cached_key()? {
+        Some(mut key) => {
+            let stored = keys::store_machine_key(&key);
+            key.fill(0);
+            stored?;
             log::event("install", "key stored for the service");
         }
-        None if helpers::machine_key_path().exists() => log::event("install", "no user key found; keeping the installed one"),
+        None if keys::machine_key_path().exists() => log::event("install", "no user key found; keeping the installed one"),
         // For the virtual machine checks, which hold and resume without
         // ever having a key to connect with.
         None if std::env::args().any(|a| a == "--without-key") => log::event("install", "no key, as asked: connecting will fail"),
@@ -466,10 +477,33 @@ pub(crate) fn uninstall() -> Result<()> {
     // A tray running from the folder would keep it from being removed.
     close_trays();
     let target = install_dir()?;
-    if target.is_dir() {
-        // The key goes with the folder.
-        std::fs::remove_dir_all(&target).with_context(|| format!("cannot remove {}", target.display()))?;
+    if !target.is_dir() {
+        return Ok(());
     }
+    // Run from the installed copy, this program cannot delete its own
+    // file while it runs. Everything else goes now (the key with it);
+    // this file and the folder are handed to Windows to delete at the
+    // next restart.
+    let myself = std::env::current_exe().ok().filter(|exe| exe.parent().and_then(|d| d.canonicalize().ok()) == target.canonicalize().ok());
+    let Some(myself) = myself else {
+        return std::fs::remove_dir_all(&target).with_context(|| format!("cannot remove {}", target.display()));
+    };
+    for entry in std::fs::read_dir(&target).with_context(|| format!("cannot list {}", target.display()))? {
+        let path = entry?.path();
+        if path.file_name() == myself.file_name() {
+            continue;
+        }
+        let removed = if path.is_dir() { std::fs::remove_dir_all(&path) } else { std::fs::remove_file(&path) };
+        removed.with_context(|| format!("cannot remove {}", path.display()))?;
+    }
+    for path in [&myself, &target] {
+        // SAFETY: a NUL-terminated path; no new name means "delete".
+        let queued = unsafe { windows_sys::Win32::Storage::FileSystem::MoveFileExW(wide(&path.to_string_lossy()).as_ptr(), std::ptr::null(), windows_sys::Win32::Storage::FileSystem::MOVEFILE_DELAY_UNTIL_REBOOT) } != 0;
+        if !queued {
+            bail!("cannot queue {} for removal at restart: {}", path.display(), std::io::Error::last_os_error());
+        }
+    }
+    println!("removed everything but this program; Windows deletes it and its folder at the next restart");
     Ok(())
 }
 

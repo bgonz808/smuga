@@ -2,7 +2,8 @@
 # Build experiment 021 on libtelio v8.1.1 (third_party/libtelio-v8.1.1),
 # with the few changes listed in rules.toml.
 #
-#   ./build.sh winhttp     the service on Windows' HTTP client, and the tray
+#   ./build.sh winhttp     the service on Windows' HTTP client, the set-up
+#                          program and the tray
 #   ./build.sh             the service on its own HTTP and TLS, and the tray
 #   ./build.sh test [name] the service's tests
 #   ./build.sh fetch       download the crates in the lock file
@@ -110,14 +111,15 @@ test)
     ;;
 winhttp)
     cargo auditable build "${paths[@]}" "${std[@]}" --locked --offline --release --target $triple -p smuga-tray
+    cargo auditable build "${paths[@]}" "${std[@]}" --locked --offline --release --target $triple -p smuga-setup
     cargo auditable build "${paths[@]}" "${std[@]}" --locked --offline --release --target $triple -p smuga-service --no-default-features --features winhttp,small
     vex_features=(-p smuga-service --no-default-features --features winhttp,small)
-    keep winhttp smuga-service.exe smuga-tray.exe
+    keep winhttp smuga-service.exe smuga-setup.exe smuga-tray.exe
     ;;
 "")
     cargo auditable build "${paths[@]}" "${std[@]}" --locked --offline --release --target $triple
     vex_features=(-p smuga-service)
-    keep own-tls smuga-service.exe smuga-tray.exe
+    keep own-tls smuga-service.exe smuga-setup.exe smuga-tray.exe
     ;;
 *)
     echo "unknown: $1" >&2

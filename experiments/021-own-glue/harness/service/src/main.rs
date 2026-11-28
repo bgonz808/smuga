@@ -2,11 +2,17 @@
 //! SYSTEM, that owns the tunnel, the routes, the firewall rules and the
 //! key, and does what a small set of requests on a named pipe ask.
 //!
-//!   smuga-service install     copy to Program Files, store the key, register and start
-//!   smuga-service uninstall   stop, unregister, remove the files
 //!   smuga-service run         what the service manager starts
 //!
-//! `install` and `uninstall` ask for elevation themselves.
+//! Nothing else. Installing and removing are another program's work
+//! (`setup/`), so that this one, which runs all day as SYSTEM, does not
+//! carry the code or the Windows libraries that needs: the shell, the
+//! window system, starting a program with another user's token.
+//!
+//! Built with the feature `fault-injection` (never for a release) it also
+//! takes `drop-rule`, `drop-route` and `change-dns`: each breaks one
+//! thing the service looks after, from outside it, to see that it
+//! notices and repairs. Run those elevated.
 
 #[allow(dead_code)]
 #[cfg(test)]
@@ -18,12 +24,19 @@ mod helpers;
 #[path = "../../shared/http.rs"]
 mod http;
 mod history;
-mod install;
+// Shared with the set-up program; each uses its part.
+#[path = "../../shared/keys.rs"]
+#[allow(dead_code)]
+mod keys;
+#[allow(dead_code)]
 mod log;
 mod net;
 #[cfg(test)]
 mod neptun_tests;
 mod pipe;
+#[path = "../../shared/place.rs"]
+#[allow(dead_code)]
+mod place;
 #[path = "../../shared/proto.rs"]
 #[allow(dead_code)]
 mod proto;
@@ -31,10 +44,12 @@ mod proto;
 mod telio_log;
 mod verify;
 mod wfp;
+#[path = "../../shared/wfp_engine.rs"]
+#[allow(dead_code)]
+mod wfp_engine;
 mod worker;
 
 use std::{
-    path::PathBuf,
     sync::{
         atomic::{AtomicPtr, Ordering},
         mpsc, Arc, Mutex, OnceLock,
@@ -48,32 +63,8 @@ use windows_sys::Win32::System::Services::*;
 use proto::{Phase, Request, Response, Status};
 use worker::{Command, Shared};
 
-const SERVICE_NAME: &str = "smuga-poc";
-const DISPLAY_NAME: &str = "smuga (proof of concept)";
-const INSTALL_FOLDER: &str = "smuga-poc";
-/// Only SYSTEM and administrators, and nothing inherited from above.
-const SECRET_SDDL: &str = "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)";
-
-static DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
-
-/// Where the log, settings and key live: `data` beside the program. The
-/// program is installed under Program Files, which only administrators
-/// can change.
-pub(crate) fn data_dir() -> PathBuf {
-    DATA_DIR
-        .get_or_init(|| {
-            std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("data"))).unwrap_or_else(|| "data".into())
-        })
-        .clone()
-}
-
-fn wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(std::iter::once(0)).collect()
-}
-
-fn install_dir() -> Result<PathBuf> {
-    Ok(PathBuf::from(std::env::var_os("ProgramFiles").context("ProgramFiles is not set")?).join(INSTALL_FOLDER))
-}
+pub(crate) use place::{data_dir, wide};
+use place::SERVICE_NAME;
 
 /// The two DLL defences from experiment 009: restrict the search path and
 /// preload wireguard.dll from beside the exe by its full path.
@@ -353,19 +344,16 @@ fn main() {
             }));
             run_as_service()
         }
-        "install" | "uninstall" | "unblock" | "drop-rule" | "drop-route" | "change-dns" if !helpers::is_elevated() => install::elevate(&argument),
-        "unblock" => install::unblock(),
-        // A test: remove one rule from outside the service, to see that
-        // it notices and puts the set back.
+        #[cfg(feature = "fault-injection")]
         "change-dns" => net::change_dns().map(|()| log::event("test", "change-dns: set 192.0.2.53 as the tunnel adapter's resolver by hand, from outside the service")),
+        #[cfg(feature = "fault-injection")]
         "drop-route" => net::drop_route().map(|()| log::event("test", "drop-route: removed the tunnel's route for 0.0.0.0/1 by hand, from outside the service")),
+        #[cfg(feature = "fault-injection")]
         "drop-rule" => wfp::drop_one().map(|id| match id {
             Some(id) => log::event("test", &format!("drop-rule: removed filter {id} by hand, from outside the service")),
             None => log::event("test", "drop-rule: no rules of ours are installed"),
         }),
-        "install" => install::install(),
-        "uninstall" => install::uninstall(),
-        _ => Err(anyhow::anyhow!("usage: smuga-service install | uninstall | unblock")),
+        _ => Err(anyhow::anyhow!("this is the service; Windows starts it. To install or remove: smuga-setup")),
     };
     if let Err(e) = result {
         log::event("error", &format!("{argument}: {e:#}"));

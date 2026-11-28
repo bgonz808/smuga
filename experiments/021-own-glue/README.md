@@ -497,7 +497,10 @@ deleted today, and 5 GB here. Now:
   `wireguard.dll`, copied there by `build.sh` and by nothing else. The
   installer is run from there:
 
-      experiments/021-own-glue/built/winhttp/smuga-service.exe install
+      experiments/021-own-glue/built/winhttp/smuga-setup.exe install
+
+  (`smuga-service.exe install` until 2026-11-28, when installing became
+  a program of its own.)
 
 Why the second folder: the kinds of build share one cargo folder, so
 each overwrites the last one's program there. And earlier today a cargo
@@ -1477,3 +1480,72 @@ userenv out of the service, and is also what the "no window-system
 calls" restriction on the service's process needs (on the hardening
 list since experiment 019). That is the largest reduction in sight, and
 the code is already in a file of its own (`install.rs`).
+
+## The installer is a program of its own (2026-11-28)
+
+Asked for by the owner, after the read of the service's loaded
+libraries. Three programs now:
+
+| Program | Bytes | What it is | Crates |
+|---|---|---|---|
+| `smuga-service.exe` | 999,936 (was 1,019,904) | the service; takes `run` and nothing else | 176 |
+| `smuga-setup.exe` | 257,536 | `install`, `uninstall`, `unblock`; elevates itself; runs for a second or two | 4 |
+| `smuga-tray.exe` | 434,688 | unchanged | 15 |
+
+What left the service's import table (26 functions; 248 remain), as
+the import check listed it: everything from shell32, user32 and
+userenv; `CreateProcessWithTokenW`, `DuplicateTokenEx`,
+`OpenProcessToken`, `OpenProcess`; `CreateServiceW`, `DeleteService`,
+`StartServiceW`, `ControlService`, `ChangeServiceConfig2W`; the calls
+that set a folder's permissions; `CryptProtectData` (the service only
+ever decrypts the key); deleting the firewall provider. So the service
+can no longer start a program by any function in its table, open
+another process, touch a token or register a service.
+
+How the source is laid out:
+
+- `harness/setup/` is the new program: `main.rs` and `install.rs`
+  (moved, not rewritten).
+- `harness/shared/` gained what both need: `place.rs` (names and
+  folders), `keys.rs` (the key at rest, as 32 bytes; the service wraps
+  it in libtelio's type), `wfp_engine.rs` (finding and removing our
+  firewall rules; the service's `wfp.rs` builds the rules on top).
+- the set-up program also compiles the service's `log.rs` and
+  `verify.rs` from where they are.
+
+Two things changed in behaviour, both in set-up:
+
+- `install` copies `smuga-setup.exe` to the install folder too, as the
+  way to remove the product and for `unblock`. Run from that installed
+  copy, `install` refuses (there is nothing beside it to install).
+- `uninstall` run from the installed copy cannot delete its own file:
+  it removes everything else and has Windows delete the file and the
+  folder at the next restart.
+
+**Fault injection is a build feature now.** `drop-rule`, `drop-route`
+and `change-dns` break one thing the service looks after, from outside
+it. They are compiled only with the cargo feature `fault-injection`,
+which no release build has: a program that ships must not carry a
+ready-made way to weaken the kill switch. To retest:
+`cargo build -p smuga-service --features fault-injection ...` (under
+the rules; see build.sh), and run the result elevated.
+
+Not done in this step, on purpose:
+
+- the "no window-system calls" restriction on the service's process,
+  which this makes possible. It can break a library that expects the
+  window system, in the tunnel's path, so it wants its own switch and a
+  connect test.
+- "requires administrator" in the set-up program's manifest, which
+  would let Windows raise the prompt and our own elevation code go.
+
+Built; tests and all checks pass. Not installed, so none of this has
+run.
+
+- [ ] install with `smuga-setup.exe`, from an unelevated and an
+      elevated start; the tray comes back
+- [ ] the loaded-libraries read again: no shell32, user32, gdi32,
+      win32u or userenv in the service
+- [ ] connect and disconnect
+- [ ] `smuga-setup unblock`
+- [ ] uninstall from the built copy, and from the installed copy (VM)

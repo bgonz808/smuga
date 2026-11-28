@@ -15,6 +15,11 @@ winhttp = []
 # at run time. `pure` drops the assembly ones but keeps the same four
 # written in Rust, so each is also switched off by name. We hash a few
 # bytes per key exchange. Measured: 46 KB off the service.
+# Never in a release. Adds three commands that break, from outside the
+# service, one thing it looks after (a rule, a route, the resolver), to
+# test that it notices and repairs. A program that ships must not carry
+# a ready-made way to weaken the kill switch.
+fault-injection = []
 small = ["blake3/pure", "blake3/no_avx512", "blake3/no_avx2", "blake3/no_sse41", "blake3/no_sse2"]
 
 [dependencies]
