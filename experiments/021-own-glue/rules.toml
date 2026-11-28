@@ -218,3 +218,80 @@ crypto_box.workspace = true
 """
 replace = """
 """
+
+# --- telio-wg and telio-sockets: dependencies Windows never uses ------
+#
+# telio-wg can drive three kinds of adapter. The one in its own code
+# (`adapter/neptun.rs`, a WireGuard running in the program) is compiled
+# only where the system is not Windows, and so is everything in
+# telio-sockets that uses `nix`. But their manifests name the libraries
+# those parts need for every system, so a Windows build still downloads
+# and compiles them and runs their build scripts, to use nothing from
+# them. These rules take the names out of the manifests. No code that is
+# compiled for Windows changes, except one unused import.
+#
+# The patched tree no longer builds for other systems. We build for x64
+# Windows only.
+
+[[rule]]
+name = "wg-slog-import"
+why = """
+An import nothing in the file uses; the last mention of slog compiled on Windows.
+"""
+file = "crates/telio-wg/src/wg.rs"
+find = """
+use slog::{o, Drain, Logger, Never};
+"""
+replace = """
+"""
+
+[[rule]]
+name = "wg-slog-stdlog"
+why = """
+Used by the in-program adapter only (not compiled on Windows).
+"""
+file = "crates/telio-wg/Cargo.toml"
+find = """
+slog-stdlog = "4.1.1"
+"""
+replace = """
+"""
+
+[[rule]]
+name = "wg-slog"
+why = """
+As above.
+"""
+file = "crates/telio-wg/Cargo.toml"
+find = """
+slog.workspace = true
+"""
+replace = """
+"""
+
+[[rule]]
+name = "wg-nix"
+why = """
+Named and used nowhere in telio-wg.
+"""
+file = "crates/telio-wg/Cargo.toml"
+find = """
+nix.workspace = true
+"""
+replace = """
+"""
+
+[[rule]]
+name = "sockets-nix"
+why = """
+Used only in files compiled for Unix systems (native.rs, protector/linux.rs, protector/apple.rs).
+"""
+file = "crates/telio-sockets/Cargo.toml"
+find = """
+mockall = { workspace = true, optional = true }
+nix.workspace = true
+"""
+replace = """
+mockall = { workspace = true, optional = true }
+# smuga: nix is not named here (experiment 021, rules.toml).
+"""

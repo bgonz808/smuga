@@ -732,3 +732,36 @@ What this does not do: it does not notice an allowed crate's build
 script changing in an update (the update policy's reading of the
 difference is what covers that), and it does not confine a script while
 it runs.
+
+## Second cut: libraries Windows never uses (2026-11-27)
+
+`telio-wg` and `telio-sockets` name, for every system, libraries that
+only their Unix code uses. A Windows build downloaded and compiled them,
+and ran their build scripts, to use nothing from them. Five rules in
+`rules.toml` ("wg-*", "sockets-nix") take the names out of the two
+manifests. No code compiled for Windows changes except one unused
+import.
+
+- Gone from the lock file: `slog`, `slog-scope`, `slog-stdlog`,
+  `arc-swap`, `erased-serde`. No longer compiled for Windows, though
+  still listed for other systems: `nix` and what only it needed.
+- The service is built from 199 crates (was 208), and the two programs
+  together from 197 with 21 build scripts (was 214 and 24). Two names
+  came off the build-script allowlist (`slog`, `nix`).
+- Size is all but unchanged (1,125,376 bytes): unused code was already
+  left out by the linker. What this reduces is what is fetched,
+  compiled and run on the build computer, and what the dependency list
+  has to answer for.
+- The patched tree no longer builds for other systems.
+
+What `telio-wg` is, for the record (8,700 lines): the WireGuard
+interface the rest of libtelio talks to (`wg.rs`, `uapi.rs`); three
+kinds of adapter behind it, of which Windows compiles one, the
+WireGuardNT one (`adapter/windows_native_wg.rs`, with driver and
+service handling in `windows/`); address, route, DNS and MTU set-up for
+the adapter (`windows/tunnel/`); and link detection. Of its Windows
+code we use the adapter and link detection; we set addresses, routes
+and DNS ourselves.
+
+Since the first carve: counts by crate for the service, 216 at the
+start of the day, 199 now. Not yet run as installed.

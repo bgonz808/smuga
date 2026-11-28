@@ -62,8 +62,8 @@ interpreted = "warn"
 include-dependencies = true
 allow-build-scripts = [
     "anyhow", "blake3", "crossbeam-utils", "curve25519-dalek", "generic-array", "getrandom", "libc", "memoffset",
-    "neptun", "nix", "parking_lot_core", "proc-macro2", "quote", "ring", "rustversion", "serde", "serde_core",
-    "serde_json", "slog", "syn", "thiserror", "winapi", "zmij",
+    "neptun", "parking_lot_core", "proc-macro2", "quote", "ring", "rustversion", "serde", "serde_core",
+    "serde_json", "syn", "thiserror", "winapi", "zmij",
     # Windows import libraries, in every build; and four that only the
     # own-TLS build has. Listed so the check passes; not yet read.
     "windows_x86_64_msvc", "rustls", "httparse", "icu_normalizer_data", "icu_properties_data",
