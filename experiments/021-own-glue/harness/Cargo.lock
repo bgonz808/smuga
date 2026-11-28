@@ -1208,7 +1208,6 @@ dependencies = [
  "nix",
  "parking_lot",
  "rand_core 0.6.4",
- "ring",
  "subtle",
  "tracing",
  "x25519-dalek",
@@ -1913,6 +1912,7 @@ version = "0.0.0"
 dependencies = [
  "anyhow",
  "blake3",
+ "neptun",
  "reqwest",
  "rustls",
  "serde",

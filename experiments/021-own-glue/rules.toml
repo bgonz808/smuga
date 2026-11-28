@@ -569,3 +569,177 @@ num_cpus = "1.17.0"
 replace = """
 # smuga: num_cpus is not named here (rules.toml).
 """
+
+# --- NepTUN: one ChaCha20-Poly1305, not two ---------------------------
+#
+# NepTUN encrypts with `ring` (handshake and packets) and also carries
+# the RustCrypto `chacha20poly1305` crate (for the XChaCha20 of cookie
+# replies). On Windows NepTUN is used only for the key exchange, a
+# handful of packets per connection, and nothing else in the `winhttp`
+# build uses ring. These rules give NepTUN's code the five names it
+# takes from ring, written over the RustCrypto cipher, so its handshake
+# and packet code is unchanged. ring, its C and assembly build and its
+# prebuilt objects then leave the build.
+#
+# Checked by a test in the service (`neptun_tests.rs`): the published
+# test vector of RFC 8439 through these very functions, and a full
+# handshake and packets between two NepTUN tunnels.
+#
+# The `own-tls` build still has ring: rustls uses it there.
+
+[[rule]]
+name = "neptun-cipher-names"
+why = """
+The five names NepTUN takes from ring, over the RustCrypto cipher.
+"""
+tree = "neptun"
+file = "neptun/src/noise/session.rs"
+find = """
+use ring::aead::{Aad, LessSafeKey, Nonce, UnboundKey, CHACHA20_POLY1305};
+"""
+replace = """
+// smuga: ring's names over the RustCrypto cipher (experiment 021, rules.toml).
+pub(crate) use plain::{Aad, LessSafeKey, Nonce, UnboundKey, CHACHA20_POLY1305};
+
+pub mod plain {
+    use chacha20poly1305::aead::{AeadInPlace, KeyInit};
+    use chacha20poly1305::ChaCha20Poly1305;
+    use std::convert::TryInto; // edition 2018
+
+    /// As ring's: a failure that says nothing about its cause.
+    #[derive(Debug)]
+    pub struct Unspecified;
+    impl std::fmt::Display for Unspecified {
+        fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str("unspecified")
+        }
+    }
+
+    pub struct Algorithm;
+    pub static CHACHA20_POLY1305: Algorithm = Algorithm;
+
+    pub struct UnboundKey(ChaCha20Poly1305);
+    impl UnboundKey {
+        /// Fails unless the key is 32 bytes.
+        pub fn new(_: &Algorithm, key: &[u8]) -> Result<Self, Unspecified> {
+            ChaCha20Poly1305::new_from_slice(key).map(Self).map_err(|_| Unspecified)
+        }
+    }
+
+    pub struct Nonce([u8; 12]);
+    impl Nonce {
+        pub fn assume_unique_for_key(nonce: [u8; 12]) -> Self {
+            Self(nonce)
+        }
+    }
+
+    pub struct Aad<'a>(&'a [u8]);
+    impl<'a> Aad<'a> {
+        pub fn from(aad: &'a [u8]) -> Self {
+            Self(aad)
+        }
+    }
+
+    pub struct Tag([u8; 16]);
+    impl AsRef<[u8]> for Tag {
+        fn as_ref(&self) -> &[u8] {
+            &self.0
+        }
+    }
+
+    pub struct LessSafeKey(ChaCha20Poly1305);
+    impl LessSafeKey {
+        pub fn new(key: UnboundKey) -> Self {
+            Self(key.0)
+        }
+
+        /// Encrypts `in_out` where it lies and returns the tag.
+        pub fn seal_in_place_separate_tag(&self, nonce: Nonce, aad: Aad<'_>, in_out: &mut [u8]) -> Result<Tag, Unspecified> {
+            let tag = self.0.encrypt_in_place_detached(&nonce.0.into(), aad.0, in_out).map_err(|_| Unspecified)?;
+            Ok(Tag(tag.into()))
+        }
+
+        /// `in_out` is the encrypted text followed by its 16-byte tag.
+        /// The tag is checked before anything is decrypted; on success
+        /// the text, decrypted where it lay, is returned.
+        pub fn open_in_place<'a>(&self, nonce: Nonce, aad: Aad<'_>, in_out: &'a mut [u8]) -> Result<&'a mut [u8], Unspecified> {
+            let text_len = in_out.len().checked_sub(16).ok_or(Unspecified)?;
+            let (text, tag) = in_out.split_at_mut(text_len);
+            let tag: [u8; 16] = (&*tag).try_into().map_err(|_| Unspecified)?;
+            self.0.decrypt_in_place_detached(&nonce.0.into(), aad.0, text, &tag.into()).map_err(|_| Unspecified)?;
+            Ok(text)
+        }
+    }
+}
+"""
+
+[[rule]]
+name = "neptun-cipher-names-public"
+why = """
+So that the service's test can give these functions the published test
+vector. Nothing else uses the name.
+"""
+tree = "neptun"
+file = "neptun/src/noise/mod.rs"
+find = """
+mod session;
+mod timers;
+"""
+replace = """
+mod session;
+mod timers;
+// smuga: for the known-answer test (experiment 021, rules.toml).
+pub use session::plain as plain_cipher;
+"""
+
+[[rule]]
+name = "neptun-handshake-cipher-names"
+why = """
+The handshake takes the same names from the session's module.
+"""
+tree = "neptun"
+file = "neptun/src/noise/handshake.rs"
+find = """
+use ring::aead::{Aad, LessSafeKey, Nonce, UnboundKey, CHACHA20_POLY1305};
+"""
+replace = """
+// smuga: see session.rs (experiment 021, rules.toml).
+use super::session::plain::Unspecified;
+use super::session::{Aad, LessSafeKey, Nonce, UnboundKey, CHACHA20_POLY1305};
+"""
+
+[[rule]]
+name = "neptun-handshake-error-type"
+why = """
+ring's error type, named twice in one function.
+"""
+tree = "neptun"
+file = "neptun/src/noise/handshake.rs"
+find = """
+) -> Result<(), ring::error::Unspecified> {
+    let key = LessSafeKey::new(UnboundKey::new(&CHACHA20_POLY1305, key).map_err(|e| {
+        tracing::error!("Error getting key {}", e);
+        ring::error::Unspecified
+    })?);
+"""
+replace = """
+) -> Result<(), Unspecified> {
+    let key = LessSafeKey::new(UnboundKey::new(&CHACHA20_POLY1305, key).map_err(|e| {
+        tracing::error!("Error getting key {}", e);
+        Unspecified // smuga: was ring's
+    })?);
+"""
+
+[[rule]]
+name = "neptun-ring"
+why = """
+Nothing in NepTUN uses ring after the rules above.
+"""
+tree = "neptun"
+file = "neptun/Cargo.toml"
+find = """
+ring = { version = "0.17.14", default-features = false }
+"""
+replace = """
+# smuga: ring is not named here (experiment 021, rules.toml).
+"""

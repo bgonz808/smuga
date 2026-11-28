@@ -20,6 +20,8 @@ mod http;
 mod history;
 mod log;
 mod net;
+#[cfg(test)]
+mod neptun_tests;
 mod pipe;
 #[path = "../../shared/proto.rs"]
 #[allow(dead_code)]

@@ -1043,3 +1043,47 @@ feature sets build; not installed or run):
 
 Service after these: 1,185,792 bytes (was 1,186,816). Items 2, 4, 5
 and 6 are not done.
+
+## ring taken out of NepTUN (2026-11-28)
+
+Asked for by the owner ("Sure drop ring then. See what we save too").
+
+NepTUN encrypted its handshake and packets with `ring` and carried the
+RustCrypto `chacha20poly1305` crate as well. Five rules
+(`neptun-cipher-*`, `neptun-handshake-*`, `neptun-ring`) define the five
+names NepTUN took from ring over the RustCrypto cipher, in
+`noise/session.rs`. NepTUN's own handshake and packet code is not
+edited: its eleven call sites compile against the new definitions.
+
+| `winhttp` build | before | after |
+|---|---|---|
+| service, bytes | 1,185,792 | 1,127,936 (56.5 KB less) |
+| crates in the two programs | 177 | 175 (`ring`, `untrusted`) |
+| build scripts | 18 | 17 |
+
+Gone with it from that build: ring's build script, which compiled C and
+assembly, and the 13 prebuilt objects in its package that nothing here
+checked.
+
+Checked (`service/src/neptun_tests.rs`, in `./build.sh test`):
+
+- the test vector of RFC 8439, section 2.8.2, through the new
+  definitions themselves: encrypting gives the published text and tag,
+  decrypting gives the plain text back, and a changed bit in the text,
+  the tag or the extra data is refused, as are a 15-byte input and a
+  31-byte key;
+- two NepTUN tunnels shake hands (with a preshared key) and pass a
+  packet each way; a damaged packet and a replayed one are refused.
+
+Not yet shown: a connection to Nord with this build. Both ends of the
+second test are this code; the RFC vector is the evidence for the other
+end. The first key exchange after installing is the proof, and its
+failure would show as "no post-quantum key" in the log, with the tunnel
+not coming up.
+
+What this does not do:
+
+- the `own-tls` build still has ring, because rustls uses it there. So
+  ring stays in `Cargo.lock` and in the cargo-vet list.
+- `cc` is still compiled: blake3 names it as a build dependency, though
+  with our `small` feature its build script compiles nothing.

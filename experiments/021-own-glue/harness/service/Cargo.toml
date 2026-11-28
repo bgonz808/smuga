@@ -71,3 +71,7 @@ windows-sys = { version = "0.61", features = [
   "Win32_UI_Shell",
   "Win32_UI_WindowsAndMessaging",
 ] }
+
+[dev-dependencies]
+# For src/neptun_tests.rs only. telio-pq is what uses it in the service.
+neptun = { path = "../../../../third_party/neptun-v3.0.6/neptun" }
