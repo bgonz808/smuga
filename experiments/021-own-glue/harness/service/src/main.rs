@@ -108,11 +108,13 @@ fn dll_defences() -> Result<()> {
     Ok(())
 }
 
-/// Start the worker and the pipe. Returns the way to stop the worker and
-/// the thread to wait for.
 /// Name of the thread that owns the tunnel and the rules.
 const WORKER: &str = "worker";
 
+type Handler = Arc<dyn Fn(Request, pipe::Caller) -> Response + Send + Sync>;
+
+/// Start the worker and the pipes. Returns the way to stop the worker
+/// and the thread to wait for.
 fn start() -> Result<(mpsc::Sender<Command>, std::thread::JoinHandle<()>)> {
     log::event(
         "start",
@@ -132,8 +134,27 @@ fn start() -> Result<(mpsc::Sender<Command>, std::thread::JoinHandle<()>)> {
     // One cryptography library for TLS: the one WireGuard already uses.
     #[cfg(feature = "own-tls")]
     let _ = rustls::crypto::ring::default_provider().install_default();
+
+    let shared = new_shared();
+    let (tx, rx) = mpsc::channel();
+    let for_worker = shared.clone();
+    let worker = std::thread::Builder::new().name(WORKER.into()).spawn(move || worker::run(rx, for_worker))?;
+    worker::set_waker(tx.clone());
+
+    let (for_handler, commands) = (shared.clone(), Mutex::new(tx.clone()));
+    let handler: Handler = Arc::new(move |request, who| answer(request, who, &for_handler, &commands));
+    let feed = status_feed(shared);
+    for (name, sddl, ordinary) in [(proto::PIPE, pipe::USER_SDDL, true), (proto::PIPE_ADMIN, pipe::ADMIN_SDDL, false)] {
+        serve_or_keep_trying(name, sddl, ordinary, &handler, &feed);
+    }
+    Ok((tx, worker))
+}
+
+/// What the worker writes and the pipes read, as it is before anything
+/// has happened.
+fn new_shared() -> Arc<Mutex<Shared>> {
     let (kill_switch, recover) = worker::load_settings();
-    let shared = Arc::new(Mutex::new(Shared {
+    Arc::new(Mutex::new(Shared {
         phase: Phase::Disconnected,
         session: false,
         at: None,
@@ -150,53 +171,53 @@ fn start() -> Result<(mpsc::Sender<Command>, std::thread::JoinHandle<()>)> {
         version: 1,
         notices: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0),
         last_notice: None,
-    }));
-    let (tx, rx) = mpsc::channel();
-    let for_worker = shared.clone();
-    let worker = std::thread::Builder::new().name(WORKER.into()).spawn(move || worker::run(rx, for_worker))?;
-    worker::set_waker(tx.clone());
-    let shared_for_feed = shared.clone();
-    let commands = Mutex::new(tx.clone());
-    let handler = move |request: Request, who: pipe::Caller| -> Response {
-        let send = |command: Command| match commands.lock().map(|tx| tx.send(command)) {
-            Ok(Ok(())) => Response::Accepted,
-            _ => Response::Refused("the service is stopping".into()),
-        };
-        match request {
-            Request::Status => match shared.lock() {
-                Ok(s) => Response::Status(status_of(&s)),
-                Err(_) => Response::Refused("status not available".into()),
-            },
-            // Answered by the pipe itself, which keeps the connection.
-            Request::Watch => Response::Refused("not on this pipe".into()),
-            Request::Connect { target, label } => {
-                if let proto::Target::Group(group) = &target {
-                    if !proto::GROUPS.contains(&group.as_str()) {
-                        return Response::Refused("unknown server group".into());
-                    }
+    }))
+}
+
+/// The answer to one request from a client. Everything a client can ask
+/// for passes through here: status is read, and the rest becomes a
+/// command for the worker or is refused.
+fn answer(request: Request, who: pipe::Caller, shared: &Mutex<Shared>, commands: &Mutex<mpsc::Sender<Command>>) -> Response {
+    let send = |command: Command| match commands.lock().map(|tx| tx.send(command)) {
+        Ok(Ok(())) => Response::Accepted,
+        _ => Response::Refused("the service is stopping".into()),
+    };
+    match request {
+        Request::Status => match shared.lock() {
+            Ok(s) => Response::Status(status_of(&s)),
+            Err(_) => Response::Refused("status not available".into()),
+        },
+        // Answered by the pipe itself, which keeps the connection.
+        Request::Watch => Response::Refused("not on this pipe".into()),
+        Request::Connect { target, label } => {
+            if let proto::Target::Group(group) = &target {
+                if !proto::GROUPS.contains(&group.as_str()) {
+                    return Response::Refused("unknown server group".into());
                 }
-                send(Command::Connect(target, proto::tidy(&label, 80)))
             }
-            Request::Disconnect => send(Command::Disconnect),
-            Request::Probe => send(Command::Probe),
-            Request::Recover { on } => send(Command::Recover(on)),
-            Request::KillSwitch { on } => {
-                if who.elevated {
-                    send(Command::KillSwitch(on))
-                } else {
-                    log::event("refused", &format!("kill switch {}: the caller is not an elevated administrator", if on { "on" } else { "off" }));
-                    Response::Refused("Changing the kill switch needs an administrator.".into())
-                }
+            send(Command::Connect(target, proto::tidy(&label, 80)))
+        }
+        Request::Disconnect => send(Command::Disconnect),
+        Request::Probe => send(Command::Probe),
+        Request::Recover { on } => send(Command::Recover(on)),
+        Request::KillSwitch { on } => {
+            if who.elevated {
+                send(Command::KillSwitch(on))
+            } else {
+                log::event("refused", &format!("kill switch {}: the caller is not an elevated administrator", if on { "on" } else { "off" }));
+                Response::Refused("Changing the kill switch needs an administrator.".into())
             }
         }
-    };
-    let handler: Arc<dyn Fn(Request, pipe::Caller) -> Response + Send + Sync> = Arc::new(handler);
-    // For `Watch`: wait until the status is not the one the client has,
-    // or until told to stop. No timer: an idle service does not wake.
-    let (for_feed, for_wake) = (shared_for_feed.clone(), shared_for_feed.clone());
-    let feed = Arc::new(pipe::Feed {
+    }
+}
+
+/// For `Watch`: wait until the status is not the one the client has, or
+/// until told to stop. No timer: an idle service does not wake.
+fn status_feed(shared: Arc<Mutex<Shared>>) -> Arc<pipe::Feed> {
+    let for_wake = shared.clone();
+    Arc::new(pipe::Feed {
         next: Box::new(move |seen, stop| {
-            let mut s = for_feed.lock().ok()?;
+            let mut s = shared.lock().ok()?;
             while s.version == seen && !stop.load(Ordering::Relaxed) {
                 s = worker::CHANGED.wait(s).ok()?;
             }
@@ -208,25 +229,24 @@ fn start() -> Result<(mpsc::Sender<Command>, std::thread::JoinHandle<()>)> {
             let _held = for_wake.lock();
             worker::CHANGED.notify_all();
         }),
-    });
-    for (name, sddl, ordinary) in [(proto::PIPE, pipe::USER_SDDL, true), (proto::PIPE_ADMIN, pipe::ADMIN_SDDL, false)] {
-        if let Err(e) = pipe::serve(name, sddl, ordinary, handler.clone(), feed.clone()) {
-            // Most likely another program made a pipe of this name while
-            // we were not running. We do not join it (it could then pose
-            // as us), and we do not give up either: when that program
-            // goes, the name is ours again.
-            log::event("error", &format!("pipe {name}: {e:#}; trying again every 5 s"));
-            let (handler, feed) = (handler.clone(), feed.clone());
-            std::thread::spawn(move || loop {
-                std::thread::sleep(Duration::from_secs(5));
-                if pipe::serve(name, sddl, ordinary, handler.clone(), feed.clone()).is_ok() {
-                    log::event("pipe", &format!("{name} is ours now"));
-                    break;
-                }
-            });
+    })
+}
+
+/// Serve one pipe. If its name cannot be had, most likely another
+/// program made a pipe of this name while we were not running. We do not
+/// join it (it could then pose as us), and we do not give up either:
+/// when that program goes, the name is ours again.
+fn serve_or_keep_trying(name: &'static str, sddl: &'static str, ordinary: bool, handler: &Handler, feed: &Arc<pipe::Feed>) {
+    let Err(e) = pipe::serve(name, sddl, ordinary, handler.clone(), feed.clone()) else { return };
+    log::event("error", &format!("pipe {name}: {e:#}; trying again every 5 s"));
+    let (handler, feed) = (handler.clone(), feed.clone());
+    std::thread::spawn(move || loop {
+        std::thread::sleep(Duration::from_secs(5));
+        if pipe::serve(name, sddl, ordinary, handler.clone(), feed.clone()).is_ok() {
+            log::event("pipe", &format!("{name} is ours now"));
+            break;
         }
-    }
-    Ok((tx, worker))
+    });
 }
 
 /// What clients are told, from what the worker has written.
