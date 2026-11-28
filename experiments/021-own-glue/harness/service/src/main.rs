@@ -337,29 +337,26 @@ fn run_as_service() -> Result<()> {
 const TRAY_CLASS: &str = "smuga-tray-poc";
 const TRAY_FILE: &str = "smuga-tray.exe";
 
-fn tray_is_running() -> bool {
-    // SAFETY: NUL-terminated class name; NULL matches any title.
-    !unsafe { FindWindowW(wide(TRAY_CLASS).as_ptr(), std::ptr::null()) }.is_null()
-}
-
 /// Ask running trays in this session to quit, so their file can be
 /// replaced or removed. One that does not go within three seconds (a
 /// build from before it understood the request) is ended.
-fn close_trays() {
+fn close_trays() -> bool {
+    let mut closed = false;
     for _ in 0..4 {
-        // SAFETY: as in `tray_is_running`; the process handle is closed
+        // SAFETY: NUL-terminated class name, NULL matches any title; the
+        // process handle is closed
         // below; the name buffer and its length are passed together.
         unsafe {
             let window = FindWindowW(wide(TRAY_CLASS).as_ptr(), std::ptr::null());
             if window.is_null() {
-                return;
+                return closed;
             }
             let mut pid = 0u32;
             GetWindowThreadProcessId(window, &mut pid);
             let process = OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
             if process.is_null() {
                 log::event("install", &format!("a tray is running but cannot be opened: {}", std::io::Error::last_os_error()));
-                return;
+                return closed;
             }
             // Anyone can make a window with that class name: only touch
             // a program with the tray's file name.
@@ -370,7 +367,7 @@ fn close_trays() {
             if !named || !path.to_ascii_lowercase().ends_with(&format!("\\{TRAY_FILE}")) {
                 log::event("install", &format!("a window with the tray's class belongs to {path}: left alone"));
                 CloseHandle(process);
-                return;
+                return closed;
             }
             PostMessageW(window, WM_CLOSE, 0, 0);
             if WaitForSingleObject(process, 3000) == 0 {
@@ -381,13 +378,86 @@ fn close_trays() {
                 log::event("install", "the running tray did not close when asked; ended it");
             }
             CloseHandle(process);
+            closed = true;
         }
     }
+    closed
+}
+
+/// Start the tray again after an install, as the person at the desktop.
+///
+/// The installer is elevated, and the tray must not be: it is the
+/// unprivileged side of the pipe. So the tray is started with a copy of
+/// the desktop shell's token (Explorer's), which is that person's
+/// ordinary one, and with their environment. This is also right when a
+/// standard user installed by giving an administrator's password: the
+/// shell is the standard user's.
+///
+/// The file started is the one just installed, by its full path, in a
+/// folder only administrators can change.
+fn start_tray_as_desktop_user() -> Result<()> {
+    use windows_sys::Win32::{
+        Security::{DuplicateTokenEx, SecurityImpersonation, TokenPrimary, TOKEN_ADJUST_DEFAULT, TOKEN_ADJUST_SESSIONID, TOKEN_ASSIGN_PRIMARY, TOKEN_DUPLICATE, TOKEN_QUERY},
+        System::{
+            Environment::{CreateEnvironmentBlock, DestroyEnvironmentBlock},
+            Threading::{CreateProcessWithTokenW, OpenProcessToken, CREATE_UNICODE_ENVIRONMENT, PROCESS_INFORMATION, STARTUPINFOW},
+        },
+        UI::WindowsAndMessaging::GetShellWindow,
+    };
+    let tray = wide(&install_dir()?.join(TRAY_FILE).to_string_lossy());
+    // SAFETY: every handle opened here is closed here; the structs are
+    // valid zeroed; `tray` is NUL-terminated and outlives the call.
+    unsafe {
+        let shell = GetShellWindow();
+        if shell.is_null() {
+            bail!("there is no desktop shell in this session");
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(shell, &mut pid);
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if process.is_null() {
+            bail!("the desktop shell cannot be opened: {}", std::io::Error::last_os_error());
+        }
+        let mut theirs = std::ptr::null_mut();
+        let opened = OpenProcessToken(process, TOKEN_DUPLICATE, &mut theirs);
+        let why = std::io::Error::last_os_error();
+        CloseHandle(process);
+        if opened == 0 {
+            bail!("the desktop shell's token cannot be opened: {why}");
+        }
+        let mut token = std::ptr::null_mut();
+        let rights = TOKEN_QUERY | TOKEN_ASSIGN_PRIMARY | TOKEN_DUPLICATE | TOKEN_ADJUST_DEFAULT | TOKEN_ADJUST_SESSIONID;
+        let copied = DuplicateTokenEx(theirs, rights, std::ptr::null(), SecurityImpersonation, TokenPrimary, &mut token);
+        let why = std::io::Error::last_os_error();
+        CloseHandle(theirs);
+        if copied == 0 {
+            bail!("the desktop shell's token cannot be copied: {why}");
+        }
+        // Their environment, not the installer's (which may be an
+        // administrator's). Without it the tray is not started.
+        let mut environment = std::ptr::null_mut();
+        if CreateEnvironmentBlock(&mut environment, token, 0) == 0 {
+            let why = std::io::Error::last_os_error();
+            CloseHandle(token);
+            bail!("their environment cannot be made: {why}");
+        }
+        let mut startup: STARTUPINFOW = std::mem::zeroed();
+        startup.cb = std::mem::size_of::<STARTUPINFOW>() as u32;
+        let mut made: PROCESS_INFORMATION = std::mem::zeroed();
+        let started = CreateProcessWithTokenW(token, 0, tray.as_ptr(), std::ptr::null_mut(), CREATE_UNICODE_ENVIRONMENT, environment, std::ptr::null(), &startup, &mut made);
+        let why = std::io::Error::last_os_error();
+        DestroyEnvironmentBlock(environment);
+        CloseHandle(token);
+        if started == 0 {
+            bail!("it did not start: {why}");
+        }
+        CloseHandle(made.hThread);
+        CloseHandle(made.hProcess);
+    }
+    Ok(())
 }
 
 fn elevate(argument: &str) -> Result<()> {
-    // Looked at before the elevated half closes it.
-    let tray_was_running = argument == "install" && tray_is_running();
     let exe = wide(&std::env::current_exe()?.to_string_lossy());
     let (verb, argument) = (wide("runas"), wide(argument));
     // SAFETY: zeroed is valid for this struct; the strings outlive the
@@ -409,22 +479,6 @@ fn elevate(argument: &str) -> Result<()> {
         CloseHandle(info.hProcess);
         if code != 0 {
             bail!("the elevated half failed (exit code {code}); the reason is in the service log");
-        }
-    }
-    // Started from here, not from the elevated half, so the tray runs
-    // as the user and not as an administrator.
-    if tray_was_running {
-        let tray = install_dir()?.join(TRAY_FILE);
-        let (verb, file) = (wide("open"), wide(&tray.to_string_lossy()));
-        // SAFETY: NUL-terminated strings; a full path, so nothing is
-        // searched for. A result above 32 means it started.
-        let started = unsafe {
-            windows_sys::Win32::UI::Shell::ShellExecuteW(std::ptr::null_mut(), verb.as_ptr(), file.as_ptr(), std::ptr::null(), std::ptr::null(), 1) as usize > 32
-        };
-        if started {
-            println!("the tray was running: closed, replaced and started again");
-        } else {
-            println!("the tray was closed and replaced but did not start again: {}", std::io::Error::last_os_error());
         }
     }
     Ok(())
@@ -605,7 +659,7 @@ fn install() -> Result<()> {
     // for a SYSTEM service is the one this program was built to use.
     verify::wireguard_dll(&source.join("wireguard.dll"))?;
     log::event("install", "wireguard.dll is the expected file (SHA-256 matches)");
-    close_trays();
+    let tray_was_running = close_trays();
     for (file, required) in [("smuga-service.exe", true), ("wireguard.dll", true), ("smuga-tray.exe", false)] {
         // A service that has just reported "stopped" can hold its own
         // file for a moment longer: try for a few seconds.
@@ -682,6 +736,19 @@ fn install() -> Result<()> {
         bail!("the service did not start: {}", std::io::Error::last_os_error());
     }
     log::event("install", "service started");
+    // By this, the elevated half, whether it was reached through our
+    // own elevation prompt or started elevated (an administrator's
+    // terminal, sudo). Until 2026-11-28 the unelevated half did it, so
+    // an install started elevated left the tray closed.
+    if tray_was_running {
+        match start_tray_as_desktop_user() {
+            Ok(()) => log::event("install", "the tray was running: started again as the desktop's user, not elevated"),
+            Err(e) => {
+                log::event("install", &format!("the tray was closed and replaced but not started again: {e:#}"));
+                println!("the tray was closed and replaced but not started again ({e:#}); start it from {}", target.join(TRAY_FILE).display());
+            }
+        }
+    }
     Ok(())
 }
 
