@@ -1,0 +1,78 @@
+//! Is the wireguard.dll in front of us the one we chose?
+//!
+//! The service loads one library that is not ours and not Windows':
+//! wireguard.dll, WireGuard's own, which then installs and talks to the
+//! kernel driver. It is loaded into a SYSTEM process, so a different file
+//! under that name would run as SYSTEM.
+//!
+//! The check is the file's SHA-256 against the constant below: this exact
+//! file and no other, signed or not. That is narrower than "any file
+//! WireGuard signed", on purpose: an older, validly signed wireguard.dll
+//! with a known flaw would pass a signature check and fails this one.
+//!
+//! Checked twice: by `install` on the file it is about to copy, and by
+//! the service on the installed file before loading it. Between the
+//! service's check and its load the file could in principle be swapped,
+//! but only by someone who can write to the install folder, which is
+//! administrators and SYSTEM.
+//!
+//! Changing the library means changing this constant, in a commit someone
+//! reads. `build.sh` refuses to build if third_party's copy does not
+//! match it, and checks there (where PowerShell is available) that the
+//! file carries a valid signature by WireGuard LLC.
+
+use std::path::Path;
+
+use anyhow::{bail, Context, Result};
+use windows_sys::Win32::Security::Cryptography::{BCryptHash, BCRYPT_SHA256_ALG_HANDLE};
+
+/// wireguard.dll 0.10.1 for x64, as WireGuard LLC signed it (signature
+/// timestamped; read 2026-11-27).
+pub(crate) const WIREGUARD_DLL_SHA256: &str = "d2ad6ce25634776f5067fd9d5750a5e3d2add1adde98eb1f56a2df194d0e9cbb";
+
+/// SHA-256 of a file, in lowercase hex, by Windows' own implementation.
+fn sha256(path: &Path) -> Result<String> {
+    let bytes = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
+    let mut digest = [0u8; 32];
+    // SAFETY: no key; the input and output buffers are the sizes given
+    // and outlive the call.
+    let status = unsafe { BCryptHash(BCRYPT_SHA256_ALG_HANDLE, std::ptr::null(), 0, bytes.as_ptr(), bytes.len() as u32, digest.as_mut_ptr(), 32) };
+    if status != 0 {
+        bail!("Windows could not compute SHA-256 (status {status:#x})");
+    }
+    Ok(digest.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// Refuse any wireguard.dll but the one named above.
+pub(crate) fn wireguard_dll(path: &Path) -> Result<()> {
+    let found = sha256(path)?;
+    if found != WIREGUARD_DLL_SHA256 {
+        bail!("wireguard.dll is not the file this program was built to use (SHA-256 {found}, expected {WIREGUARD_DLL_SHA256})");
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The standard test value for "abc", so a wrong call to Windows
+    /// cannot pass unnoticed.
+    #[test]
+    fn sha256_of_abc() {
+        let path = std::env::temp_dir().join(format!("smuga-sha-{}", std::process::id()));
+        std::fs::write(&path, b"abc").unwrap();
+        let got = sha256(&path);
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(got.unwrap(), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    }
+
+    #[test]
+    fn another_file_is_refused() {
+        let path = std::env::temp_dir().join(format!("smuga-dll-{}", std::process::id()));
+        std::fs::write(&path, b"not wireguard").unwrap();
+        let got = wireguard_dll(&path);
+        let _ = std::fs::remove_file(&path);
+        assert!(got.unwrap_err().to_string().contains("not the file"));
+    }
+}

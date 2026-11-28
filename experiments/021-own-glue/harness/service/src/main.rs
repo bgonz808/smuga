@@ -23,6 +23,7 @@ mod pipe;
 #[allow(dead_code)]
 mod proto;
 #[allow(dead_code)]
+mod verify;
 mod wfp;
 mod worker;
 
@@ -94,6 +95,7 @@ fn dll_defences() -> Result<()> {
     if !dll.exists() {
         bail!("wireguard.dll is not beside the program");
     }
+    verify::wireguard_dll(&dll)?;
     let wide: Vec<u16> = dll.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
     // SAFETY: plain flags; NUL-terminated absolute path. The module handle
     // is kept for the life of the process on purpose.
@@ -581,6 +583,10 @@ fn install() -> Result<()> {
     let _ = DATA_DIR.set(target.join("data"));
     let _ = log::init();
     log::event("install", &format!("from {}", log::discreet(&source)));
+    // Before anything is replaced: the library we are about to install
+    // for a SYSTEM service is the one this program was built to use.
+    verify::wireguard_dll(&source.join("wireguard.dll"))?;
+    log::event("install", "wireguard.dll is the expected file (SHA-256 matches)");
     close_trays();
     for (file, required) in [("smuga-service.exe", true), ("wireguard.dll", true), ("smuga-tray.exe", false)] {
         // A service that has just reported "stopped" can hold its own

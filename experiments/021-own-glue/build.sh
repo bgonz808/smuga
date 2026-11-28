@@ -30,7 +30,9 @@ export LIBCLANG_PATH='C:\Program Files\Microsoft Visual Studio\2022\Community\VC
 export PATH="$repo/.tools/protoc/bin:$repo/.tools/go/bin:$PATH"
 export SMUGA_COMMIT="$(git -C "$repo" rev-parse --short HEAD)"
 # Also set in harness/.cargo/config.toml, for cargo run by hand.
-export CARGO_TARGET_DIR="$repo/target"
+# SMUGA_TARGET_DIR points a build at another folder, to build a second
+# time from nothing and compare the results.
+export CARGO_TARGET_DIR="${SMUGA_TARGET_DIR:-$repo/target}"
 triple=x86_64-pc-windows-msvc
 # The compiler writes the full path of every source file into the
 # program (for panic messages). Those paths name this computer's user
@@ -56,6 +58,20 @@ keep() {
     cp "$repo/third_party/nord-bins/wireguard.dll" "$to/"
     ls -l "$to"
 }
+
+# wireguard.dll must be the file the service is built to accept (the
+# hash in harness/service/src/verify.rs), and must carry a valid
+# signature by WireGuard LLC. The service checks the hash again itself;
+# the signature is checked here, where PowerShell is at hand.
+dll="$repo/third_party/nord-bins/wireguard.dll"
+want="$(grep -o 'WIREGUARD_DLL_SHA256: &str = "[0-9a-f]*"' "$here/harness/service/src/verify.rs" | grep -o '[0-9a-f]\{64\}')"
+have="$(sha256sum "$dll" | cut -d' ' -f1)"
+[ -n "$want" ] && [ "$want" = "$have" ] || { echo "wireguard.dll: SHA-256 $have is not the $want in verify.rs" >&2; exit 1; }
+signed="$(DLL="$(cygpath -w "$dll")" pwsh -NoProfile -Command '$s = Get-AuthenticodeSignature $env:DLL; "{0}|{1}" -f $s.Status, $s.SignerCertificate.Subject')"
+case "$signed" in
+"Valid|CN=WireGuard LLC, O=WireGuard LLC,"*) ;;
+*) echo "wireguard.dll: signature is not a valid one by WireGuard LLC ($signed)" >&2; exit 1 ;;
+esac
 
 case "${1:-}" in
 test)
