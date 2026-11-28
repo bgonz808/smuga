@@ -1235,3 +1235,46 @@ it and each needs elevation, so warn before starting:
 - [ ] an ordinary unelevated install (our own prompt), which now takes
       the same path for the tray.
 - [ ] `drop-rule`, `drop-route`, `change-dns`, from before.
+
+## Code tidied, and four sets of Windows declarations found (2026-11-28)
+
+Readability, no behaviour meant to change (tests pass; the programs'
+sizes moved by under 2 KB in all, and not at all for the pure moves):
+the kill switch's rule builder in named steps; "engaged" written once
+for each of its two meanings; the installer in `install.rs`; service
+start-up, the answer to a request, and the pipe server's three loops as
+functions of their own; the tray's menu built by named parts. The menu
+has been compiled, not looked at: check the country click-through and
+the ticks after the next install.
+
+The tray declared ten Windows functions by hand "so the build needs no
+further Windows features". A feature of windows-sys costs compile time
+and nothing in the program; a hand-written signature that is wrong is
+undefined behaviour nobody is told about. Replaced by windows-sys's own.
+
+**Windows declarations in the service, by who brings them:**
+
+| Crate | Brought by | Note |
+|---|---|---|
+| `windows-sys` 0.61 | us, tokio, mio, socket2, winreg, wireguard-nt | plain declarations; 18 MB of source |
+| `windows` 0.62 | telio-wg (2 files), telio-sockets (1 call) | 111 MB of source, and nine more crates with it |
+| `winapi` 0.3 | telio-wg, telio-sockets, wireguard-nt | the older generation; has a build script |
+| `winreg` | telio-wg | registry, over windows-sys |
+
+With `windows` come windows-core, -result, -strings, -collections,
+-future, -numerics, -threading and two macro crates (windows-implement,
+windows-interface). The last six serve COM and WinRT, which nothing
+here uses; `windows` names them whatever features are asked for.
+
+Where libtelio uses `windows`: `telio-wg/src/windows/service.rs` (562
+lines: is the driver's device present and started, its registry key,
+the service's status), `adapter/windows_native_wg.rs` (notice of the
+device arriving; removing a device), and one `setsockopt` in
+`telio-sockets/src/socket_params.rs`. All three are compiled in and at
+least the first two run at every connect.
+
+Not done. Moving those three files to windows-sys by rule would take
+`windows` and its nine out of the service, but it is a rewrite of some
+sixty call sites in the code that creates the adapter (the two crates
+differ in how handles, strings and errors are typed), so it wants its
+own plan and a connect test, not a quick rule.
