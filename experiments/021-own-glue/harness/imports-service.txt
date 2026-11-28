@@ -231,6 +231,7 @@ setupapi.dll!SetupDiCreateDeviceInfoList
 setupapi.dll!SetupDiDestroyDeviceInfoList
 setupapi.dll!SetupDiEnumDeviceInfo
 setupapi.dll!SetupDiGetClassDevsExW
+setupapi.dll!SetupDiGetDeviceInstanceIdW
 setupapi.dll!SetupDiGetDeviceRegistryPropertyW
 setupapi.dll!SetupDiOpenDevRegKey
 setupapi.dll!SetupDiOpenDeviceInfoW

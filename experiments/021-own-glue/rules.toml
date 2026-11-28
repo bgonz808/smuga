@@ -743,3 +743,65 @@ ring = { version = "0.17.14", default-features = false }
 replace = """
 # smuga: ring is not named here (experiment 021, rules.toml).
 """
+
+# --- telio-wg: remove only our own broken devices ---------------------
+#
+# Before creating the adapter, libtelio removes every device made by the
+# WireGuard software enumerator that is in a problem state, on the whole
+# computer. Other products built on the WireGuard-NT driver make their
+# devices under the same enumerator. Our rule is that we report other
+# products' adapters and never remove them.
+#
+# libtelio gives our adapter an identifier worked out from its name (one
+# of a pool of eight), and a device's instance id is `SWD\WireGuard\`
+# followed by that identifier. With this rule only those eight are
+# removed. Any other device in a problem state is left alone and named
+# in a warning, which our log receives.
+#
+# To have libtelio's original behaviour back, take this rule out.
+
+[[rule]]
+name = "wg-cleanup-only-ours"
+why = """
+A problem device is removed only if its instance id is one of the eight
+this adapter's name gives. If the id cannot be read, it is not removed.
+"""
+file = "crates/telio-wg/src/adapter/windows_native_wg.rs"
+find = """
+                let remove_params = SP_REMOVEDEVICE_PARAMS {
+"""
+# A literal string (three single quotes): the text has backslashes.
+replace = '''
+                // smuga: only devices of ours are removed (experiment 021, rules.toml).
+                let mut id_buf = [0u16; 200];
+                let instance_id = if windows::Win32::Devices::DeviceAndDriverInstallation::SetupDiGetDeviceInstanceIdW(
+                    dev_info_handle,
+                    &dev_info_set.dev_info_data,
+                    Some(&mut id_buf),
+                    None,
+                )
+                .is_ok()
+                {
+                    let end = id_buf.iter().position(|&c| c == 0).unwrap_or(0);
+                    id_buf.get(..end).map(String::from_utf16_lossy).unwrap_or_default().to_uppercase()
+                } else {
+                    String::new()
+                };
+                let ours = (0..ADAPTER_GUID_POOL_SIZE).any(|slot| {
+                    let guid = Self::guid_to_windows_string(Self::get_adapter_guid_from_name_hash(adapter_name, slot));
+                    instance_id == format!(r"SWD\WIREGUARD\{guid}")
+                });
+                if !ours {
+                    telio_log_warn!(
+                        "a WireGuard device that is not ours is in a problem state; left alone: \"{}\" id {:?} status {:#x} problem {}",
+                        name,
+                        instance_id,
+                        status.0,
+                        code.0
+                    );
+                    index += 1;
+                    continue;
+                }
+
+                let remove_params = SP_REMOVEDEVICE_PARAMS {
+'''

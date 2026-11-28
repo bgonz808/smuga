@@ -1377,3 +1377,41 @@ WireGuard device is in a problem state in practice. A narrower version
 is possible by rule: libtelio derives our adapter's identifiers from its
 name (a pool of eight), and a device's instance id contains its
 identifier, so the removal could be kept to those eight.
+
+## libtelio's device clean-up kept to our own (2026-11-28)
+
+Decided by the owner: narrow it, keep the wider behaviour obtainable.
+How: at compile time. Rule `wg-cleanup-only-ours` makes
+`cleanup_orphaned_devices` remove a problem device only when its
+instance id is one of the eight that libtelio derives from our
+adapter's name; code that removes another product's device is then not
+in the program. Any other WireGuard device in a problem state is left
+alone and named in a libtelio warning, which reaches our log at every
+connect while it lasts. If a device's id cannot be read it is not
+removed. Taking the rule out of `rules.toml` gives libtelio's original
+behaviour back.
+
+Evidence that the id is what the rule expects. For the name `smuga` the
+first of the eight works out as
+`SWD\WIREGUARD\{0260FD2C-752B-E792-71F2-A8760F26B62E}` (SHA-256 of the
+name, first 16 bytes, as Windows writes a GUID). Windows' own record of
+device installs on this computer (`C:\Windows\INF\setupapi.dev.log`)
+names exactly that id 42 times. It also names five other WireGuard
+device ids, from other adapter names and products used here: the kind
+of device the unpatched code could have removed.
+
+The import check caught the change as it should: one new function,
+`setupapi.dll!SetupDiGetDeviceInstanceIdW`, to read the id. Recorded
+(274 now).
+
+Built; tests pass. Not installed, and not exercised: there is no
+problem device here to try it on.
+
+- [ ] a connect with this build (the clean-up runs before the adapter
+      is made);
+- [ ] our own adapter left in a problem state (disable `smuga`, or end
+      the service hard while connected): removed and recreated at the
+      next connect;
+- [ ] another product's WireGuard device in a problem state: left
+      alone, and the warning appears in the log. Needs such a device:
+      the VM.
