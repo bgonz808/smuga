@@ -5,20 +5,48 @@
 #
 #   ./check.sh updates
 #
-# Fails (exit 1) when Nord has published a newer tag of libtelio, NepTUN
-# or the WireGuard-NT wrapper than the one pinned here: those are the
-# parts that run as SYSTEM, and a new tag may be a security fix. What
-# to do then is a person's decision: read what changed, move the pin,
-# see which rules of rules.toml still match, run the tests.
+# Fails (exit 1) when something newer exists that nobody has looked at:
+# a tag of libtelio, NepTUN or Nord's WireGuard-NT wrapper, or a release
+# of WireGuard-NT itself (the kernel driver and its library). Those are
+# the parts that run as SYSTEM or in the kernel, and a new one may be a
+# security fix. What to do then is a person's decision: read what
+# changed, and either move the pin (see which rules of rules.toml still
+# match, run the tests) or decide to stay.
 #
-# Crates from crates.io that have newer versions are listed and do not
+# "Looked at" is written down in harness/updates-seen.txt: a release
+# named there, with what was decided, no longer fails this check. So a
+# decision to stay behind is recorded, and the check goes back to
+# telling us about the next one. (The first version of this script
+# missed WireGuard-NT 1.1 altogether: only Nord's tags were asked for.)
+#
+# Crates from crates.io that have newer versions are counted and do not
 # fail the check: there are always some, and advisories against the
 # versions we have are caught by `./check.sh deps`.
 #
-# Not watched here: the compiler (a pinned nightly, moved by hand) and
-# wireguard.dll (taken from Nord's installer; no feed to ask).
+# Not watched here: the compiler (a pinned nightly, moved by hand), and
+# what is on WireGuard-NT's main branch but in no release.
 set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
+newer=0
+
+# Say what is known about one part: its name, what we build from, the
+# newest there is.
+report() {
+    local name="$1" have="$2" latest="$3"
+    if [ -z "$latest" ]; then
+        echo "updates: $name: the newest release could not be read" >&2
+        newer=1
+    elif [ "$latest" = "$have" ]; then
+        echo "updates: $name: $have is the newest"
+    elif [ "$(printf '%s\n%s\n' "$have" "$latest" | sort -V | tail -1)" != "$latest" ]; then
+        echo "updates: $name: we build from $have, the newest listed is $latest (older?)"
+    elif awk -v n="$name" -v v="$latest" '$1 == n && $2 == v { found = 1 } END { exit !found }' "$here/harness/updates-seen.txt"; then
+        echo "updates: $name: $latest exists (we build from $have); looked at, see harness/updates-seen.txt"
+    else
+        echo "updates: $name: NEWER, NOT LOOKED AT: $latest (we build from $have)"
+        newer=1
+    fi
+}
 
 # name, repository, the tag we build from
 pinned=(
@@ -26,23 +54,17 @@ pinned=(
     "NepTUN https://github.com/NordSecurity/neptun.git v3.0.6"
     "wireguard-nt-wrapper https://github.com/NordSecurity/wireguard-nt-rust-wrapper.git v1.5.0"
 )
-newer=0
 for entry in "${pinned[@]}"; do
     read -r name repo have <<<"$entry"
     # Tags of the form v1.2.3 only: no release candidates, no other names.
-    latest="$(git ls-remote --tags --refs "$repo" 'v*' | sed 's|.*refs/tags/||' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)"
-    if [ -z "$latest" ]; then
-        echo "updates: $name: could not read the tags of $repo" >&2
-        newer=1
-    elif [ "$latest" = "$have" ]; then
-        echo "updates: $name: $have is the newest tag"
-    elif [ "$(printf '%s\n%s\n' "$have" "$latest" | sort -V | tail -1)" = "$latest" ]; then
-        echo "updates: $name: NEWER TAG $latest (we build from $have)"
-        newer=1
-    else
-        echo "updates: $name: we build from $have, newest tag is $latest (older?)"
-    fi
+    report "$name" "$have" "$(git ls-remote --tags --refs "$repo" 'v*' | sed 's|.*refs/tags/||' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)"
 done
+
+# WireGuard-NT: its download page names the archives on offer. The
+# version we use is the one fetch-wireguard.sh asks for.
+have="$(sed -n 's/^version=//p' "$here/scripts/fetch-wireguard.sh")"
+page="$(curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 https://download.wireguard.com/wireguard-nt/ || true)"
+report "WireGuard-NT" "$have" "$(printf '%s' "$page" | grep -oE 'wireguard-nt-[0-9]+(\.[0-9]+)+\.zip' | sed 's/wireguard-nt-//; s/\.zip//' | sort -uV | tail -1)"
 
 # Under the rules, like everything that reads the lock file.
 python="$(command -v python || command -v python3)"

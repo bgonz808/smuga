@@ -1,0 +1,10 @@
+# Releases newer than what we build from that a person has looked at,
+# and what was decided. Read by scripts/updates.sh: a release named here
+# no longer fails `./check.sh updates`; the next one will.
+#
+# One per line: name (as updates.sh prints it), version, then the note.
+# The reading itself is in experiments/021-own-glue/README.md.
+
+wireguard-nt-wrapper  v1.6.0  2026-11-29: one line changed (a newer wireguard-uapi). Staying on v1.5.0, which libtelio v8.1.1 names.
+NepTUN                v3.0.8  2026-11-29: handshake code reworked, RustCrypto crates raised, two advisories that do not concern our build. Staying on v3.0.6 until libtelio names a newer one.
+WireGuard-NT          1.1     2026-11-29: 73 commits since 0.10.1, many of them fixes in the kernel driver. Wanted; not moved yet: it replaces a driver that every WireGuard-NT product on the computer shares, so it is to be tried in the VM first.

@@ -1856,3 +1856,83 @@ reworked ("Refactor noise module to allow for off-lock crypto":
 against), and two advisories were addressed: RUSTSEC-2026-0386 (tokio)
 and RUSTSEC-2026-0596 (etherparse). Neither concerns our build: our
 tokio is 1.54.1, past the fix, and etherparse is not in our tree.
+
+## A correction on WireGuard-NT 1.1, and what moving to it takes (2026-11-29)
+
+**Corrected.** The section before last said the allowed-IP record "is
+a different size" in 1.1 and that the library "cannot be swapped in".
+Both were wrong; I had read the header's diff and not worked out the
+layout.
+
+- The record is 24 bytes in both. In 0.10.1 it is a 16-byte address, a
+  2-byte family and a 1-byte prefix length, padded to 24 (it is
+  declared aligned to 8). In 1.1 the new 4-byte `Flags` sits at bytes
+  20 to 23, inside what was padding.
+- Nord's wrapper fills its buffer with zeros before writing records
+  into it (`util.rs`, `StructWriter::new`), so what it sends has
+  `Flags` = 0, which in 1.1 means "add": what was meant. Had the wrapper
+  not zeroed the buffer, 1.1 would have read leftover memory as flags,
+  and one set bit means "remove this address".
+- The two libraries export the same twelve functions, by name
+  (`llvm-readobj`).
+- The other change to the interface is a constant's name
+  (`WIREGUARD_PEER_UPDATE` to `..._UPDATE_ONLY`), same value.
+
+So, by its interface, the 1.1 library should work with the wrapper as
+it is, and moving to it is: the version in `fetch-wireguard.sh` and the
+SHA-256 in `verify.rs`. No rule for the wrapper is needed. That is a
+reading of headers and tables, not a test.
+
+**What is not known, and why it is not just tried here:**
+
+- the driver is shared. `wireguard.dll` installs its kernel driver for
+  the whole computer, and every WireGuard-NT product uses the one
+  installed. After ours installs 1.1, another product's older library
+  talks to the newer driver. Whether WireGuard keeps that working is
+  not something read yet. `WireGuardDeleteDriver` exists (removes the
+  driver when no adapter uses it), which may be the way back.
+- libtelio has never been run against 1.1 by us, and by the wrapper's
+  bundled header not by Nord either.
+
+To do, in the VM: the official WireGuard client (or Nord's) installed
+beside ours, then ours with 1.1; both connect, before and after; then
+the way back.
+
+**Is Nord on 2021's WireGuard-NT too?** In what we have, yes. The
+files in `third_party/nord-bins` were copied from NordVPN 8.16.1.0 as
+installed here on 2026-11-21: its `wireguard.dll` is 0.10.1, and its
+`telio.dll` says 7.0.10, older than the libtelio v8.1.1 they publish.
+Their newest wrapper (v1.6.0, two weeks old) still carries the 0.10.1
+header. A later NordVPN release was not looked at.
+
+**Is there anything newer than 1.1?** No release: the download page
+offers 1.1 only. Five commits are on the main branch after it.
+
+**NepTUN v3.0.8, read as a diff** (what is compiled for us is `noise/`):
+
+- `noise/mod.rs` is reworked (+389 −141): incoming packets are parsed
+  into a new type before use, a decrypted packet is cut to the length
+  its own header declares with explicit checks for too-short and
+  mis-declared lengths, and a session cleared while a packet is in
+  flight is refused. New tests for each.
+- `handshake.rs`, `rate_limiter.rs`: adapted to RustCrypto's newer
+  interface (`aead` 0.6, `chacha20poly1305` 0.11, `blake2` 0.11,
+  `hmac` 0.13); no change of logic seen.
+- `session.rs`, `timers.rs`: two cosmetic lines.
+- It still names `ring`. Our rule that replaces ring would still find
+  its lines, but its replacement text is written against `aead` 0.5
+  and would need rewriting for 0.6.
+- libtelio v8.1.1 pins v3.0.6 and has not been built against v3.0.8
+  by Nord's own tag.
+
+Judgement: the parsing changes are improvements, and they concern
+packets from a peer; our only peer for NepTUN is Nord's server during
+the key exchange. Not worth going ahead of the combination Nord
+tested; take it when libtelio does.
+
+**The update watch** now also asks WireGuard's download page, and
+`harness/updates-seen.txt` records releases that were looked at and
+what was decided, so that staying behind on purpose does not leave the
+check failing for ever, and the next release is news again. Tried both
+ways: with the three entries it passes; with one changed it fails and
+names the release.
