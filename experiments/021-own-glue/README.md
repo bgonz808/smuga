@@ -2505,3 +2505,56 @@ more. With it set (`harness/.cargo/config.toml`): four imports gone
 (250 now), and the service names 13 libraries, none of them COM's. No
 change to libtelio. Whether `combase.dll` still gets loaded by
 something else is for the next read of the running service.
+
+## Five resolvers, tries that overlap, and where COM can still come from (2026-11-29)
+
+**Five public resolvers, not two** (`shared/http.rs`), each asked
+today at its own address and by its own name, each answering in the
+JSON form (`./build.sh test live_ --ignored`): Cloudflare and Google
+(United States), DNS.SB (Germany), AdGuard (Cyprus), Alibaba (China),
+in that order. Different operators under different laws; the last is
+there for a network that shuts the others out. Left out because they
+answer only in DNS's binary form, which we do not read: Quad9, Mullvad,
+CIRA, Digitale Gesellschaft. Their replies differ slightly (one gives
+"Question" as an object, one leaves "Status" out) and a test holds the
+reader to each form seen.
+
+**Overlapping tries** (`first_of`). Several ways of getting the same
+thing are started one after another, each a fixed time after the one
+before unless an answer has come, and at once if the one before has
+already failed; the first to succeed is the answer.
+
+- Nord's API at the known addresses: half a second apart. A dead
+  address costs half a second, where it cost eight.
+- The resolvers: 1.2 seconds apart. When the first answers promptly the
+  others are never asked, so they are never told what we looked up.
+
+Why not all at once: for the resolvers, every one of five operators
+would learn at every lookup that this address asked for Nord's API; and
+five connections to five DNS providers in the same instant is a
+pattern of its own on the wire. For Nord's addresses nothing of that
+kind is lost (they are all Nord), only requests that turn out not to
+have been needed, which the half second mostly avoids.
+
+"First to match the pin" is what decides for Nord's API: a reply that
+fails the certificate check is a failure, and the next one in flight
+can still win. The resolvers have no pin to match, by design; what they
+return is only ever tried against Nord's.
+
+Those that lose are not cut off: they finish or time out on their own
+(8 s at most) and what they bring is dropped.
+
+**COM, followed further.** By the import tables alone (ours, then each
+library's own, recursively) the service now starts with 16 libraries,
+and neither COM's nor the window system's are among them. What can
+still bring them in later, at first use:
+
+| Library | Can load at first use | Whose |
+|---|---|---|
+| `wireguard.dll` | ole32 (COM), shell32 | WireGuard's signed library: not ours to change |
+| winhttp.dll, kernelbase.dll | oleaut32 | Windows' own |
+| setupapi.dll, advapi32.dll | user32 | Windows' own |
+
+So COM is no longer loaded because of anything in our program. Whether
+it arrives at the first connect through `wireguard.dll` is for the next
+read of the running service, before and after a connect.

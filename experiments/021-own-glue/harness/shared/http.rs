@@ -383,8 +383,68 @@ pub(crate) fn get(ask: &Ask) -> Result<Reply> {
 // computer's own. Who learns what: the resolver's operator sees this
 // computer's address and the name asked for.
 
-/// (name for TLS, address, path of its JSON interface).
-const RESOLVERS: [(&str, Ipv4Addr, &str); 2] = [("cloudflare-dns.com", Ipv4Addr::new(1, 1, 1, 1), "/dns-query"), ("dns.google", Ipv4Addr::new(8, 8, 8, 8), "/resolve")];
+/// (name for TLS, address, path of its JSON interface). Each was asked
+/// on 2026-11-29, at this address and by this name, and answered in the
+/// JSON form. In the order tried: the two largest first; then two run
+/// from the European Union; and one in China last, for a network where
+/// the others are shut out. Different operators under different laws,
+/// so that no one of them being blocked, or leaned on, stops us. Left
+/// out because they answer only in DNS's own binary form, which we do
+/// not read: Quad9, Mullvad, CIRA, Digitale Gesellschaft.
+const RESOLVERS: [(&str, Ipv4Addr, &str); 5] = [
+    ("cloudflare-dns.com", Ipv4Addr::new(1, 1, 1, 1), "/dns-query"),       // Cloudflare, United States
+    ("dns.google", Ipv4Addr::new(8, 8, 8, 8), "/resolve"),                  // Google, United States
+    ("doh.dns.sb", Ipv4Addr::new(185, 222, 222, 222), "/dns-query"),        // DNS.SB, Germany
+    ("dns.adguard-dns.com", Ipv4Addr::new(94, 140, 14, 14), "/resolve"),    // AdGuard, Cyprus
+    ("dns.alidns.com", Ipv4Addr::new(223, 5, 5, 5), "/resolve"),            // Alibaba, China
+];
+/// A resolver is asked this long after the one before it, unless an
+/// answer has come by then. So when the first answers promptly, as it
+/// nearly always will, the others are never told what we asked.
+const RESOLVER_STAGGER: std::time::Duration = std::time::Duration::from_millis(1200);
+
+/// Several ways of getting the same thing, tried overlapping instead of
+/// one after the other: each is started `stagger` after the one before
+/// (at once, if that one has already failed), and the first to succeed
+/// is the answer. The rest are left to finish or time out on their own
+/// and what they bring is dropped.
+///
+/// What this buys: a dead address costs `stagger`, not its whole time
+/// limit, before the next is tried. What it costs: when the first is
+/// only slow, a second request is made that turns out not to have been
+/// needed.
+pub(crate) fn first_of<T: Send + 'static>(tries: Vec<Box<dyn FnOnce() -> Result<T> + Send>>, stagger: std::time::Duration) -> Result<T> {
+    let (done, results) = std::sync::mpsc::channel();
+    let mut last = anyhow::anyhow!("nothing to try");
+    let mut running = 0usize;
+    for attempt in tries {
+        let done = done.clone();
+        std::thread::spawn(move || {
+            let _ = done.send(attempt());
+        });
+        running += 1;
+        // Until the next is due: an answer ends it, a failure brings the
+        // next forward.
+        match results.recv_timeout(stagger) {
+            Ok(Ok(found)) => return Ok(found),
+            Ok(Err(e)) => {
+                running -= 1;
+                last = e;
+            }
+            Err(_) => {}
+        }
+    }
+    drop(done);
+    while running > 0 {
+        match results.recv() {
+            Ok(Ok(found)) => return Ok(found),
+            Ok(Err(e)) => last = e,
+            Err(_) => break,
+        }
+        running -= 1;
+    }
+    Err(last)
+}
 
 /// The IPv4 addresses a public resolver gives for `name`, or none.
 #[allow(dead_code)]
@@ -394,17 +454,23 @@ pub(crate) fn lookup(name: &str, user_proxy: bool) -> Vec<Ipv4Addr> {
     if name.is_empty() || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-') {
         return Vec::new();
     }
-    for (host, address, path) in RESOLVERS {
-        let path = format!("{path}?name={name}&type=A");
-        let ask = Ask { host, path: &path, address: Some(address), timeout_ms: 5_000, user_proxy, authorities: &[], accept: Some("application/dns-json") };
-        if let Ok(reply) = get(&ask) {
-            let found = addresses_in(&reply.body);
-            if !found.is_empty() {
-                return found;
-            }
-        }
-    }
-    Vec::new()
+    let name = name.to_owned();
+    let tries = RESOLVERS
+        .into_iter()
+        .map(|(host, address, path)| {
+            let name = name.clone();
+            Box::new(move || {
+                let path = format!("{path}?name={name}&type=A");
+                let ask = Ask { host, path: &path, address: Some(address), timeout_ms: 5_000, user_proxy, authorities: &[], accept: Some("application/dns-json") };
+                let found = addresses_in(&get(&ask)?.body);
+                if found.is_empty() {
+                    bail!("{host} gave no address");
+                }
+                Ok(found)
+            }) as Box<dyn FnOnce() -> Result<Vec<Ipv4Addr>> + Send>
+        })
+        .collect();
+    first_of(tries, RESOLVER_STAGGER).unwrap_or_default()
 }
 
 /// The A records in a resolver's JSON reply that could be a server on
@@ -413,7 +479,8 @@ pub(crate) fn lookup(name: &str, user_proxy: bool) -> Vec<Ipv4Addr> {
 pub(crate) fn addresses_in(reply: &[u8]) -> Vec<Ipv4Addr> {
     #[derive(serde::Deserialize)]
     struct Reply {
-        #[serde(rename = "Status")]
+        // One of the five leaves it out when all is well.
+        #[serde(rename = "Status", default)]
         status: u32,
         #[serde(rename = "Answer", default)]
         answer: Vec<Record>,
@@ -451,13 +518,60 @@ mod tests {
         let reply = br#"{"Status":0,"TC":false,"Question":[{"name":"api.nordvpn.com","type":1}],"Answer":[{"name":"api.nordvpn.com","type":5,"TTL":60,"data":"elsewhere.example."},{"name":"x","type":1,"TTL":300,"data":"104.16.208.203"},{"name":"x","type":1,"TTL":300,"data":"10.0.0.1"},{"name":"x","type":1,"TTL":300,"data":"127.0.0.1"},{"name":"x","type":28,"TTL":300,"data":"2606:4700::1"},{"name":"x","type":1,"TTL":300,"data":"not an address"}]}"#;
         assert_eq!(addresses_in(reply), [Ipv4Addr::new(104, 16, 208, 203)]);
         // The name does not exist, or the reply is something else.
-        assert!(addresses_in(br#"{"Status":3}"#).is_empty());
+        assert!(addresses_in(br#"{"Status":3,"Answer":[{"type":1,"data":"104.16.208.203"}]}"#).is_empty());
+        // The forms the five resolvers were seen to use: "Question" as a
+        // list or as one object, "Status" present or left out.
+        assert_eq!(addresses_in(br#"{"Status":0,"Question":{"name":"n.","type":1},"Answer":[{"name":"n.","TTL":1,"type":1,"data":"104.19.159.190"}]}"#).len(), 1);
+        assert_eq!(addresses_in(br#"{"Question":[{"name":"n.","type":1}],"Answer":[{"name":"n.","data":"104.16.208.203","TTL":300,"type":1,"class":1}]}"#).len(), 1);
         assert!(addresses_in(br#"{"Status":0}"#).is_empty());
         assert!(addresses_in(b"<html>blocked</html>").is_empty());
         assert!(addresses_in(&vec![b' '; 20_000]).is_empty());
         // A name that is not a name asks nobody.
         assert!(lookup("api.nordvpn.com/?x=1", false).is_empty());
         assert!(lookup("", false).is_empty());
+    }
+
+    #[test]
+    fn the_first_to_succeed_wins_and_a_failure_brings_the_next_forward() {
+        use std::time::{Duration, Instant};
+        type Try = Box<dyn FnOnce() -> Result<u32> + Send>;
+        let slow = |ms: u64, value: u32| -> Try {
+            Box::new(move || {
+                std::thread::sleep(Duration::from_millis(ms));
+                Ok(value)
+            })
+        };
+        let fails = |ms: u64| -> Try {
+            Box::new(move || {
+                std::thread::sleep(Duration::from_millis(ms));
+                bail!("no")
+            })
+        };
+        let stagger = Duration::from_millis(300);
+        // The first answers before the second is due: it is the answer.
+        assert_eq!(first_of(vec![slow(20, 1), slow(0, 2)], stagger).unwrap(), 1);
+        // The first is slow: the second, started later, comes in first.
+        assert_eq!(first_of(vec![slow(2000, 1), slow(20, 2)], stagger).unwrap(), 2);
+        // The first fails at once: the second is not kept waiting.
+        let started = Instant::now();
+        assert_eq!(first_of(vec![fails(0), slow(20, 2)], stagger).unwrap(), 2);
+        assert!(started.elapsed() < Duration::from_millis(250), "{:?}", started.elapsed());
+        // All fail, or there is nothing to try.
+        assert!(first_of(vec![fails(0), fails(50)], stagger).is_err());
+        assert!(first_of(Vec::<Try>::new(), stagger).is_err());
+    }
+
+    /// Each of the five, one at a time, at its own address.
+    #[test]
+    #[ignore]
+    fn live_each_resolver_answers() {
+        for (host, address, path) in RESOLVERS {
+            let path = format!("{path}?name=api.nordvpn.com&type=A");
+            let ask = Ask { host, path: &path, address: Some(address), timeout_ms: 8_000, user_proxy: false, authorities: &[], accept: Some("application/dns-json") };
+            let found = get(&ask).map(|reply| (addresses_in(&reply.body).len(), reply.trust));
+            println!("{host}: {found:?}");
+            assert!(matches!(found, Ok((n, _)) if n > 0), "{host}");
+        }
     }
 
     /// Against the real resolvers, so not part of the ordinary run.

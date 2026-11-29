@@ -192,13 +192,40 @@ fn api_get(path: &str, query: &[(&str, String)]) -> Result<ApiReply> {
         }
         known.extend(kept.iter().copied());
     }
-    let mut last = anyhow!("no address to try for Nord's API");
-    for ip in known.iter().copied().take(4) {
-        match api_get_at(ip, path, query) {
+    // The known ones overlapping, each started half a second after the
+    // one before unless an answer has come: an address that has gone
+    // dead costs half a second, not its eight-second limit.
+    #[cfg(feature = "winhttp")]
+    let mut last = {
+        let owned: Vec<(String, String)> = query.iter().map(|(name, value)| ((*name).to_owned(), value.clone())).collect();
+        let tries = known
+            .iter()
+            .copied()
+            .take(4)
+            .map(|ip| {
+                let (path, owned) = (path.to_owned(), owned.clone());
+                Box::new(move || {
+                    let query: Vec<(&str, String)> = owned.iter().map(|(name, value)| (name.as_str(), value.clone())).collect();
+                    api_get_at(ip, &path, &query)
+                }) as Box<dyn FnOnce() -> Result<ApiReply> + Send>
+            })
+            .collect();
+        match crate::http::first_of(tries, Duration::from_millis(500)) {
             Ok(reply) => return Ok(reply),
-            Err(e) => last = e,
+            Err(e) => e,
         }
-    }
+    };
+    #[cfg(not(feature = "winhttp"))]
+    let mut last = {
+        let mut last = anyhow!("no address to try for Nord's API");
+        for ip in known.iter().copied().take(4) {
+            match api_get_at(ip, path, query) {
+                Ok(reply) => return Ok(reply),
+                Err(e) => last = e,
+            }
+        }
+        last
+    };
     // A public resolver over HTTPS, at an address of its own that needs
     // no looking up (`http.rs`). It works while our rules hold the
     // internet closed too: they let this program out.
