@@ -134,7 +134,7 @@ fn start() -> Result<(mpsc::Sender<Command>, std::thread::JoinHandle<()>)> {
     // Looked at, reported, not repaired: see intact.rs.
     let damage = intact::problems();
     if damage.is_empty() {
-        log::event("installation", "as the set-up program left it (key folder's permissions; set-up program present)");
+        log::event("installation", "as the set-up program left it (both folders writable by SYSTEM alone; each installed file as recorded; set-up program present)");
     } else {
         for problem in &damage {
             log::event("warning", &format!("installation: {problem}"));

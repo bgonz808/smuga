@@ -2817,12 +2817,22 @@ set-up program's opening and sealing has run for real**: it needs an
 elevated install, then unblock, a second install over the first, and
 uninstall.
 
-- [ ] install over the present one; the service's start says the
-      installation is as left
-- [ ] as administrator, try to write into the install folder: refused
-- [ ] `unblock`, then the folders are sealed again
+- [x] install over the present one; the service's start says the
+      installation is as left (2026-11-29, `cd84aa6`: "installed files
+      recorded (SHA-256); the folders are now writable by SYSTEM
+      alone"; "the Windows disk is protected by encryption";
+      "installation: as the set-up program left it")
+- [x] as administrator, try to write into the install folder: refused
+      (a new file in the install folder, one in `data`, and
+      `data\options`: each refused; listing `data\secret`: refused)
+- [x] `unblock`, then the folders are sealed again (SYSTEM full, users
+      read and run, nothing else; `data\secret` not readable)
+- [x] `smuga-setup option list_refresh_days=7`: written and logged; an
+      unknown name: refused (it got as far as asking for elevation
+      first; now refused before)
 - [ ] change a file after taking the permissions: named at next start
 - [ ] uninstall
+- [ ] a failed install leaves the folders open, and the service says so
 
 ### Keeping the private key from a copied disk: what was found out
 

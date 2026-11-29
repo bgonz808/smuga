@@ -39,6 +39,9 @@ fn is_elevated() -> bool {
 fn main() {
     let argument = std::env::args().nth(1).unwrap_or_default();
     let result = match argument.as_str() {
+        // Refused here, before anyone is asked to approve elevation
+        // for nothing (seen 2026-11-29: an unknown name got that far).
+        "option" if !install::is_setting(&std::env::args().nth(2).unwrap_or_default()) => install::option(),
         "install" | "uninstall" | "unblock" | "option" if !is_elevated() => install::elevate(&argument),
         "option" => install::option(),
         "install" => install::install(),

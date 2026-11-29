@@ -199,6 +199,10 @@ fn setting(argument: &str) -> Option<(&'static str, &'static str)> {
     values.iter().find(|v| **v == value).map(|value| (*name, *value))
 }
 
+pub(crate) fn is_setting(argument: &str) -> bool {
+    setting(argument).is_some()
+}
+
 /// `smuga-setup option name=value`: set one line of `data\options`,
 /// which since 2026-11-29 an administrator can no longer edit directly.
 pub(crate) fn option() -> Result<()> {
