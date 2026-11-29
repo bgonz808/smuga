@@ -143,6 +143,7 @@ kernel32.dll!WideCharToMultiByte
 kernel32.dll!WriteConsoleW
 kernel32.dll!WriteFile
 kernel32.dll!lstrlenW
+ntdll.dll!NtOpenFile
 ntdll.dll!NtReadFile
 ntdll.dll!NtWriteFile
 ntdll.dll!RtlNtStatusToDosError

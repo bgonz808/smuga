@@ -337,6 +337,18 @@ fn main() {
             Err(_) => 1,
         });
     }
+    // For uninstall: take away what this program has left in the user's
+    // own account, which the set-up program (an administrator, perhaps
+    // another person) cannot reach: the start-at-sign-in entry, and the
+    // folder with the tray's log, the places connected to, the country
+    // list and, if it is still there from setting up, the user's copy of
+    // the Nord key. Exit code 0 if nothing of it is left.
+    if arguments.first().is_some_and(|a| a == "--forget") {
+        set_start_at_sign_in(false);
+        let folder = PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default()).join("smuga");
+        let gone = folder.as_os_str().len() > "smuga".len() && (std::fs::remove_dir_all(&folder).is_ok() || !folder.exists());
+        std::process::exit(if gone && !starts_at_sign_in() { 0 } else { 1 });
+    }
     if already_running() {
         return;
     }

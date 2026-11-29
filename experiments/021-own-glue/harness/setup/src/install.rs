@@ -96,6 +96,12 @@ fn close_trays() -> bool {
 /// The file started is the one just installed, by its full path, in a
 /// folder only administrators can change.
 fn start_tray_as_desktop_user() -> Result<()> {
+    run_tray_as_desktop_user(None).map(|_| ())
+}
+
+/// The same, with an argument, waiting (up to ten seconds) for it to
+/// end: gives its exit code.
+fn run_tray_as_desktop_user(argument: Option<&str>) -> Result<Option<u32>> {
     use windows_sys::Win32::{
         Security::{DuplicateTokenEx, SecurityImpersonation, TokenPrimary, TOKEN_ADJUST_DEFAULT, TOKEN_ADJUST_SESSIONID, TOKEN_ASSIGN_PRIMARY, TOKEN_DUPLICATE, TOKEN_QUERY},
         System::{
@@ -144,7 +150,10 @@ fn start_tray_as_desktop_user() -> Result<()> {
         let mut startup: STARTUPINFOW = std::mem::zeroed();
         startup.cb = std::mem::size_of::<STARTUPINFOW>() as u32;
         let mut made: PROCESS_INFORMATION = std::mem::zeroed();
-        let started = CreateProcessWithTokenW(token, 0, tray.as_ptr(), std::ptr::null_mut(), CREATE_UNICODE_ENVIRONMENT, environment, std::ptr::null(), &startup, &mut made);
+        // The command line is the program's quoted path and the argument;
+        // Windows may write into it, so it is ours to give.
+        let mut command = wide(&format!("\"{}\"{}", install_dir()?.join(TRAY_FILE).display(), argument.map(|a| format!(" {a}")).unwrap_or_default()));
+        let started = CreateProcessWithTokenW(token, 0, tray.as_ptr(), command.as_mut_ptr(), CREATE_UNICODE_ENVIRONMENT, environment, std::ptr::null(), &startup, &mut made);
         let why = std::io::Error::last_os_error();
         DestroyEnvironmentBlock(environment);
         CloseHandle(token);
@@ -152,14 +161,21 @@ fn start_tray_as_desktop_user() -> Result<()> {
             bail!("it did not start: {why}");
         }
         CloseHandle(made.hThread);
+        let mut code = None;
+        if argument.is_some() && WaitForSingleObject(made.hProcess, 10_000) == 0 {
+            let mut exit = 1u32;
+            if GetExitCodeProcess(made.hProcess, &mut exit) != 0 {
+                code = Some(exit);
+            }
+        }
         CloseHandle(made.hProcess);
+        Ok(code)
     }
-    Ok(())
 }
 
 /// The options `install` takes. Passed on to the elevated half as
 /// they are, so only these exact words are.
-pub(crate) const OPTIONS: [&str; 2] = ["--without-key", "--few-privileges"];
+pub(crate) const OPTIONS: [&str; 3] = ["--without-key", "--few-privileges", "--keep-user-data"];
 
 pub(crate) fn elevate(argument: &str) -> Result<()> {
     let exe = wide(&std::env::current_exe()?.to_string_lossy());
@@ -512,6 +528,22 @@ pub(crate) fn uninstall() -> Result<()> {
     println!("removed {gone} firewall rules, the sublayer and the provider");
     // A tray running from the folder would keep it from being removed.
     close_trays();
+    // What the tray left in the account of the person at the desktop:
+    // only that person's own program can take it away. Before the
+    // program itself goes.
+    if std::env::args().any(|a| a == "--keep-user-data") {
+        println!("left in place, as asked: the desktop user's smuga folder (with their copy of the Nord key, if any) and start-at-sign-in entry");
+    } else {
+        match run_tray_as_desktop_user(Some("--forget")) {
+            Ok(Some(0)) => println!("removed for the person at the desktop: their smuga folder (tray log, recent places, and their copy of the Nord key if it was there) and the start-at-sign-in entry"),
+            Ok(_) => println!("could not confirm that the desktop user's smuga folder and start-at-sign-in entry are gone: look in their LOCALAPPDATA folder, under smuga"),
+            Err(e) => println!("the desktop user's smuga folder and start-at-sign-in entry were not removed ({e:#}): look in their LOCALAPPDATA folder, under smuga"),
+        }
+    }
+    println!("not removed, and why:");
+    println!("  - the same folder and entry in other users' accounts, if they used the tray: this program cannot reach them");
+    println!("  - the WireGuard kernel driver: other WireGuard programs on this computer share it");
+    println!("  - Windows' own records of devices installed");
     let target = install_dir()?;
     if !target.is_dir() {
         return Ok(());
