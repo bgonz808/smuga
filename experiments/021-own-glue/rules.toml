@@ -5,9 +5,10 @@
 
 # The libtelio commit these rules were written against.
 commit = "0fc0172a"
-# The NepTUN commit (tag v3.0.6, the one libtelio v8.1.1 names) for the
+# The NepTUN commit (tag v3.0.8; libtelio v8.1.1 names v3.0.6, see the
+# README for why we are ahead of it) for the
 # rules that say `tree = "neptun"`.
-neptun_commit = "ce185155"
+neptun_commit = "2a8f5bea"
 
 [[rule]]
 name = "dns-flush-native"
@@ -506,7 +507,7 @@ neptun = { git = "https://github.com/NordSecurity/neptun.git", tag = "v3.0.6", f
 """
 replace = """
 # smuga: the copy in third_party, without `device` (experiment 021, rules.toml).
-neptun = { path = "../neptun-v3.0.6/neptun" }
+neptun = { path = "../neptun-v3.0.8/neptun" }
 """
 
 [[rule]]
@@ -544,7 +545,7 @@ crossbeam-channel = "0.5.15"
 hex = { version = "0.4" }
 untrusted = "0.9.0"
 libc = { version = "0.2", default-features = false }
-parking_lot = "0.12"
+parking_lot = "0.13"
 tracing =  { version = "0.1.44", default-features = false }
 ip_network = "0.4.1"
 ip_network_table = "0.2.0"
@@ -552,7 +553,7 @@ ip_network_table = "0.2.0"
 replace = """
 # smuga: five libraries of the `device` part are not named here (rules.toml).
 hex = { version = "0.4" }
-parking_lot = "0.12"
+parking_lot = "0.13"
 tracing =  { version = "0.1.44", default-features = false }
 """
 
@@ -602,7 +603,7 @@ replace = """
 pub(crate) use plain::{Aad, LessSafeKey, Nonce, UnboundKey, CHACHA20_POLY1305};
 
 pub mod plain {
-    use chacha20poly1305::aead::{AeadInPlace, KeyInit};
+    use chacha20poly1305::aead::{AeadInOut, KeyInit};
     use chacha20poly1305::ChaCha20Poly1305;
     use std::convert::TryInto; // edition 2018
 
@@ -655,7 +656,7 @@ pub mod plain {
 
         /// Encrypts `in_out` where it lies and returns the tag.
         pub fn seal_in_place_separate_tag(&self, nonce: Nonce, aad: Aad<'_>, in_out: &mut [u8]) -> Result<Tag, Unspecified> {
-            let tag = self.0.encrypt_in_place_detached(&nonce.0.into(), aad.0, in_out).map_err(|_| Unspecified)?;
+            let tag = self.0.encrypt_inout_detached((&nonce.0).into(), aad.0, in_out.into()).map_err(|_| Unspecified)?;
             Ok(Tag(tag.into()))
         }
 
@@ -666,7 +667,7 @@ pub mod plain {
             let text_len = in_out.len().checked_sub(16).ok_or(Unspecified)?;
             let (text, tag) = in_out.split_at_mut(text_len);
             let tag: [u8; 16] = (&*tag).try_into().map_err(|_| Unspecified)?;
-            self.0.decrypt_in_place_detached(&nonce.0.into(), aad.0, text, &tag.into()).map_err(|_| Unspecified)?;
+            self.0.decrypt_inout_detached((&nonce.0).into(), aad.0, text.into(), (&tag).into()).map_err(|_| Unspecified)?;
             Ok(text)
         }
     }

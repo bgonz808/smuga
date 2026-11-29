@@ -80,4 +80,4 @@ windows-sys = { version = "0.61", features = [
 
 [dev-dependencies]
 # For src/neptun_tests.rs only. telio-pq is what uses it in the service.
-neptun = { path = "../../../../third_party/neptun-v3.0.6/neptun" }
+neptun = { path = "../../../../third_party/neptun-v3.0.8/neptun" }

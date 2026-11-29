@@ -117,3 +117,42 @@ fn two_tunnels_shake_hands_and_exchange_packets() {
         assert!(matches!(to.decapsulate(None, &wire, &mut two), TunnResult::Err(_)));
     }
 }
+
+/// The same, started the way libtelio's key exchange starts it: it never
+/// asks for a handshake, it hands NepTUN a packet to send, and NepTUN
+/// answers with the handshake's first message and keeps the packet for
+/// after. (telio-pq uses `Tunn::new`, `encapsulate` and `decapsulate`
+/// and nothing else of NepTUN.)
+#[test]
+fn a_packet_handed_over_first_starts_the_handshake_and_arrives() {
+    let (ours, theirs) = (StaticSecret::from([0x44; 32]), StaticSecret::from([0x55; 32]));
+    let (our_public, their_public) = (PublicKey::from(&ours), PublicKey::from(&theirs));
+    let mut a = Tunn::new(ours, their_public, None, None, 3, None).unwrap();
+    let mut b = Tunn::new(theirs, our_public, None, None, 4, None).unwrap();
+    let (mut one, mut two) = (vec![0u8; 2048], vec![0u8; 2048]);
+
+    let mut packet = [0u8; 28];
+    packet[0] = 0x45;
+    packet[3] = 28;
+    packet[12..16].copy_from_slice(&[198, 18, 0, 1]);
+    packet[16..20].copy_from_slice(&[198, 18, 0, 2]);
+    packet[20..].copy_from_slice(b"exchange");
+
+    let initiation = sent(a.encapsulate(&packet, &mut one));
+    assert_eq!(initiation.len(), 148, "a handshake initiation, not the packet");
+    let response = sent(b.decapsulate(None, &initiation, &mut two));
+    // What `a` sends once it has the response: the packet it kept, and
+    // anything more it has queued (asked for with an empty datagram).
+    let mut from_a = vec![sent(a.decapsulate(None, &response, &mut one))];
+    while let TunnResult::WriteToNetwork(more) = a.decapsulate(None, &[], &mut one) {
+        from_a.push(more.to_vec());
+    }
+    let mut arrived = 0;
+    for wire in &from_a {
+        if let TunnResult::WriteToTunnel(got, _) = b.decapsulate(None, wire, &mut two) {
+            assert_eq!(got, packet);
+            arrived += 1;
+        }
+    }
+    assert_eq!(arrived, 1, "the packet handed over before the handshake, once ({} sent)", from_a.len());
+}

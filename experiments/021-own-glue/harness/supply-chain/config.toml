@@ -51,6 +51,10 @@ criteria = "safe-to-deploy"
 version = "0.5.2"
 criteria = "safe-to-deploy"
 
+[[exemptions.aead]]
+version = "0.6.1"
+criteria = "safe-to-deploy"
+
 [[exemptions.aho-corasick]]
 version = "1.1.5"
 criteria = "safe-to-deploy"
@@ -87,6 +91,10 @@ criteria = "safe-to-deploy"
 version = "0.10.6"
 criteria = "safe-to-deploy"
 
+[[exemptions.blake2]]
+version = "0.11.0"
+criteria = "safe-to-deploy"
+
 [[exemptions.blake3]]
 version = "1.8.7"
 criteria = "safe-to-deploy"
@@ -117,6 +125,14 @@ criteria = "safe-to-deploy"
 
 [[exemptions.chacha20poly1305]]
 version = "0.10.1"
+criteria = "safe-to-deploy"
+
+[[exemptions.chacha20poly1305]]
+version = "0.11.0"
+criteria = "safe-to-deploy"
+
+[[exemptions.cipher]]
+version = "0.5.2"
 criteria = "safe-to-deploy"
 
 [[exemptions.cmov]]
@@ -335,6 +351,10 @@ criteria = "safe-to-deploy"
 version = "1.2.2"
 criteria = "safe-to-deploy"
 
+[[exemptions.inout]]
+version = "0.2.6"
+criteria = "safe-to-deploy"
+
 [[exemptions.ipnet]]
 version = "2.12.2"
 criteria = "safe-to-deploy"
@@ -372,7 +392,7 @@ version = "1.5.1"
 criteria = "safe-to-deploy"
 
 [[exemptions.libc]]
-version = "0.2.189"
+version = "0.2.191"
 criteria = "safe-to-deploy"
 
 [[exemptions.litemap]]
@@ -381,6 +401,10 @@ criteria = "safe-to-deploy"
 
 [[exemptions.lock_api]]
 version = "0.4.14"
+criteria = "safe-to-deploy"
+
+[[exemptions.lock_api]]
+version = "0.5.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.log]]
@@ -416,7 +440,7 @@ version = "0.1.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.nix]]
-version = "0.31.3"
+version = "0.31.4"
 criteria = "safe-to-deploy"
 
 [[exemptions.no-std-net]]
@@ -447,8 +471,16 @@ criteria = "safe-to-deploy"
 version = "0.12.5"
 criteria = "safe-to-deploy"
 
+[[exemptions.parking_lot]]
+version = "0.13.0"
+criteria = "safe-to-deploy"
+
 [[exemptions.parking_lot_core]]
 version = "0.9.12"
+criteria = "safe-to-deploy"
+
+[[exemptions.parking_lot_core]]
+version = "0.10.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.pin-project-lite]]
@@ -473,6 +505,10 @@ criteria = "safe-to-deploy"
 
 [[exemptions.poly1305]]
 version = "0.8.0"
+criteria = "safe-to-deploy"
+
+[[exemptions.poly1305]]
+version = "0.9.1"
 criteria = "safe-to-deploy"
 
 [[exemptions.potential_utf]]
@@ -501,6 +537,10 @@ criteria = "safe-to-deploy"
 
 [[exemptions.redox_syscall]]
 version = "0.5.18"
+criteria = "safe-to-deploy"
+
+[[exemptions.redox_syscall]]
+version = "0.9.5"
 criteria = "safe-to-deploy"
 
 [[exemptions.regex]]
@@ -733,6 +773,10 @@ criteria = "safe-to-deploy"
 
 [[exemptions.unicode-ident]]
 version = "1.0.26"
+criteria = "safe-to-deploy"
+
+[[exemptions.universal-hash]]
+version = "0.6.1"
 criteria = "safe-to-deploy"
 
 [[exemptions.url]]

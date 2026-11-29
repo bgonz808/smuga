@@ -22,6 +22,11 @@ target-dir = "../../../target"
 # run time. We encrypt a handful of packets per key exchange in the
 # program (the tunnel's traffic is the kernel driver's), so the plain
 # version alone is kept: smaller before faster, as with blake3.
+# chacha20_backend="soft", poly1305_backend="soft": the same again for
+# the newer versions of those two libraries (chacha20 0.10, poly1305
+# 0.9), which NepTUN 3.0.8 uses and which read these names, not the two
+# above. Both generations are in the build: libtelio's own crates still
+# use the older.
 # curve25519_dalek_backend="serial": the same choice for the curve
 # arithmetic of the key agreement. Left to itself the library also
 # compiles an AVX2 version and, when the compiler is a nightly (ours is,
@@ -29,4 +34,4 @@ target-dir = "../../../target"
 # compiler features, and picks at run time. Plain only, so that the code
 # that runs does not depend on the processor or on the compiler's
 # channel.
-rustflags = ["-C", "target-feature=+crt-static", "-C", "link-arg=/DEPENDENTLOADFLAG:0x800", "-C", "control-flow-guard=yes", "-C", "link-arg=/Brepro", "--cfg", "chacha20_force_soft", "--cfg", "poly1305_force_soft", "--cfg", "curve25519_dalek_backend=\"serial\""]
+rustflags = ["-C", "target-feature=+crt-static", "-C", "link-arg=/DEPENDENTLOADFLAG:0x800", "-C", "control-flow-guard=yes", "-C", "link-arg=/Brepro", "--cfg", "chacha20_force_soft", "--cfg", "poly1305_force_soft", "--cfg", "curve25519_dalek_backend=\"serial\"", "--cfg", "chacha20_backend=\"soft\"", "--cfg", "poly1305_backend=\"soft\""]

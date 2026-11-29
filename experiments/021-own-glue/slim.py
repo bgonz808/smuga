@@ -19,7 +19,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 THIRD_PARTY = HERE.parents[1] / "third_party"
 # Each tree, and the key in rules.toml that names the commit its rules
 # were written against.
-TREES = {"libtelio": (THIRD_PARTY / "libtelio-v8.1.1", "commit"), "neptun": (THIRD_PARTY / "neptun-v3.0.6", "neptun_commit")}
+TREES = {"libtelio": (THIRD_PARTY / "libtelio-v8.1.1", "commit"), "neptun": (THIRD_PARTY / "neptun-v3.0.8", "neptun_commit")}
 
 
 def git(tree, *args):
