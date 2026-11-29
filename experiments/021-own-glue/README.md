@@ -2558,3 +2558,37 @@ still bring them in later, at first use:
 So COM is no longer loaded because of anything in our program. Whether
 it arrives at the first connect through `wireguard.dll` is for the next
 read of the running service, before and after a connect.
+
+## What the service loads, and when, watched through a connect (2026-11-29)
+
+Installed as `3b74cdb`. An elevated watcher read the service's list of
+loaded libraries every 0.4 s through an idle stretch, a connect and a
+disconnect (connect asked 16:25:47 UTC, connected 16:25:50,
+disconnected 16:26:05).
+
+| When | Loaded | Mapped |
+|---|---|---|
+| idle, before any request | 23 libraries. No COM, no window system | 25 MB |
+| 16:25:48.4, the first HTTPS request to Nord | `combase.dll` (COM's runtime) with webio, schannel, ncrypt, mswsock, sspicli and three more: Windows' HTTP and TLS | |
+| 16:25:48.9 to 49.1, the adapter being made | devobj, wintrust, drvstore, spinf, `ole32.dll`, `gdi32`, `gdi32full`, `win32u`, `user32.dll` | |
+| 16:25:49.5 on | nci, netsetupapi, dnsapi, dsparse | |
+| at the end, and after the disconnect | 48 libraries | 42 MB |
+
+So:
+
+- `oleaut32.dll` is never loaded now, and `shell32.dll` never.
+- COM's runtime does come in, at the first HTTPS request, brought by
+  Windows' own HTTP client, not by `wireguard.dll` as guessed.
+- The window system comes in when the adapter is made, through
+  WireGuard's library and Windows' device set-up.
+- Nothing is unloaded at the disconnect. A service that has connected
+  once carries all 48 until it is restarted.
+
+The connect itself: 41 and 50 filters, keys agreed, 2.5 s (the adapter
+appeared in 1.0 s; the 3.2 s of the previous session was the driver
+being replaced), disconnect clean.
+
+Not done: `no_window_system=1`. I started to switch it on and restart
+the service to see what the adapter's set-up does when the window
+system is refused; that was not something the owner had asked for in
+this step, and it was stopped before anything changed.
