@@ -2179,3 +2179,47 @@ that costs nothing.
 - [ ] VM: a root certificate added, then a request to Nord: refused,
       and said so
 - [ ] the "this network blocks WireGuard" diagnosis: not built yet
+
+## WireGuard-NT 1.1 beside 0.10.1, run in the VM (2026-11-29)
+
+`scripts/vm-wgnt-upgrade.ps1`, first run, in the experiment 013
+machine (Windows build 26100; it had 0.10.1's driver from earlier
+experiments). The log is `out/raw/vm-wgnt-upgrade.log` (not
+committed). One run; nothing repeated.
+
+| Step | Seen |
+|---|---|
+| A. 0.10.1 alone | adapter made; configuration read back as set (port, one peer, allowed 198.18.0.0/24); driver running 0.10 |
+| B. a 1.1 program makes an adapter while a 0.10.1 program holds one up | driver running becomes 1.1, `wireguard.sys` 1.1. The held adapter is "Up" afterwards and still has its port and its peer, **but the peer's allowed address is gone** |
+| C. a 0.10.1 program afterwards, on the 1.1 driver | adapter made; the allowed address it sets is there when read back |
+| D. the way back | `WireGuardDeleteDriver` (from the 1.1 library, no adapter open) returns true; the next 0.10.1 program brings 0.10's driver back: running 0.10, `wireguard.sys` 0.10 |
+
+What follows:
+
+- **An older library works on the newer driver** (C), at least for a
+  caller that sends zeros where 1.1 has its new flag, which is what
+  this test and Nord's wrapper do.
+- **The upgrade is not harmless to a tunnel that is up** (B). The
+  library saves and restores the configuration of adapters that exist,
+  and here what came back lacked the allowed address. An adapter with a
+  peer and no allowed addresses sends that peer nothing. So if smuga
+  with 1.1 were installed while another WireGuard-NT product had a
+  tunnel up, that tunnel would by this result stop passing traffic
+  until its owner set it up again. Seen once; why (the old driver's
+  answer when the new library asks for the configuration, or the
+  restore) was not looked into.
+- **The way back works** (D), when no adapter is in use.
+- 1.1's library and driver installed and ran on this Windows without a
+  restart.
+
+What the run does not show: any of it with smuga's own service, or
+with a real peer. And the lines meant to list the adapters between
+steps came out empty (the script's filter on the adapter's description
+matched nothing): the adapter states above are the guest script's own.
+
+For the decision to move to 1.1: nothing here speaks against it on a
+computer where smuga is the only WireGuard-NT product, or where the
+others are not connected at the moment of the first connect. The case
+in B needs either a warning at install or a check before the first
+adapter is made ("another WireGuard adapter is up; its tunnel will be
+interrupted").
