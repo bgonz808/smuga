@@ -48,7 +48,7 @@ pub(crate) const WIREGUARD_DLL_SHA256: &str = WIREGUARD_DLL_1_1;
 pub(crate) const WIREGUARD_DLL_SHA256: &str = WIREGUARD_DLL_0_10_1;
 
 /// SHA-256 of a file, in lowercase hex, by Windows' own implementation.
-fn sha256(path: &Path) -> Result<String> {
+pub(crate) fn sha256(path: &Path) -> Result<String> {
     let bytes = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
     // The length is passed to Windows as 32 bits. The real file is 1.3 MB.
     if bytes.len() > 64 * 1024 * 1024 {

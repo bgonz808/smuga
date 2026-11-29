@@ -2758,3 +2758,91 @@ Three faults the owner named in the above, each right.
       full-list store keeps or skips them.
 - [ ] a connect from the kept list (`b01f908`, `1e9cb87`): not
       installed, not seen.
+
+## The installation closed to administrators too; what was installed, written down; the disk asked about (2026-11-29)
+
+Asked by the owner: "ACL and hard to write as unprivileged or even
+general admin".
+
+**What the product relies on, said plainly.** smuga keeps other users
+and programs on a running computer away from the key and its own
+files. Against someone who has the disk itself it relies on disk
+encryption (BitLocker or device encryption). Without that, permissions
+mean nothing, for the programs as much as for the data, and nothing a
+program does for itself changes it.
+
+**Sealed.** Until now the install folder had what Program Files gave
+it: administrators could write everything. As the set-up program now
+leaves it:
+
+| Folder | SYSTEM | Administrators | Users |
+|---|---|---|---|
+| install folder, `data` | everything | nothing of their own (read and run, as users) | read and run |
+| `data\secret` | everything | nothing | nothing |
+
+The set-up program opens the folders to administrators while it
+works (install, uninstall, unblock) and seals them after.
+
+**What that is worth, and what it is not.** Windows gives no wall
+against an administrator: the files' owner is the administrators
+group, and an owner may always change permissions. What is gained:
+nothing writes to the installation by ordinary means however elevated,
+and whoever does must first change the permissions, which is seen.
+Protected-process status, which does stop administrators, is for
+vendors holding Microsoft's anti-malware certificate.
+
+**Seen at the service's start** (`intact.rs`, one notice and the log):
+the key folder open to anyone but SYSTEM; the install folder writable
+by anyone but SYSTEM; any installed file whose SHA-256 is not the one
+the set-up program wrote down beside the key (`data\secret\installed`)
+when it copied it; the set-up program missing. Not seen: someone who
+restores the permissions and rewrites the record as well.
+
+**The disk, asked about once at install** (`setup/src/encryption.rs`).
+If Windows says it is not protected, the person installing is told
+what that means, in two sentences, and the log has it. Windows has no
+plain function for this; the answer is a property in the shell's
+property system, read through one COM object by hand (two new imports
+in the set-up program, none in the service). On this computer it gave
+7 while the key lay unprotected on the disk and 1 once protection was
+on; only 1 counts as protected. The test run here says "protected".
+
+**Side effects.** `data\options` can no longer be edited by an
+administrator directly; nor can the log be removed. A failed install
+leaves the folders open, and the service says so.
+
+27 tests of the service and 3 of the set-up program pass
+(`./build.sh test` now runs both). **Not installed, and none of the
+set-up program's opening and sealing has run for real**: it needs an
+elevated install, then unblock, a second install over the first, and
+uninstall.
+
+- [ ] install over the present one; the service's start says the
+      installation is as left
+- [ ] as administrator, try to write into the install folder: refused
+- [ ] `unblock`, then the folders are sealed again
+- [ ] change a file after taking the permissions: named at next start
+- [ ] uninstall
+
+### Keeping the private key from a copied disk: what was found out
+
+Research only (primary sources where there were any). The key is
+encrypted to the machine with DPAPI, whose own keys are on the same
+disk. The smallest sound improvement: one RSA key that cannot leave
+the TPM (Windows' "Microsoft Platform Crypto Provider", `ncrypt.dll`,
+already in windows-sys), used to wrap the 32 bytes, with DPAPI and the
+folder kept around it. Perhaps 150 lines, one new library in the
+service, no new crate.
+
+Known: such a key exists only in that TPM; clearing the TPM loses it;
+a key without a PIN is not subject to the TPM's lockout; on this
+computer the provider opens and offers RSA only for encryption.
+**Not established from Microsoft's own pages:** which paddings it
+takes; that the key is not tied to the boot state by default (if it
+were, a firmware update would lose it); what error a computer without
+a TPM gives; whether SYSTEM can use it before anyone signs in; how
+long a decryption takes (third parties say slow: once per start).
+Microsoft warns against calling it while a service is starting.
+
+Losing the TPM key is recoverable: the set-up program stores the key
+again from the user's copy. Not built; the owner's to decide.

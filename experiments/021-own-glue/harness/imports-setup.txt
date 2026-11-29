@@ -141,7 +141,9 @@ ntdll.dll!NtOpenFile
 ntdll.dll!NtReadFile
 ntdll.dll!NtWriteFile
 ntdll.dll!RtlNtStatusToDosError
+ole32.dll!CoInitializeEx
 shell32.dll!IsUserAnAdmin
+shell32.dll!SHGetPropertyStoreFromParsingName
 shell32.dll!ShellExecuteExW
 user32.dll!FindWindowW
 user32.dll!GetShellWindow

@@ -13,6 +13,7 @@
 //! the window system). This one runs for a second or two, when a person
 //! asks, and ends.
 
+mod encryption;
 mod install;
 #[path = "../../shared/keys.rs"]
 #[allow(dead_code)]

@@ -135,6 +135,9 @@ fetch)
     ;;
 test)
     cargo test "${paths[@]}" --locked --offline --target $triple -p smuga-service --no-default-features --features winhttp,small -- --nocapture "${@:2}"
+    # The set-up program's own (it shares files with the service, whose
+    # tests in those files run above).
+    cargo test "${paths[@]}" --locked --offline --target $triple -p smuga-setup -- --nocapture "${@:2}"
     ;;
 winhttp)
     cargo auditable build "${paths[@]}" "${std[@]}" --locked --offline --release --target $triple -p smuga-tray

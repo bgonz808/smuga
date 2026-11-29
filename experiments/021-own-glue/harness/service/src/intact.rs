@@ -10,15 +10,23 @@
 //! What is looked at, once, at start:
 //!
 //!   - the folder that holds the key and the saved request may be opened
-//!     by SYSTEM and administrators only, with nothing inherited. Whoever
-//!     can read it has the key; whoever can write it chooses the server.
+//!     by SYSTEM only, with nothing inherited. Whoever can read it has
+//!     the key; whoever can write it chooses the server.
+//!   - the install folder may be written by SYSTEM only and read by
+//!     users, with nothing inherited (since 2026-11-29; before, it had
+//!     whatever Program Files gave, administrators' writing included).
+//!   - each installed file is the one the set-up program copied, by the
+//!     SHA-256 it wrote down beside the key.
 //!   - the set-up program is beside this one. Without it there is no
 //!     `unblock` and no uninstall.
 //!
-//! Not looked at: the install folder's own permissions. They are
-//! whatever Program Files gives, which the set-up program does not set
-//! and this cannot compare with anything. `wireguard.dll` is checked
-//! separately, before it is loaded (`verify.rs`).
+//! What this is worth: an administrator, or anything running as one,
+//! can still change the permissions and then the files; Windows gives
+//! the files' owner that. But it can no longer be done by simply
+//! writing, and done less than perfectly it shows here. Someone who
+//! puts back the permissions and rewrites the record of hashes as well
+//! is not seen. `wireguard.dll` is also checked against the hash built
+//! into this program, before it is loaded (`verify.rs`).
 
 use std::path::Path;
 
@@ -56,17 +64,39 @@ fn permissions(path: &Path) -> Result<String, String> {
     }
 }
 
-/// Whether `sddl` says: SYSTEM and administrators have everything, here
-/// and in what is made inside; nobody else has anything; nothing is
-/// inherited from the folder above. That is `SECRET_SDDL` as the set-up
-/// program sets it. Windows may write it back with further flags after
-/// the "P" or with the two entries in the other order.
-pub(crate) fn secret_only(sddl: &str) -> bool {
+/// Whether `sddl` grants exactly `expected` (sorted), here and in what
+/// is made inside, with nothing inherited from the folder above.
+/// Windows may write the text back with further flags after the "P" or
+/// with the entries in another order.
+fn grants_exactly(sddl: &str, expected: &[&str]) -> bool {
     let Some(rest) = sddl.strip_prefix("D:") else { return false };
     let (flags, entries) = rest.split_at(rest.find('(').unwrap_or(rest.len()));
     let mut entries: Vec<&str> = entries.split_terminator(')').map(|e| e.trim_start_matches('(')).collect();
     entries.sort_unstable();
-    flags.contains('P') && entries == ["A;OICI;FA;;;BA", "A;OICI;FA;;;SY"]
+    flags.contains('P') && entries == expected
+}
+
+/// SYSTEM has everything and nobody else has anything: `SECRET_SDDL`
+/// as the set-up program leaves it.
+pub(crate) fn secret_only(sddl: &str) -> bool {
+    grants_exactly(sddl, &["A;OICI;FA;;;SY"])
+}
+
+/// SYSTEM has everything, users may read and run, and nobody else has
+/// anything: `INSTALL_SDDL` as the set-up program leaves it.
+pub(crate) fn sealed(sddl: &str) -> bool {
+    grants_exactly(sddl, &["A;OICI;0x1200a9;;;BU", "A;OICI;FA;;;SY"])
+}
+
+/// The installed files that are not what the record says, given the
+/// record's text and a way to hash a file by name. A file the record
+/// names and that is gone counts; so does a record that names nothing.
+pub(crate) fn changed_files(record: &str, hash_of: impl Fn(&str) -> Option<String>) -> Vec<String> {
+    let lines: Vec<(&str, &str)> = record.lines().filter_map(|l| l.split_once("  ")).filter(|(_, name)| crate::place::INSTALLED_FILES.contains(name)).collect();
+    if lines.is_empty() {
+        return vec!["no record of what was installed".to_owned()];
+    }
+    lines.into_iter().filter(|(hash, name)| hash_of(name).as_deref() != Some(*hash)).map(|(_, name)| name.to_owned()).collect()
 }
 
 /// What is wrong, each in a sentence. Empty: nothing found.
@@ -75,8 +105,21 @@ pub(crate) fn problems() -> Vec<String> {
     let secret = crate::data_dir().join("secret");
     match permissions(&secret) {
         Ok(sddl) if secret_only(&sddl) => {}
-        Ok(sddl) => found.push(format!("the folder that holds the key can be opened by more than SYSTEM and administrators ({sddl})")),
+        Ok(sddl) => found.push(format!("the folder that holds the key can be opened by more than SYSTEM ({sddl})")),
         Err(why) => found.push(format!("the permissions of the folder that holds the key could not be read ({why})")),
+    }
+    let folder = std::env::current_exe().ok().and_then(|exe| exe.parent().map(Path::to_path_buf));
+    if let Some(folder) = &folder {
+        match permissions(folder) {
+            Ok(sddl) if sealed(&sddl) => {}
+            Ok(sddl) => found.push(format!("the install folder can be written by more than SYSTEM ({sddl})")),
+            Err(why) => found.push(format!("the permissions of the install folder could not be read ({why})")),
+        }
+        let record = std::fs::read_to_string(secret.join("installed")).unwrap_or_default();
+        let changed = changed_files(&record, |name| crate::verify::sha256(&folder.join(name)).ok());
+        if !changed.is_empty() {
+            found.push(format!("not as the set-up program installed it: {}", changed.join(", ")));
+        }
     }
     let setup = std::env::current_exe().ok().and_then(|exe| exe.parent().map(|dir| dir.join("smuga-setup.exe")));
     if !setup.is_some_and(|path| path.is_file()) {
@@ -91,18 +134,38 @@ mod tests {
 
     #[test]
     fn only_the_expected_permissions_pass() {
-        assert!(secret_only("D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"));
-        assert!(secret_only("D:PAI(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)"));
+        assert!(secret_only("D:P(A;OICI;FA;;;SY)"));
+        assert!(secret_only("D:PAI(A;OICI;FA;;;SY)"));
         // Inherited from above.
-        assert!(!secret_only("D:AI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"));
-        assert!(!secret_only("D:(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"));
-        // Users can read.
-        assert!(!secret_only("D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)"));
-        // An administrator is missing, or an entry is a denial.
-        assert!(!secret_only("D:P(A;OICI;FA;;;SY)"));
-        assert!(!secret_only("D:P(D;OICI;FA;;;SY)(A;OICI;FA;;;BA)"));
+        assert!(!secret_only("D:AI(A;OICI;FA;;;SY)"));
+        assert!(!secret_only("D:(A;OICI;FA;;;SY)"));
+        // Administrators too (as while the set-up program works), or users.
+        assert!(!secret_only("D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"));
+        assert!(!secret_only("D:P(A;OICI;FA;;;SY)(A;OICI;0x1200a9;;;BU)"));
+        // A denial, or nothing.
+        assert!(!secret_only("D:P(D;OICI;FA;;;SY)"));
         assert!(!secret_only(""));
         assert!(!secret_only("O:BAG:SY"));
+        // The install folder: users read, SYSTEM writes, no one else.
+        assert!(sealed("D:PAI(A;OICI;0x1200a9;;;BU)(A;OICI;FA;;;SY)"));
+        assert!(sealed(crate::place::INSTALL_SDDL) && secret_only(crate::place::SECRET_SDDL));
+        assert!(!sealed(crate::place::INSTALL_OPEN_SDDL) && !secret_only(crate::place::SECRET_OPEN_SDDL));
+        assert!(!sealed("D:PAI(A;OICI;FA;;;BU)(A;OICI;FA;;;SY)"));
+        assert!(!sealed("D:AI(A;OICI;0x1200a9;;;BU)(A;OICI;FA;;;SY)"));
+    }
+
+    #[test]
+    fn a_changed_or_missing_file_is_named() {
+        let record = "aa  smuga-service.exe\nbb  wireguard.dll\ncc  not-ours.exe\n";
+        let on_disk = |name: &str| match name {
+            "smuga-service.exe" => Some("aa".to_owned()),
+            "wireguard.dll" => Some("bb".to_owned()),
+            _ => None,
+        };
+        assert!(changed_files(record, on_disk).is_empty());
+        assert_eq!(changed_files(record, |name| (name == "wireguard.dll").then(|| "bb".to_owned())), ["smuga-service.exe"]);
+        assert_eq!(changed_files(record, |_| Some("zz".to_owned())), ["smuga-service.exe", "wireguard.dll"]);
+        assert_eq!(changed_files("", on_disk), ["no record of what was installed"]);
     }
 
     /// The text Windows itself gives for a folder with exactly those
@@ -122,12 +185,12 @@ mod tests {
         assert!(!secret_only(&ordinary), "{ordinary}");
         // We made the folder, so we may set who can open it, and read
         // that back, even when the answer no longer includes us.
-        icacls(&["/inheritance:r", "/grant:r", "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F"]);
+        icacls(&["/inheritance:r", "/grant:r", "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-545:(OI)(CI)RX"]);
         let read = permissions(&dir);
         icacls(&["/reset"]);
         let _ = std::fs::remove_dir_all(&dir);
         let sddl = read.unwrap();
-        println!("ordinary folder: {ordinary}\nSYSTEM and administrators only: {sddl}");
-        assert!(secret_only(&sddl), "{sddl}");
+        println!("ordinary folder: {ordinary}\nSYSTEM writes, users read: {sddl}");
+        assert!(sealed(&sddl) && !secret_only(&sddl), "{sddl}");
     }
 }

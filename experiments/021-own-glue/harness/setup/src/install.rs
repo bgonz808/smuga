@@ -30,6 +30,7 @@ use windows_sys::Win32::{
     },
 };
 
+use crate::place::{INSTALLED_FILES, INSTALL_OPEN_SDDL, INSTALL_SDDL, SECRET_OPEN_SDDL};
 use crate::{install_dir, keys, log, verify, wfp, wide, DATA_DIR, DISPLAY_NAME, SECRET_SDDL, SERVICE_NAME};
 
 /// Run this program again elevated with the same argument and wait.
@@ -291,6 +292,41 @@ fn set_permissions(path: &Path, sddl: &str) -> Result<()> {
     Ok(())
 }
 
+/// Let administrators into the installation, for as long as this
+/// program works in it. A folder that is not there is not an error.
+fn open_installation(target: &Path) -> Result<()> {
+    if target.is_dir() {
+        set_permissions(target, INSTALL_OPEN_SDDL)?;
+    }
+    let secret = target.join("data").join("secret");
+    if secret.is_dir() {
+        set_permissions(&secret, SECRET_OPEN_SDDL)?;
+    }
+    Ok(())
+}
+
+/// Leave the installation as the service expects to find it: SYSTEM
+/// alone may write. The inner folder first, so that at no moment is the
+/// outer one sealed with the inner still open.
+fn seal_installation(target: &Path) -> Result<()> {
+    set_permissions(&target.join("data").join("secret"), SECRET_SDDL)?;
+    set_permissions(target, INSTALL_SDDL)
+}
+
+/// Write down, beside the key, the SHA-256 of each file just installed.
+/// The service compares at each start (`intact.rs`).
+fn record_installed(target: &Path) -> Result<()> {
+    let mut lines = String::new();
+    for file in INSTALLED_FILES {
+        let path = target.join(file);
+        if path.is_file() {
+            lines.push_str(&format!("{}  {file}\n", verify::sha256(&path)?));
+        }
+    }
+    let record = target.join("data").join("secret").join("installed");
+    std::fs::write(&record, lines).with_context(|| format!("cannot write {}", record.display()))
+}
+
 fn make_dir(path: &Path, sddl: Option<&str>) -> Result<()> {
     if path.is_dir() {
         // There already: do not take its permissions on trust.
@@ -408,9 +444,9 @@ pub(crate) fn install() -> Result<()> {
     if let Some(existing) = open(&manager) {
         stop(&existing)?;
     }
-    make_dir(&target, None)?;
+    make_dir(&target, Some(INSTALL_OPEN_SDDL))?;
     make_dir(&target.join("data"), None)?;
-    make_dir(&target.join("data").join("secret"), Some(SECRET_SDDL))?;
+    make_dir(&target.join("data").join("secret"), Some(SECRET_OPEN_SDDL))?;
     let _ = DATA_DIR.set(target.join("data"));
     let _ = log::init();
     log::event("install", &format!("from {}", log::discreet(&source)));
@@ -463,6 +499,12 @@ pub(crate) fn install() -> Result<()> {
         None if std::env::args().any(|a| a == "--without-key") => log::event("install", "no key, as asked: connecting will fail"),
         None => bail!("no cached NordLynx key; run experiment 007 once to create it"),
     }
+    // Before the service starts and looks: what was installed, written
+    // down; then the folders closed to all but SYSTEM. If anything above
+    // failed, they stay open, and the service says so when it next runs.
+    record_installed(&target)?;
+    seal_installation(&target)?;
+    log::event("install", "installed files recorded (SHA-256); the folders are now writable by SYSTEM alone");
     let command = wide(&format!("\"{}\" run", target.join("smuga-service.exe").display()));
     // SAFETY: NUL-terminated strings that outlive the call. NULL account
     // means LocalSystem.
@@ -503,6 +545,16 @@ pub(crate) fn install() -> Result<()> {
     // own elevation prompt or started elevated (an administrator's
     // terminal, sudo). Until 2026-11-28 the unelevated half did it, so
     // an install started elevated left the tray closed.
+    // Said once, here, to the person installing. Not fear: what the
+    // permissions above do and do not cover.
+    match crate::encryption::system_disk() {
+        crate::encryption::Disk::Protected => log::event("install", "the Windows disk is protected by encryption"),
+        crate::encryption::Disk::NotProtected(status) => {
+            log::event("install", &format!("the Windows disk is not protected by encryption (Windows' status {status})"));
+            println!("note: Windows reports that this disk is not protected by encryption. smuga keeps other users and programs on this computer away from the VPN key and its own files, but someone who has the disk itself (a stolen laptop, another system started from a USB stick) can read the key and change the programs. Device encryption or BitLocker, in Windows' settings, is what prevents that.");
+        }
+        crate::encryption::Disk::Unknown(why) => log::event("install", &format!("whether the Windows disk is encrypted could not be found out: {why}")),
+    }
     if tray_was_running {
         match start_tray_as_desktop_user() {
             Ok(()) => log::event("install", "the tray was running: started again as the desktop's user, not elevated"),
@@ -540,6 +592,8 @@ pub(crate) fn uninstall() -> Result<()> {
             Err(e) => println!("the desktop user's smuga folder and start-at-sign-in entry were not removed ({e:#}): look in their LOCALAPPDATA folder, under smuga"),
         }
     }
+    // Sealed against administrators since 2026-11-29: open it to remove it.
+    open_installation(&install_dir()?)?;
     println!("not removed, and why:");
     println!("  - the same folder and entry in other users' accounts, if they used the tray: this program cannot reach them");
     println!("  - the WireGuard kernel driver: other WireGuard programs on this computer share it");
@@ -581,11 +635,19 @@ pub(crate) fn uninstall() -> Result<()> {
 pub(crate) fn unblock() -> Result<()> {
     // So that the line below reaches the log: without this it was
     // written nowhere, and an unblock left no trace (2026-11-29).
-    let _ = DATA_DIR.set(install_dir()?.join("data"));
+    let target = install_dir()?;
+    // The folders are closed to administrators; this is the set-up
+    // program's own way in, and it closes them again below whatever
+    // else happens.
+    let opened = open_installation(&target);
+    let _ = DATA_DIR.set(target.join("data"));
     let _ = log::init();
-    let _ = std::fs::remove_file(install_dir()?.join("data").join("secret").join("intent"));
-    let _ = std::fs::remove_file(install_dir()?.join("data").join("secret").join("died-connecting"));
-    let gone = wfp::purge(false)?;
+    let _ = std::fs::remove_file(target.join("data").join("secret").join("intent"));
+    let _ = std::fs::remove_file(target.join("data").join("secret").join("died-connecting"));
+    let purged = wfp::purge(false);
+    let sealed = if target.is_dir() { seal_installation(&target) } else { Ok(()) };
+    let gone = purged?;
+    opened.and(sealed).context("the rules are removed, but the saved request may still be there: the installation's permissions could not be changed and put back")?;
     log::event("unblock", &format!("removed {gone} rules and the saved request, by hand"));
     println!("removed {gone} firewall rules. If the service is running it may still show as connected: use Disconnect.");
     Ok(())
