@@ -41,6 +41,7 @@ mod place;
 #[path = "../../shared/proto.rs"]
 #[allow(dead_code)]
 mod proto;
+mod shared_driver;
 #[allow(dead_code)]
 mod telio_log;
 mod verify;
@@ -93,9 +94,11 @@ fn dll_defences() -> Result<()> {
         if SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32) == 0 {
             bail!("SetDefaultDllDirectories failed");
         }
-        if LoadLibraryExW(wide.as_ptr(), std::ptr::null_mut(), 0).is_null() {
+        let library = LoadLibraryExW(wide.as_ptr(), std::ptr::null_mut(), 0);
+        if library.is_null() {
             bail!("preloading wireguard.dll by full path failed");
         }
+        shared_driver::loaded(library);
     }
     Ok(())
 }

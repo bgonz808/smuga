@@ -82,6 +82,9 @@ const BACKSTOP: Duration = Duration::from_secs(30);
 /// Never loop faster than this, whatever the reckoning says: a job that
 /// stays "due" without being done must not spin the processor.
 const SHORTEST_SLEEP: Duration = Duration::from_millis(200);
+/// How long "connect again to go ahead" stands after the question about
+/// another product's WireGuard tunnel (`shared_driver.rs`).
+const DRIVER_QUESTION_STANDS: Duration = Duration::from_secs(120);
 /// With nothing due, the worker waits for a command or a report from
 /// Windows. This is only the longest it waits without either.
 const IDLE_WAIT: Duration = Duration::from_secs(24 * 3600);
@@ -660,6 +663,11 @@ struct Worker {
     held: Option<wfp::KillSwitch>,
     /// Counts connection attempts, for the log.
     conn: u32,
+    /// When the user was last told that connecting would interrupt
+    /// another product's WireGuard tunnel, and whether they have since
+    /// asked again (`shared_driver.rs`).
+    driver_question: Option<Instant>,
+    driver_go_ahead: bool,
     rules: Guard,
     routes: Guard,
     resolvers: Guard,
@@ -676,6 +684,8 @@ pub(crate) fn run(commands: mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>)
         intent: None,
         held: None,
         conn: 0,
+        driver_question: None,
+        driver_go_ahead: false,
         rules: Guard::new("kill-switch"),
         routes: Guard::new("route"),
         resolvers: Guard::new("dns"),
@@ -839,6 +849,12 @@ impl Worker {
         match command {
             Command::Connect(target, label) => {
                 log::event("user", &format!("connect: {label}"));
+                // Asked again soon after being told that connecting would
+                // interrupt another product's tunnel: that is the answer.
+                if self.driver_question.take().is_some_and(|asked| asked.elapsed() < DRIVER_QUESTION_STANDS) {
+                    log::event("driver", "asked again: going ahead although another WireGuard tunnel will be interrupted");
+                    self.driver_go_ahead = true;
+                }
                 save_intent(&target, &label);
                 self.intent = Some(Intent { target, label, pending: true, attempts: 0, next: Instant::now() });
             }
@@ -988,6 +1004,27 @@ impl Worker {
         let started = Instant::now();
         let switching = self.session.is_some();
         log::event("attempt", &format!("conn={conn} {label}, attempt {attempt}"));
+        // Before anything is held or made: would our adapter replace a
+        // driver that somebody else's tunnel is running on?
+        if !switching && !std::mem::take(&mut self.driver_go_ahead) {
+            if let Some(others) = crate::shared_driver::would_interrupt(net::ADAPTER_NAME) {
+                let others = others.join(", ");
+                log::event("driver", &format!("conn={conn} not started: another WireGuard device is present ({others}) on an older driver, which making ours would replace"));
+                self.driver_question = Some(Instant::now());
+                if let Some(i) = self.intent.as_mut() {
+                    i.pending = false;
+                }
+                let held = self.held.is_some();
+                let why = format!("Another WireGuard VPN is connected ({others}). Connecting will update the WireGuard driver they share, and that one will stop working until it reconnects. Disconnect it first, or choose Connect again within two minutes to go ahead.");
+                update(&self.shared, &|s| {
+                    s.phase = Phase::Failed(why.clone());
+                    s.session = false;
+                    s.kill_switch_engaged = held;
+                    s.notice = Some(why.clone());
+                });
+                return;
+            }
+        }
         update(&self.shared, &|s| {
             s.phase = Phase::Connecting(label.clone());
             s.session = true;

@@ -76,26 +76,33 @@ keep() {
 # signature by WireGuard LLC. The service checks the hash again itself;
 # the signature is checked here, where PowerShell is at hand.
 #
-# WG_NT=1.1 builds the trial with WireGuard-NT 1.1's library instead:
-# taken out of WireGuard's own archive in third_party (downloaded in
-# experiment 013), accepted by the programs through a cargo feature,
-# and kept in a folder of its own (built/winhttp-wgnt-1.1) so that it
-# cannot be installed by mistake for the ordinary build.
-dll="$repo/third_party/nord-bins/wireguard.dll"
-wg_name=WIREGUARD_DLL_0_10_1
+# WireGuard-NT 1.1 since 2026-11-29: taken out of WireGuard's own
+# archive (scripts/fetch-wireguard.sh puts the archive in third_party).
+# WG_NT=0.10.1 builds with the library of October 2021 instead, for
+# comparison: the copy from Nord's installer, accepted by the programs
+# through a cargo feature, and kept in a folder of its own
+# (built/winhttp-wgnt-0.10.1) so that it cannot be installed by mistake.
 wg_feature=""
 wg_suffix=""
-if [ "${WG_NT:-}" = "1.1" ]; then
+case "${WG_NT:-1.1}" in
+1.1)
     dll="$repo/third_party/wireguard-nt-upstream/1.1/wireguard.dll"
     wg_name=WIREGUARD_DLL_1_1
-    wg_feature=",wireguard-nt-1-1"
-    wg_suffix="-wgnt-1.1"
     mkdir -p "$(dirname "$dll")"
-    python -I -c 'import sys, zipfile; open(sys.argv[2], "wb").write(zipfile.ZipFile(sys.argv[1]).read("wireguard-nt/bin/amd64/wireguard.dll"))'         "$(cygpath -w "$repo/third_party/wireguard-nt-upstream/wireguard-nt-1.1.zip")" "$(cygpath -w "$dll")"
-elif [ -n "${WG_NT:-}" ]; then
-    echo "WG_NT: only 1.1 is known (unset for 0.10.1)" >&2
+    python -I -c 'import sys, zipfile; open(sys.argv[2], "wb").write(zipfile.ZipFile(sys.argv[1]).read("wireguard-nt/bin/amd64/wireguard.dll"))' \
+        "$(cygpath -w "$repo/third_party/wireguard-nt-upstream/wireguard-nt-1.1.zip")" "$(cygpath -w "$dll")"
+    ;;
+0.10.1)
+    dll="$repo/third_party/nord-bins/wireguard.dll"
+    wg_name=WIREGUARD_DLL_0_10_1
+    wg_feature=",wireguard-nt-0-10-1"
+    wg_suffix="-wgnt-0.10.1"
+    ;;
+*)
+    echo "WG_NT: 1.1 (the default) or 0.10.1" >&2
     exit 2
-fi
+    ;;
+esac
 want="$(grep -o "const $wg_name: &str = \"[0-9a-f]*\"" "$here/harness/service/src/verify.rs" | grep -o '[0-9a-f]\{64\}')"
 have="$(sha256sum "$dll" | cut -d' ' -f1)"
 [ -n "$want" ] && [ "$want" = "$have" ] || { echo "wireguard.dll: SHA-256 $have is not the $want in verify.rs" >&2; exit 1; }

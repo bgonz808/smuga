@@ -7,7 +7,7 @@ publish.workspace = true
 
 [features]
 # As the service's: which wireguard.dll `install` will accept.
-wireguard-nt-1-1 = []
+wireguard-nt-0-10-1 = []
 
 # No libtelio here, and nothing that parses what comes from outside:
 # this program copies files, registers the service and removes things.

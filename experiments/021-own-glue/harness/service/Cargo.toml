@@ -20,10 +20,10 @@ winhttp = []
 # test that it notices and repairs. A program that ships must not carry
 # a ready-made way to weaken the kill switch.
 tamper-test = []
-# A trial: built to accept WireGuard-NT 1.1's wireguard.dll and no
-# other (the default accepts 0.10.1's and no other). Set by
-# `WG_NT=1.1 ./build.sh winhttp`; see verify.rs.
-wireguard-nt-1-1 = []
+# For comparison only: built to accept WireGuard-NT 0.10.1's
+# wireguard.dll (October 2021) and no other. The default accepts 1.1's
+# and no other. Set by `WG_NT=0.10.1 ./build.sh winhttp`; see verify.rs.
+wireguard-nt-0-10-1 = []
 small = ["blake3/pure", "blake3/no_avx512", "blake3/no_avx2", "blake3/no_sse41", "blake3/no_sse2"]
 
 [dependencies]
@@ -58,6 +58,7 @@ anyhow = "1"
 # README.
 tracing = { version = "0.1", default-features = false, features = ["std", "release_max_level_warn"] }
 windows-sys = { version = "0.61", features = [
+  "Win32_Devices_DeviceAndDriverInstallation",
   "Win32_Foundation",
   "Win32_NetworkManagement_IpHelper",
   "Win32_NetworkManagement_Ndis",

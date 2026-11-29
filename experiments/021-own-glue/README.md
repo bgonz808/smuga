@@ -2223,3 +2223,60 @@ others are not connected at the moment of the first connect. The case
 in B needs either a warning at install or a check before the first
 adapter is made ("another WireGuard adapter is up; its tunnel will be
 interrupted").
+
+## WireGuard-NT 1.1 is the default, with a look before the first adapter (2026-11-29)
+
+Owner's decision: "1.1 for sure, let's use, and let's do things safe."
+
+**The default build ships 1.1's `wireguard.dll`** and accepts no
+other. `WG_NT=0.10.1 ./build.sh winhttp` builds the October 2021 one
+into `built/winhttp-wgnt-0.10.1/`, for comparison. Looked at in the
+built files: each service contains one of the two hashes and the
+library beside it is the matching one. `fetch-wireguard.sh` now fetches
+WireGuard's 1.1 archive; `build.sh` takes the library out of it and
+checks hash and signature as before.
+
+**The look before the first adapter** (`shared_driver.rs`, called from
+the worker before anything is held or made). The question it answers:
+would making our adapter now replace a driver that somebody else's
+tunnel is running on?
+
+| Running driver | WireGuard devices that are not ours | Then |
+|---|---|---|
+| none | (there can be none) | go on |
+| as new as ours, or newer | any | go on: the library uses the driver as it is |
+| older | none | go on: this is when the driver is replaced, with nobody to interrupt |
+| older | one or more | stop. Tell the user which, that connecting will make it stop working until it reconnects, and that asking to connect again within two minutes goes ahead |
+
+- "Ours" is by device identifier: the eight libtelio derives from the
+  adapter's name, computed here the same way. A test holds that
+  computation to the identifier Windows itself recorded for our adapter
+  on this computer.
+- The running driver's version is asked of `wireguard.dll` by the
+  function's name. That is the one place our code calls that library
+  itself; the form is the header's, the same in both versions.
+- Traffic is not measured, on purpose: a tunnel is never silent, and an
+  idle one is still what protects the user's next connection.
+- A retry by the service never counts as the user's answer; only a
+  Connect from a client does. The stop comes before the kill switch is
+  engaged, so declining leaves the computer as it was.
+- No new import in any of the three programs.
+
+Not built: replacing the driver ahead of time when nobody else is
+connected (it would mean making a throwaway adapter at service start,
+with effects of its own, to avoid a question that can only arise
+once). And not built yet: the test for the reverse, where another
+product's newer library replaces the driver under our tunnel and our
+peer loses its allowed address. Our own code compares the adapter with
+what it should be and sets it again when they differ; whether it gets
+the chance soon enough is what a tamper test would show.
+
+21 tests pass. Not run: any of it with a driver actually running, and
+the question being asked and answered.
+
+- [ ] this computer: first connect on 1.1 (driver replaced, nobody
+      else connected); "post-quantum: keys agreed"
+- [ ] VM: our service with another WireGuard-NT program's adapter up on
+      0.10: the stop, the message, then "connect again" going ahead
+- [ ] a `tamper-test` command that removes our peer's allowed address,
+      and what the service does about it

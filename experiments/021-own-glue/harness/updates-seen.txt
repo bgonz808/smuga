@@ -6,4 +6,3 @@
 # The reading itself is in experiments/021-own-glue/README.md.
 
 wireguard-nt-wrapper  v1.6.0  2026-11-29: one line changed (a newer wireguard-uapi). Staying on v1.5.0, which libtelio v8.1.1 names.
-WireGuard-NT          1.1     2026-11-29: 73 commits since 0.10.1, many of them fixes in the kernel driver. Wanted; not moved yet: it replaces a driver that every WireGuard-NT product on the computer shares, so it was tried in the VM first (2026-11-29: works, and an older library works on its driver, but an adapter that was up during the upgrade lost its allowed address). A trial build exists (WG_NT=1.1).

@@ -38,10 +38,14 @@ const WIREGUARD_DLL_1_1: &str = "b1b85e072c45d81358be29d94c599dc76652f912be8c0f0
 /// The one this build accepts. One or the other, never either: a build
 /// is tested with one library, and a service that took both would let
 /// whoever can write the install folder choose.
-#[cfg(not(feature = "wireguard-nt-1-1"))]
-pub(crate) const WIREGUARD_DLL_SHA256: &str = WIREGUARD_DLL_0_10_1;
-#[cfg(feature = "wireguard-nt-1-1")]
+///
+/// 1.1 since 2026-11-29 (owner's decision, after the run in the test
+/// machine). 0.10.1 is five years older and stays buildable for
+/// comparison.
+#[cfg(not(feature = "wireguard-nt-0-10-1"))]
 pub(crate) const WIREGUARD_DLL_SHA256: &str = WIREGUARD_DLL_1_1;
+#[cfg(feature = "wireguard-nt-0-10-1")]
+pub(crate) const WIREGUARD_DLL_SHA256: &str = WIREGUARD_DLL_0_10_1;
 
 /// SHA-256 of a file, in lowercase hex, by Windows' own implementation.
 fn sha256(path: &Path) -> Result<String> {
