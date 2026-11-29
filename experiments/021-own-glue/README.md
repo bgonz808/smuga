@@ -2748,3 +2748,13 @@ Three faults the owner named in the above, each right.
    round-trip times stays; it asks Nord nothing.
 
 26 tests pass. Not installed.
+
+### Owed, noted 2026-11-29 (the owner was using the internet)
+
+- [ ] one handshake attempt, with the ordinary key, to a server Nord
+      marks dedicated-IP only (group `legacy_dedicated_ip`; 1,517 of
+      the 6,723 WireGuard servers; Nord's recommendations never name
+      one). Answer or silence within ten seconds decides whether a
+      full-list store keeps or skips them.
+- [ ] a connect from the kept list (`b01f908`, `1e9cb87`): not
+      installed, not seen.
