@@ -2002,3 +2002,58 @@ full):
   is the name lookup before it.
 - Packet capture is a development and testing tool only (owner): never
   part of what runs on a user's computer.
+
+## TLS 1.3 only; WireGuard-NT 1.1 as a trial build; a capture tool; ECH (2026-11-29)
+
+**TLS 1.3 and nothing else** (owner's decision), for every request the
+service and the tray make to Nord (`shared/http.rs`). Before, 1.2 was
+allowed too and a failure to set the option was ignored; now the
+request is not made if Windows will not take the setting. The
+`own-tls` build drops rustls's TLS 1.2 as well. Checked here: the
+built tray fetched Nord's country list with the setting in force
+(`smuga-tray --write-countries`, exit 0), and `curl` restricted to 1.3
+gets an answer from the API. A Windows without TLS 1.3 (Windows 10)
+can no longer reach Nord's API with these programs.
+
+**WireGuard-NT 1.1 as a trial**: `WG_NT=1.1 ./build.sh winhttp` builds
+into `built/winhttp-wgnt-1.1/`, with the 1.1 library taken from
+WireGuard's own archive and its signature checked, and programs that
+accept that library and no other (cargo feature `wireguard-nt-1-1`;
+`verify.rs` names both hashes and a build takes one). Looked at in the
+built files: the ordinary service and set-up program contain the
+0.10.1 hash and not the other; the trial pair the reverse. Not
+installed: installing it replaces the WireGuard driver for the whole
+computer. For the VM.
+
+**A capture tool** (`scripts/capture.ps1`), for development and tests
+only. Windows' own `pktmon`, elevated, for a number of seconds: the
+first 128 bytes of every packet at every adapter, kept under `out/raw/`
+(never committed), and a summary: what was talked to, by which
+adapter, what was dropped, every name lookup, every outside address.
+Tried: three six-second runs to learn pktmon's output and to see the
+whole thing run; those captures were deleted. The summary's reading of
+packets was then corrected and tested against made-up packets in
+pktmon's own line format (`-Summarise`), not yet against a real
+capture.
+
+**Encrypted Client Hello (ECH, RFC 9849, March 2026), looked up:**
+
+- Nord's API offers it. The HTTPS record of `api.nordvpn.com` carries
+  an ECH configuration whose public name is `cloudflare-ech.com`
+  (asked of Cloudflare's resolver, 2026-11-29). With ECH a watcher sees
+  that name, and the real one is encrypted.
+- Windows' own TLS (Schannel, which WinHTTP uses) does not do ECH, as
+  far as could be found: no Microsoft documentation says it does, a
+  third party says it does not, and Edge's ECH is the browser's own.
+  Not verified on this build of Windows.
+- rustls does, as a client (the version in our lock file, 0.23.46,
+  cites RFC 9849), but only with an HPKE implementation, which rustls
+  ships for its aws-lc provider and not for ring. aws-lc is a C library
+  we have banned.
+- So ECH for us means the `own-tls` build (rustls) plus an HPKE
+  library, plus fetching the HTTPS record ourselves over an encrypted
+  resolver, since an ordinary lookup of that record names the host in
+  the clear. The `own-tls` service is 2.4 MB against 1.0 MB.
+- What it would hide: that this computer contacts Nord's API. What
+  stays visible either way: UDP to a Nord server on WireGuard's port,
+  in WireGuard's message sizes.

@@ -23,7 +23,7 @@ const ACCESS_NO_PROXY: u32 = 1;
 const ACCESS_AUTOMATIC_PROXY: u32 = 4;
 const FLAG_SECURE: u32 = 0x0080_0000;
 const OPTION_SECURE_PROTOCOLS: u32 = 84;
-const TLS_1_2_AND_1_3: u32 = 0x0800 | 0x2000;
+const TLS_1_3: u32 = 0x2000;
 const OPTION_REDIRECT_POLICY: u32 = 88;
 const REDIRECT_NEVER: u32 = 0;
 const OPTION_DECOMPRESSION: u32 = 118;
@@ -121,9 +121,13 @@ pub(crate) fn get(ask: &Ask) -> Result<Reply> {
         )?;
         let t = ask.timeout_ms;
         check(WinHttpSetTimeouts(session.0, t, t, t, t), "setting time limits")?;
-        // Nothing older than TLS 1.2. An older Windows that does not know
-        // 1.3 refuses the pair; it then keeps its default.
-        let _ = WinHttpSetOption(session.0, OPTION_SECURE_PROTOCOLS, (&TLS_1_2_AND_1_3 as *const u32).cast(), 4);
+        // TLS 1.3 and nothing else (owner, 2026-11-29). 1.3 encrypts the
+        // server's certificate and most of the handshake, has no cipher
+        // without forward secrecy, and cannot be talked down to an older
+        // version. Nord's API speaks it. If Windows will not take the
+        // setting (a Windows without 1.3), there is no request: failing
+        // is the point, not falling back.
+        check(WinHttpSetOption(session.0, OPTION_SECURE_PROTOCOLS, (&TLS_1_3 as *const u32).cast(), 4), "requiring TLS 1.3")?;
         let connection = Handle::new(WinHttpConnect(session.0, wide(ask.host).as_ptr(), 443, 0), "naming the server")?;
         let request = Handle::new(
             WinHttpOpenRequest(

@@ -27,8 +27,21 @@ use anyhow::{bail, Context, Result};
 use windows_sys::Win32::Security::Cryptography::{BCryptHash, BCRYPT_SHA256_ALG_HANDLE};
 
 /// wireguard.dll 0.10.1 for x64, as WireGuard LLC signed it (signature
-/// timestamped; read 2026-11-27).
-pub(crate) const WIREGUARD_DLL_SHA256: &str = "d2ad6ce25634776f5067fd9d5750a5e3d2add1adde98eb1f56a2df194d0e9cbb";
+/// timestamped; read 2026-11-27). October 2021.
+#[allow(dead_code)]
+const WIREGUARD_DLL_0_10_1: &str = "d2ad6ce25634776f5067fd9d5750a5e3d2add1adde98eb1f56a2df194d0e9cbb";
+/// wireguard.dll 1.1 for x64, likewise (read 2026-11-29). May 2026: 73
+/// commits on from 0.10.1, most of them fixes in the kernel driver.
+#[allow(dead_code)]
+const WIREGUARD_DLL_1_1: &str = "b1b85e072c45d81358be29d94c599dc76652f912be8c0f0a41e2d5d89a6461d3";
+
+/// The one this build accepts. One or the other, never either: a build
+/// is tested with one library, and a service that took both would let
+/// whoever can write the install folder choose.
+#[cfg(not(feature = "wireguard-nt-1-1"))]
+pub(crate) const WIREGUARD_DLL_SHA256: &str = WIREGUARD_DLL_0_10_1;
+#[cfg(feature = "wireguard-nt-1-1")]
+pub(crate) const WIREGUARD_DLL_SHA256: &str = WIREGUARD_DLL_1_1;
 
 /// SHA-256 of a file, in lowercase hex, by Windows' own implementation.
 fn sha256(path: &Path) -> Result<String> {

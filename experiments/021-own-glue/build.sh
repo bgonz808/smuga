@@ -64,7 +64,7 @@ keep() {
     for program in "$@"; do
         cp "$made/$program" "$to/"
     done
-    cp "$repo/third_party/nord-bins/wireguard.dll" "$to/"
+    cp "$dll" "$to/"
     # What is known about known vulnerabilities, for this build. Dated
     # by the commit, so that building twice gives the same file.
     python -I "$here/scripts/vex.py" "$to/smuga.openvex.json" "$SMUGA_COMMIT" "$(git -C "$repo" log -1 --format=%ct)" "${vex_features[@]}"
@@ -75,8 +75,28 @@ keep() {
 # hash in harness/service/src/verify.rs), and must carry a valid
 # signature by WireGuard LLC. The service checks the hash again itself;
 # the signature is checked here, where PowerShell is at hand.
+#
+# WG_NT=1.1 builds the trial with WireGuard-NT 1.1's library instead:
+# taken out of WireGuard's own archive in third_party (downloaded in
+# experiment 013), accepted by the programs through a cargo feature,
+# and kept in a folder of its own (built/winhttp-wgnt-1.1) so that it
+# cannot be installed by mistake for the ordinary build.
 dll="$repo/third_party/nord-bins/wireguard.dll"
-want="$(grep -o 'WIREGUARD_DLL_SHA256: &str = "[0-9a-f]*"' "$here/harness/service/src/verify.rs" | grep -o '[0-9a-f]\{64\}')"
+wg_name=WIREGUARD_DLL_0_10_1
+wg_feature=""
+wg_suffix=""
+if [ "${WG_NT:-}" = "1.1" ]; then
+    dll="$repo/third_party/wireguard-nt-upstream/1.1/wireguard.dll"
+    wg_name=WIREGUARD_DLL_1_1
+    wg_feature=",wireguard-nt-1-1"
+    wg_suffix="-wgnt-1.1"
+    mkdir -p "$(dirname "$dll")"
+    python -I -c 'import sys, zipfile; open(sys.argv[2], "wb").write(zipfile.ZipFile(sys.argv[1]).read("wireguard-nt/bin/amd64/wireguard.dll"))'         "$(cygpath -w "$repo/third_party/wireguard-nt-upstream/wireguard-nt-1.1.zip")" "$(cygpath -w "$dll")"
+elif [ -n "${WG_NT:-}" ]; then
+    echo "WG_NT: only 1.1 is known (unset for 0.10.1)" >&2
+    exit 2
+fi
+want="$(grep -o "const $wg_name: &str = \"[0-9a-f]*\"" "$here/harness/service/src/verify.rs" | grep -o '[0-9a-f]\{64\}')"
 have="$(sha256sum "$dll" | cut -d' ' -f1)"
 [ -n "$want" ] && [ "$want" = "$have" ] || { echo "wireguard.dll: SHA-256 $have is not the $want in verify.rs" >&2; exit 1; }
 signed="$(DLL="$(cygpath -w "$dll")" pwsh -NoProfile -Command '$s = Get-AuthenticodeSignature $env:DLL; "{0}|{1}" -f $s.Status, $s.SignerCertificate.Subject')"
@@ -111,10 +131,10 @@ test)
     ;;
 winhttp)
     cargo auditable build "${paths[@]}" "${std[@]}" --locked --offline --release --target $triple -p smuga-tray
-    cargo auditable build "${paths[@]}" "${std[@]}" --locked --offline --release --target $triple -p smuga-setup
-    cargo auditable build "${paths[@]}" "${std[@]}" --locked --offline --release --target $triple -p smuga-service --no-default-features --features winhttp,small
+    cargo auditable build "${paths[@]}" "${std[@]}" --locked --offline --release --target $triple -p smuga-setup ${wg_feature:+--features "${wg_feature#,}"}
+    cargo auditable build "${paths[@]}" "${std[@]}" --locked --offline --release --target $triple -p smuga-service --no-default-features --features "winhttp,small$wg_feature"
     vex_features=(-p smuga-service --no-default-features --features winhttp,small)
-    keep winhttp smuga-service.exe smuga-setup.exe smuga-tray.exe
+    keep "winhttp$wg_suffix" smuga-service.exe smuga-setup.exe smuga-tray.exe
     ;;
 "")
     cargo auditable build "${paths[@]}" "${std[@]}" --locked --offline --release --target $triple

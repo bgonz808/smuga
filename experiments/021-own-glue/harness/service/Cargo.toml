@@ -20,6 +20,10 @@ winhttp = []
 # test that it notices and repairs. A program that ships must not carry
 # a ready-made way to weaken the kill switch.
 tamper-test = []
+# A trial: built to accept WireGuard-NT 1.1's wireguard.dll and no
+# other (the default accepts 0.10.1's and no other). Set by
+# `WG_NT=1.1 ./build.sh winhttp`; see verify.rs.
+wireguard-nt-1-1 = []
 small = ["blake3/pure", "blake3/no_avx512", "blake3/no_avx2", "blake3/no_sse41", "blake3/no_sse2"]
 
 [dependencies]
@@ -41,7 +45,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros"
 reqwest = { version = "0.13.3", default-features = false, features = ["json", "blocking", "rustls-no-provider", "query"], optional = true }
 # TLS uses ring, which libtelio's WireGuard already links; without this
 # line a second cryptography library (aws-lc) comes in for TLS alone.
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"], optional = true }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"], optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 anyhow = "1"
