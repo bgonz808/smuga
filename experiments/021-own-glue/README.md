@@ -2427,3 +2427,81 @@ none in our tunnel. So Tailscale peers and relays see this computer's
 real address, not Nord's, and the local network sees that Tailscale is
 in use; the contents are Tailscale's own encryption. That is the
 coexistence chosen in experiment 008, here seen on the wire.
+
+## Four items built without the network, and COM gone (2026-11-29)
+
+**"This network probably blocks WireGuard"** (`worker.rs`, `blocked`).
+When three servers in a row that Nord's API had just named do not
+answer a handshake, the service says so once, in the log and as a
+notice: the API answers, the servers do not, WireGuard is the only way
+this program connects, Nord's own app has others. It goes on trying.
+A server tried from memory (the API not answering) does not count, and
+a connection that works clears the count. With the handshake's
+45-second limit that is said after a little over two minutes. Not seen
+in action: it needs such a network.
+
+**A public resolver over HTTPS, as the last resort but one**
+(`shared/http.rs`, `lookup`; used by the service and the tray). After
+the kept addresses and the compiled-in ones, and before the network's
+own resolver:
+
+- it is one more GET through the code that already talks to Nord, to
+  the resolver's JSON form of DNS over HTTPS, at the resolver's own
+  address written in the program (Cloudflare's 1.1.1.1, then Google's
+  8.8.8.8), so nothing is looked up to do the looking up;
+- the reply is read by the JSON library both programs already use.
+  No reader of DNS messages was written, no library added, no import
+  added;
+- the reply is trusted for nothing. It is a list of addresses to try,
+  each of which must then present Nord's name and Nord's authority. So
+  the resolvers are not pinned, only refused if their certificate comes
+  from a root of this computer's own;
+- it works while our rules hold the internet closed, since they let
+  this program out, which the system's resolver does not.
+
+Tried: a made-up reply with an alias, a private address, a loopback
+address, an IPv6 record and rubbish gives the one usable address; and
+against the real resolvers (`./build.sh test live_ --ignored`) it finds
+two addresses for Nord's API. Who learns what: the resolver's operator
+sees this computer's address and the name asked. Both are American
+companies, and both are blocked in some countries; the network's own
+resolver still follows as the last resort.
+
+**Uninstall cleans up after the tray** (`smuga-setup uninstall`,
+`smuga-tray --forget`). The set-up program, elevated, starts the tray
+once more as the person at the desktop with `--forget`, waits for it,
+and the tray removes its start-at-sign-in entry and that person's
+`smuga` folder: the tray's log, the recent places, the country list
+and, if it is still there from setting up, their copy of the Nord key.
+`--keep-user-data` skips it. Uninstall then says what it does not
+remove and why: the same in other users' accounts, the WireGuard driver
+(shared), Windows' own records. Tried: `--forget` with the user's
+folder pointed at a made-up one: the `smuga` folder went, the one
+beside it stayed, the real one was untouched. No uninstall was run.
+Not changed: `install` still copies the user's key and leaves the
+original where it was.
+
+**The build scripts that mention a nightly compiler, read** (ours is
+one, for the standard library):
+
+| Crate | What a nightly changes |
+|---|---|
+| anyhow; thiserror 1 and 2 | they try compiling a snippet and, as it compiles, use std's unstable way of handing a backtrace from one error to another. In all three programs. No setting turns it off short of pretending to be the compiler's own build |
+| proc-macro2 | unstable span features, inside the compiler at build time only |
+| curve25519-dalek | an AVX-512 version; already switched off |
+| libc | reads whether it is a nightly and does not use the answer |
+| parking_lot_core | only with a sanitizer, which we do not use |
+| syn 1 | only which of its own tests are compiled |
+
+So one real difference from a stable compiler remains in the programs:
+anyhow's and thiserror's use of an unstable std interface.
+
+**COM is out of the service.** libtelio's use of the `windows` crate
+brought Microsoft's `windows-result`, whose error type by default
+carries COM's extended description and imports `oleaut32.dll` and
+`RoOriginateErrorW` for it. That crate has a documented setting,
+`--cfg windows_slim_errors`, which makes an error its code and nothing
+more. With it set (`harness/.cargo/config.toml`): four imports gone
+(250 now), and the service names 13 libraries, none of them COM's. No
+change to libtelio. Whether `combase.dll` still gets loaded by
+something else is for the next read of the running service.
