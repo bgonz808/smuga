@@ -218,7 +218,20 @@ async fn look_after(
             }
             // Not interested, but the channel must not fill.
             Some(_) = ports.recv() => continue,
-            _ = stale_check.tick(), if pq.is_rotating_keys() => pq.maybe_restart().await,
+            // Every ten seconds while there should be a tunnel: look at
+            // the adapter again (below), whatever else is or is not
+            // happening. Until 2026-11-29 this ran only while the key
+            // exchange was renewing keys, so a tunnel made without it
+            // was never looked at again. What it is for: something else
+            // changing the adapter under us. Seen in the test machine: a
+            // newer WireGuard library replacing the shared driver left
+            // an adapter that was up with its peer and no allowed
+            // address, "connected" and carrying nothing.
+            _ = stale_check.tick(), if wanted.is_some() => {
+                if pq.is_rotating_keys() {
+                    pq.maybe_restart().await;
+                }
+            }
         }
         if let Err(e) = reconcile(&wg, &pq, &key, wanted).await {
             crate::log::event("warning", &format!("adapter not brought into line: {e:#}"));
@@ -262,6 +275,9 @@ async fn reconcile(wg: &DynamicWg, pq: &telio_pq::Entity, key: &SecretKey, wante
                 && a.preshared_key == peer.preshared_key
                 && a.persistent_keepalive_interval == peer.persistent_keepalive_interval
         });
+        if actual.peers.get(&peer.public_key).is_some_and(|a| a.allowed_ips != peer.allowed_ips) {
+            crate::log::event("warning", "adapter: the server's entry no longer had the allowed addresses we set (something else changed the adapter, or the WireGuard driver was replaced under it); set again");
+        }
         if !same {
             wg.add_peer(peer).await.map_err(|e| anyhow!("adding the server: {e:?}"))?;
         }

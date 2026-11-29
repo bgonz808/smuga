@@ -2280,3 +2280,34 @@ the question being asked and answered.
       0.10: the stop, the message, then "connect again" going ahead
 - [ ] a `tamper-test` command that removes our peer's allowed address,
       and what the service does about it
+
+## The reverse case: our adapter changed under us (2026-11-29)
+
+If another product's newer WireGuard library replaces the shared driver
+while our tunnel is up, our peer can lose its allowed address, as the
+held adapter did in the test machine. Two changes, and a test to run:
+
+- **The service looks at its adapter every ten seconds whenever there
+  should be a tunnel** (`client.rs`). It already compared the adapter's
+  peer with what it should be (endpoint, allowed addresses, preshared
+  key, keepalive) and set it again on a difference, but only when
+  something else prompted it, and on a timer only while the key
+  exchange was renewing keys. A tunnel made without the key exchange
+  (every second attempt falls back to that) was never looked at again.
+- **It says so when the allowed addresses were what differed**, in the
+  log as a warning: that is the mark of something else having changed
+  the adapter.
+- **`scripts/tamper-allowed.ps1`** (elevated, while connected; never
+  installed): takes the allowed addresses off our peer through the
+  installed `wireguard.dll`, as that upgrade did, then reads the
+  adapter four times a second and reports how long until they are back.
+
+Not known until that is run: whether libtelio reports the adapter's
+real allowed addresses to our comparison or its own record of what it
+last set. If the second, the comparison sees nothing wrong and the
+script will say "NOT put back".
+
+- [ ] connected, elevated: `scripts\tamper-allowed.ps1`. Expect the
+      internet to stop for up to ten seconds, then the warning line.
+      Once with the key exchange on (the usual case) and once on a
+      connection made without it.
