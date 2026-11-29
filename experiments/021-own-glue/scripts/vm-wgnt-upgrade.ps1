@@ -40,7 +40,7 @@ $cred = New-Object pscredential($User, (ConvertTo-SecureString $password -AsPlai
 function Guest([scriptblock] $block, $arguments) { Invoke-Command -VMName $VmName -Credential $cred -ScriptBlock $block -ArgumentList $arguments }
 # One step of the guest script, in a process of its own.
 function Wg([string] $version, [string] $action, [string] $name = 'wgnt-test') {
-    Guest { param($v, $a, $n) & pwsh -NoProfile -File C:\smuga\wgnt-guest.ps1 -DllFolder "C:\smuga\wg-$v" -Action $a -Name $n 2>&1 | ForEach-Object { "    [$v] $_" } } @($version, $action, $name) | ForEach-Object { Say $_ }
+    Guest { param($v, $a, $n) & powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\smuga\wgnt-guest.ps1 -DllFolder "C:\smuga\wg-$v" -Action $a -Name $n 2>&1 | ForEach-Object { "    [$v] $_" } } @($version, $action, $name) | ForEach-Object { Say $_ }
 }
 function Driver([string] $when) {
     $r = Guest {
@@ -73,7 +73,9 @@ try {
         Copy-Item -ToSession $session -Path $dll -Destination "C:\smuga\wg-$v\"
     }
     Copy-Item -ToSession $session -Path (Join-Path $PSScriptRoot 'wgnt-guest.ps1') -Destination 'C:\smuga\'
-    Say ('  pwsh in the guest: ' + (Guest { [bool](Get-Command pwsh -ErrorAction SilentlyContinue) }))
+    # The guest script runs under the Windows PowerShell every Windows
+    # has (5.1): a clean guest has no PowerShell 7.
+    Say ('  PowerShell in the guest: ' + (Guest { $PSVersionTable.PSVersion.ToString() }))
     Driver 'at the start'
 
     Step 'A. 0.10.1 alone'
@@ -81,7 +83,7 @@ try {
     Driver 'after A'
 
     Step 'B. 1.1 arrives while a 0.10.1 program holds an adapter up'
-    $held = Invoke-Command -Session $session -AsJob { & pwsh -NoProfile -File C:\smuga\wgnt-guest.ps1 -DllFolder C:\smuga\wg-0.10.1 -Action hold -Name wg-held 2>&1 | ForEach-Object { "    [0.10.1, holding] $_" } }
+    $held = Invoke-Command -Session $session -AsJob { & powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\smuga\wgnt-guest.ps1 -DllFolder C:\smuga\wg-0.10.1 -Action hold -Name wg-held 2>&1 | ForEach-Object { "    [0.10.1, holding] $_" } }
     $deadline = (Get-Date).AddMinutes(2)
     while (-not (Guest { Test-Path 'C:\smuga\release-hold.ready' })) { if ((Get-Date) -gt $deadline) { throw 'the holding program did not get its adapter up' }; Start-Sleep -Seconds 1 }
     Driver 'with the 0.10.1 adapter held'
