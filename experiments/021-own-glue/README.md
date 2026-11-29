@@ -2057,3 +2057,59 @@ capture.
 - What it would hide: that this computer contacts Nord's API. What
   stays visible either way: UDP to a Nord server on WireGuard's port,
   in WireGuard's message sizes.
+
+## WireGuard-NT's own library, read: how a newer driver arrives, and a correction (2026-11-29)
+
+From WireGuard-NT's source at tags 1.1 and 0.10.1 (`api/driver.c`,
+`api/adapter.c`, `driver/ioctl.c`, as GitHub's mirror serves them;
+read through a summarising tool, so each point wants checking against
+the file before it is relied on).
+
+**How the driver is chosen.** A library installs the driver it carries
+only if that is newer than every one installed (by date, then
+version). If a newer or equal one is there it says "Using existing
+driver" and uses it. So:
+
+- our trial build with 1.1 would replace 0.10.1's driver for the whole
+  computer at its first adapter;
+- afterwards, any other product's 0.10.1 library uses the 1.1 driver.
+  There is no version negotiation between a library and the driver.
+  What an old library sends has no `Flags` in its allowed-address
+  record; the 1.1 driver reads those bytes and acts on one bit
+  ("remove"). A caller that leaves them zero is fine (Nord's wrapper
+  does). Whether every other product does is not known.
+
+**What an upgrade does to adapters that exist.** Before replacing an
+older driver the library disables every WireGuard adapter present, of
+any product, having saved each one's configuration; waits for the old
+driver to unload (and logs that a restart will probably be needed if
+it does not); then enables them and restores the configurations. So a
+tunnel of another product that is up at that moment is interrupted.
+Once the older driver package is removed it is not put back if the
+installation then fails.
+
+**The way back.** `WireGuardDeleteDriver` removes the driver packages
+(not by force). A product with an older library would then install its
+own again at its next use.
+
+**CVE-2026-19380 and 1.x.** The driver's `AdapterState` takes a
+reference on the socket's owning process when an adapter is brought up
+and releases it when it is brought down; 1.0's history has "ioctl: do
+not leak socket owner process". That looks like the fix for the
+reference-count flaw the CVE names in 0.10.1. Likely, not confirmed.
+
+**Correction to "libtelio's device clean-up kept to our own".** That
+section said that with our rule "code that removes another product's
+device is then not in the program". True of our program file, and not
+the whole truth: `wireguard.dll` itself, 0.10.1 and 1.1 alike, has the
+function libtelio's was ported from (`AdapterCleanupOrphanedDevices`:
+every device of the WireGuard enumerator that has the problem flag or
+whose status cannot be read, with no check of whose it is) and queues
+it in the background whenever an adapter is created, opened or closed.
+The library is signed and its licence forbids changing it. So while
+our service uses WireGuard-NT, problem devices of other WireGuard-NT
+products can still be removed, by WireGuard's library, as they can by
+any other program that uses it. Our rule removed libtelio's second,
+synchronous pass and added the report; it did not and cannot remove
+the library's. The project's rule (report other products' adapters,
+never remove them) holds for our code and not for this library.
