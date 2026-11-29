@@ -375,19 +375,23 @@ fn main() {
     // until it arrives; with the kill switch holding and no tunnel, it
     // cannot.
     let for_list = shared.clone();
-    std::thread::spawn(move || loop {
-        if let Ok(list) = net::fetch_countries() {
-            net::save_cache(&list);
-            log::event("list", &format!("{} countries from Nord; cache updated", list.len()));
-            if let Ok(mut s) = for_list.lock() {
-                s.countries = list;
+    if source == "cache" && net::cache_is_fresh() {
+        log::event("list", "the saved list is recent: Nord not asked");
+    } else {
+        std::thread::spawn(move || loop {
+            if let Ok(list) = net::fetch_countries() {
+                net::save_cache(&list);
+                log::event("list", &format!("{} countries from Nord; cache updated", list.len()));
+                if let Ok(mut s) = for_list.lock() {
+                    s.countries = list;
+                }
+                tray::state_changed();
+                tray::trim_soon();
+                return;
             }
-            tray::state_changed();
-            tray::trim_soon();
-            return;
-        }
-        std::thread::sleep(Duration::from_secs(30));
-    });
+            std::thread::sleep(Duration::from_secs(30));
+        });
+    }
     let (tx, rx) = mpsc::channel();
     let for_link = shared.clone();
     let worker = std::thread::spawn(move || link(rx, for_link));

@@ -163,6 +163,8 @@ fn pick(host: &str, last: u8, load: u32) -> Pick {
         load,
         at: Some((52.5, 13.4)),
         clock_offset: None,
+        id: 7,
+        virtual_location: false,
     }
 }
 
@@ -202,4 +204,28 @@ fn kept_servers_are_few_ordered_and_only_public() {
     let old = "fastest\told\t185.1.2.9\tAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\t81\t1\t0\t0\tGermany";
     let local = "fastest\tbad\t192.168.1.1\tAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\t81\t1\t0\t0\tGermany\t5";
     assert_eq!(hosts(&format!("{old}\n{local}\nfastest\tshort\n"), "fastest"), [("old".to_owned(), 0)]);
+}
+
+/// Against Nord's API, so not part of the ordinary run: servers come
+/// with their numbers, one asked about by number is confirmed, the
+/// same one with another key is said to differ, and a country Nord
+/// serves only virtually is marked so.
+#[test]
+#[ignore]
+fn live_a_server_is_confirmed_by_number() {
+    let _ = crate::place::DATA_DIR.set(std::env::temp_dir().join("smuga-live-test"));
+    let list = fetch_servers(&Target::Fastest, 3).unwrap();
+    assert!(list.iter().all(|p| p.id != 0 && !p.virtual_location), "numbers and no virtual server among Nord's own choice");
+    let mut pick = list[0].clone();
+    assert!(matches!(confirm(&pick).unwrap(), Confirmed::Same));
+    pick.key = list[1].key;
+    match confirm(&pick).unwrap() {
+        Confirmed::Differs(what) => println!("with another server's key: {}", what.split(' ').take(4).collect::<Vec<_>>().join(" ")),
+        _ => panic!("a wrong key was not noticed"),
+    }
+    pick.id = 1;
+    assert!(matches!(confirm(&pick).unwrap(), Confirmed::NotListed));
+    // The Bahamas: 16 in Nord's country list, virtual throughout when looked at on 2026-11-29.
+    let bahamas = fetch_servers(&Target::Country(16), 3).unwrap_or_default();
+    println!("Bahamas: {:?}", bahamas.iter().map(|p| (p.place.as_str(), p.virtual_location)).collect::<Vec<_>>());
 }

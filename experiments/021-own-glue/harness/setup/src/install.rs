@@ -178,9 +178,59 @@ fn run_tray_as_desktop_user(argument: Option<&str>) -> Result<Option<u32>> {
 /// they are, so only these exact words are.
 pub(crate) const OPTIONS: [&str; 3] = ["--without-key", "--few-privileges", "--keep-user-data"];
 
+/// The settings the service and the tray read from `data\options`,
+/// and what each may be set to. Only these are written.
+const SETTINGS: [(&str, &[&str]); 6] = [
+    // Ask Nord's API for a server at every connect, as before the kept list.
+    ("ask_nord_first", &["0", "1"]),
+    // Servers registered in a country but not in it: used and marked, or refused.
+    ("virtual_locations", &["use", "refuse"]),
+    // How old the tray's saved country list may be before Nord is asked again.
+    ("list_refresh_days", &["0", "1", "7", "30", "90"]),
+    ("post_quantum", &["0", "1"]),
+    ("link_on_network_change", &["0", "1"]),
+    ("no_reports", &["0", "1"]),
+];
+
+/// `name=value`, if it is one of the settings above with a value it takes.
+fn setting(argument: &str) -> Option<(&'static str, &'static str)> {
+    let (name, value) = argument.split_once('=')?;
+    let (name, values) = SETTINGS.iter().find(|(n, _)| *n == name)?;
+    values.iter().find(|v| **v == value).map(|value| (*name, *value))
+}
+
+/// `smuga-setup option name=value`: set one line of `data\options`,
+/// which since 2026-11-29 an administrator can no longer edit directly.
+pub(crate) fn option() -> Result<()> {
+    let known = || SETTINGS.iter().map(|(n, v)| format!("{n}={}", v.join("|"))).collect::<Vec<_>>().join(", ");
+    let Some((name, value)) = std::env::args().nth(2).as_deref().and_then(setting) else {
+        bail!("usage: smuga-setup option name=value, with one of: {}", known());
+    };
+    let target = install_dir()?;
+    if !target.join("data").is_dir() {
+        bail!("smuga is not installed");
+    }
+    open_installation(&target)?;
+    let _ = DATA_DIR.set(target.join("data"));
+    let _ = log::init();
+    let path = target.join("data").join("options");
+    let old = std::fs::read_to_string(&path).unwrap_or_default();
+    let mut lines: Vec<String> = old.lines().filter(|l| l.split('=').next().map(str::trim) != Some(name)).map(str::to_owned).collect();
+    lines.push(format!("{name}={value}"));
+    let written = std::fs::write(&path, lines.join("
+") + "
+");
+    let sealed = seal_installation(&target);
+    written.with_context(|| format!("cannot write {}", path.display()))?;
+    sealed?;
+    log::event("option", &format!("{name}={value}, by the set-up program"));
+    println!("{name}={value}. The service reads it at its next use; the tray at its next start.");
+    Ok(())
+}
+
 pub(crate) fn elevate(argument: &str) -> Result<()> {
     let exe = wide(&std::env::current_exe()?.to_string_lossy());
-    let options: Vec<String> = std::env::args().skip(2).filter(|a| OPTIONS.contains(&a.as_str())).collect();
+    let options: Vec<String> = std::env::args().skip(2).filter(|a| OPTIONS.contains(&a.as_str()) || setting(a).is_some()).collect();
     let (verb, argument) = (wide("runas"), wide(&[&[argument.to_owned()][..], &options[..]].concat().join(" ")));
     // SAFETY: zeroed is valid for this struct; the strings outlive the
     // call; the process handle is closed after the wait.

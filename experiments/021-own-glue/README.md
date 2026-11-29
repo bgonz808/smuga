@@ -2846,3 +2846,43 @@ Microsoft warns against calling it while a service is starting.
 
 Losing the TPM key is recoverable: the set-up program stores the key
 again from the user's copy. Not built; the owner's to decide.
+
+## Five small things with nothing given up (2026-11-29)
+
+The owner: "target the strict wins, but for anything that feels like
+policy, make sane defaults, but give flexibility."
+
+1. **A reply from Nord yields at most 64 servers**, however many it
+   holds (the most asked for is twenty; the reply is already limited
+   to 1 MB).
+2. **The tray asks Nord for the country list when its saved copy is
+   more than seven days old**, not at every start. It was three
+   requests from the computer's own address at each sign-in, connected
+   or not. `list_refresh_days` changes it; 0 is every start.
+3. **Virtual locations are marked, and a server really in the place is
+   preferred.** Nord flags servers that are registered in a country
+   and run in another: all servers of 95 of its 150 countries, and
+   some in two more (United States, Albania). Such a place now reads
+   "Bahamas, Nassau (virtual)" wherever a place is shown. For a place
+   asked for by name the service asks for five and takes a physical
+   one first. `virtual_locations=refuse` makes it decline instead.
+   Not done: marking countries in the menu before connecting; the
+   country list does not carry the flag.
+4. **A connection made from the kept list is confirmed with Nord**,
+   through the tunnel, with the first sample: asked by the server's
+   own number (now kept with it) whether it still has that key and
+   address. The same: logged. No longer listed: the connection stays
+   and the server goes last. A different key or address: the entry is
+   dropped, a notice says so, and Nord is asked for a server. This is
+   the nearest thing WireGuard allows to revocation.
+5. **`smuga-setup option name=value`** sets a line of `data\options`,
+   which an administrator can no longer edit directly. Only known
+   names and values: `ask_nord_first`, `virtual_locations`,
+   `list_refresh_days`, `post_quantum`, `link_on_network_change`,
+   `no_reports`.
+
+Seen against Nord's API (`./build.sh test live_a_server --ignored`):
+servers come with numbers; one asked about by number is confirmed;
+with another server's key it is said to differ; an unknown number is
+"not listed"; the Bahamas' servers read as virtual. 27 and 3 tests
+pass. Not installed.

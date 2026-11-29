@@ -26,6 +26,13 @@ pub(crate) use crate::proto::Target;
 
 #[derive(Deserialize)]
 struct Recommended {
+    /// Nord's number for the server; what it can be asked about by.
+    #[serde(default)]
+    id: u64,
+    /// Among them "virtual_location": the server is not in the country
+    /// it is listed under, only registered as being there.
+    #[serde(default)]
+    specifications: Vec<Specification>,
     station: IpAddr,
     hostname: String,
     #[serde(default)]
@@ -33,6 +40,20 @@ struct Recommended {
     technologies: Vec<Technology>,
     #[serde(default)]
     locations: Vec<Location>,
+}
+#[derive(Deserialize)]
+struct Specification {
+    #[serde(default)]
+    identifier: String,
+    /// Read loosely: a kind of value we do not expect must not make the
+    /// whole reply unreadable.
+    #[serde(default)]
+    values: Vec<serde_json::Value>,
+}
+impl Specification {
+    fn is_virtual(&self) -> bool {
+        self.identifier == "virtual_location" && !self.values.iter().any(|v| v.get("value").and_then(|x| x.as_str()) == Some("false"))
+    }
 }
 #[derive(Deserialize)]
 struct Location {
@@ -79,7 +100,18 @@ pub(crate) struct Pick {
     pub(crate) at: Option<(f64, f64)>,
     /// The API server's clock minus ours, in seconds, from its `Date` header.
     pub(crate) clock_offset: Option<i64>,
+    /// Nord's number for the server; 0 when not known.
+    pub(crate) id: u64,
+    /// Registered in the country it is listed under, but not there.
+    /// `place` then ends in `VIRTUAL`.
+    pub(crate) virtual_location: bool,
 }
+
+/// How a virtual location is told apart wherever a place is shown.
+pub(crate) const VIRTUAL: &str = " (virtual)";
+/// Servers read from one reply, however many it holds. The most we ask
+/// for is twenty.
+const SERVERS_PER_REPLY: usize = 64;
 
 /// "Wed, 25 Nov 2026 09:12:33 GMT" as seconds since 1970.
 fn http_date(s: &str) -> Option<i64> {
@@ -120,7 +152,20 @@ fn public_address(ip: Ipv4Addr) -> bool {
 
 /// The server Nord recommends for the target.
 pub(crate) fn fetch_server(target: &Target) -> Result<Pick> {
-    fetch_servers(target, 1)?.into_iter().next().context("no server recommended")
+    // "Fastest" is Nord's own choice and has never been seen to be a
+    // virtual location. For a place asked for by name, a few are asked
+    // for, so that a server really there is taken before one only
+    // registered there (owner, 2026-11-29). Most countries Nord lists
+    // have only virtual servers; they are used, and shown as such,
+    // unless `virtual_locations=refuse` is set.
+    let wanted = if matches!(target, Target::Fastest) { 1 } else { 5 };
+    let mut list = fetch_servers(target, wanted)?;
+    list.sort_by_key(|p| p.virtual_location);
+    let pick = list.into_iter().next().context("no server recommended")?;
+    if pick.virtual_location && setting("virtual_locations").as_deref() == Some("refuse") {
+        anyhow::bail!("Nord has only virtual servers there (registered in that country, running in another), and this computer is set to refuse them");
+    }
+    Ok(pick)
 }
 
 /// Round trip through the tunnel, roughly: how long a TCP connection to
@@ -346,7 +391,8 @@ fn picks_from(body: &[u8], clock_offset: Option<i64>) -> Result<Vec<Pick>> {
     use crate::proto::tidy;
     let servers: Vec<Recommended> = serde_json::from_slice(body)?;
     let mut picks = Vec::new();
-    for s in servers {
+    for s in servers.into_iter().take(SERVERS_PER_REPLY) {
+        let virtual_location = s.specifications.iter().any(Specification::is_virtual);
         let key = s
             .technologies
             .iter()
@@ -372,14 +418,15 @@ fn picks_from(body: &[u8], clock_offset: Option<i64>) -> Result<Vec<Pick>> {
                     None => format!("{country}, {city}"),
                 }
             })
-            .unwrap_or_else(|| hostname.clone());
+            .unwrap_or_else(|| hostname.clone())
+            + if virtual_location { VIRTUAL } else { "" };
         let at = s
             .locations
             .first()
             .map(|l| (l.latitude, l.longitude))
             .filter(|(lat, lon)| (-90.0..=90.0).contains(lat) && (-180.0..=180.0).contains(lon));
         let (country_id, city_id) = s.locations.first().map(|l| (l.country.id, l.country.city.id)).unwrap_or((0, 0));
-        picks.push(Pick { hostname, station, key, place, country_id, city_id, load: s.load.min(100), at, clock_offset });
+        picks.push(Pick { hostname, station, key, place, country_id, city_id, load: s.load.min(100), at, clock_offset, id: s.id, virtual_location });
     }
     Ok(picks)
 }
@@ -397,6 +444,49 @@ pub(crate) struct Tunnel {
 pub(crate) fn option(name: &str) -> bool {
     let text = std::fs::read_to_string(crate::data_dir().join("options")).unwrap_or_default();
     !text.lines().any(|l| l.trim() == format!("{name}=0"))
+}
+
+/// A setting with a value, from the same file: `name=value`.
+pub(crate) fn setting(name: &str) -> Option<String> {
+    let text = std::fs::read_to_string(crate::data_dir().join("options")).unwrap_or_default();
+    text.lines().find_map(|l| l.trim().strip_prefix(name)?.strip_prefix('=').map(str::to_owned))
+}
+
+/// What Nord says now of a server we connected to from the kept list.
+pub(crate) enum Confirmed {
+    /// The same address and key.
+    Same,
+    /// Nord lists it with another key or address: what differs.
+    Differs(String),
+    /// Nord does not list it as online with WireGuard any more.
+    NotListed,
+}
+
+/// Ask Nord, by the server's own number, whether the key and address we
+/// hold for it are still its own. Through the tunnel when there is one.
+pub(crate) fn confirm(pick: &Pick) -> Result<Confirmed> {
+    let query = vec![
+        ("filters[servers.id]", pick.id.to_string()),
+        ("filters[servers_technologies][id]", WIREGUARD_TECH_ID.to_string()),
+        ("filters[servers_technologies][pivot][status]", "online".to_string()),
+        ("limit", "1".to_string()),
+    ];
+    let listed = picks_from(&api_get("servers", &query)?.body, None)?;
+    Ok(match listed.into_iter().find(|p| p.id == pick.id) {
+        None => Confirmed::NotListed,
+        Some(now) if now.key == pick.key && now.station == pick.station => Confirmed::Same,
+        Some(now) if now.key != pick.key => Confirmed::Differs(format!("Nord gives the key {} for it", now.key)),
+        Some(now) => Confirmed::Differs(format!("Nord gives the address {} for it", now.station)),
+    })
+}
+
+/// Drop a server from those kept for a place.
+pub(crate) fn forget_server(target: &Target, station: Ipv4Addr) {
+    if let Ok(old) = std::fs::read_to_string(servers_path()) {
+        let (key, station) = (target_key(target), station.to_string());
+        let kept: Vec<&str> = old.lines().filter(|l| !(l.split('\t').next() == Some(key.as_str()) && l.split('\t').nth(2) == Some(station.as_str()))).collect();
+        let _ = std::fs::write(servers_path(), kept.join("\n") + "\n");
+    }
 }
 
 /// A test switch from the same file: on only if it has a line `name=1`.
@@ -808,17 +898,19 @@ pub(crate) const KEPT_FRESH_S: i64 = 7 * 24 * 3600;
 
 /// One line for the file. Tab-separated: place key, host, address,
 /// public key, country id, city id, latitude, longitude, place name,
-/// and when (seconds since 1970) it was last listed by Nord or worked.
+/// when (seconds since 1970) it was last listed by Nord or worked, and
+/// Nord's number for the server.
 fn kept_line(key: &str, pick: &Pick, now: i64) -> String {
     let (lat, lon) = pick.at.unwrap_or((0.0, 0.0));
     format!(
-        "{key}\t{}\t{}\t{}\t{}\t{}\t{lat}\t{lon}\t{}\t{now}",
+        "{key}\t{}\t{}\t{}\t{}\t{}\t{lat}\t{lon}\t{}\t{now}\t{}",
         crate::proto::tidy(&pick.hostname, 80),
         pick.station,
         pick.key,
         pick.country_id,
         pick.city_id,
-        crate::proto::tidy(&pick.place, 80)
+        crate::proto::tidy(&pick.place, 80),
+        pick.id
     )
 }
 
@@ -859,9 +951,11 @@ fn with_kept(old: &str, key: &str, picks: &[Pick], now: i64) -> String {
 fn kept_in(text: &str, key: &str) -> Vec<(Pick, i64)> {
     let read = |line: &str| -> Option<(Pick, i64)> {
         let f: Vec<&str> = line.split('\t').collect();
-        let (when, f) = match f.len() {
-            10 => (f[9].parse().ok()?, &f[..9]),
-            _ => (0, &f[..]),
+        // Nine fields at first; then the time; then Nord's number.
+        let (when, id, f) = match f.len() {
+            11 => (f[9].parse().ok()?, f[10].parse().ok()?, &f[..9]),
+            10 => (f[9].parse().ok()?, 0, &f[..9]),
+            _ => (0, 0, &f[..]),
         };
         let [place_key, host, station, server_key, country, city, lat, lon, place] = f else { return None };
         if *place_key != key {
@@ -880,6 +974,8 @@ fn kept_in(text: &str, key: &str) -> Vec<(Pick, i64)> {
                 load: 0,
                 at: (at != (0.0, 0.0)).then_some(at),
                 clock_offset: None,
+                id,
+                virtual_location: place.ends_with(VIRTUAL),
             },
             when,
         ))
@@ -926,7 +1022,7 @@ pub(crate) fn remember_server(target: &Target, pick: &Pick) {
 /// use at their head (it is known to work), then the least loaded.
 pub(crate) fn keep_servers(target: &Target, in_use: &str, listed: &[Pick]) {
     let mut picks: Vec<Pick> = listed.to_vec();
-    picks.sort_by_key(|p| (p.hostname != in_use, p.load));
+    picks.sort_by_key(|p| (p.hostname != in_use, p.virtual_location, p.load));
     if picks.first().is_none_or(|p| p.hostname != in_use) {
         // Nord does not list the one in use: leave what is kept alone.
         return;

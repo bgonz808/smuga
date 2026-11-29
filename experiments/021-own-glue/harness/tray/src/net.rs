@@ -212,6 +212,21 @@ pub(crate) fn save_cache(list: &[Country]) {
     }
 }
 
+/// How old the saved list may be before Nord is asked for it again.
+/// Until 2026-11-29 the tray asked at every start: three requests from
+/// the computer's own address each time someone signed in, connected
+/// or not, for a list that changes a few times a year. `list_refresh_days`
+/// in the installation's `data\options` changes it; 0 is "every start".
+const LIST_REFRESH_DAYS: u64 = 7;
+
+/// Whether the saved list is recent enough to do without asking.
+pub(crate) fn cache_is_fresh() -> bool {
+    let options = std::fs::read_to_string(crate::link::install_dir().join("data").join("options")).unwrap_or_default();
+    let days = options.lines().find_map(|l| l.trim().strip_prefix("list_refresh_days=")?.parse::<u64>().ok()).unwrap_or(LIST_REFRESH_DAYS).min(365);
+    let age = std::fs::metadata(cache_path()).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
+    age.is_some_and(|age| age.as_secs() < days * 24 * 3600)
+}
+
 /// The list to show before Nord has answered, and where it came from.
 pub(crate) fn stored() -> (Vec<Country>, &'static str) {
     let cached = std::fs::read(cache_path()).ok().and_then(|bytes| {

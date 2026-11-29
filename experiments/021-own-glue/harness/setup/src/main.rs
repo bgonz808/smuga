@@ -39,11 +39,12 @@ fn is_elevated() -> bool {
 fn main() {
     let argument = std::env::args().nth(1).unwrap_or_default();
     let result = match argument.as_str() {
-        "install" | "uninstall" | "unblock" if !is_elevated() => install::elevate(&argument),
+        "install" | "uninstall" | "unblock" | "option" if !is_elevated() => install::elevate(&argument),
+        "option" => install::option(),
         "install" => install::install(),
         "uninstall" => install::uninstall(),
         "unblock" => install::unblock(),
-        _ => Err(anyhow::anyhow!("usage: smuga-setup install | uninstall | unblock")),
+        _ => Err(anyhow::anyhow!("usage: smuga-setup install | uninstall | unblock | option name=value")),
     };
     if let Err(e) = result {
         log::event("error", &format!("{argument}: {e:#}"));

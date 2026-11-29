@@ -164,6 +164,10 @@ struct Session {
     sampled: Option<Instant>,
     /// When Nord was last asked for the servers like this one.
     listed: Option<Instant>,
+    /// The server as we held it, when the connection was made from the
+    /// kept list without asking Nord: to be confirmed with Nord through
+    /// the tunnel.
+    unconfirmed: Option<net::Pick>,
     /// The last echo through the tunnel, and Nord's load figure.
     ping: Option<u32>,
     load: Option<u32>,
@@ -647,6 +651,7 @@ fn connect(conn: u32, pick: &net::Pick, held: &mut Option<wfp::KillSwitch>, want
         gave_up: false,
         sampled: None,
         listed: None,
+        unconfirmed: None,
         ping: None,
         load: Some(pick.load),
         probed: Instant::now(),
@@ -1209,6 +1214,9 @@ impl Worker {
         // Lived to see it end, whichever way.
         survived_an_attempt();
         // For `blocked`: servers that Nord named and that then said nothing.
+        if let (Ok(pick), Some(_), Some(s)) = (&result, from_kept, self.session.as_mut()) {
+            s.unconfirmed = Some(pick.clone());
+        }
         if let (Err(_), Some(station)) = (&result, from_kept) {
             self.kept_tried.push(station);
             net::demote_server(&target, station);
@@ -1475,6 +1483,52 @@ impl Worker {
         };
         if due && s.down_since.is_none() {
             sample(conn, s, target.as_ref());
+            // With the sample and no oftener: a request to Nord each.
+            self.confirm_kept();
+        }
+    }
+
+    /// A connection made from the kept list rests on a key we held, not
+    /// one Nord has just given. Once the tunnel carries a request, ask
+    /// Nord (pinned, as always) whether that server still has that key
+    /// and address. If Nord says otherwise, the entry is dropped and a
+    /// server is asked for afresh: a key Nord has withdrawn is the one
+    /// case in which someone else could be answering for the server.
+    fn confirm_kept(&mut self) {
+        let Some(s) = self.session.as_mut() else { return };
+        // Only once the listing has shown that Nord can be asked.
+        if s.listed.is_none() || s.down_since.is_some() {
+            return;
+        }
+        let Some(pick) = s.unconfirmed.take() else { return };
+        if pick.id == 0 {
+            log::event("kept", &format!("{} was kept before servers' numbers were; it cannot be asked about by number", pick.hostname));
+            return;
+        }
+        match net::confirm(&pick) {
+            Ok(net::Confirmed::Same) => log::event("kept", &format!("{}: Nord gives the same key and address as were kept", pick.hostname)),
+            Ok(net::Confirmed::NotListed) => {
+                log::event("kept", &format!("{}: Nord no longer lists it as online; it answers, so the connection stays, and it will be tried last from now on", pick.hostname));
+                if let Some(i) = self.intent.as_ref() {
+                    net::demote_server(&i.target, pick.station);
+                }
+            }
+            Ok(net::Confirmed::Differs(what)) => {
+                log::event("error", &format!("{}: connected with the key and address kept for it, but {what}; dropping it and asking Nord for a server", pick.hostname));
+                if let Some(i) = self.intent.as_mut() {
+                    net::forget_server(&i.target, pick.station);
+                    i.pending = true;
+                    i.attempts = 0;
+                    i.next = Instant::now();
+                }
+                update(&self.shared, &|sh| sh.notice = Some(format!("Nord no longer gives the details smuga had kept for {}. Moving to a server Nord names now.", short(&pick.hostname))));
+            }
+            Err(e) => {
+                log::event("kept", &format!("{}: could not be confirmed with Nord yet ({e:#}); will ask again", pick.hostname));
+                if let Some(s) = self.session.as_mut() {
+                    s.unconfirmed = Some(pick);
+                }
+            }
         }
     }
 }
