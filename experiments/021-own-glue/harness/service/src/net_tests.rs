@@ -170,20 +170,30 @@ fn pick(host: &str, last: u8, load: u32) -> Pick {
 fn kept_servers_are_few_ordered_and_only_public() {
     let hosts = |text: &str, key: &str| kept_in(text, key).into_iter().map(|(p, when)| (p.hostname, when)).collect::<Vec<_>>();
     // One that worked goes first and keeps the others behind it.
-    let text = with_kept("", "fastest", &[pick("a", 1, 0)], false, 100);
-    let text = with_kept(&text, "fastest", &[pick("b", 2, 0)], false, 200);
-    let text = with_kept(&text, "fastest", &[pick("a", 1, 0)], false, 300);
+    let text = with_kept("", "fastest", &[pick("a", 1, 0)], 100);
+    let text = with_kept(&text, "fastest", &[pick("b", 2, 0)], 200);
+    let text = with_kept(&text, "fastest", &[pick("a", 1, 0)], 300);
     assert_eq!(hosts(&text, "fastest"), [("a".to_owned(), 300), ("b".to_owned(), 200)]);
-    // A listing from Nord replaces them, and no more than the limit stay.
-    let many: Vec<Pick> = (0..9).map(|i| pick(&format!("n{i}"), 10 + i, 0)).collect();
-    let text = with_kept(&text, "fastest", &many, true, 400);
+    // One that did not answer goes last and is not lost.
+    let text = demoted(&with_kept(&text, "country:81", &[pick("z", 9, 0)], 310), "fastest", Ipv4Addr::new(185, 1, 2, 1));
+    assert_eq!(hosts(&text, "fastest"), [("b".to_owned(), 200), ("a".to_owned(), 300)]);
+    assert_eq!(hosts(&text, "country:81"), [("z".to_owned(), 310)]);
+    // A listing from Nord goes in front; what it does not name stays behind.
+    let text = with_kept(&text, "fastest", &[pick("n0", 10, 0), pick("n1", 11, 0)], 400);
+    assert_eq!(hosts(&text, "fastest").iter().map(|(h, _)| h.as_str()).collect::<Vec<_>>(), ["n0", "n1", "b", "a"]);
+    // Unseen for longer than the limit, a server goes at the next writing.
+    let later = with_kept(&text, "fastest", &[pick("n0", 10, 0)], 400 + KEPT_AT_MOST_S);
+    assert_eq!(hosts(&later, "fastest").iter().map(|(h, _)| h.as_str()).collect::<Vec<_>>(), ["n0", "n1"]);
+    // No more than the limit stay.
+    let many: Vec<Pick> = (0..12).map(|i| pick(&format!("m{i}"), 20 + i, 0)).collect();
+    let text = with_kept(&text, "fastest", &many, 450);
     assert_eq!(hosts(&text, "fastest").len(), KEPT_PER_PLACE);
-    assert_eq!(hosts(&text, "fastest")[0], ("n0".to_owned(), 400));
+    assert_eq!(hosts(&text, "fastest")[0], ("m0".to_owned(), 450));
     // Other places are untouched, and only so many places are kept.
-    let mut text = with_kept(&text, "country:81", &[pick("c", 3, 0)], false, 500);
+    let mut text = with_kept(&text, "country:81", &[pick("c", 3, 0)], 500);
     assert_eq!(hosts(&text, "fastest").len(), KEPT_PER_PLACE);
     for i in 0..20 {
-        text = with_kept(&text, &format!("city:{i}"), &[pick("d", 4, 0)], false, 600);
+        text = with_kept(&text, &format!("city:{i}"), &[pick("d", 4, 0)], 600);
     }
     assert_eq!(text.lines().map(|l| l.split('\t').next().unwrap()).collect::<std::collections::BTreeSet<_>>().len(), KEPT_PLACES);
     assert!(hosts(&text, "fastest").is_empty());

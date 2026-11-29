@@ -2727,3 +2727,24 @@ disconnect.
 26 tests pass (the new one: order, the limits per place and of places,
 old lines, local addresses and damaged lines passed over). Not
 installed; not yet seen on the wire.
+
+### The same day, after the owner read it: add to the list, never replace it; ask far less often
+
+Three faults the owner named in the above, each right.
+
+1. **A listing replaced what was kept.** Nord's listings are "the best
+   few by load", so a server absent from one has not gone. Now a
+   listing goes in front (at most five of the eight kept per place)
+   and what it does not name stays behind it. A server leaves by age
+   (thirty days neither listed nor seen to work) or by being pushed
+   off the end.
+2. **A kept server that did not answer was tried first again next
+   time.** It is now moved to the end of its place: tried last, not
+   removed, since one silence may be the network's.
+3. **The listing was asked for every five minutes**, 288 requests a
+   day through the tunnel, to log a load figure and hold a list of
+   alternatives that was thrown away at disconnect. Now: once five
+   seconds after connecting, then hourly. The five-minute sample of
+   round-trip times stays; it asks Nord nothing.
+
+26 tests pass. Not installed.

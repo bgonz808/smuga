@@ -793,7 +793,13 @@ fn target_key(target: &Target) -> String {
 }
 
 /// Servers kept for one place, and places kept in all.
-pub(crate) const KEPT_PER_PLACE: usize = 5;
+pub(crate) const KEPT_PER_PLACE: usize = 8;
+/// Of those, how many one listing from Nord may fill; the rest is for
+/// servers known from before.
+const KEPT_PER_LISTING: usize = 5;
+/// A server neither listed by Nord nor seen to work for this long is
+/// dropped when the place is next written.
+const KEPT_AT_MOST_S: i64 = 30 * 24 * 3600;
 const KEPT_PLACES: usize = 12;
 /// A kept server is tried first, without asking Nord, only this long
 /// after it was last seen in a reply from Nord or seen to work. Older,
@@ -816,19 +822,20 @@ fn kept_line(key: &str, pick: &Pick, now: i64) -> String {
     )
 }
 
-/// The file's text with `picks` put first for the place `key`. With
-/// `replace`, they are all that is kept for it; without, what was kept
-/// for it stays behind them. Other places follow, the most lately used
-/// first, and the oldest fall off the end.
-fn with_kept(old: &str, key: &str, picks: &[Pick], replace: bool, now: i64) -> String {
+/// The file's text with `picks` put first for the place `key`, marked
+/// as seen now. What was kept for the place before stays, behind them:
+/// Nord's listings are "the best few", so a server missing from one has
+/// not thereby gone. It leaves only by age, or by being pushed off the
+/// end. Other places follow, the most lately used first, and the oldest
+/// fall off the end.
+fn with_kept(old: &str, key: &str, picks: &[Pick], now: i64) -> String {
     let place_of = |l: &str| l.split('\t').next().unwrap_or("").to_owned();
     let host_of = |l: &str| l.split('\t').nth(1).unwrap_or("").to_owned();
+    let recent = |l: &&str| l.split('\t').nth(9).and_then(|t| t.parse::<i64>().ok()).is_some_and(|when| now - when <= KEPT_AT_MOST_S);
     let mut lines: Vec<String> = picks.iter().take(KEPT_PER_PLACE).map(|p| kept_line(key, p, now)).collect();
-    if !replace {
-        let have: Vec<String> = lines.iter().map(|l| host_of(l)).collect();
-        lines.extend(old.lines().filter(|l| place_of(l) == key && !have.contains(&host_of(l))).map(str::to_owned));
-        lines.truncate(KEPT_PER_PLACE);
-    }
+    let have: Vec<String> = lines.iter().map(|l| host_of(l)).collect();
+    lines.extend(old.lines().filter(|l| place_of(l) == key && !have.contains(&host_of(l))).filter(recent).map(str::to_owned));
+    lines.truncate(KEPT_PER_PLACE);
     let mut places = vec![key.to_owned()];
     for line in old.lines().filter(|l| place_of(l) != key) {
         let place = place_of(line);
@@ -880,16 +887,43 @@ fn kept_in(text: &str, key: &str) -> Vec<(Pick, i64)> {
     text.lines().filter_map(read).take(KEPT_PER_PLACE).collect()
 }
 
+/// The file's text with the server at `station` moved to the end of
+/// those kept for `key`: it did not answer. Not removed, since one
+/// silence may be the network's doing; it is merely tried last.
+fn demoted(old: &str, key: &str, station: Ipv4Addr) -> String {
+    let station = station.to_string();
+    let place_of = |l: &str| l.split('\t').next() == Some(key);
+    let is = |l: &str| place_of(l) && l.split('\t').nth(2) == Some(station.as_str());
+    let last_of_place = old.lines().enumerate().filter(|(_, l)| place_of(l)).map(|(i, _)| i).last();
+    let mut lines: Vec<&str> = Vec::new();
+    for (i, line) in old.lines().enumerate() {
+        if !is(line) {
+            lines.push(line);
+        }
+        if Some(i) == last_of_place {
+            lines.extend(old.lines().filter(|l| is(l)));
+        }
+    }
+    lines.join("\n") + "\n"
+}
+
+/// A kept server did not answer: try it last from now on.
+pub(crate) fn demote_server(target: &Target, station: Ipv4Addr) {
+    if let Ok(old) = std::fs::read_to_string(servers_path()) {
+        let _ = std::fs::write(servers_path(), demoted(&old, &target_key(target), station));
+    }
+}
+
 /// This server just worked for this place: it goes first among those
 /// kept for it.
 pub(crate) fn remember_server(target: &Target, pick: &Pick) {
     let old = std::fs::read_to_string(servers_path()).unwrap_or_default();
-    let _ = std::fs::write(servers_path(), with_kept(&old, &target_key(target), std::slice::from_ref(pick), false, crate::log::unix_now()));
+    let _ = std::fs::write(servers_path(), with_kept(&old, &target_key(target), std::slice::from_ref(pick), crate::log::unix_now()));
 }
 
 /// Nord has just listed, through the tunnel, the servers like the one
-/// in use: they become what is kept for this place. The one in use
-/// first (it is known to work), then the least loaded.
+/// in use: they go first among those kept for this place, the one in
+/// use at their head (it is known to work), then the least loaded.
 pub(crate) fn keep_servers(target: &Target, in_use: &str, listed: &[Pick]) {
     let mut picks: Vec<Pick> = listed.to_vec();
     picks.sort_by_key(|p| (p.hostname != in_use, p.load));
@@ -897,8 +931,9 @@ pub(crate) fn keep_servers(target: &Target, in_use: &str, listed: &[Pick]) {
         // Nord does not list the one in use: leave what is kept alone.
         return;
     }
+    picks.truncate(KEPT_PER_LISTING);
     let old = std::fs::read_to_string(servers_path()).unwrap_or_default();
-    let _ = std::fs::write(servers_path(), with_kept(&old, &target_key(target), &picks, true, crate::log::unix_now()));
+    let _ = std::fs::write(servers_path(), with_kept(&old, &target_key(target), &picks, crate::log::unix_now()));
 }
 
 /// The servers kept for this place, in the order to try them, each

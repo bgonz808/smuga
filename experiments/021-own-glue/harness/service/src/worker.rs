@@ -162,6 +162,8 @@ struct Session {
     tried: Vec<String>,
     gave_up: bool,
     sampled: Option<Instant>,
+    /// When Nord was last asked for the servers like this one.
+    listed: Option<Instant>,
     /// The last echo through the tunnel, and Nord's load figure.
     ping: Option<u32>,
     load: Option<u32>,
@@ -276,6 +278,12 @@ const RECOVER_AFTER: Duration = Duration::from_secs(30);
 /// How long recovery waits for each candidate's handshake.
 const RECOVER_HANDSHAKE: Duration = Duration::from_secs(10);
 const SAMPLE_EVERY: Duration = Duration::from_secs(300);
+/// How often, while connected, Nord is asked (through the tunnel) for
+/// the servers like the one in use. It was every sample, 288 requests a
+/// day, for a list that changes slowly and was then thrown away (owner,
+/// 2026-11-29). Once just after connecting and then this often is
+/// enough to know where to move to and to keep the kept list fresh.
+const LIST_EVERY: Duration = Duration::from_secs(3600);
 const FIRST_SAMPLE_AFTER: Duration = Duration::from_secs(5);
 
 impl Session {
@@ -288,6 +296,7 @@ impl Session {
         self.city_id = pick.city_id;
         self.since = Instant::now();
         self.sampled = None;
+        self.listed = None;
         self.ping = None;
         self.load = Some(pick.load);
     }
@@ -365,8 +374,13 @@ fn sample(conn: u32, s: &mut Session, target: Option<&net::Target>) {
         show(gateway_ms.map(u128::from)),
         if suspect != 0 { " local_link=suspect" } else { "" }
     );
+    if s.listed.is_some_and(|t| t.elapsed() < LIST_EVERY) {
+        log::event("sample", &format!("conn={conn} host={} up_s={} round_trip_ms={round_trip}", s.host, s.since.elapsed().as_secs()));
+        return;
+    }
     match similar(s) {
         Ok(mut list) => {
+            s.listed = Some(Instant::now());
             let load = match list.iter().find(|p| p.hostname == s.host) {
                 Some(p) => {
                     s.load = Some(p.load);
@@ -632,6 +646,7 @@ fn connect(conn: u32, pick: &net::Pick, held: &mut Option<wfp::KillSwitch>, want
         tried: Vec::new(),
         gave_up: false,
         sampled: None,
+        listed: None,
         ping: None,
         load: Some(pick.load),
         probed: Instant::now(),
@@ -1196,6 +1211,7 @@ impl Worker {
         // For `blocked`: servers that Nord named and that then said nothing.
         if let (Err(_), Some(station)) = (&result, from_kept) {
             self.kept_tried.push(station);
+            net::demote_server(&target, station);
         }
         match (&result, named_by_nord) {
             (Ok(_), _) => {
