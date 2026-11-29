@@ -19,7 +19,6 @@ advapi32.dll!SystemFunction036
 api-ms-win-core-synch-l1-2-0.dll!WaitOnAddress
 api-ms-win-core-synch-l1-2-0.dll!WakeByAddressAll
 api-ms-win-core-synch-l1-2-0.dll!WakeByAddressSingle
-api-ms-win-core-winrt-error-l1-1-0.dll!RoOriginateErrorW
 bcrypt.dll!BCryptGenRandom
 bcrypt.dll!BCryptHash
 bcryptprimitives.dll!ProcessPrng
@@ -210,9 +209,6 @@ ntdll.dll!NtDeviceIoControlFile
 ntdll.dll!NtReadFile
 ntdll.dll!NtWriteFile
 ntdll.dll!RtlNtStatusToDosError
-oleaut32.dll!GetErrorInfo
-oleaut32.dll!SysFreeString
-oleaut32.dll!SysStringLen
 setupapi.dll!SetupDiCallClassInstaller
 setupapi.dll!SetupDiCreateDeviceInfoList
 setupapi.dll!SetupDiDestroyDeviceInfoList

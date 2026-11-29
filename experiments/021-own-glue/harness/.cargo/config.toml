@@ -27,6 +27,13 @@ target-dir = "../../../target"
 # 0.9), which NepTUN 3.0.8 uses and which read these names, not the two
 # above. Both generations are in the build: libtelio's own crates still
 # use the older.
+# windows_slim_errors: a setting of Microsoft's own `windows-result`
+# crate (libtelio uses the `windows` crate, which brings it). Without
+# it an error carries COM's extended description, and for that the
+# crate imports oleaut32.dll and RoOriginateErrorW, so that Windows
+# loads COM's libraries (oleaut32, combase) into the service at every
+# start. With it an error is its code and nothing more. libtelio
+# prints the code.
 # curve25519_dalek_backend="serial": the same choice for the curve
 # arithmetic of the key agreement. Left to itself the library also
 # compiles an AVX2 version and, when the compiler is a nightly (ours is,
@@ -34,4 +41,4 @@ target-dir = "../../../target"
 # compiler features, and picks at run time. Plain only, so that the code
 # that runs does not depend on the processor or on the compiler's
 # channel.
-rustflags = ["-C", "target-feature=+crt-static", "-C", "link-arg=/DEPENDENTLOADFLAG:0x800", "-C", "control-flow-guard=yes", "-C", "link-arg=/Brepro", "--cfg", "chacha20_force_soft", "--cfg", "poly1305_force_soft", "--cfg", "curve25519_dalek_backend=\"serial\"", "--cfg", "chacha20_backend=\"soft\"", "--cfg", "poly1305_backend=\"soft\""]
+rustflags = ["-C", "target-feature=+crt-static", "-C", "link-arg=/DEPENDENTLOADFLAG:0x800", "-C", "control-flow-guard=yes", "-C", "link-arg=/Brepro", "--cfg", "chacha20_force_soft", "--cfg", "poly1305_force_soft", "--cfg", "curve25519_dalek_backend=\"serial\"", "--cfg", "chacha20_backend=\"soft\"", "--cfg", "poly1305_backend=\"soft\"", "--cfg", "windows_slim_errors"]
