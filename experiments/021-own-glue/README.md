@@ -1715,3 +1715,63 @@ request to Nord's API every six hours, to compare clocks. That happens
 whether or not there is a tunnel. Not measured on this build: the cost
 while connected (libtelio reads the adapter's counters every second;
 the key is renewed every 90 s; a sample every five minutes).
+
+## WireGuard-NT 1.1, the clock check, and what lists we keep (2026-11-29)
+
+**WireGuard-NT 1.1 against the 0.10.1 we ship** (both zips downloaded
+from download.wireguard.com in experiment 013; nothing new downloaded):
+
+| | 0.10.1 (in use) | 1.1 |
+|---|---|---|
+| `wireguard.dll` (amd64) SHA-256 | `d2ad6ce2…0e9cbb` | `b1b85e07…6461d3` |
+| dated | 2021-10-16 | 2026-05-07 |
+| signature | valid, WireGuard LLC, DigiCert EV (certificate 2018 to 2021), timestamped | valid, WireGuard LLC, Sectigo EV (2026 to 2027), timestamped |
+| imports | 176 | 169 |
+| licence text | | identical |
+
+What 1.1 can ask Windows for, against 0.10.1: it no longer imports
+`OpenProcess`, `GetProcessTimes`, `RtlGetNtVersionNumbers` or five
+`SetupDi*` functions; it adds `InitializeCriticalSectionEx`. Fewer
+capabilities, none added of note.
+
+VirusTotal, looked up by hash (nothing uploaded; the file was already
+known there): 1.1 is flagged by no vendor, last analysed about two
+months before today. The 0.10.1 page did not load in the automated
+browser; not checked.
+
+**It cannot be swapped in.** `wireguard.h` changed: the allowed-IP
+record has a new `Flags` field, so the record is a different size. A
+program built against the old header would read and write the adapter's
+configuration wrongly. The Rust wrapper we use is v1.5.0 (libtelio's
+pin); v1.6.0 exists, and whether it is the one for the new header is
+not known: its changelog file stops at 0.3.0. Windows 7, 8 and 32-bit
+ARM are dropped in 1.1. No changelog is published beside the download,
+so "more secure" is not something that can be read off; the source
+history at git.zx2c4.com would say.
+
+**The six-hourly clock check** exists for the log and nothing else.
+Each log line has three clocks (a counter, the computer's clock, time
+since Windows started), and the `Date` header of a reply from Nord is
+written as one outside reference. If the clocks are far apart, nothing
+happens except that the difference is logged. When no request to Nord
+is due for another reason, the service makes one (a server
+recommendation it throws away) just to read that header. To change:
+take the reference only when Nord is being asked anyway.
+
+**The lists we keep.** There is no list of VPN servers.
+
+| What | Where | Size | Who can change it | If forged |
+|---|---|---|---|---|
+| Places (countries, cities, ids, coordinates): the menu | compiled into the tray | 6,472 bytes for all of them | nobody | n/a |
+| The same, refreshed | the user's folder, JSON | 28,985 bytes | the user | a wrong menu; the service still asks Nord for the server |
+| Addresses of Nord's API | compiled in (2) and `data\api-addresses` | 30 bytes | administrators | nothing: TLS still requires Nord's certificate |
+| The last server that worked, per place (address and public key), 30 kept | `data\secret\last-servers` | under 5 KB | SYSTEM and administrators | **this one chooses where traffic goes** |
+
+The server for a connection comes from Nord's API over TLS at the
+moment of connecting. The remembered server is used only when the API
+cannot be asked and a route to that server exists. Its protection is
+the folder's permissions (now also looked at by `intact.rs`); it has no
+signature and no age limit. Tightened today: a remembered address is
+refused unless it is a public one, the same rule as for Nord's replies.
+
+The tray fetches the places once per start, until it succeeds.

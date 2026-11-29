@@ -738,7 +738,8 @@ pub(crate) fn remembered_server(target: &Target) -> Option<Pick> {
     let at = (lat.parse::<f64>().ok()?, lon.parse::<f64>().ok()?);
     Some(Pick {
         hostname: (*host).to_owned(),
-        station: station.parse().ok()?,
+        // The same rule as for a reply from Nord: never a local address.
+        station: station.parse().ok().filter(|ip| public_address(*ip))?,
         key: server_key.parse::<PublicKey>().ok()?,
         place: (*place).to_owned(),
         country_id: country.parse().ok()?,
