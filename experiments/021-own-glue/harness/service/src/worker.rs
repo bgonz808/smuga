@@ -82,6 +82,9 @@ const BACKSTOP: Duration = Duration::from_secs(30);
 /// Never loop faster than this, whatever the reckoning says: a job that
 /// stays "due" without being done must not spin the processor.
 const SHORTEST_SLEEP: Duration = Duration::from_millis(200);
+/// Servers in a row, named by Nord and silent, before saying that the
+/// network probably blocks WireGuard.
+const BLOCKED_AFTER: usize = 3;
 /// How long "connect again to go ahead" stands after the question about
 /// another product's WireGuard tunnel (`shared_driver.rs`).
 const DRIVER_QUESTION_STANDS: Duration = Duration::from_secs(120);
@@ -667,6 +670,9 @@ struct Worker {
     /// another product's WireGuard tunnel, and whether they have since
     /// asked again (`shared_driver.rs`).
     driver_question: Option<Instant>,
+    /// Servers Nord's API named that then did not answer a handshake,
+    /// since the last connection that worked (`blocked`).
+    silent: Vec<Ipv4Addr>,
     driver_go_ahead: bool,
     rules: Guard,
     routes: Guard,
@@ -685,6 +691,7 @@ pub(crate) fn run(commands: mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>)
         held: None,
         conn: 0,
         driver_question: None,
+        silent: Vec::new(),
         driver_go_ahead: false,
         rules: Guard::new("kill-switch"),
         routes: Guard::new("route"),
@@ -948,6 +955,27 @@ impl Worker {
         save_settings(&self.shared);
     }
 
+    /// What to tell the user when it looks as if this network lets us
+    /// reach Nord's API and not its servers: said once, at the third
+    /// server in a row that Nord named and that never answered.
+    ///
+    /// WireGuard is easy to recognise and to block (one UDP port, a first
+    /// packet of fixed size), and some networks do. We have nothing else
+    /// to offer: Nord's other protocols are not in this program. So the
+    /// honest thing is to say what it looks like, and keep trying, since
+    /// the next network may be different.
+    fn blocked(&mut self) -> Option<String> {
+        if self.silent.len() != BLOCKED_AFTER {
+            return None;
+        }
+        // Counted on, so that it is said once.
+        self.silent.push(Ipv4Addr::UNSPECIFIED);
+        log::event("blocked?", &format!("Nord's API answers and {BLOCKED_AFTER} servers it named in a row did not answer on UDP {}: this network probably blocks WireGuard", helpers::WIREGUARD_PORT));
+        Some(format!(
+            "Nord's API answers, but {BLOCKED_AFTER} of its servers in a row did not reply. This network probably blocks WireGuard, which is the only way smuga connects. Nord's own app can use other protocols here. Still trying."
+        ))
+    }
+
     /// The kill switch's rules are installed, by either owner: held
     /// while there is no tunnel, or belonging to the session.
     fn engaged(&self) -> bool {
@@ -1046,7 +1074,12 @@ impl Worker {
         }
         net::lookups_work(switching || self.held.is_none());
         update(&self.shared, &|s| s.step = Some("asking Nord".into()));
+        // A server Nord's API has just named for us, if that is what is tried.
+        let mut named_by_nord = None;
         let result = self.choose(conn, &target, switching).and_then(|(pick, limit)| {
+            if limit == net::HANDSHAKE_TIMEOUT {
+                named_by_nord = Some(pick.station);
+            }
             update(&self.shared, &|s| s.step = Some(format!("handshake, {}", short(&pick.hostname))));
             note_clock(pick.clock_offset);
             match self.session.as_mut() {
@@ -1060,6 +1093,12 @@ impl Worker {
         net::network_changed();
         if net::authority_changed() {
             update(&self.shared, &|s| s.notice = Some("Nord's API now uses a certificate authority this version of smuga does not know. It still works, but please update smuga.".to_owned()));
+        }
+        // For `blocked`: servers that Nord named and that then said nothing.
+        match (&result, named_by_nord) {
+            (Ok(_), _) => self.silent.clear(),
+            (Err(e), Some(station)) if format!("{e:#}").contains("no handshake") && !self.silent.contains(&station) => self.silent.push(station),
+            _ => {}
         }
         match result {
             Ok(pick) => self.connected(conn, &target, &pick, attempt, started, switching, quantum, held_first),
@@ -1188,6 +1227,7 @@ impl Worker {
             i.next = Instant::now() + Duration::from_secs(wait);
         }
         let holding = self.held.is_some();
+        let blocked = self.blocked();
         log::event("waiting", &format!("next attempt in {wait} s; {}", if holding { "internet held closed" } else { "kill switch off, traffic not protected" }));
         update(&self.shared, &|s| {
             s.phase = Phase::Waiting(label.to_owned());
@@ -1195,6 +1235,9 @@ impl Worker {
             s.at = None;
             s.current = None;
             s.kill_switch_engaged = holding;
+            if let Some(text) = &blocked {
+                s.notice = Some(text.clone());
+            }
             // Said once, not at every retry.
             if attempt == 1 {
                 s.notice = Some(if holding {

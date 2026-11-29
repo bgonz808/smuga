@@ -52,6 +52,13 @@ pub(crate) struct Ask<'a> {
     /// Use the signed-in user's proxy settings. Not for the service: it
     /// is not a user, and the kill switch lets it out directly.
     pub(crate) user_proxy: bool,
+    /// The certificate authorities known to vouch for this host (see
+    /// `NORD_API_AUTHORITIES`). With none listed the verdict is never
+    /// `Pinned`; a chain to a root of this computer's own is refused
+    /// all the same.
+    pub(crate) authorities: &'a [[u8; 32]],
+    /// An `Accept` header, if the server needs telling what to send.
+    pub(crate) accept: Option<&'a str>,
 }
 
 pub(crate) struct Reply {
@@ -161,7 +168,7 @@ pub(crate) fn judge(keys: &[[u8; 32]], public_root: bool, pinned: &[[u8; 32]]) -
 /// Look at the chain Windows built for this request's server.
 ///
 /// SAFETY: `request` is a WinHTTP request whose reply has been received.
-unsafe fn trust_of(request: *mut c_void) -> Result<Trust> {
+unsafe fn trust_of(request: *mut c_void, authorities: &[[u8; 32]]) -> Result<Trust> {
     let mut chain: *const CERT_CHAIN_CONTEXT = std::ptr::null();
     let mut size = std::mem::size_of::<*const CERT_CHAIN_CONTEXT>() as u32;
     check(WinHttpQueryOption(request, WINHTTP_OPTION_SERVER_CERT_CHAIN_CONTEXT, (&mut chain as *mut *const CERT_CHAIN_CONTEXT).cast(), &mut size), "reading the server's certificates")?;
@@ -198,7 +205,7 @@ unsafe fn trust_of(request: *mut c_void) -> Result<Trust> {
         if CertVerifyCertificateChainPolicy(CERT_CHAIN_POLICY_THIRD_PARTY_ROOT, chain, &para, &mut status) == 0 {
             bail!("Windows could not say whether the root is a public one: error {}", GetLastError());
         }
-        Ok(judge(&keys, status.dwError == 0, &NORD_API_AUTHORITIES))
+        Ok(judge(&keys, status.dwError == 0, authorities))
     })();
     CertFreeCertificateChain(chain);
     verdict
@@ -309,12 +316,15 @@ pub(crate) fn get(ask: &Ask) -> Result<Reply> {
             )?;
         }
 
-        check(WinHttpSendRequest(request.0, std::ptr::null(), 0, std::ptr::null(), 0, 0, 0), "sending the request")?;
+        // NUL-terminated, and the length given as "to the NUL".
+        let headers = ask.accept.map(|kind| wide(&format!("Accept: {kind}\r\n")));
+        let (headers, length) = headers.as_ref().map_or((std::ptr::null(), 0), |h| (h.as_ptr(), u32::MAX));
+        check(WinHttpSendRequest(request.0, headers, length, std::ptr::null(), 0, 0, 0), "sending the request")?;
         check(WinHttpReceiveResponse(request.0, std::ptr::null_mut()), "waiting for the reply")?;
         // Before anything of the reply is read.
-        let trust = trust_of(request.0)?;
+        let trust = trust_of(request.0, ask.authorities)?;
         if trust == Trust::Local {
-            bail!("HTTPS to Nord is being intercepted on this computer (its certificate comes from a local authority, not a public one); reply refused");
+            bail!("HTTPS to {} is being intercepted on this computer (its certificate comes from a local authority, not a public one); reply refused", ask.host);
         }
 
         let (mut status, mut size) = (0u32, 4u32);
@@ -353,9 +363,111 @@ pub(crate) fn get(ask: &Ask) -> Result<Reply> {
     }
 }
 
+// ---- Finding an address without asking the network's resolver ----
+//
+// The last resort but one for finding Nord's API, after the addresses
+// that answered before and the ones compiled in: ask a public resolver
+// over HTTPS, at an address written here, so that nothing is looked up
+// to do the looking up. The network's own resolver (which is asked in
+// the clear, and can lie) comes only after this.
+//
+// It is one more GET through the code above, to the resolvers' JSON
+// form of DNS over HTTPS (what a browser's address bar can fetch), so
+// that the reply is read by the JSON library both programs already use
+// for Nord's replies, and no reader of DNS messages had to be written.
+//
+// The reply is not trusted for anything: it is a list of addresses to
+// try, each of which must then present Nord's name and Nord's
+// certificate authority. So the resolvers themselves are not pinned,
+// only refused if their certificate comes from a root of this
+// computer's own. Who learns what: the resolver's operator sees this
+// computer's address and the name asked for.
+
+/// (name for TLS, address, path of its JSON interface).
+const RESOLVERS: [(&str, Ipv4Addr, &str); 2] = [("cloudflare-dns.com", Ipv4Addr::new(1, 1, 1, 1), "/dns-query"), ("dns.google", Ipv4Addr::new(8, 8, 8, 8), "/resolve")];
+
+/// The IPv4 addresses a public resolver gives for `name`, or none.
+#[allow(dead_code)]
+pub(crate) fn lookup(name: &str, user_proxy: bool) -> Vec<Ipv4Addr> {
+    // Only ever called with a name of ours; a name is also all that may
+    // go into the request.
+    if name.is_empty() || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-') {
+        return Vec::new();
+    }
+    for (host, address, path) in RESOLVERS {
+        let path = format!("{path}?name={name}&type=A");
+        let ask = Ask { host, path: &path, address: Some(address), timeout_ms: 5_000, user_proxy, authorities: &[], accept: Some("application/dns-json") };
+        if let Ok(reply) = get(&ask) {
+            let found = addresses_in(&reply.body);
+            if !found.is_empty() {
+                return found;
+            }
+        }
+    }
+    Vec::new()
+}
+
+/// The A records in a resolver's JSON reply that could be a server on
+/// the internet. Anything else in it is ignored, and anything that is
+/// not such a reply gives nothing.
+pub(crate) fn addresses_in(reply: &[u8]) -> Vec<Ipv4Addr> {
+    #[derive(serde::Deserialize)]
+    struct Reply {
+        #[serde(rename = "Status")]
+        status: u32,
+        #[serde(rename = "Answer", default)]
+        answer: Vec<Record>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Record {
+        #[serde(rename = "type")]
+        kind: u32,
+        data: String,
+    }
+    // Longer than any honest answer to one question.
+    if reply.len() > 16 * 1024 {
+        return Vec::new();
+    }
+    let Ok(reply) = serde_json::from_slice::<Reply>(reply) else { return Vec::new() };
+    if reply.status != 0 {
+        return Vec::new();
+    }
+    reply
+        .answer
+        .iter()
+        .filter(|record| record.kind == 1)
+        .filter_map(|record| record.data.parse::<Ipv4Addr>().ok())
+        .filter(|ip| !(ip.is_private() || ip.is_loopback() || ip.is_link_local() || ip.is_multicast() || ip.is_broadcast() || ip.is_unspecified() || ip.is_documentation()))
+        .take(8)
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_resolvers_reply_gives_only_usable_addresses() {
+        let reply = br#"{"Status":0,"TC":false,"Question":[{"name":"api.nordvpn.com","type":1}],"Answer":[{"name":"api.nordvpn.com","type":5,"TTL":60,"data":"elsewhere.example."},{"name":"x","type":1,"TTL":300,"data":"104.16.208.203"},{"name":"x","type":1,"TTL":300,"data":"10.0.0.1"},{"name":"x","type":1,"TTL":300,"data":"127.0.0.1"},{"name":"x","type":28,"TTL":300,"data":"2606:4700::1"},{"name":"x","type":1,"TTL":300,"data":"not an address"}]}"#;
+        assert_eq!(addresses_in(reply), [Ipv4Addr::new(104, 16, 208, 203)]);
+        // The name does not exist, or the reply is something else.
+        assert!(addresses_in(br#"{"Status":3}"#).is_empty());
+        assert!(addresses_in(br#"{"Status":0}"#).is_empty());
+        assert!(addresses_in(b"<html>blocked</html>").is_empty());
+        assert!(addresses_in(&vec![b' '; 20_000]).is_empty());
+        // A name that is not a name asks nobody.
+        assert!(lookup("api.nordvpn.com/?x=1", false).is_empty());
+        assert!(lookup("", false).is_empty());
+    }
+
+    /// Against the real resolvers, so not part of the ordinary run.
+    #[test]
+    #[ignore]
+    fn live_a_public_resolver_finds_nords_api() {
+        let found = lookup("api.nordvpn.com", false);
+        println!("found {} address(es)", found.len());
+        assert!(!found.is_empty());
+    }
 
     #[test]
     fn the_three_verdicts() {
@@ -381,7 +493,7 @@ mod tests {
     #[test]
     #[ignore]
     fn live_nord_is_pinned_and_another_site_is_only_public() {
-        let ask = |host: &'static str, path: &'static str| get(&Ask { host, path, address: None, timeout_ms: 15_000, user_proxy: false });
+        let ask = |host: &'static str, path: &'static str| get(&Ask { host, path, address: None, timeout_ms: 15_000, user_proxy: false, authorities: &NORD_API_AUTHORITIES, accept: None });
         assert_eq!(ask("api.nordvpn.com", "/v1/servers/count").unwrap().trust, Trust::Pinned);
         // Any answer but 200 is an error here, so ask for a page that exists.
         assert_eq!(ask("example.com", "/").unwrap().trust, Trust::Public);

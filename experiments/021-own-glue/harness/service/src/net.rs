@@ -174,8 +174,10 @@ fn api_get(path: &str, query: &[(&str, String)]) -> Result<ApiReply> {
     // Where Nord's API is, in the order tried:
     //   1. addresses that answered before (kept in `data\api-addresses`);
     //   2. the two compiled in;
-    //   3. only if none of those answers, and only while Windows can
-    //      look names up at all: what the system's resolver says.
+    //   3. only if none of those answers: what a public resolver says,
+    //      asked over HTTPS (the `winhttp` build);
+    //   4. and only then, and only while Windows can look names up at
+    //      all: what the network's own resolver says.
     // Until 2026-11-29 the resolver was asked first, at every request:
     // a question in the clear, to whatever resolver the network handed
     // out, naming Nord's API. A wrong address from any of the three
@@ -197,13 +199,30 @@ fn api_get(path: &str, query: &[(&str, String)]) -> Result<ApiReply> {
             Err(e) => last = e,
         }
     }
+    // A public resolver over HTTPS, at an address of its own that needs
+    // no looking up (`http.rs`). It works while our rules hold the
+    // internet closed too: they let this program out.
+    #[cfg(feature = "winhttp")]
+    {
+        let found: Vec<Ipv4Addr> = crate::http::lookup(API_HOST, false).into_iter().filter(|ip| !known.contains(ip)).collect();
+        if !found.is_empty() {
+            crate::log::event("api", "none of the kept addresses answered; trying the ones a public resolver gives over HTTPS");
+        }
+        for ip in found.iter().copied().take(2) {
+            match api_get_at(ip, path, query) {
+                Ok(reply) => return Ok(reply),
+                Err(e) => last = e,
+            }
+        }
+        known.extend(found);
+    }
     if LOOKUPS_WORK.load(Ordering::Relaxed) {
         let looked_up: Vec<Ipv4Addr> = (API_HOST, 443)
             .to_socket_addrs()
             .map(|found| found.filter_map(|a| if let IpAddr::V4(ip) = a.ip() { Some(ip) } else { None }).filter(|ip| !known.contains(ip)).collect())
             .unwrap_or_default();
         if !looked_up.is_empty() {
-            crate::log::event("api", "none of the kept addresses answered; trying the ones the system's resolver gives");
+            crate::log::event("api", "still no answer; trying the addresses the network's own resolver gives (asked in the clear)");
         }
         for ip in looked_up.into_iter().take(2) {
             match api_get_at(ip, path, query) {
@@ -231,7 +250,7 @@ fn api_get_at(ip: Ipv4Addr, path: &str, query: &[(&str, String)]) -> Result<ApiR
     #[cfg(feature = "winhttp")]
     let sent = {
         let path = format!("/v1/{path}{}", crate::http::query(query));
-        crate::http::get(&crate::http::Ask { host: API_HOST, path: &path, address: Some(ip), timeout_ms: 8000, user_proxy: false }).map(|reply| {
+        crate::http::get(&crate::http::Ask { host: API_HOST, path: &path, address: Some(ip), timeout_ms: 8000, user_proxy: false, authorities: &crate::http::NORD_API_AUTHORITIES, accept: None }).map(|reply| {
             if reply.trust == crate::http::Trust::Public {
                 crate::log::event("warning", "Nord's API was vouched for by a public certificate authority other than the one this program expects (http.rs). The reply was used. Nord has probably changed authority: this program wants updating");
                 AUTHORITY_CHANGED.store(true, Ordering::Relaxed);

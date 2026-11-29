@@ -102,10 +102,23 @@ fn api_get(path: &str) -> Result<Vec<u8>> {
     }
     // A short limit for each address: a dead one must not cost the
     // user's menu a quarter of a minute.
-    let tries = addresses.into_iter().take(4).map(|ip| (Some(ip), 5_000)).chain([(None, 15_000)]);
+    let known: Vec<std::net::Ipv4Addr> = addresses.into_iter().take(4).collect();
+    // After the known ones: what a public resolver says, asked over HTTPS
+    // and only when it comes to that; and last of all, by name.
+    let tries = known.iter().copied().map(Some).map(|ip| (ip, 5_000)).collect::<Vec<_>>();
     let mut last = anyhow::anyhow!("no address to try for Nord's API");
-    for (address, timeout_ms) in tries {
-        match crate::http::get(&crate::http::Ask { host: API_HOST, path, address, timeout_ms, user_proxy: true }) {
+    let mut asked_a_resolver = false;
+    let mut queue: std::collections::VecDeque<(Option<std::net::Ipv4Addr>, i32)> = tries.into();
+    while let Some((address, timeout_ms)) = queue.pop_front().or_else(|| {
+        if asked_a_resolver {
+            return None;
+        }
+        asked_a_resolver = true;
+        queue.extend(crate::http::lookup(API_HOST, true).into_iter().filter(|ip| !known.contains(ip)).take(2).map(|ip| (Some(ip), 5_000)));
+        queue.push_back((None, 15_000));
+        queue.pop_front()
+    }) {
+        match crate::http::get(&crate::http::Ask { host: API_HOST, path, address, timeout_ms, user_proxy: true, authorities: &crate::http::NORD_API_AUTHORITIES, accept: None }) {
             Ok(reply) => {
                 if reply.trust == crate::http::Trust::Public {
                     crate::log::event("warning", "Nord's API was vouched for by a public certificate authority other than the one this program expects; the reply was used; smuga wants updating");
