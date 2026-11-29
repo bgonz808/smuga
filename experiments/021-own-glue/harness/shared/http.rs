@@ -103,6 +103,13 @@ pub(crate) struct Reply {
 //   Sectigo Public Server Authentication Root R46, to 2046-03-21.
 // To maintain: when a `Public` warning appears in the field, read the
 // new chain the same way and add its authority here.
+/// Addresses of Nord's API when this was written, for when nothing
+/// better is known: the service keeps the ones that last answered, and
+/// both programs try these after those. A wrong or stale address cannot
+/// mislead: the name is still checked by TLS, and the authority above.
+#[allow(dead_code)]
+pub(crate) const NORD_API_BOOTSTRAP: [Ipv4Addr; 2] = [Ipv4Addr::new(104, 16, 208, 203), Ipv4Addr::new(104, 19, 159, 190)];
+
 pub(crate) const NORD_API_AUTHORITIES: [[u8; 32]; 2] = [
     // Sectigo Public Server Authentication CA DV R36
     hex32("6bd9212ce649c659c9cabc6cb60fcffac7a20c29be61fdceb2b5f2168701688d"),

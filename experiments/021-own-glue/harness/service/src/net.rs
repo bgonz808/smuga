@@ -141,9 +141,10 @@ pub(crate) fn tunnel_round_trip() -> Option<Duration> {
     Some(started.elapsed())
 }
 
-/// Addresses of Nord's API when this was written, used only until the
-/// first successful request stores fresh ones. A wrong address cannot
-/// mislead us: the TLS certificate still has to be Nord's.
+#[cfg(feature = "winhttp")]
+use crate::http::NORD_API_BOOTSTRAP as API_BOOTSTRAP;
+/// As in `shared/http.rs`, for the build that does not use it.
+#[cfg(not(feature = "winhttp"))]
 const API_BOOTSTRAP: [Ipv4Addr; 2] = [Ipv4Addr::new(104, 16, 208, 203), Ipv4Addr::new(104, 19, 159, 190)];
 /// Addresses that answered before, best first.
 static API_ADDRESSES: Mutex<Vec<Ipv4Addr>> = Mutex::new(Vec::new());

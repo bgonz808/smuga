@@ -2398,3 +2398,32 @@ the tamper test on a connection without the key exchange; `no_window_system`;
 `--few-privileges`; and in the VM: the stop-and-ask with another
 WireGuard adapter up, a local root against the pin, a damaged
 installation, install by a standard user, uninstall both ways.
+
+**The tray no longer asks by name either** (same day, after the
+capture showed its lookup). `tray/src/net.rs` tries the addresses the
+service keeps (`data\api-addresses`, readable by every user, changeable
+only by administrators), then the two compiled in (now one constant in
+`shared/http.rs` for both programs), each with a five-second limit, and
+only then asks by name. Tried: the built tray fetched Nord's list (150
+countries) and did not write its "found by name" line. Not captured
+again; not installed.
+
+What a stale address costs: nothing unsafe, since the name and the
+certificate authority are still checked. A dead one costs its time
+limit (8 s in the service, 5 s in the tray) before the next is tried,
+at most four of them, and then the name is asked as before. What is
+left over: the kept file names Nord's API addresses to anyone who
+reads the folder (they are public); and if Nord moved its API off
+every address we know while lookups are blocked (the kill switch
+holding with no tunnel), the service could not reach the API at all
+and would fall back on the server it remembers for the place.
+
+**Where Tailscale's traffic goes while our tunnel is up** (from the
+capture): outside Nord. Traffic for the tailnet goes into Tailscale's
+own adapter, Tailscale encrypts it, and `tailscaled.exe` sends the
+result by the real network adapter, which the kill switch lets that one
+program do. 16,829 of its packets were on Wi-Fi during the session,
+none in our tunnel. So Tailscale peers and relays see this computer's
+real address, not Nord's, and the local network sees that Tailscale is
+in use; the contents are Tailscale's own encryption. That is the
+coexistence chosen in experiment 008, here seen on the wire.

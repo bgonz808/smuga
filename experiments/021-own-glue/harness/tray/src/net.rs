@@ -75,8 +75,50 @@ fn countries(group: Option<u64>) -> Result<Vec<Country>> {
         // "filters[servers_groups][id]", with the brackets escaped.
         path.push_str(&format!("?filters%5Bservers_groups%5D%5Bid%5D={id}"));
     }
-    let ask = crate::http::Ask { host: API_HOST, path: &path, address: None, timeout_ms: 15_000, user_proxy: true };
-    Ok(serde_json::from_slice(&crate::http::get(&ask)?.body)?)
+    Ok(serde_json::from_slice(&api_get(&path)?)?)
+}
+
+/// One request to Nord's API, without asking anyone where it is unless
+/// there is no other way.
+///
+/// In order: the addresses that last answered the service (it keeps them
+/// in `datapi-addresses`, a file only administrators can change and
+/// every user can read), then the two compiled in, and only if none
+/// answers, a request by name, for which Windows asks the network's
+/// resolver. Until 2026-11-29 the tray asked by name every time: a
+/// question in the clear, to a resolver the network chose, saying that
+/// this computer talks to Nord, even when no VPN was in use. (Seen in
+/// a packet capture.)
+///
+/// Through a proxy, if the user has one set, the proxy does the looking
+/// up whatever we do.
+fn api_get(path: &str) -> Result<Vec<u8>> {
+    let kept = std::fs::read_to_string(crate::link::install_dir().join("data").join("api-addresses")).unwrap_or_default();
+    let mut addresses: Vec<std::net::Ipv4Addr> = kept.lines().filter_map(|l| l.trim().parse().ok()).take(8).collect();
+    for ip in crate::http::NORD_API_BOOTSTRAP {
+        if !addresses.contains(&ip) {
+            addresses.push(ip);
+        }
+    }
+    // A short limit for each address: a dead one must not cost the
+    // user's menu a quarter of a minute.
+    let tries = addresses.into_iter().take(4).map(|ip| (Some(ip), 5_000)).chain([(None, 15_000)]);
+    let mut last = anyhow::anyhow!("no address to try for Nord's API");
+    for (address, timeout_ms) in tries {
+        match crate::http::get(&crate::http::Ask { host: API_HOST, path, address, timeout_ms, user_proxy: true }) {
+            Ok(reply) => {
+                if reply.trust == crate::http::Trust::Public {
+                    crate::log::event("warning", "Nord's API was vouched for by a public certificate authority other than the one this program expects; the reply was used; smuga wants updating");
+                }
+                if address.is_none() {
+                    crate::log::event("api", "none of the known addresses answered; Nord's API was found by name");
+                }
+                return Ok(reply.body);
+            }
+            Err(e) => last = e,
+        }
+    }
+    Err(last)
 }
 
 /// Nord's country list, sorted by name, each country placed in a region.
