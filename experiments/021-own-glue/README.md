@@ -1775,3 +1775,84 @@ signature and no age limit. Tightened today: a remembered address is
 refused unless it is a public one, the same rule as for Nord's replies.
 
 The tray fetches the places once per start, until it succeeds.
+
+## Three decisions carried out; what changed upstream (2026-11-29)
+
+**The clock reference is taken only at a connect** (owner's decision).
+The six-hourly request to Nord made for nothing else is gone
+(`worker.rs`, `note_clock`). With it went the worker's last standing
+timer: it used to wake every ten minutes to see whether the reference
+was due. With no tunnel, nothing held and nothing asked for, the worker
+now waits for a command or a report from Windows and has no timer at
+all. Found while removing it: with no job due, the loop's fallback was
+"now", which would have made the worker turn five times a second; it is
+a day. Not run yet.
+
+**Licence** (owner's decision): our code is GPL-3.0-or-later, with an
+additional permission to combine it with `wireguard.dll`. `LICENSE`
+and `LICENSING.md` at the top of the repository; the manifests and the
+licence allowlist say the same. `LICENSING.md` also carries the
+statement that the project is independent of Nord and WireGuard.
+
+**Refer to `wireguard.dll` or bundle it.** Its licence allows the
+unmodified file to be passed on "alongside other software that uses
+the Software only via the Permitted API", and defines the file as the
+one from download.wireguard.com. So both are open to us: ship it
+beside our programs, or have the set-up program fetch the official
+archive. Either way the file is the known one: the build and the
+service refuse any other SHA-256. `fetch-wireguard.sh` already takes
+it from WireGuard's site and not from Nord's installer. It may not be
+modified, and WireGuard's name may not be used to promote us.
+
+**When each release is from** (GitHub's commit dates; WireGuard's
+source history at git.zx2c4.com):
+
+| | Date | Note |
+|---|---|---|
+| WireGuard-NT 0.10.1 (what we ship) | 2021-10-16 | |
+| WireGuard-NT 0.11 | 2026-04-11 | |
+| WireGuard-NT 1.0 | 2026-04-16 | |
+| WireGuard-NT 1.1 | 2026-05-07 | newest release |
+| Nord's wrapper v1.5.0 (what we build) | 2026-10-02 | |
+| NepTUN v3.0.6 (what we build) | 2026-10-06 | |
+| libtelio v8.1.1 (what we build) | 2026-11-10 | newest tag |
+| Nord's wrapper v1.6.0 | 2026-11-13 | |
+| NepTUN v3.0.7, v3.0.8 | 2026-11-25, 2026-11-27 | |
+
+**WireGuard-NT 0.10.1 to 1.1: 73 commits**, read by their subject
+lines only, not their code. Most are in the kernel driver. Among them:
+
+- receiving: "require exact header lengths"; "don't increment both
+  discards and errors";
+- the driver's control interface: "do not leak socket owner process";
+  "set allowedips flags to 0"; "mark the unsafe allowedip pointer as
+  volatile";
+- cryptography: "zero state on MDL failure";
+- sockets and timers: "free table if mem allocation fails"; "reset
+  event object before reuse"; "set pending false before executing
+  callback";
+- how it learns of network changes: "filter \Device\Nsi instead of
+  polling in thread", then three fixes to that just before 1.1;
+- the library: "do not close invalid handle value"; "check
+  CommandLineToArgvW return for NULL";
+- the interface: the flag to remove an allowed address (the changed
+  record), a renamed constant, Windows 7 and 8 and 32-bit ARM dropped.
+
+Five more commits are on the main branch after 1.1 and in no release,
+the latest (2026-10-06) "noise: reject response consumption after
+intermediate initiation", and one that cleans up "phantom devices added
+by windows updates".
+
+**Nord's wrapper v1.5.0 to v1.6.0: one commit**, one line: a newer
+`wireguard-uapi`. The header it carries is still WireGuard-NT 0.10.1's
+(copyright 2018-2021, the old constant name). So Nord's wrapper does
+not support WireGuard-NT 1.1, six months after its release, and
+libtelio cannot use the 1.1 library through it.
+
+**NepTUN v3.0.6 to v3.0.8: 21 commits.** The handshake code we use was
+reworked ("Refactor noise module to allow for off-lock crypto":
+`noise/mod.rs` +389 −141), dependencies were raised (among them
+`chacha20poly1305` and `aead`, which our cipher rule is written
+against), and two advisories were addressed: RUSTSEC-2026-0386 (tokio)
+and RUSTSEC-2026-0596 (etherparse). Neither concerns our build: our
+tokio is 1.54.1, past the fix, and etherparse is not in our tree.

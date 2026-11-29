@@ -82,7 +82,9 @@ const BACKSTOP: Duration = Duration::from_secs(30);
 /// Never loop faster than this, whatever the reckoning says: a job that
 /// stays "due" without being done must not spin the processor.
 const SHORTEST_SLEEP: Duration = Duration::from_millis(200);
-const REFERENCE_CHECK_EVERY: Duration = Duration::from_secs(600);
+/// With nothing due, the worker waits for a command or a report from
+/// Windows. This is only the longest it waits without either.
+const IDLE_WAIT: Duration = Duration::from_secs(24 * 3600);
 /// The backstop for the kill switch's rules: Windows reports a removal
 /// as it happens, and this recount finds one that was not reported.
 const RULES_CHECK_EVERY: Duration = Duration::from_secs(300);
@@ -597,6 +599,13 @@ fn disconnect(session: Option<Session>) {
 
 /// Log an outside clock reading only when it tells us something: the last
 /// one is stale or from another boot, or the clocks disagree.
+///
+/// Taken only from a reply Nord was being asked for anyway (a connect).
+/// Until 2026-11-29 the service also asked Nord every six hours for
+/// nothing but this, connected or not: four requests a day from a
+/// computer that might not be using the VPN at all, to keep the log's
+/// time reference fresh. The reference is for reading the log later; a
+/// stale one changes nothing the service does.
 fn note_clock(offset: Option<i64>) {
     let Some(offset) = offset else { return };
     if let Some(why) = log::reference_due() {
@@ -651,7 +660,6 @@ struct Worker {
     held: Option<wfp::KillSwitch>,
     /// Counts connection attempts, for the log.
     conn: u32,
-    last_reference_check: Instant,
     rules: Guard,
     routes: Guard,
     resolvers: Guard,
@@ -668,7 +676,6 @@ pub(crate) fn run(commands: mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>)
         intent: None,
         held: None,
         conn: 0,
-        last_reference_check: Instant::now() - Duration::from_secs(3600),
         rules: Guard::new("kill-switch"),
         routes: Guard::new("route"),
         resolvers: Guard::new("dns"),
@@ -706,7 +713,6 @@ pub(crate) fn run(commands: mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>)
         worker.tunnel_news(by_backstop);
         worker.recover();
         worker.sample();
-        worker.check_clock();
     }
 }
 
@@ -762,10 +768,10 @@ impl Worker {
 
     /// When the next timed job is due. Each entry here has its twin in a
     /// method below, where the job is done: a check of what others can
-    /// undo, a retry, moving to a similar server, a sample, the clock.
+    /// undo, a retry, moving to a similar server, a sample.
     fn next_job(&mut self) -> Instant {
         let recovering = self.shared.lock().map(|s| s.recover).unwrap_or(false);
-        let mut due = vec![self.last_reference_check + REFERENCE_CHECK_EVERY];
+        let mut due = Vec::new();
         if self.engaged() {
             due.push(self.rules.due());
         } else {
@@ -790,7 +796,9 @@ impl Worker {
                 }),
             }
         }
-        due.into_iter().min().unwrap_or_else(Instant::now)
+        // Nothing due: with no tunnel, nothing held and nothing asked for,
+        // the service does nothing at all until it is told something.
+        due.into_iter().min().unwrap_or_else(|| Instant::now() + IDLE_WAIT)
     }
 
     /// What others can undo: told of a change, or the slow check (or the
@@ -1250,20 +1258,6 @@ impl Worker {
         };
         if due && s.down_since.is_none() {
             sample(conn, s);
-        }
-    }
-
-    /// Compare our clock with Nord's when the last comparison is stale.
-    fn check_clock(&mut self) {
-        if self.last_reference_check.elapsed() <= REFERENCE_CHECK_EVERY {
-            return;
-        }
-        self.last_reference_check = Instant::now();
-        if log::reference_due().is_some() {
-            match net::fetch_server(&net::Target::Fastest) {
-                Ok(pick) => note_clock(pick.clock_offset),
-                Err(e) => log::event("time-ref", &format!("refresh failed: {e:#}")),
-            }
         }
     }
 }

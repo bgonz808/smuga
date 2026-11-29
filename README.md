@@ -6,6 +6,10 @@ Windows the first platform.
 
 *Smuga* is Icelandic for a narrow cleft to slip through.
 
+An independent project: not made, endorsed or supported by Nord Security
+or WireGuard LLC. Free software, GPL-3.0-or-later: see
+[LICENSING.md](LICENSING.md).
+
 Status: research and feasibility. No product code yet. The working folder
 may still be named `nord-lite`.
 
