@@ -1936,3 +1936,69 @@ what was decided, so that staying behind on purpose does not leave the
 check failing for ever, and the next release is news again. Tried both
 ways: with the three entries it passes; with one changed it fails and
 names the release.
+
+## NepTUN v3.0.8 integrated; what is said about the 2021 driver (2026-11-29)
+
+**NepTUN is now v3.0.8** (commit `2a8f5bea`), ahead of the v3.0.6 that
+libtelio v8.1.1 names. The owner's decision, after the diff was read.
+
+- libtelio v8.1.1 builds against it with no change: of NepTUN it uses
+  `Tunn::new`, `encapsulate` and `decapsulate` and nothing else, and
+  those kept their form.
+- Two rules changed: the manifest rule (parking_lot 0.13) and the
+  cipher rule, rewritten for RustCrypto's newer interface (`AeadInOut`,
+  `encrypt_inout_detached`). The RFC 8439 vector passes through the
+  rewritten glue.
+- A third NepTUN test, started the way the key exchange starts it: a
+  packet is handed over with no session, NepTUN answers with the
+  handshake's first message, and the packet arrives once after it.
+  17 tests pass.
+- Cost: both generations of the cipher crates are now in the build
+  (libtelio's own crates still use the older), 184 crates in the
+  service (was 176), 240 unreviewed (was 229), service 1,008,640 bytes
+  (was 1,002,496). The newer chacha20 and poly1305 read different
+  setting names for "plain version only"; without them the service
+  was 16 KB larger again and carried AVX2 and AVX-512 versions.
+
+Not shown: the exchange with Nord's server. The first connect on this
+build is that test; "post-quantum: keys agreed" in the log is the
+answer.
+
+**What is published about WireGuard-NT 0.10.1 and its successors**
+(searched 2026-11-29; sources in the conversation, not all read in
+full):
+
+- WireGuard's own announcements (mailing list, April 2026) describe
+  0.11 as "lots of accumulated bug fixes, performance improvements"
+  after years without a Windows release, and 1.0 as "a pile of bug
+  fixes", "42 bug and correctness fixes". One change is called out:
+  the driver used a stored pointer its author called "a ticking time
+  bomb", replaced by a supported lookup. Neither announcement calls
+  anything a security fix, mentions compatibility between a newer
+  driver and an older library, or addresses vendors who ship the
+  library.
+- CVE-2026-19380: "wireguard.sys 0.10.1", in the driver's control
+  interface (function `AdapterState`): "improper update of reference
+  count". Rated low (CVSS 3.1: 2.3): local, needs high privileges,
+  affects availability. An exploit is said to be public. The entry
+  names Mullvad as the vendor; 0.10.1 is the version of the driver we
+  ship. Whether it is the same file and whether 1.x fixes it is not
+  stated there and not established here.
+- No CVE was found that names WireGuard-NT as the product. The older
+  CVEs found (2021-46873, 2023-35838) concern the WireGuard client
+  application or how any VPN client sets up routes, not the driver.
+
+**For the record, asked the same day:**
+
+- NordLynx is what this service already speaks: Nord's name for
+  WireGuard with their own handling of addresses on the server side.
+  We ask Nord's API for servers of technology 35 and use the account's
+  NordLynx key; the key exchange on top (the preshared key) is Nord's
+  post-quantum addition.
+- TLS to Nord's API (WinHTTP): TLS 1.2 and 1.3 are allowed and nothing
+  older; Windows picks the newest both ends have. 1.3 is not required,
+  and which was used is not logged. No Encrypted Client Hello: the name
+  `api.nordvpn.com` is readable in each connection's first message, as
+  is the name lookup before it.
+- Packet capture is a development and testing tool only (owner): never
+  part of what runs on a user's computer.
