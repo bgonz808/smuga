@@ -1670,3 +1670,48 @@ Each needs a prompt, the network, or a second computer:
 - [ ] VM: install by a standard user with an administrator's password;
       uninstall from the built and from the installed copy; another
       product's WireGuard device in a problem state
+
+## How much we change, what is licensed how, and what idling costs (2026-11-29)
+
+**How much of upstream the rules change** (`git diff` in each tree with
+the 32 rules applied):
+
+| Tree | Files touched | Lines | Of |
+|---|---|---|---|
+| libtelio v8.1.1 | 13 (8 source, 5 manifests) | +102 −83 | 78,607 lines of Rust |
+| NepTUN v3.0.6 | 4 | +87 −12 | 12,357 |
+
+**Licences of what goes into the programs**, as their own files say:
+
+| Part | Licence | In which program |
+|---|---|---|
+| libtelio's crates | GPL-3.0-only | service |
+| NepTUN | BSD-3-Clause | service |
+| wireguard-nt wrapper, wireguard-uapi | MIT | service |
+| `wireguard.dll` | WireGuard LLC's "Prebuilt Binaries License" (not an open-source licence); its source is GPL-2.0 | loaded by the service |
+| the crates.io crates | mostly MIT or Apache-2.0 (cargo-deny holds the list) | all three |
+
+`wireguard.dll` as Nord ships it is, by SHA-256, the file in WireGuard's
+own `wireguard-nt-0.10.1.zip` (amd64). That licence allows passing the
+file on only alongside software that uses it through its published
+interface, and defines the file as the one downloaded from
+download.wireguard.com. Also seen: `third_party/wireguard-nt-upstream`
+holds a `wireguard-nt-1.1.zip`, a newer release than the 0.10.1 we use.
+
+The repository has no LICENSE file yet. Not legal advice; the owner's
+decision.
+
+**Idle cost**, service `f4d8cd8` and tray, 23.0 hours after install,
+never connected in that time:
+
+| | CPU used in 23 h | In a 20 s window | Threads | Handles | Private memory |
+|---|---|---|---|---|---|
+| service | 0.22 s | 0 ms | 12 | 270 | (not readable unelevated) |
+| tray | 0.14 s | 0 ms | 4 | 243 | 2.8 MB |
+
+The service's handles: 179 at start, 265 after its first HTTPS request,
+270 a day later. The one thing it did in those 23 hours, by its log: a
+request to Nord's API every six hours, to compare clocks. That happens
+whether or not there is a tunnel. Not measured on this build: the cost
+while connected (libtelio reads the adapter's counters every second;
+the key is renewed every 90 s; a sample every five minutes).
