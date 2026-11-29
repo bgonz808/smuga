@@ -211,14 +211,27 @@ fn died_connecting_path() -> std::path::PathBuf {
     crate::data_dir().join("secret").join("died-connecting")
 }
 
-/// How many attempts in a row have been started and not seen to end.
-fn died_connecting() -> u32 {
-    std::fs::read_to_string(died_connecting_path()).ok().and_then(|t| t.trim().parse().ok()).unwrap_or(0)
+/// How many attempts in a row have been started and not seen to end,
+/// and what the last of them was doing when last heard from.
+fn died_connecting() -> (u32, String) {
+    let text = std::fs::read_to_string(died_connecting_path()).unwrap_or_default();
+    let (count, step) = text.split_once(' ').unwrap_or((text.as_str(), ""));
+    (count.trim().parse().unwrap_or(0), crate::proto::tidy(step.trim(), 60))
 }
 
 /// An attempt is about to start: count it until it is seen to end.
 fn starting_an_attempt() {
-    let _ = std::fs::write(died_connecting_path(), (died_connecting() + 1).to_string());
+    let _ = std::fs::write(died_connecting_path(), format!("{} starting", died_connecting().0 + 1));
+}
+
+/// What the attempt is about to do. Written before the step, because a
+/// process that Windows ends gets no chance to say anything after it:
+/// the fifty deaths of 2026-11-29 left not one line between them.
+fn at_step(step: &str) {
+    let count = died_connecting().0;
+    if count > 0 {
+        let _ = std::fs::write(died_connecting_path(), format!("{count} {step}"));
+    }
 }
 
 /// An attempt ended, well or badly, with the service still alive.
@@ -571,7 +584,9 @@ fn mend_dns(s: &Session, told: bool) -> Mend {
 fn connect(conn: u32, pick: &net::Pick, held: &mut Option<wfp::KillSwitch>, wanted: bool, limit: Duration) -> Result<Session> {
     let key = helpers::load_machine_key()?.context("no key installed; run `smuga-setup install`")?;
     crate::history::server(&pick.hostname);
+    at_step("making the adapter");
     let mut tunnel = net::Tunnel::create(key)?;
+    at_step("waiting for the server's handshake");
     log::event("adapter", &format!("conn={conn} created '{}'", net::ADAPTER_NAME));
     let way_out = match held.as_mut() {
         Some(ks) => Some(ks.permit_endpoint(SocketAddrV4::new(pick.station, helpers::WIREGUARD_PORT))?),
@@ -787,7 +802,10 @@ impl Worker {
         match load_intent() {
             Some((target, label)) => {
                 log::event("resume", &format!("the last run ended while asked to connect to {label}; {left} of its rules are still in place"));
-                let died = died_connecting();
+                let (died, step) = died_connecting();
+                if died > 0 {
+                    log::event("resume", &format!("that makes {died} in a row ended in the middle of connecting; the last was {step}"));
+                }
                 if left > 0 && wanted_at_start {
                     match hold() {
                         Ok(ks) => self.held = Some(ks),
@@ -798,9 +816,9 @@ impl Worker {
                 }
                 let holding = left > 0 && wanted_at_start;
                 if died >= DIED_CONNECTING_LIMIT {
-                    log::event("error", &format!("the service has ended {died} times in a row in the middle of connecting; not taking the connection up again by itself"));
+                    log::event("error", &format!("the service has ended {died} times in a row in the middle of connecting (last: {step}); not taking the connection up again by itself"));
                     let why = format!(
-                        "The service stopped {died} times in a row while connecting to {label}, so it is not trying again by itself.{} Choose Connect to try again, or Disconnect.",
+                        "The service stopped {died} times in a row while connecting to {label} (it was {step}), so it is not trying again by itself.{} Choose Connect to try again, or Disconnect. The log has more: Open log.",
                         if holding { " Internet is held closed." } else { "" }
                     );
                     update(&self.shared, &|s| {
@@ -1131,6 +1149,7 @@ impl Worker {
             update(&self.shared, &|s| s.kill_switch_engaged = true);
         }
         net::lookups_work(switching || self.held.is_none());
+        at_step("asking Nord which server");
         update(&self.shared, &|s| s.step = Some("asking Nord".into()));
         starting_an_attempt();
         // A server Nord's API has just named for us, if that is what is tried.

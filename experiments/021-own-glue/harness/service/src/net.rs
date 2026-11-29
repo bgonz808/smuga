@@ -277,7 +277,7 @@ fn api_get_at(ip: Ipv4Addr, path: &str, query: &[(&str, String)]) -> Result<ApiR
     #[cfg(feature = "winhttp")]
     let sent = {
         let path = format!("/v1/{path}{}", crate::http::query(query));
-        crate::http::get(&crate::http::Ask { host: API_HOST, path: &path, address: Some(ip), timeout_ms: 8000, user_proxy: false, authorities: &crate::http::NORD_API_AUTHORITIES, accept: None }).map(|reply| {
+        crate::http::get(&crate::http::Ask { host: API_HOST, path: &path, address: Some(ip), timeout_ms: 8000, user_proxy: false, authorities: &crate::http::NORD_API_AUTHORITIES, accept: None, body: None }).map(|reply| {
             if reply.trust == crate::http::Trust::Public {
                 crate::log::event("warning", "Nord's API was vouched for by a public certificate authority other than the one this program expects (http.rs). The reply was used. Nord has probably changed authority: this program wants updating");
                 AUTHORITY_CHANGED.store(true, Ordering::Relaxed);

@@ -105,7 +105,7 @@ fn api_get(path: &str) -> Result<Vec<u8>> {
     let known: Vec<std::net::Ipv4Addr> = addresses.into_iter().take(4).collect();
     // One request at one address, or by name.
     fn ask(path: &str, address: Option<std::net::Ipv4Addr>, timeout_ms: i32) -> Result<Vec<u8>> {
-        let reply = crate::http::get(&crate::http::Ask { host: API_HOST, path, address, timeout_ms, user_proxy: true, authorities: &crate::http::NORD_API_AUTHORITIES, accept: None })?;
+        let reply = crate::http::get(&crate::http::Ask { host: API_HOST, path, address, timeout_ms, user_proxy: true, authorities: &crate::http::NORD_API_AUTHORITIES, accept: None, body: None })?;
         if reply.trust == crate::http::Trust::Public {
             crate::log::event("warning", "Nord's API was vouched for by a public certificate authority other than the one this program expects; the reply was used; smuga wants updating");
         }

@@ -15,7 +15,8 @@ use anyhow::{bail, Result};
 use windows_sys::Win32::Foundation::{GetLastError, LocalFree};
 use windows_sys::Win32::Networking::WinHttp::{
     WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest, WinHttpQueryHeaders, WinHttpQueryOption, WinHttpReadData,
-    WinHttpReceiveResponse, WinHttpSendRequest, WinHttpSetOption, WinHttpSetTimeouts, WINHTTP_OPTION_SERVER_CERT_CHAIN_CONTEXT,
+    WinHttpReceiveResponse, WinHttpSendRequest, WinHttpSetOption, WinHttpSetTimeouts, WINHTTP_OPTION_ENABLE_HTTP_PROTOCOL,
+    WINHTTP_OPTION_HTTP_PROTOCOL_USED, WINHTTP_OPTION_SERVER_CERT_CHAIN_CONTEXT, WINHTTP_PROTOCOL_FLAG_HTTP2,
 };
 use windows_sys::Win32::Security::Cryptography::{
     BCryptHash, CertFreeCertificateChain, CertVerifyCertificateChainPolicy, CryptEncodeObjectEx, BCRYPT_SHA256_ALG_HANDLE,
@@ -59,6 +60,9 @@ pub(crate) struct Ask<'a> {
     pub(crate) authorities: &'a [[u8; 32]],
     /// An `Accept` header, if the server needs telling what to send.
     pub(crate) accept: Option<&'a str>,
+    /// Something to send: its kind and its bytes. With this the request
+    /// is a POST; without, a GET.
+    pub(crate) body: Option<(&'a str, &'a [u8])>,
 }
 
 pub(crate) struct Reply {
@@ -70,6 +74,10 @@ pub(crate) struct Reply {
     /// refused before it is read.
     #[allow(dead_code)]
     pub(crate) trust: Trust,
+    /// Whether the exchange was HTTP/2. It is offered at every request;
+    /// the server chooses.
+    #[allow(dead_code)]
+    pub(crate) http2: bool,
 }
 
 // ---- Who may vouch for Nord's API ----
@@ -283,11 +291,16 @@ pub(crate) fn get(ask: &Ask) -> Result<Reply> {
         // setting (a Windows without 1.3), there is no request: failing
         // is the point, not falling back.
         check(WinHttpSetOption(session.0, OPTION_SECURE_PROTOCOLS, (&TLS_1_3 as *const u32).cast(), 4), "requiring TLS 1.3")?;
+        // Offer HTTP/2 (owner, 2026-11-29). Windows offers only HTTP/1.1
+        // unless told; some servers accept nothing older than 2. Not
+        // fatal if this Windows will not take the setting: the request
+        // is then made the old way, and `Reply::http2` says which it was.
+        let _ = WinHttpSetOption(session.0, WINHTTP_OPTION_ENABLE_HTTP_PROTOCOL, (&WINHTTP_PROTOCOL_FLAG_HTTP2 as *const u32).cast(), 4);
         let connection = Handle::new(WinHttpConnect(session.0, wide(ask.host).as_ptr(), 443, 0), "naming the server")?;
         let request = Handle::new(
             WinHttpOpenRequest(
                 connection.0,
-                wide("GET").as_ptr(),
+                wide(if ask.body.is_some() { "POST" } else { "GET" }).as_ptr(),
                 wide(ask.path).as_ptr(),
                 std::ptr::null(),
                 std::ptr::null(),
@@ -317,9 +330,17 @@ pub(crate) fn get(ask: &Ask) -> Result<Reply> {
         }
 
         // NUL-terminated, and the length given as "to the NUL".
-        let headers = ask.accept.map(|kind| wide(&format!("Accept: {kind}\r\n")));
+        let mut lines = String::new();
+        if let Some(kind) = ask.accept {
+            lines.push_str(&format!("Accept: {kind}\r\n"));
+        }
+        if let Some((kind, _)) = ask.body {
+            lines.push_str(&format!("Content-Type: {kind}\r\n"));
+        }
+        let headers = (!lines.is_empty()).then(|| wide(&lines));
         let (headers, length) = headers.as_ref().map_or((std::ptr::null(), 0), |h| (h.as_ptr(), u32::MAX));
-        check(WinHttpSendRequest(request.0, headers, length, std::ptr::null(), 0, 0, 0), "sending the request")?;
+        let (body, size) = ask.body.map_or((std::ptr::null(), 0), |(_, bytes)| (bytes.as_ptr().cast::<c_void>(), bytes.len() as u32));
+        check(WinHttpSendRequest(request.0, headers, length, body, size, size, 0), "sending the request")?;
         check(WinHttpReceiveResponse(request.0, std::ptr::null_mut()), "waiting for the reply")?;
         // Before anything of the reply is read.
         let trust = trust_of(request.0, ask.authorities)?;
@@ -342,6 +363,8 @@ pub(crate) fn get(ask: &Ask) -> Result<Reply> {
         if status != 200 {
             bail!("the server answered {status}");
         }
+        let (mut used, mut size) = (0u32, 4u32);
+        let http2 = WinHttpQueryOption(request.0, WINHTTP_OPTION_HTTP_PROTOCOL_USED, (&mut used as *mut u32).cast(), &mut size) != 0 && used & WINHTTP_PROTOCOL_FLAG_HTTP2 != 0;
         let mut text = [0u16; 64];
         let mut bytes = (text.len() * 2) as u32;
         let date = (WinHttpQueryHeaders(request.0, QUERY_DATE, std::ptr::null(), text.as_mut_ptr().cast(), &mut bytes, std::ptr::null_mut()) != 0)
@@ -353,7 +376,7 @@ pub(crate) fn get(ask: &Ask) -> Result<Reply> {
             let mut read = 0u32;
             check(WinHttpReadData(request.0, chunk.as_mut_ptr().cast(), chunk.len() as u32, &mut read), "reading the reply")?;
             if read == 0 {
-                return Ok(Reply { date, body, trust });
+                return Ok(Reply { date, body, trust, http2 });
             }
             body.extend_from_slice(&chunk[..read as usize]);
             if body.len() > MAX_REPLY {
@@ -383,20 +406,32 @@ pub(crate) fn get(ask: &Ask) -> Result<Reply> {
 // computer's own. Who learns what: the resolver's operator sees this
 // computer's address and the name asked for.
 
-/// (name for TLS, address, path of its JSON interface). Each was asked
-/// on 2026-11-29, at this address and by this name, and answered in the
-/// JSON form. In the order tried: the two largest first; then two run
-/// from the European Union; and one in China last, for a network where
-/// the others are shut out. Different operators under different laws,
-/// so that no one of them being blocked, or leaned on, stops us. Left
-/// out because they answer only in DNS's own binary form, which we do
-/// not read: Quad9, Mullvad, CIRA, Digitale Gesellschaft.
-const RESOLVERS: [(&str, Ipv4Addr, &str); 5] = [
-    ("cloudflare-dns.com", Ipv4Addr::new(1, 1, 1, 1), "/dns-query"),       // Cloudflare, United States
-    ("dns.google", Ipv4Addr::new(8, 8, 8, 8), "/resolve"),                  // Google, United States
-    ("doh.dns.sb", Ipv4Addr::new(185, 222, 222, 222), "/dns-query"),        // DNS.SB, Germany
-    ("dns.adguard-dns.com", Ipv4Addr::new(94, 140, 14, 14), "/resolve"),    // AdGuard, Cyprus
-    ("dns.alidns.com", Ipv4Addr::new(223, 5, 5, 5), "/resolve"),            // Alibaba, China
+/// The two forms a resolver's answer comes in.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Form {
+    /// JSON, asked for with a GET (`?name=...&type=A`): an extra that
+    /// the larger resolvers offer.
+    Json,
+    /// DNS's own binary message, sent and received as it would be over
+    /// UDP (RFC 8484): what every DNS-over-HTTPS resolver must speak.
+    Message,
+}
+
+/// (name for TLS, address, path, form). Each was asked on 2026-11-29, at
+/// this address and by this name, and answered. In the order tried: the
+/// two largest; then a non-profit in Switzerland, two run from the
+/// European Union, a second non-profit in Sweden; and one in China last,
+/// for a network where the others are shut out. Different operators
+/// under different laws, so that no one of them being blocked, or leaned
+/// on, stops us.
+const RESOLVERS: [(&str, Ipv4Addr, &str, Form); 7] = [
+    ("cloudflare-dns.com", Ipv4Addr::new(1, 1, 1, 1), "/dns-query", Form::Json),       // Cloudflare, United States
+    ("dns.google", Ipv4Addr::new(8, 8, 8, 8), "/resolve", Form::Json),                  // Google, United States
+    ("dns.quad9.net", Ipv4Addr::new(9, 9, 9, 9), "/dns-query", Form::Message),          // Quad9, Switzerland
+    ("doh.dns.sb", Ipv4Addr::new(185, 222, 222, 222), "/dns-query", Form::Json),        // DNS.SB, Germany
+    ("dns.adguard-dns.com", Ipv4Addr::new(94, 140, 14, 14), "/resolve", Form::Json),    // AdGuard, Cyprus
+    ("dns.mullvad.net", Ipv4Addr::new(194, 242, 2, 2), "/dns-query", Form::Message),    // Mullvad, Sweden
+    ("dns.alidns.com", Ipv4Addr::new(223, 5, 5, 5), "/resolve", Form::Json),            // Alibaba, China
 ];
 /// A resolver is asked this long after the one before it, unless an
 /// answer has come by then. So when the first answers promptly, as it
@@ -457,12 +492,10 @@ pub(crate) fn lookup(name: &str, user_proxy: bool) -> Vec<Ipv4Addr> {
     let name = name.to_owned();
     let tries = RESOLVERS
         .into_iter()
-        .map(|(host, address, path)| {
+        .map(|(host, address, path, form)| {
             let name = name.clone();
             Box::new(move || {
-                let path = format!("{path}?name={name}&type=A");
-                let ask = Ask { host, path: &path, address: Some(address), timeout_ms: 5_000, user_proxy, authorities: &[], accept: Some("application/dns-json") };
-                let found = addresses_in(&get(&ask)?.body);
+                let found = ask_resolver(host, address, path, form, &name, user_proxy, 5_000)?.0;
                 if found.is_empty() {
                     bail!("{host} gave no address");
                 }
@@ -471,6 +504,117 @@ pub(crate) fn lookup(name: &str, user_proxy: bool) -> Vec<Ipv4Addr> {
         })
         .collect();
     first_of(tries, RESOLVER_STAGGER).unwrap_or_default()
+}
+
+/// One resolver asked once: the addresses it gave, and how the exchange
+/// went (for the tests).
+fn ask_resolver(host: &str, address: Ipv4Addr, path: &str, form: Form, name: &str, user_proxy: bool, timeout_ms: i32) -> Result<(Vec<Ipv4Addr>, Trust, bool)> {
+    let reply = match form {
+        Form::Json => {
+            let path = format!("{path}?name={name}&type=A");
+            get(&Ask { host, path: &path, address: Some(address), timeout_ms, user_proxy, authorities: &[], accept: Some("application/dns-json"), body: None })?
+        }
+        Form::Message => {
+            let question = question(name).ok_or_else(|| anyhow::anyhow!("not a name that can be asked for"))?;
+            let kind = "application/dns-message";
+            get(&Ask { host, path, address: Some(address), timeout_ms, user_proxy, authorities: &[], accept: Some(kind), body: Some((kind, &question)) })?
+        }
+    };
+    let found = if form == Form::Json { addresses_in(&reply.body) } else { addresses_in_message(&reply.body) };
+    Ok((found, reply.trust, reply.http2))
+}
+
+/// An address that could be a server on the internet.
+fn usable(ip: &Ipv4Addr) -> bool {
+    !(ip.is_private() || ip.is_loopback() || ip.is_link_local() || ip.is_multicast() || ip.is_broadcast() || ip.is_unspecified() || ip.is_documentation())
+}
+
+// ---- DNS's own message form, as little of it as serves ----
+//
+// One question out (the IPv4 addresses of one name) and the address
+// records out of what comes back. Nothing else of DNS: no other record
+// kinds, no following of aliases (resolvers put the addresses in the
+// same answer), no caching, no checking of signatures. As everywhere
+// here, what is read is only a list of addresses to try against Nord's
+// certificate.
+
+/// "What are the IPv4 addresses of `name`?", as a DNS message: 12 bytes
+/// of header (one question, "do the looking up for me"), the name as
+/// length-prefixed labels, then kind 1 (address) and class 1 (internet).
+/// The message's id is 0, as RFC 8484 asks, so that equal questions are
+/// equal bytes.
+fn question(name: &str) -> Option<Vec<u8>> {
+    let mut out = vec![0, 0, 0x01, 0x00, 0, 1, 0, 0, 0, 0, 0, 0];
+    for label in name.trim_end_matches('.').split('.') {
+        if label.is_empty() || label.len() > 63 {
+            return None;
+        }
+        out.push(label.len() as u8);
+        out.extend_from_slice(label.as_bytes());
+    }
+    if out.len() > 12 + 253 {
+        return None;
+    }
+    out.extend_from_slice(&[0, 0, 1, 0, 1]);
+    Some(out)
+}
+
+/// The usable IPv4 addresses in a DNS message that answers. Anything
+/// that is not such a message, or stops short, gives what was read up
+/// to there, which is usually nothing.
+pub(crate) fn addresses_in_message(reply: &[u8]) -> Vec<Ipv4Addr> {
+    let mut found = Vec::new();
+    let u16_at = |at: usize| reply.get(at..at + 2).map(|b| u16::from_be_bytes([b[0], b[1]]) as usize);
+    // The end of the name that starts at `at`. A name is labels, each
+    // with its length in front, ended by a zero; or, to save room, it
+    // ends early in a two-byte pointer to the rest elsewhere in the
+    // message ("compression"). We never need the name itself, so a
+    // pointer is stepped over, not followed: nothing here can loop.
+    let after_name = |mut at: usize| -> Option<usize> {
+        loop {
+            let length = *reply.get(at)? as usize;
+            if length == 0 {
+                return Some(at + 1);
+            }
+            if length & 0xC0 == 0xC0 {
+                return Some(at + 2);
+            }
+            if length > 63 {
+                return None;
+            }
+            at += 1 + length;
+        }
+    };
+    let mut read = || -> Option<()> {
+        // An answer (top bit of the flags) saying "no error" (low four bits).
+        let flags = u16_at(2)?;
+        if flags & 0x8000 == 0 || flags & 0x000F != 0 {
+            return None;
+        }
+        let (questions, answers) = (u16_at(4)?, u16_at(6)?);
+        let mut at = 12;
+        for _ in 0..questions {
+            at = after_name(at)? + 4;
+        }
+        for _ in 0..answers.min(32) {
+            at = after_name(at)?;
+            let (kind, class, length) = (u16_at(at)?, u16_at(at + 2)?, u16_at(at + 8)?);
+            let data = reply.get(at + 10..at + 10 + length)?;
+            if kind == 1 && class == 1 && length == 4 {
+                let ip = Ipv4Addr::new(data[0], data[1], data[2], data[3]);
+                if usable(&ip) && found.len() < 8 {
+                    found.push(ip);
+                }
+            }
+            at += 10 + length;
+        }
+        Some(())
+    };
+    // Shorter than a header, or longer than any honest answer.
+    if reply.len() >= 12 && reply.len() <= 16 * 1024 {
+        read();
+    }
+    found
 }
 
 /// The A records in a resolver's JSON reply that could be a server on
@@ -504,7 +648,7 @@ pub(crate) fn addresses_in(reply: &[u8]) -> Vec<Ipv4Addr> {
         .iter()
         .filter(|record| record.kind == 1)
         .filter_map(|record| record.data.parse::<Ipv4Addr>().ok())
-        .filter(|ip| !(ip.is_private() || ip.is_loopback() || ip.is_link_local() || ip.is_multicast() || ip.is_broadcast() || ip.is_unspecified() || ip.is_documentation()))
+        .filter(usable)
         .take(8)
         .collect()
 }
@@ -561,16 +705,85 @@ mod tests {
         assert!(first_of(Vec::<Try>::new(), stagger).is_err());
     }
 
-    /// Each of the five, one at a time, at its own address.
+    /// A real answer's shape: a question, an alias whose name is a
+    /// pointer, then two addresses whose names are pointers.
+    fn message() -> Vec<u8> {
+        let mut m = vec![0, 0, 0x81, 0x80, 0, 1, 0, 3, 0, 0, 0, 0];
+        m.extend_from_slice(b"\x03api\x07nordvpn\x03com\x00\x00\x01\x00\x01");
+        m.extend_from_slice(b"\xC0\x0C\x00\x05\x00\x01\x00\x00\x00\x3C\x00\x06\x03cdn\xC0\x10");
+        m.extend_from_slice(b"\xC0\x0C\x00\x01\x00\x01\x00\x00\x01\x2C\x00\x04\x68\x10\xD0\xCB");
+        m.extend_from_slice(b"\xC0\x0C\x00\x01\x00\x01\x00\x00\x01\x2C\x00\x04\x0A\x00\x00\x01");
+        m
+    }
+
+    #[test]
+    fn a_dns_message_gives_only_usable_addresses() {
+        assert_eq!(question("api.nordvpn.com").unwrap(), b"\x00\x00\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00\x03api\x07nordvpn\x03com\x00\x00\x01\x00\x01");
+        assert!(question("a..b").is_none() && question(&"x".repeat(64)).is_none() && question(&format!("{}.com", "abcdefgh.".repeat(40))).is_none());
+        // The public one of the two; the private one is left out.
+        assert_eq!(addresses_in_message(&message()), [Ipv4Addr::new(104, 16, 208, 203)]);
+        // A question is not an answer; an answer that says "no such name" gives nothing.
+        assert!(addresses_in_message(&question("api.nordvpn.com").unwrap()).is_empty());
+        let mut refused = message();
+        refused[3] = 0x83;
+        assert!(addresses_in_message(&refused).is_empty());
+        // Cut short anywhere, it stops and does not read past the end.
+        for cut in 0..message().len() {
+            let _ = addresses_in_message(&message()[..cut]);
+        }
+        assert!(addresses_in_message(b"<html>blocked</html>").is_empty());
+    }
+
+    /// Damaged at random, a message never brings the reader down and
+    /// never yields an address that is not usable.
+    #[test]
+    fn damaged_dns_messages_are_harmless() {
+        let (mut state, valid) = (0x5eed_0f_5a17_u64, message());
+        let mut next = move |below: usize| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state % below as u64) as usize
+        };
+        let (mut gave, cases) = (0u32, 200_000);
+        for _ in 0..cases {
+            let mut m = valid.clone();
+            for _ in 0..1 + next(4) {
+                match next(4) {
+                    0 => {
+                        let at = next(m.len());
+                        m[at] = next(256) as u8;
+                    }
+                    1 => {
+                        let at = next(m.len());
+                        m.truncate(at.max(1));
+                    }
+                    2 => {
+                        let at = next(m.len());
+                        m.insert(at, next(256) as u8);
+                    }
+                    _ => {
+                        let (from, to) = (next(m.len()), next(m.len()));
+                        m[to] = m[from];
+                    }
+                }
+            }
+            let found = addresses_in_message(&m);
+            assert!(found.len() <= 8 && found.iter().all(usable), "{found:?}");
+            gave += !found.is_empty() as u32;
+        }
+        println!("{cases} damaged messages: {gave} still gave an address");
+        assert!(gave > 0 && gave < cases);
+    }
+
+    /// Each resolver, one at a time, at its own address.
     #[test]
     #[ignore]
     fn live_each_resolver_answers() {
-        for (host, address, path) in RESOLVERS {
-            let path = format!("{path}?name=api.nordvpn.com&type=A");
-            let ask = Ask { host, path: &path, address: Some(address), timeout_ms: 8_000, user_proxy: false, authorities: &[], accept: Some("application/dns-json") };
-            let found = get(&ask).map(|reply| (addresses_in(&reply.body).len(), reply.trust));
-            println!("{host}: {found:?}");
-            assert!(matches!(found, Ok((n, _)) if n > 0), "{host}");
+        for (host, address, path, form) in RESOLVERS {
+            let found = ask_resolver(host, address, path, form, "api.nordvpn.com", false, 8_000);
+            println!("{host} ({form:?}): {:?}", found.as_ref().map(|(ips, trust, http2)| (ips.len(), trust, if *http2 { "HTTP/2" } else { "HTTP/1.1" })));
+            assert!(matches!(found, Ok((ips, _, _)) if !ips.is_empty()), "{host}");
         }
     }
 
@@ -607,8 +820,11 @@ mod tests {
     #[test]
     #[ignore]
     fn live_nord_is_pinned_and_another_site_is_only_public() {
-        let ask = |host: &'static str, path: &'static str| get(&Ask { host, path, address: None, timeout_ms: 15_000, user_proxy: false, authorities: &NORD_API_AUTHORITIES, accept: None });
-        assert_eq!(ask("api.nordvpn.com", "/v1/servers/count").unwrap().trust, Trust::Pinned);
+        let ask = |host: &'static str, path: &'static str| get(&Ask { host, path, address: None, timeout_ms: 15_000, user_proxy: false, authorities: &NORD_API_AUTHORITIES, accept: None, body: None });
+        let nord = ask("api.nordvpn.com", "/v1/servers/count").unwrap();
+        println!("Nord's API: {:?}, {}", nord.trust, if nord.http2 { "HTTP/2" } else { "HTTP/1.1" });
+        assert_eq!(nord.trust, Trust::Pinned);
+        assert!(nord.http2, "Nord's API speaks HTTP/2 and we offered it");
         // Any answer but 200 is an error here, so ask for a page that exists.
         assert_eq!(ask("example.com", "/").unwrap().trust, Trust::Public);
     }

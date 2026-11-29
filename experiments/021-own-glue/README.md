@@ -2643,3 +2643,38 @@ request removed first.
 Built; 23 tests pass. Not installed. The stop at the third death has
 not been seen working: it wants a way of dying on purpose in the test
 machine.
+
+## HTTP/2, DNS's own message form, and the step a death happened at (2026-11-29)
+
+**HTTP/2 is offered at every request** (owner: "we should be using
+h2"). Windows' client offers only HTTP/1.1 unless told. Seen
+(`./build.sh test live_ --ignored`): Nord's API and all seven resolvers
+answer over HTTP/2. The test now fails if Nord's API does not.
+
+**Resolvers that speak only DNS's binary form can be asked**
+(`shared/http.rs`, about ninety lines with their comments): the
+question as a DNS message, sent with a POST (so nothing has to be
+encoded for a URL), and a reader for the answer. The reader steps over
+names, in full or compressed (a two-byte pointer, which it does not
+follow, so nothing can make it loop), and takes address records of the
+right kind and length. No other part of DNS. Tried: a message of a real
+answer's shape gives its one usable address; cut short at every length
+it reads nothing past the end; 200,000 messages damaged at random never
+bring it down and never yield an unusable address.
+
+With it, two more resolvers, both non-profits: Quad9 (Switzerland) and
+Mullvad (Sweden). Seven in all now, each asked live today and each
+answering: Cloudflare, Google, Quad9, DNS.SB, AdGuard, Mullvad,
+Alibaba.
+
+**The stop after three deaths also says where.** Before each step of
+an attempt the service writes the step beside its count ("asking Nord
+which server", "making the adapter", "waiting for the server's
+handshake"), because a process Windows ends says nothing afterwards. On
+the next start the log says how many in a row and what the last was
+doing, and the notice at the third names it and points to Open log.
+Had this been there on the day, each of the fifty restarts would have
+logged "the last was making the adapter", and there would have been
+three.
+
+25 tests pass.
