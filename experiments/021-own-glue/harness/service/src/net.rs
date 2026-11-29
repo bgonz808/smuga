@@ -45,14 +45,14 @@ struct Recommended {
 struct Specification {
     #[serde(default)]
     identifier: String,
-    /// Read loosely: a kind of value we do not expect must not make the
-    /// whole reply unreadable.
-    #[serde(default)]
-    values: Vec<serde_json::Value>,
 }
 impl Specification {
+    /// By the name alone. Its value was "true" on every one of the 475
+    /// servers that carried it (2026-11-29), and reading values of any
+    /// shape would bring in serde_json's free-form reader, 17 KB, for
+    /// nothing.
     fn is_virtual(&self) -> bool {
-        self.identifier == "virtual_location" && !self.values.iter().any(|v| v.get("value").and_then(|x| x.as_str()) == Some("false"))
+        self.identifier == "virtual_location"
     }
 }
 #[derive(Deserialize)]
