@@ -150,3 +150,46 @@ fn public_key_matches_the_published_values() {
         assert_eq!(SecretKey::new(bytes(private)).public().0, bytes(public));
     }
 }
+
+
+fn pick(host: &str, last: u8, load: u32) -> Pick {
+    Pick {
+        hostname: host.to_owned(),
+        station: Ipv4Addr::new(185, 1, 2, last),
+        key: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=".parse().unwrap(),
+        place: "Germany, Berlin".to_owned(),
+        country_id: 81,
+        city_id: 2181458,
+        load,
+        at: Some((52.5, 13.4)),
+        clock_offset: None,
+    }
+}
+
+#[test]
+fn kept_servers_are_few_ordered_and_only_public() {
+    let hosts = |text: &str, key: &str| kept_in(text, key).into_iter().map(|(p, when)| (p.hostname, when)).collect::<Vec<_>>();
+    // One that worked goes first and keeps the others behind it.
+    let text = with_kept("", "fastest", &[pick("a", 1, 0)], false, 100);
+    let text = with_kept(&text, "fastest", &[pick("b", 2, 0)], false, 200);
+    let text = with_kept(&text, "fastest", &[pick("a", 1, 0)], false, 300);
+    assert_eq!(hosts(&text, "fastest"), [("a".to_owned(), 300), ("b".to_owned(), 200)]);
+    // A listing from Nord replaces them, and no more than the limit stay.
+    let many: Vec<Pick> = (0..9).map(|i| pick(&format!("n{i}"), 10 + i, 0)).collect();
+    let text = with_kept(&text, "fastest", &many, true, 400);
+    assert_eq!(hosts(&text, "fastest").len(), KEPT_PER_PLACE);
+    assert_eq!(hosts(&text, "fastest")[0], ("n0".to_owned(), 400));
+    // Other places are untouched, and only so many places are kept.
+    let mut text = with_kept(&text, "country:81", &[pick("c", 3, 0)], false, 500);
+    assert_eq!(hosts(&text, "fastest").len(), KEPT_PER_PLACE);
+    for i in 0..20 {
+        text = with_kept(&text, &format!("city:{i}"), &[pick("d", 4, 0)], false, 600);
+    }
+    assert_eq!(text.lines().map(|l| l.split('\t').next().unwrap()).collect::<std::collections::BTreeSet<_>>().len(), KEPT_PLACES);
+    assert!(hosts(&text, "fastest").is_empty());
+    // A line from before times were written reads, as very old; one
+    // naming a local address, or damaged, is passed over.
+    let old = "fastest\told\t185.1.2.9\tAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\t81\t1\t0\t0\tGermany";
+    let local = "fastest\tbad\t192.168.1.1\tAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\t81\t1\t0\t0\tGermany\t5";
+    assert_eq!(hosts(&format!("{old}\n{local}\nfastest\tshort\n"), "fastest"), [("old".to_owned(), 0)]);
+}

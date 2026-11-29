@@ -332,7 +332,7 @@ fn similar(s: &Session) -> Result<Vec<net::Pick>> {
 /// link is struggling, and the tunnel figures say little about the server.
 const GATEWAY_SLOW_MS: u32 = 30;
 
-fn sample(conn: u32, s: &mut Session) {
+fn sample(conn: u32, s: &mut Session, target: Option<&net::Target>) {
     use crate::history::{self, Kind};
     s.sampled = Some(Instant::now());
     history::server(&s.host);
@@ -375,6 +375,11 @@ fn sample(conn: u32, s: &mut Session) {
                 }
                 None => "unlisted".to_owned(),
             };
+            // What was asked for is what these are kept under, so that
+            // the next connect to it need not ask Nord from our address.
+            if let Some(target) = target {
+                net::keep_servers(target, &s.host, &list);
+            }
             list.retain(|p| p.hostname != s.host);
             let lowest = match list.iter().min_by_key(|p| p.load) {
                 Some(p) => format!("{} {}%", p.hostname, p.load),
@@ -727,6 +732,9 @@ struct Worker {
     /// Servers Nord's API named that then did not answer a handshake,
     /// since the last connection that worked (`blocked`).
     silent: Vec<Ipv4Addr>,
+    /// Kept servers tried, and not answering, since a person last asked
+    /// or a connection last came up.
+    kept_tried: Vec<Ipv4Addr>,
     driver_go_ahead: bool,
     rules: Guard,
     routes: Guard,
@@ -746,6 +754,7 @@ pub(crate) fn run(commands: mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>)
         conn: 0,
         driver_question: None,
         silent: Vec::new(),
+        kept_tried: Vec::new(),
         driver_go_ahead: false,
         rules: Guard::new("kill-switch"),
         routes: Guard::new("route"),
@@ -939,6 +948,7 @@ impl Worker {
                 // A person asking is a fresh start for the count of
                 // attempts not lived through.
                 survived_an_attempt();
+                self.kept_tried.clear();
                 // Asked again soon after being told that connecting would
                 // interrupt another product's tunnel: that is the answer.
                 if self.driver_question.take().is_some_and(|asked| asked.elapsed() < DRIVER_QUESTION_STANDS) {
@@ -1161,7 +1171,9 @@ impl Worker {
         starting_an_attempt();
         // A server Nord's API has just named for us, if that is what is tried.
         let mut named_by_nord = None;
-        let result = self.choose(conn, &target, switching).and_then(|(pick, limit)| {
+        let chosen = self.choose(conn, &target, switching);
+        let from_kept = chosen.as_ref().ok().filter(|(_, limit)| *limit == REMEMBERED_HANDSHAKE).map(|(pick, _)| pick.station);
+        let result = chosen.and_then(|(pick, limit)| {
             if limit == net::HANDSHAKE_TIMEOUT {
                 named_by_nord = Some(pick.station);
             }
@@ -1182,8 +1194,14 @@ impl Worker {
         // Lived to see it end, whichever way.
         survived_an_attempt();
         // For `blocked`: servers that Nord named and that then said nothing.
+        if let (Err(_), Some(station)) = (&result, from_kept) {
+            self.kept_tried.push(station);
+        }
         match (&result, named_by_nord) {
-            (Ok(_), _) => self.silent.clear(),
+            (Ok(_), _) => {
+                self.silent.clear();
+                self.kept_tried.clear();
+            }
             (Err(e), Some(station)) if format!("{e:#}").contains("no handshake") && !self.silent.contains(&station) => self.silent.push(station),
             _ => {}
         }
@@ -1195,11 +1213,25 @@ impl Worker {
 
     /// The server to try, and how long to wait for its handshake.
     ///
+    /// First, a server kept for this place (owner, 2026-11-29): one
+    /// that Nord listed or that worked within the last week. Nord's API
+    /// is then not asked from our own address at all; the list is
+    /// brought up to date through the tunnel once it is up. A kept
+    /// server gets a short wait, and once one has not answered, Nord is
+    /// asked as before.
+    ///
     /// With a tunnel up, the request to Nord goes through it. If Nord
     /// cannot be asked but the network is there (a route to the server
-    /// exists), fall back on the server that worked for this place last
-    /// time, with a short wait for its answer.
+    /// exists), fall back on a kept server of any age.
     fn choose(&self, conn: u32, target: &net::Target, switching: bool) -> Result<(net::Pick, Duration)> {
+        let kept: Vec<(net::Pick, i64)> = match switching {
+            true => Vec::new(),
+            false => net::kept_servers(target).into_iter().filter(|(p, _)| !self.kept_tried.contains(&p.station) && helpers::best_route(p.station).is_ok()).collect(),
+        };
+        if let Some((pick, age)) = kept.first().filter(|(_, age)| self.kept_tried.is_empty() && *age <= net::KEPT_FRESH_S && !net::flag("ask_nord_first")) {
+            log::event("attempt", &format!("conn={conn} {}, kept for this place {} h ago: trying it without asking Nord's API", pick.hostname, age / 3600));
+            return Ok((pick.clone(), REMEMBERED_HANDSHAKE));
+        }
         // Nord picks "fastest" by the address the question comes
         // from. Through a tunnel that is the exit, not us, so it
         // offers the place we are already connected to. Ask instead
@@ -1211,14 +1243,12 @@ impl Worker {
             }
             _ => target.clone(),
         };
-        let chosen = net::fetch_server(&asked).map(|pick| (pick, net::HANDSHAKE_TIMEOUT)).or_else(|e| {
-            match net::remembered_server(target).filter(|p| !switching && helpers::best_route(p.station).is_ok()) {
-                Some(pick) => {
-                    log::event("api", &format!("conn={conn} Nord's API did not answer; trying the server that worked last time for this place, {}", pick.hostname));
-                    Ok((pick, REMEMBERED_HANDSHAKE))
-                }
-                None => Err(e),
+        let chosen = net::fetch_server(&asked).map(|pick| (pick, net::HANDSHAKE_TIMEOUT)).or_else(|e| match kept.into_iter().next() {
+            Some((pick, _)) => {
+                log::event("api", &format!("conn={conn} Nord's API did not answer; trying a server kept for this place, {}", pick.hostname));
+                Ok((pick, REMEMBERED_HANDSHAKE))
             }
+            None => Err(e),
         });
         if let (net::Target::Fastest, false, Ok((pick, _))) = (target, switching, &chosen) {
             save_home(pick.city_id);
@@ -1421,13 +1451,14 @@ impl Worker {
     /// the tunnel.
     fn sample(&mut self) {
         let conn = self.conn;
+        let target = self.intent.as_ref().map(|i| i.target.clone());
         let Some(s) = self.session.as_mut() else { return };
         let due = match s.sampled {
             None => s.since.elapsed() >= FIRST_SAMPLE_AFTER,
             Some(t) => t.elapsed() >= SAMPLE_EVERY,
         };
         if due && s.down_since.is_none() {
-            sample(conn, s);
+            sample(conn, s, target.as_ref());
         }
     }
 }

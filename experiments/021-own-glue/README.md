@@ -2678,3 +2678,52 @@ logged "the last was making the adapter", and there would have been
 three.
 
 25 tests pass.
+
+## A short list of servers kept per place, tried before asking Nord (2026-11-29)
+
+Asked by the owner: can "fastest" be had from a reduced copy of Nord's
+list? Yes, and it removes the largest thing Nord's API learnt about us:
+until now every connect began with a request to `api.nordvpn.com` from
+our own address, before any tunnel.
+
+**What is kept.** For each place asked for ("fastest", a country, a
+city, a group), up to five servers; for at most twelve places. One line
+of text each (name, address, public key, ids, coordinates, and when it
+was last listed by Nord or worked): eight kilobytes at the very most,
+in `data\secret\last-servers`, which only SYSTEM and administrators can
+open. It is the file that held the one remembered server per place;
+its old lines still read.
+
+**Where the entries come from.** Only from replies that passed the
+certificate pin, or from a server that just worked. Every five minutes
+while connected the service already asked Nord, through the tunnel,
+for the servers like the one in use; that listing is now kept (the one
+in use first, then the least loaded) where before it was dropped at
+disconnect.
+
+**How a connect goes now.**
+
+1. A server kept for the place within the last seven days, with a ten
+   second wait for its handshake. Nord's API is not asked.
+2. If it does not answer, Nord is asked as before, and if Nord cannot
+   be reached, the next kept server of any age.
+3. Five seconds after the tunnel is up the list is brought up to date
+   through it.
+
+`ask_nord_first=1` in `data\options` puts it back as it was.
+
+**What is given up.**
+
+- "Fastest" is "what was near and lightly loaded when last listed".
+  Load changes by the hour; nearness does not.
+- After travelling, "fastest" is still the old city for up to a week,
+  or until asked afresh. There is no menu row for asking afresh yet.
+- A retired server costs ten seconds once. A kept entry cannot be
+  impersonated: only the holder of that server's private key completes
+  the handshake.
+- The comparison of our clock with Nord's came with the API's reply at
+  connect, so a connect from the kept list makes none.
+
+26 tests pass (the new one: order, the limits per place and of places,
+old lines, local addresses and damaged lines passed over). Not
+installed; not yet seen on the wire.
