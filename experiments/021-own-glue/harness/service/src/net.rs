@@ -170,65 +170,101 @@ struct ApiReply {
 }
 
 fn api_get(path: &str, query: &[(&str, String)]) -> Result<ApiReply> {
-    let mut candidates: Vec<Ipv4Addr> = Vec::new();
-    if LOOKUPS_WORK.load(Ordering::Relaxed) {
-        if let Ok(found) = (API_HOST, 443).to_socket_addrs() {
-            candidates.extend(found.filter_map(|a| match a.ip() {
-                IpAddr::V4(ip) => Some(ip),
-                IpAddr::V6(_) => None,
-            }));
-        }
-    }
-    if let Ok(mut known) = API_ADDRESSES.lock() {
-        if known.is_empty() {
+    // Where Nord's API is, in the order tried:
+    //   1. addresses that answered before (kept in `data\api-addresses`);
+    //   2. the two compiled in;
+    //   3. only if none of those answers, and only while Windows can
+    //      look names up at all: what the system's resolver says.
+    // Until 2026-11-29 the resolver was asked first, at every request:
+    // a question in the clear, to whatever resolver the network handed
+    // out, naming Nord's API. A wrong address from any of the three
+    // cannot mislead: TLS requires Nord's name and (`http.rs`) Nord's
+    // certificate authority.
+    let mut known: Vec<Ipv4Addr> = Vec::new();
+    if let Ok(mut kept) = API_ADDRESSES.lock() {
+        if kept.is_empty() {
             let saved = std::fs::read_to_string(addresses_path()).unwrap_or_default();
-            known.extend(saved.lines().filter_map(|l| l.trim().parse::<Ipv4Addr>().ok()).take(8));
-            known.extend(API_BOOTSTRAP);
+            kept.extend(saved.lines().filter_map(|l| l.trim().parse::<Ipv4Addr>().ok()).take(8));
+            kept.extend(API_BOOTSTRAP);
         }
-        for ip in known.iter() {
-            if !candidates.contains(ip) {
-                candidates.push(*ip);
-            }
-        }
+        known.extend(kept.iter().copied());
     }
     let mut last = anyhow!("no address to try for Nord's API");
-    for ip in candidates.into_iter().take(4) {
-        let asked = Instant::now();
-        #[cfg(feature = "winhttp")]
-        let sent = {
-            let path = format!("/v1/{path}{}", crate::http::query(query));
-            crate::http::get(&crate::http::Ask { host: API_HOST, path: &path, address: Some(ip), timeout_ms: 8000, user_proxy: false })
-                .map(|reply| ApiReply { date: reply.date, body: reply.body })
-        };
-        #[cfg(not(feature = "winhttp"))]
-        let sent = client_with(ip, Duration::from_secs(8)).and_then(|client| {
-            let reply = client.get(format!("{API_BASE}/{path}")).query(query).send()?.error_for_status()?;
-            let date = reply.headers().get("date").and_then(|d| d.to_str().ok()).map(str::to_owned);
-            Ok(ApiReply { date, body: reply.bytes()?.to_vec() })
-        });
-        match sent {
-            Ok(response) => {
-                crate::history::note_about(crate::history::Kind::ApiRequest, "api", asked.elapsed().as_millis(), 0);
-                if let Ok(mut known) = API_ADDRESSES.lock() {
-                    if known.first() != Some(&ip) {
-                        known.retain(|k| *k != ip);
-                        known.insert(0, ip);
-                        known.truncate(8);
-                        let text: String = known.iter().map(|k| format!("{k}\n")).collect();
-                        let _ = std::fs::write(addresses_path(), text);
-                    }
-                }
-                return Ok(response);
-            }
-            Err(e) => {
-                // Each failure costs the user up to the time limit, so it
-                // is worth a line. The address is Nord's, not ours.
-                crate::log::event("api", &format!("no answer from {ip} after {} ms: {}", asked.elapsed().as_millis(), crate::proto::tidy(&format!("{e:#}"), 100)));
-                last = anyhow!("{}", crate::proto::tidy(&format!("Nord's API at {ip}: {e}"), 160));
+    for ip in known.iter().copied().take(4) {
+        match api_get_at(ip, path, query) {
+            Ok(reply) => return Ok(reply),
+            Err(e) => last = e,
+        }
+    }
+    if LOOKUPS_WORK.load(Ordering::Relaxed) {
+        let looked_up: Vec<Ipv4Addr> = (API_HOST, 443)
+            .to_socket_addrs()
+            .map(|found| found.filter_map(|a| if let IpAddr::V4(ip) = a.ip() { Some(ip) } else { None }).filter(|ip| !known.contains(ip)).collect())
+            .unwrap_or_default();
+        if !looked_up.is_empty() {
+            crate::log::event("api", "none of the kept addresses answered; trying the ones the system's resolver gives");
+        }
+        for ip in looked_up.into_iter().take(2) {
+            match api_get_at(ip, path, query) {
+                Ok(reply) => return Ok(reply),
+                Err(e) => last = e,
             }
         }
     }
     Err(last)
+}
+
+/// Set when a reply from Nord was vouched for by a public authority that
+/// is not the one this program knows Nord to use.
+static AUTHORITY_CHANGED: AtomicBool = AtomicBool::new(false);
+
+/// Whether that has happened since the last call. For a notice to the
+/// user; the log has a line each time.
+pub(crate) fn authority_changed() -> bool {
+    AUTHORITY_CHANGED.swap(false, Ordering::Relaxed)
+}
+
+/// One request to Nord's API at one address.
+fn api_get_at(ip: Ipv4Addr, path: &str, query: &[(&str, String)]) -> Result<ApiReply> {
+    let asked = Instant::now();
+    #[cfg(feature = "winhttp")]
+    let sent = {
+        let path = format!("/v1/{path}{}", crate::http::query(query));
+        crate::http::get(&crate::http::Ask { host: API_HOST, path: &path, address: Some(ip), timeout_ms: 8000, user_proxy: false }).map(|reply| {
+            if reply.trust == crate::http::Trust::Public {
+                crate::log::event("warning", "Nord's API was vouched for by a public certificate authority other than the one this program expects (http.rs). The reply was used. Nord has probably changed authority: this program wants updating");
+                AUTHORITY_CHANGED.store(true, Ordering::Relaxed);
+            }
+            ApiReply { date: reply.date, body: reply.body }
+        })
+    };
+    #[cfg(not(feature = "winhttp"))]
+    let sent = client_with(ip, Duration::from_secs(8)).and_then(|client| {
+        let reply = client.get(format!("{API_BASE}/{path}")).query(query).send()?.error_for_status()?;
+        let date = reply.headers().get("date").and_then(|d| d.to_str().ok()).map(str::to_owned);
+        Ok(ApiReply { date, body: reply.bytes()?.to_vec() })
+    });
+    match sent {
+        Ok(response) => {
+            crate::history::note_about(crate::history::Kind::ApiRequest, "api", asked.elapsed().as_millis(), 0);
+            if let Ok(mut known) = API_ADDRESSES.lock() {
+                if known.first() != Some(&ip) {
+                    known.retain(|k| *k != ip);
+                    known.insert(0, ip);
+                    known.truncate(8);
+                    let text: String = known.iter().map(|k| format!("{k}\n")).collect();
+                    let _ = std::fs::write(addresses_path(), text);
+                }
+            }
+            Ok(response)
+        }
+        Err(e) => {
+            // Each failure costs the user up to the time limit, so it
+            // is worth a line. The address is Nord's, not ours.
+            crate::log::event("api", &format!("no answer from {ip} after {} ms: {}", asked.elapsed().as_millis(), crate::proto::tidy(&format!("{e:#}"), 160)));
+            Err(anyhow!("{}", crate::proto::tidy(&format!("Nord's API at {ip}: {e}"), 200)))
+        }
+    }
 }
 
 /// Nord's recommendations for the target, best first. Servers the tunnel

@@ -12,10 +12,15 @@
 use std::{ffi::c_void, net::Ipv4Addr};
 
 use anyhow::{bail, Result};
-use windows_sys::Win32::Foundation::GetLastError;
+use windows_sys::Win32::Foundation::{GetLastError, LocalFree};
 use windows_sys::Win32::Networking::WinHttp::{
-    WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest, WinHttpQueryHeaders, WinHttpReadData,
-    WinHttpReceiveResponse, WinHttpSendRequest, WinHttpSetOption, WinHttpSetTimeouts,
+    WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest, WinHttpQueryHeaders, WinHttpQueryOption, WinHttpReadData,
+    WinHttpReceiveResponse, WinHttpSendRequest, WinHttpSetOption, WinHttpSetTimeouts, WINHTTP_OPTION_SERVER_CERT_CHAIN_CONTEXT,
+};
+use windows_sys::Win32::Security::Cryptography::{
+    BCryptHash, CertFreeCertificateChain, CertVerifyCertificateChainPolicy, CryptEncodeObjectEx, BCRYPT_SHA256_ALG_HANDLE,
+    CERT_CHAIN_CONTEXT, CERT_CHAIN_POLICY_PARA, CERT_CHAIN_POLICY_STATUS, CERT_CHAIN_POLICY_THIRD_PARTY_ROOT, CRYPT_ENCODE_ALLOC_FLAG,
+    X509_ASN_ENCODING, X509_PUBLIC_KEY_INFO,
 };
 
 // Declared here so the meaning of each number is on the page.
@@ -54,6 +59,142 @@ pub(crate) struct Reply {
     #[allow(dead_code)]
     pub(crate) date: Option<String>,
     pub(crate) body: Vec<u8>,
+    /// Who vouched for the server. Never `Trust::Local`: such a reply is
+    /// refused before it is read.
+    #[allow(dead_code)]
+    pub(crate) trust: Trust,
+}
+
+// ---- Who may vouch for Nord's API ----
+//
+// Windows accepts a server's certificate if any authority it trusts
+// signed it. That list has well over a hundred public authorities, and
+// anything an administrator, an employer's management software, a
+// security product or malware has added to this computer. For Nord's
+// API that is too wide: its reply names the server our traffic goes to
+// and that server's key. Whoever can answer in Nord's name chooses
+// where the tunnel leads.
+//
+// So, on top of Windows' own check (name, dates, a trusted root), the
+// chain is looked at here before a reply is read:
+//
+//   Pinned   one of its certificates carries a key listed below: the
+//            authority Nord uses. The ordinary case.
+//   Public   none does, but the chain ends in a root of Microsoft's
+//            public programme. Nord has probably changed authority. The
+//            reply is used, and the caller is told so that it can say so
+//            loudly: this program wants updating.
+//   Local    the chain ends in a root that is on this computer but not
+//            in the public programme: someone here is able to read and
+//            answer HTTPS. Refused, always.
+//
+// Why not refuse `Public` too: Nord may change authority any day
+// without telling us, and every copy of this program would then lose
+// the API until updated. `Local` is the interception that happens in
+// practice, and it is refused either way. Why keys and not whole
+// certificates: an authority re-issues its certificates (new dates, a
+// cross-signature) over the same key.
+//
+// The keys are of authorities, not of Nord's own certificate, which is
+// replaced about twice a year. Read from the live chain on 2026-11-29
+// (SHA-256 of each certificate's SubjectPublicKeyInfo):
+//   *.nordvpn.com, to 2027-05-05, issued by
+//   Sectigo Public Server Authentication CA DV R36, to 2036-03-21, by
+//   Sectigo Public Server Authentication Root R46, to 2046-03-21.
+// To maintain: when a `Public` warning appears in the field, read the
+// new chain the same way and add its authority here.
+pub(crate) const NORD_API_AUTHORITIES: [[u8; 32]; 2] = [
+    // Sectigo Public Server Authentication CA DV R36
+    hex32("6bd9212ce649c659c9cabc6cb60fcffac7a20c29be61fdceb2b5f2168701688d"),
+    // Sectigo Public Server Authentication Root R46
+    hex32("0e8bb18bbeefb381be21bfc1a206d317298462ad104855f04a0542699708d3d4"),
+];
+
+const fn hex32(text: &str) -> [u8; 32] {
+    const fn digit(c: u8) -> u8 {
+        match c {
+            b'0'..=b'9' => c - b'0',
+            b'a'..=b'f' => c - b'a' + 10,
+            _ => panic!("not lowercase hex"),
+        }
+    }
+    let bytes = text.as_bytes();
+    assert!(bytes.len() == 64);
+    let mut out = [0u8; 32];
+    let mut i = 0;
+    while i < 32 {
+        out[i] = digit(bytes[2 * i]) << 4 | digit(bytes[2 * i + 1]);
+        i += 1;
+    }
+    out
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Trust {
+    Pinned,
+    Public,
+    Local,
+}
+
+/// The verdict on a chain: the keys of its certificates (SHA-256 of
+/// each SubjectPublicKeyInfo) and whether Windows says its root is one
+/// of the public programme's.
+pub(crate) fn judge(keys: &[[u8; 32]], public_root: bool, pinned: &[[u8; 32]]) -> Trust {
+    if !public_root {
+        // Even with a pinned key in it: a chain that ends in a root of
+        // this computer's own is not the one Nord's server presents.
+        Trust::Local
+    } else if keys.iter().any(|key| pinned.contains(key)) {
+        Trust::Pinned
+    } else {
+        Trust::Public
+    }
+}
+
+/// Look at the chain Windows built for this request's server.
+///
+/// SAFETY: `request` is a WinHTTP request whose reply has been received.
+unsafe fn trust_of(request: *mut c_void) -> Result<Trust> {
+    let mut chain: *const CERT_CHAIN_CONTEXT = std::ptr::null();
+    let mut size = std::mem::size_of::<*const CERT_CHAIN_CONTEXT>() as u32;
+    check(WinHttpQueryOption(request, WINHTTP_OPTION_SERVER_CERT_CHAIN_CONTEXT, (&mut chain as *mut *const CERT_CHAIN_CONTEXT).cast(), &mut size), "reading the server's certificates")?;
+    if chain.is_null() {
+        bail!("Windows gave no certificate chain for the server");
+    }
+    // From here every way out frees the chain.
+    let verdict = (|| {
+        let mut keys = Vec::new();
+        // The first of the chains Windows found is the one it judged by.
+        if (*chain).cChain == 0 {
+            bail!("the server's certificate chain is empty");
+        }
+        let simple = *(*chain).rgpChain;
+        for i in 0..(*simple).cElement as usize {
+            let certificate = (**(*simple).rgpElement.add(i)).pCertContext;
+            let key_info = &(*(*certificate).pCertInfo).SubjectPublicKeyInfo;
+            let (mut encoded, mut length) = (std::ptr::null_mut::<u8>(), 0u32);
+            if CryptEncodeObjectEx(X509_ASN_ENCODING, X509_PUBLIC_KEY_INFO, (key_info as *const _ as *const c_void).cast(), CRYPT_ENCODE_ALLOC_FLAG, std::ptr::null(), (&mut encoded as *mut *mut u8).cast(), &mut length) == 0 {
+                bail!("a certificate's key could not be read: error {}", GetLastError());
+            }
+            let mut digest = [0u8; 32];
+            let status = BCryptHash(BCRYPT_SHA256_ALG_HANDLE, std::ptr::null(), 0, encoded, length, digest.as_mut_ptr(), 32);
+            LocalFree(encoded.cast());
+            if status != 0 {
+                bail!("Windows could not compute SHA-256 (status {status:#x})");
+            }
+            keys.push(digest);
+        }
+        let mut para: CERT_CHAIN_POLICY_PARA = std::mem::zeroed();
+        para.cbSize = std::mem::size_of::<CERT_CHAIN_POLICY_PARA>() as u32;
+        let mut status: CERT_CHAIN_POLICY_STATUS = std::mem::zeroed();
+        status.cbSize = std::mem::size_of::<CERT_CHAIN_POLICY_STATUS>() as u32;
+        if CertVerifyCertificateChainPolicy(CERT_CHAIN_POLICY_THIRD_PARTY_ROOT, chain, &para, &mut status) == 0 {
+            bail!("Windows could not say whether the root is a public one: error {}", GetLastError());
+        }
+        Ok(judge(&keys, status.dwError == 0, &NORD_API_AUTHORITIES))
+    })();
+    CertFreeCertificateChain(chain);
+    verdict
 }
 
 /// "?a=1&b=2" with names and values escaped (Nord's names have brackets).
@@ -163,6 +304,11 @@ pub(crate) fn get(ask: &Ask) -> Result<Reply> {
 
         check(WinHttpSendRequest(request.0, std::ptr::null(), 0, std::ptr::null(), 0, 0, 0), "sending the request")?;
         check(WinHttpReceiveResponse(request.0, std::ptr::null_mut()), "waiting for the reply")?;
+        // Before anything of the reply is read.
+        let trust = trust_of(request.0)?;
+        if trust == Trust::Local {
+            bail!("HTTPS to Nord is being intercepted on this computer (its certificate comes from a local authority, not a public one); reply refused");
+        }
 
         let (mut status, mut size) = (0u32, 4u32);
         check(
@@ -190,12 +336,47 @@ pub(crate) fn get(ask: &Ask) -> Result<Reply> {
             let mut read = 0u32;
             check(WinHttpReadData(request.0, chunk.as_mut_ptr().cast(), chunk.len() as u32, &mut read), "reading the reply")?;
             if read == 0 {
-                return Ok(Reply { date, body });
+                return Ok(Reply { date, body, trust });
             }
             body.extend_from_slice(&chunk[..read as usize]);
             if body.len() > MAX_REPLY {
                 bail!("the reply was longer than {MAX_REPLY} bytes");
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_three_verdicts() {
+        let (nord, sectigo, other) = ([1u8; 32], NORD_API_AUTHORITIES[0], [2u8; 32]);
+        assert_eq!(judge(&[nord, sectigo, NORD_API_AUTHORITIES[1]], true, &NORD_API_AUTHORITIES), Trust::Pinned);
+        // Only the root in common (another intermediate of the same authority).
+        assert_eq!(judge(&[nord, other, NORD_API_AUTHORITIES[1]], true, &NORD_API_AUTHORITIES), Trust::Pinned);
+        // Another public authority altogether.
+        assert_eq!(judge(&[nord, other, [3u8; 32]], true, &NORD_API_AUTHORITIES), Trust::Public);
+        // A root of this computer's own, whatever else is in the chain.
+        assert_eq!(judge(&[nord, other, [3u8; 32]], false, &NORD_API_AUTHORITIES), Trust::Local);
+        assert_eq!(judge(&[nord, sectigo], false, &NORD_API_AUTHORITIES), Trust::Local);
+        assert_eq!(judge(&[], true, &NORD_API_AUTHORITIES), Trust::Public);
+        assert_eq!(NORD_API_AUTHORITIES[0][0], 0x6b);
+        assert_eq!(NORD_API_AUTHORITIES[1][31], 0xd4);
+    }
+
+    /// Against the real services, so not part of the ordinary run:
+    ///     ./build.sh test live_ -- --ignored
+    /// Nord's API must come out pinned (which also shows that the keys
+    /// above are computed here as they were when read), and a site of
+    /// another authority public but not pinned.
+    #[test]
+    #[ignore]
+    fn live_nord_is_pinned_and_another_site_is_only_public() {
+        let ask = |host: &'static str, path: &'static str| get(&Ask { host, path, address: None, timeout_ms: 15_000, user_proxy: false });
+        assert_eq!(ask("api.nordvpn.com", "/v1/servers/count").unwrap().trust, Trust::Pinned);
+        // Any answer but 200 is an error here, so ask for a page that exists.
+        assert_eq!(ask("example.com", "/").unwrap().trust, Trust::Public);
     }
 }

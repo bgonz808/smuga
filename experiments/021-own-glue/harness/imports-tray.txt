@@ -8,7 +8,11 @@ advapi32.dll!RegSetKeyValueW
 api-ms-win-core-synch-l1-2-0.dll!WaitOnAddress
 api-ms-win-core-synch-l1-2-0.dll!WakeByAddressAll
 api-ms-win-core-synch-l1-2-0.dll!WakeByAddressSingle
+bcrypt.dll!BCryptHash
 bcryptprimitives.dll!ProcessPrng
+crypt32.dll!CertFreeCertificateChain
+crypt32.dll!CertVerifyCertificateChainPolicy
+crypt32.dll!CryptEncodeObjectEx
 gdi32.dll!BitBlt
 gdi32.dll!CreateCompatibleBitmap
 gdi32.dll!CreateCompatibleDC
@@ -104,6 +108,7 @@ kernel32.dll!LCMapStringW
 kernel32.dll!LeaveCriticalSection
 kernel32.dll!LoadLibraryA
 kernel32.dll!LoadLibraryExW
+kernel32.dll!LocalFree
 kernel32.dll!MultiByteToWideChar
 kernel32.dll!QueryPerformanceCounter
 kernel32.dll!QueryPerformanceFrequency
@@ -205,6 +210,7 @@ winhttp.dll!WinHttpConnect
 winhttp.dll!WinHttpOpen
 winhttp.dll!WinHttpOpenRequest
 winhttp.dll!WinHttpQueryHeaders
+winhttp.dll!WinHttpQueryOption
 winhttp.dll!WinHttpReadData
 winhttp.dll!WinHttpReceiveResponse
 winhttp.dll!WinHttpSendRequest

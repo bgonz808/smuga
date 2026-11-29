@@ -2113,3 +2113,69 @@ any other program that uses it. Our rule removed libtelio's second,
 synchronous pass and added the report; it did not and cannot remove
 the library's. The project's rule (report other products' adapters,
 never remove them) holds for our code and not for this library.
+
+## Nord's API pinned to its certificate authority; kept addresses first; the 1.1 test for the VM (2026-11-29)
+
+**The pin** (owner's decision; `shared/http.rs`, used by the service
+and the tray). On top of Windows' own check, the chain Windows built
+for each reply is looked at before the reply is read, with three
+outcomes:
+
+| Verdict | Means | Then |
+|---|---|---|
+| pinned | a certificate in the chain carries a key we list: Sectigo's issuing authority or its root, which Nord uses today | used |
+| public | none does, but the root is one of Microsoft's public programme | used, with a warning in the log and a notice in the tray: Nord has probably changed authority; update |
+| local | the root is on this computer and not in the public programme | refused, always: HTTPS is being intercepted here |
+
+Why the middle one is not refused: Nord can change authority without
+telling us, and every copy of the program would lose the API until
+updated. The interception that happens in practice (a root added to
+the computer by an employer, a product or malware) is refused either
+way. What it costs to keep up: when the "public" warning appears, read
+the new chain and add its authority. Nord's own certificate (replaced
+about twice a year) is not pinned, so its renewal needs nothing.
+
+Tried: the three verdicts as logic (a test); and against the real
+services (`./build.sh test live_ --ignored`): Nord's API comes out
+pinned, which also shows the keys are computed here as they were when
+read with other tools, and example.com comes out public. The built tray
+fetched Nord's list with the pin in force. **Not tried: "local".** It
+needs a root added to a computer: the VM.
+
+Six imports added to the tray and four to the service, all for reading
+certificates (lists updated).
+
+**Where Nord's API is looked for** (`net.rs`, `api_get`): addresses
+that answered before, then the two compiled in, and only if none
+answers, and Windows can look names up at all, what the system's
+resolver says. Before, the resolver was asked first at every request,
+in the clear. A stale kept address costs one time limit (8 s) and is
+then passed over; it cannot mislead, because of the pin. An encrypted
+lookup in place of the last resort is not built; Windows' own (see
+experiment 014, and `DnsQueryEx` with a resolver the program names) is
+the candidate, being no new code of ours to parse replies.
+
+**Two build tools on GitHub now have versions** (cargo-auditable
+0.7.7, cargo-audit 0.22.2), as the other two had.
+
+**The WireGuard-NT 1.1 test for the VM**: `scripts/vm-wgnt-upgrade.ps1`
+(host) and `scripts/wgnt-guest.ps1` (guest). It involves no smuga, no
+Nord and no key: the guest script calls WireGuard's own library
+directly, the old one and the new one in a process each, and the host
+script asks four things in order: 0.10.1 alone; 1.1 arriving while a
+0.10.1 program holds an adapter up; a 0.10.1 program afterwards on the
+newer driver (is the allowed address it set still there?); and the way
+back. It reports and judges nothing. **Not yet run.** Checked so far:
+both scripts parse, and on this computer the guest script loads each
+library and reads the running driver's version ("none": no adapter
+here now).
+
+**Also noted** (owner): the build and check tooling here overlaps with
+another of the owner's repositories and is wanted shareable one day;
+scripts are to be kept free of this repository's particulars where
+that costs nothing.
+
+- [ ] VM: `vm-wgnt-upgrade.ps1`
+- [ ] VM: a root certificate added, then a request to Nord: refused,
+      and said so
+- [ ] the "this network blocks WireGuard" diagnosis: not built yet

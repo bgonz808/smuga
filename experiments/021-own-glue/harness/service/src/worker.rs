@@ -1021,6 +1021,9 @@ impl Worker {
         // Changes during the attempt were ours: the adapter coming
         // and going. Only later ones mean the network moved.
         net::network_changed();
+        if net::authority_changed() {
+            update(&self.shared, &|s| s.notice = Some("Nord's API now uses a certificate authority this version of smuga does not know. It still works, but please update smuga.".to_owned()));
+        }
         match result {
             Ok(pick) => self.connected(conn, &target, &pick, attempt, started, switching, quantum, held_first),
             Err(e) => self.not_connected(conn, &label, attempt, started, &crate::proto::tidy(&format!("{e:#}"), 300)),

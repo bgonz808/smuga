@@ -28,6 +28,9 @@ cfgmgr32.dll!CM_Get_Device_Interface_ListW
 cfgmgr32.dll!CM_Get_Device_Interface_List_SizeW
 cfgmgr32.dll!CM_Register_Notification
 cfgmgr32.dll!CM_Unregister_Notification
+crypt32.dll!CertFreeCertificateChain
+crypt32.dll!CertVerifyCertificateChainPolicy
+crypt32.dll!CryptEncodeObjectEx
 crypt32.dll!CryptUnprotectData
 fwpuclnt.dll!FwpmEngineClose0
 fwpuclnt.dll!FwpmEngineOpen0
@@ -225,6 +228,7 @@ winhttp.dll!WinHttpConnect
 winhttp.dll!WinHttpOpen
 winhttp.dll!WinHttpOpenRequest
 winhttp.dll!WinHttpQueryHeaders
+winhttp.dll!WinHttpQueryOption
 winhttp.dll!WinHttpReadData
 winhttp.dll!WinHttpReceiveResponse
 winhttp.dll!WinHttpSendRequest
