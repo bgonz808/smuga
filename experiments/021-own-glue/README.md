@@ -2311,3 +2311,90 @@ script will say "NOT put back".
       internet to stop for up to ten seconds, then the warning line.
       Once with the key exchange on (the usual case) and once on a
       connection made without it.
+
+## A live session on the new build, captured (2026-11-29)
+
+Installed as `99ef421` with `smuga-setup.exe install` (unelevated
+start, its own prompt): 1.1's `wireguard.dll`, the installation check
+"as the set-up program left it", the tray started again. Then, under a
+170-second packet capture: connect (fastest), the tamper test,
+disconnect. Driven from here through the users' pipe with the project's
+own test client. (A client asking for more access than the pipe grants
+was refused, "Access to the path is denied": the pipe's permissions
+doing their job.)
+
+**In the service, idle after install** (elevated read): 27 libraries
+and 31.1 MB mapped (34 and 42.9 before the installer left). Not loaded
+any more: shell32, user32, gdi32, gdi32full, win32u, userenv. Still
+loaded: oleaut32 and combase (the `windows` crate). 171 handles. The
+one token is the process's own (SYSTEM, primary), not a client's.
+
+**The connect** (15:06:58 UTC): 41 filters held, adapter created 3.2 s
+later, "post-quantum: keys agreed with the server", 50 filters,
+connected in 4.1 s on the first attempt. That is the first handshake
+with Nord through NepTUN 3.0.8 and its rewritten cipher glue, on
+WireGuard-NT 1.1, over TLS 1.3 only, with the certificate pin, and
+with Nord's API reached by a kept address. `wireguard.sys` on this
+computer is 1.1 afterwards (it was 0.10.1): no other WireGuard device
+was present, so the look before the first adapter let it through. The
+adapter took longer to appear than on earlier connects (about 1 s
+then); the driver being replaced is the likely reason, not measured.
+
+**The tamper test** (`tamper-allowed.ps1`): allowed address removed at
+15:07:32.5; back 9.8 s later; the log has the warning ("the server's
+entry no longer had the allowed addresses we set ... set again"). So
+libtelio does report the adapter's real state to our comparison, and
+the ten-second look repairs it. Run once, with the key exchange on; not
+yet on a connection made without it.
+
+**The disconnect**: down in 1.05 s, no libtelio warning.
+
+**The capture** (193,053 packets with addresses; Wi-Fi, the Tailscale
+adapter, our tunnel adapter and Hyper-V's switches). From the moment
+the rules were in place to the disconnect, what left by the Wi-Fi
+adapter:
+
+| To | What | Whose |
+|---|---|---|
+| the VPN server, UDP 51820 | the tunnel | ours |
+| Nord's API, TCP 443 | 14 packets, while holding, before the tunnel | ours |
+| one address, UDP from port 41641 | 16,829 packets both ways | Tailscale's tunnel to a peer (permitted by the policy) |
+| five addresses, UDP port 3478 | 28 | Tailscale's STUN |
+| four addresses, TCP 443 | 72 packets out | each is one of Tailscale's relays or has a connection owned by `tailscaled.exe` (looked up while still open) |
+
+Nothing else left by it. Eight other outside addresses appear on Wi-Fi
+in that time with packets coming in only and none going out: servers
+of other programs' earlier connections sending again to a computer
+that no longer answers them, which is the kill switch seen from
+outside. No name lookup left by Wi-Fi from the hold to the disconnect:
+port 53 appears on the tunnel adapter (to Nord's resolvers), on the
+Tailscale adapter (its own resolver), and nowhere else.
+
+Seen besides: before the connect, one lookup on port 53 and three
+packets to Nord's API on Wi-Fi with no tunnel: the tray, which still
+asks the system's resolver (only the service's order was changed).
+After the disconnect the VPN server sent 61 more packets to a tunnel
+that was gone.
+
+What the capture cannot say: which program sent a packet. The
+attribution to Tailscale is by its port, its relay list, and the
+owner of connections still open afterwards. IPv6 was not looked at
+separately. The 180 MB text form was deleted; the capture itself
+(40 MB) is in `out/raw/`, not committed.
+
+**Idle afterwards**: 0.94 s of CPU for the whole life of the service
+including the session; 0.000 s over 30 idle seconds, so the worker
+with no timer does not turn. Handles 298 after a session (171 before
+any request).
+
+Checked off by this: install by `smuga-setup`; shell and window system
+gone from the service; whose the token is; connect on 1.1, NepTUN
+3.0.8, TLS 1.3 and the pin; 41 and 50 filters after the rule builder
+was rewritten; the tamper test; a clean disconnect; the capture tool
+against a real capture; nothing leaving but what the policy allows.
+
+Still owed: the menu looked at by a person; link detection's two runs;
+the tamper test on a connection without the key exchange; `no_window_system`;
+`--few-privileges`; and in the VM: the stop-and-ask with another
+WireGuard adapter up, a local root against the pin, a damaged
+installation, install by a standard user, uninstall both ways.
