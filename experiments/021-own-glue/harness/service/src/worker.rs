@@ -817,9 +817,16 @@ impl Worker {
                 let holding = left > 0 && wanted_at_start;
                 if died >= DIED_CONNECTING_LIMIT {
                     log::event("error", &format!("the service has ended {died} times in a row in the middle of connecting (last: {step}); not taking the connection up again by itself"));
+                    if holding {
+                        // The kill switch is a boundary the owner of the
+                        // computer opens, not one that opens because we
+                        // are unwell. So the rules stay, and the ways to
+                        // open them are said: here, and in the notice.
+                        log::event("error", "the rules stay in place. To open them: Disconnect from the tray; or, if the service does not answer, `smuga-setup unblock` as an administrator");
+                    }
                     let why = format!(
-                        "The service stopped {died} times in a row while connecting to {label} (it was {step}), so it is not trying again by itself.{} Choose Connect to try again, or Disconnect. The log has more: Open log.",
-                        if holding { " Internet is held closed." } else { "" }
+                        "The service stopped {died} times in a row while connecting to {label} (it was {step}), so it is not trying again by itself.{} The log has more: Open log.",
+                        if holding { " Internet stays held closed until you decide: Connect to try again, Disconnect to open it; if that does not answer, an administrator can run smuga-setup unblock." } else { " Choose Connect to try again, or Disconnect." }
                     );
                     update(&self.shared, &|s| {
                         s.phase = Phase::Failed(why.clone());
