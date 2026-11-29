@@ -579,7 +579,12 @@ pub(crate) fn uninstall() -> Result<()> {
 /// and the saved request, so a restart does not put them back. Does not
 /// need the service, only this program and an administrator.
 pub(crate) fn unblock() -> Result<()> {
+    // So that the line below reaches the log: without this it was
+    // written nowhere, and an unblock left no trace (2026-11-29).
+    let _ = DATA_DIR.set(install_dir()?.join("data"));
+    let _ = log::init();
     let _ = std::fs::remove_file(install_dir()?.join("data").join("secret").join("intent"));
+    let _ = std::fs::remove_file(install_dir()?.join("data").join("secret").join("died-connecting"));
     let gone = wfp::purge(false)?;
     log::event("unblock", &format!("removed {gone} rules and the saved request, by hand"));
     println!("removed {gone} firewall rules. If the service is running it may still show as connected: use Disconnect.");

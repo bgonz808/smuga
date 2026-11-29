@@ -18,8 +18,17 @@
 //!
 //! - "Microsoft-signed libraries only": wireguard.dll is signed by
 //!   WireGuard, not Microsoft.
-//! - "No window-system calls" is not among the six but can be asked
-//!   for: see `NO_WINDOW_SYSTEM` below.
+//! - "No window-system calls" (the process gives up win32k, the part of
+//!   Windows that draws and takes input). Tried on 2026-11-29, once the
+//!   installer had left this program and user32 was out of its import
+//!   table: the limit can be set, and the process then dies, with no
+//!   message, each time an adapter is made. WireGuard's library and
+//!   Windows' device set-up load user32 at that point, and with win32k
+//!   refused that is fatal. Windows restarted the service, it resumed
+//!   the connection, and died again: about fifty times in six minutes,
+//!   with the internet held closed, until the owner ran `unblock`. So
+//!   this limit cannot be had while the adapter is made in this
+//!   process, and there is no switch for it any more.
 //! - "Strict handle checks": turns any use of a stale handle into a
 //!   crash, with no audit mode to find such uses first. With the kill
 //!   switch holding, a crash is an outage.
@@ -32,7 +41,6 @@
 use windows_sys::Win32::System::Threading::{
     GetCurrentProcess, GetProcessMitigationPolicy, ProcessChildProcessPolicy, ProcessDynamicCodePolicy,
     ProcessExtensionPointDisablePolicy, ProcessFontDisablePolicy, ProcessImageLoadPolicy, ProcessRedirectionTrustPolicy,
-    ProcessSystemCallDisablePolicy,
     SetProcessMitigationPolicy, PROCESS_MITIGATION_POLICY,
 };
 
@@ -58,20 +66,6 @@ const LIMITS: [(&str, PROCESS_MITIGATION_POLICY, u32); 6] = [
     ("loads no outside fonts", ProcessFontDisablePolicy, 0x1),
 ];
 
-/// "No window-system calls": the process gives up the part of Windows
-/// that draws and takes input (win32k), a large and often-attacked part
-/// of the kernel that a service drawing nothing has no use for.
-///
-/// Possible since 2026-11-28, when the installer left this program and
-/// took user32 out of its import table. Not on by default: Windows'
-/// device-installation library (setupapi) and wireguard.dll name user32
-/// and the shell among the libraries they load at first use, and what
-/// they do when those cannot work has not been seen. That path is the
-/// one that creates the adapter. On only with `no_window_system=1` in
-/// `data\options`, until a connect has been run with it, on a computer
-/// that already has the driver and on one that has not.
-const NO_WINDOW_SYSTEM: (&str, PROCESS_MITIGATION_POLICY, u32) = ("makes no window-system calls", ProcessSystemCallDisablePolicy, 0x1);
-
 /// Set every limit and say in the log which are in place. A limit that
 /// cannot be set is reported and the service carries on without it.
 pub(crate) fn apply() {
@@ -81,8 +75,7 @@ pub(crate) fn apply() {
         return;
     }
     let (mut set, mut failed) = (Vec::new(), Vec::new());
-    let asked = crate::net::flag("no_window_system").then_some(NO_WINDOW_SYSTEM);
-    for (name, policy, bits) in LIMITS.into_iter().chain(asked) {
+    for (name, policy, bits) in LIMITS {
         let mut now = 0u32;
         // SAFETY: each of these policies is one 32-bit set of flags; the
         // buffers are that size and outlive the calls.

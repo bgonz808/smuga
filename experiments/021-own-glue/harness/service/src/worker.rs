@@ -185,6 +185,45 @@ fn save_intent(target: &net::Target, label: &str) {
 
 pub(crate) fn forget_intent() {
     let _ = std::fs::remove_file(intent_path());
+    survived_an_attempt();
+}
+
+// ---- Dying while connecting, again and again ----
+//
+// Windows restarts the service when it dies, and the service takes up
+// the connection it was asked for. If what kills it is the connecting
+// itself, that is a loop: seen on 2026-11-29 (a hardening switch under
+// test made adapter creation fatal), about fifty times in six minutes
+// with the internet held closed, until the owner ran `unblock`.
+//
+// So the service counts, in a file, the times in a row it has started
+// an attempt and not lived to see how it ended. At the third it stops
+// taking the connection up by itself. The rules stay as they are (the
+// kill switch does not open because the service is unwell), the status
+// says what happened, and a person chooses: Connect to try again,
+// Disconnect to release.
+
+/// Deaths in a row, mid-attempt, after which a restart no longer
+/// connects by itself.
+const DIED_CONNECTING_LIMIT: u32 = 3;
+
+fn died_connecting_path() -> std::path::PathBuf {
+    crate::data_dir().join("secret").join("died-connecting")
+}
+
+/// How many attempts in a row have been started and not seen to end.
+fn died_connecting() -> u32 {
+    std::fs::read_to_string(died_connecting_path()).ok().and_then(|t| t.trim().parse().ok()).unwrap_or(0)
+}
+
+/// An attempt is about to start: count it until it is seen to end.
+fn starting_an_attempt() {
+    let _ = std::fs::write(died_connecting_path(), (died_connecting() + 1).to_string());
+}
+
+/// An attempt ended, well or badly, with the service still alive.
+fn survived_an_attempt() {
+    let _ = std::fs::remove_file(died_connecting_path());
 }
 
 fn load_intent() -> Option<(net::Target, String)> {
@@ -748,6 +787,7 @@ impl Worker {
         match load_intent() {
             Some((target, label)) => {
                 log::event("resume", &format!("the last run ended while asked to connect to {label}; {left} of its rules are still in place"));
+                let died = died_connecting();
                 if left > 0 && wanted_at_start {
                     match hold() {
                         Ok(ks) => self.held = Some(ks),
@@ -757,6 +797,21 @@ impl Worker {
                     log::event("resume", &format!("kill switch is off: removed {} earlier rules", wfp::purge(false).unwrap_or(0)));
                 }
                 let holding = left > 0 && wanted_at_start;
+                if died >= DIED_CONNECTING_LIMIT {
+                    log::event("error", &format!("the service has ended {died} times in a row in the middle of connecting; not taking the connection up again by itself"));
+                    let why = format!(
+                        "The service stopped {died} times in a row while connecting to {label}, so it is not trying again by itself.{} Choose Connect to try again, or Disconnect.",
+                        if holding { " Internet is held closed." } else { "" }
+                    );
+                    update(&self.shared, &|s| {
+                        s.phase = Phase::Failed(why.clone());
+                        s.session = true;
+                        s.kill_switch_engaged = holding;
+                        s.notice = Some(why.clone());
+                    });
+                    self.intent = Some(Intent { target, label, pending: false, attempts: 0, next: Instant::now() });
+                    return;
+                }
                 update(&self.shared, &|s| {
                     s.phase = Phase::Waiting(label.clone());
                     s.kill_switch_engaged = holding;
@@ -856,6 +911,9 @@ impl Worker {
         match command {
             Command::Connect(target, label) => {
                 log::event("user", &format!("connect: {label}"));
+                // A person asking is a fresh start for the count of
+                // attempts not lived through.
+                survived_an_attempt();
                 // Asked again soon after being told that connecting would
                 // interrupt another product's tunnel: that is the answer.
                 if self.driver_question.take().is_some_and(|asked| asked.elapsed() < DRIVER_QUESTION_STANDS) {
@@ -1074,6 +1132,7 @@ impl Worker {
         }
         net::lookups_work(switching || self.held.is_none());
         update(&self.shared, &|s| s.step = Some("asking Nord".into()));
+        starting_an_attempt();
         // A server Nord's API has just named for us, if that is what is tried.
         let mut named_by_nord = None;
         let result = self.choose(conn, &target, switching).and_then(|(pick, limit)| {
@@ -1094,6 +1153,8 @@ impl Worker {
         if net::authority_changed() {
             update(&self.shared, &|s| s.notice = Some("Nord's API now uses a certificate authority this version of smuga does not know. It still works, but please update smuga.".to_owned()));
         }
+        // Lived to see it end, whichever way.
+        survived_an_attempt();
         // For `blocked`: servers that Nord named and that then said nothing.
         match (&result, named_by_nord) {
             (Ok(_), _) => self.silent.clear(),

@@ -2592,3 +2592,54 @@ Not done: `no_window_system=1`. I started to switch it on and restart
 the service to see what the adapter's set-up does when the window
 system is refused; that was not something the owner had asked for in
 this step, and it was stopped before anything changed.
+
+## "No window-system calls" tried: it is fatal, and it looped (2026-11-29)
+
+Asked for by the owner ("Try 3"; "dropping user32 would be nice").
+`no_window_system=1` was put in `data\options`, the service restarted
+(the log then listed seven limits, the seventh "makes no window-system
+calls"), and a connect was asked for at 16:31:53 UTC.
+
+**What happened.** The service process ended, with no line in its log
+and no panic, each time it got to making the adapter. Windows restarted
+it; it found the saved request and the 41 rules still in place, held
+them, tried again and ended again: 50 starts between 16:31:47 and
+16:38:03. For those six minutes the internet was held closed with no
+tunnel. The owner got out with `smuga-setup unblock` (and twice tried
+`install` from cargo's own folder, which was refused because the
+`wireguard.dll` there is the old one: the hash check doing its job).
+The switch was then taken out of the options file and the service
+restarted; the internet answered again.
+
+**The answer to the question:** the limit can be set, and it cannot be
+lived with. WireGuard's library and Windows' device set-up load user32
+when an adapter is made, and with win32k refused that kills the
+process. user32 stays in a process that makes the adapter. The switch
+is gone from the code (`harden.rs` keeps the account).
+
+**Whose fault the six minutes were:** mine. I ran a test I had said
+might be fatal on the path that makes the adapter, on the owner's
+working computer, with a request that the service is built to take up
+again after dying, and then did not look at the result for six
+minutes. It belonged in the test machine, or at least with the saved
+request removed first.
+
+**Three faults of the product that it showed:**
+
+1. A service that dies while connecting was restarted and took the
+   connection up again without end. Fixed: it now counts, in a file,
+   the attempts in a row it started and did not live to see end; at the
+   third it stops connecting by itself, leaves the rules as they are,
+   and says so in the status ("The service stopped 3 times in a row
+   while connecting ... Choose Connect to try again, or Disconnect").
+   A Connect from a person, any attempt that ends with the service
+   alive, a Disconnect and `unblock` each start the count afresh.
+2. `unblock` left no line in the log: the set-up program wrote it
+   before opening the log. Fixed.
+3. While it looped, the pipe was there only between deaths, so the tray
+   could not reliably be used to disconnect. Not fixed; the stop at the
+   third death is what makes this short now.
+
+Built; 23 tests pass. Not installed. The stop at the third death has
+not been seen working: it wants a way of dying on purpose in the test
+machine.
