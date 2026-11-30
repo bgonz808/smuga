@@ -69,6 +69,24 @@
     </label>
     <div class="note" id="whatIf"></div>
 
+    <h2>Glitchy: paint a grid</h2>
+    <label>Draw the land as
+      <select id="gridMode">
+        <option value="lines">lines, as the tray does</option>
+        <option value="blocks">blocks</option>
+        <option value="dots">dots, sized by how much land</option>
+        <option value="scan">scanlines</option>
+      </select>
+    </label>
+    <label>A cell is
+      <div class="row"><input id="cell" type="range" min="0" max="8" value="5"><output id="cellOut"></output></div>
+    </label>
+    <label>A cell is land when this much of it is
+      <div class="row"><input id="cover" type="range" min="5" max="95" step="5" value="50"><output id="coverOut"></output></div>
+    </label>
+    <table id="gridBytes"></table>
+    <div class="note" id="gridNote"></div>
+
     <h2>Bytes</h2>
     <table id="bytes"></table>
     <h2>How far from the source</h2>
@@ -175,10 +193,148 @@ const same = (p) => p;
 const REF = {
   land: pathOf(DATA.rings.filter((r) => r.k === "land").map((r) => r.p), true, same),
   water: pathOf(DATA.rings.filter((r) => r.k !== "land").map((r) => r.p), true, same),
+  sea: pathOf(DATA.rings.filter((r) => r.k === "sea").map((r) => r.p), true, same),
   borders: pathOf(DATA.borders.map((l) => l.p), false, same),
   states: pathOf(DATA.states.map((l) => l.p), false, same),
 };
 $("refPoints").textContent = fmt(DATA.rings.reduce((n, r) => n + r.p.length, 0) + DATA.borders.concat(DATA.states).reduce((n, l) => n + l.p.length, 0)) + " points";
+
+// The land painted onto cells of latitude and longitude, from the
+// source's own points: nothing is simplified first. Each cell knows
+// how much of it is land.
+const CELLS = [5, 4, 3, 2, 1.5, 1, 0.75, 0.5, 0.25];
+let grid = null, gridImage = null, gridLakes = null;
+
+// Bytes for a row of 0s and 1s as the distances between its changes,
+// each in one byte (two from 128), and a 0 to end the row.
+function changesBytes(row) {
+  let bytes = 1, last = 0, was = 0;
+  for (let c = 0; c < row.length; c++) {
+    if (row[c] !== was) { bytes += c - last < 128 ? 1 : 2; last = c; was = row[c]; }
+  }
+  return bytes;
+}
+
+function computeGrid() {
+  const cell = CELLS[+$("cell").value], cols = Math.round(360 / cell), rows = Math.ceil((LAT_TOP - LAT_BOTTOM) / cell);
+  // Paint finer than the cells, then count.
+  const fine = Math.max(1, Math.min(8, Math.floor(5760 / cols)));
+  const scratch = document.createElement("canvas");
+  scratch.width = cols * fine;
+  scratch.height = rows * fine;
+  const ctx = scratch.getContext("2d", { willReadFrequently: true });
+  const k = fine / cell;
+  ctx.setTransform(k, 0, 0, -k, 180 * k, LAT_TOP * k);
+  ctx.fillStyle = "#fff";
+  ctx.fill(REF.land);
+  ctx.globalCompositeOperation = "destination-out";
+  ctx.fill($("lakes").checked ? REF.water : REF.sea);
+  const pixels = ctx.getImageData(0, 0, scratch.width, scratch.height).data;
+  const cover = new Float32Array(rows * cols);
+  for (let r = 0; r < rows; r++) {
+    for (let y = 0; y < fine; y++) {
+      let at = ((r * fine + y) * scratch.width) * 4 + 3;
+      for (let c = 0; c < cols; c++) {
+        let sum = 0;
+        for (let x = 0; x < fine; x++, at += 4) sum += pixels[at];
+        cover[r * cols + c] += sum;
+      }
+    }
+  }
+  for (let i = 0; i < cover.length; i++) cover[i] /= 255 * fine * fine;
+
+  const least = +$("cover").value / 100;
+  const mask = new Uint8Array(rows * cols);
+  for (let i = 0; i < mask.length; i++) mask[i] = cover[i] >= least ? 1 : 0;
+
+  // Four ways to keep the cells that are land.
+  let runs = 0, fax = 0;
+  const above = new Uint8Array(cols), changed = new Uint8Array(cols);
+  for (let r = 0; r < rows; r++) {
+    const row = mask.subarray(r * cols, (r + 1) * cols);
+    runs += changesBytes(row);
+    for (let c = 0; c < cols; c++) changed[c] = row[c] ^ above[c];
+    fax += changesBytes(changed);
+    above.set(row);
+  }
+  // A square cut in four again and again: two bits say whether a
+  // square is all sea, all land or mixed; a single cell takes one.
+  const total = new Uint32Array((rows + 1) * (cols + 1));
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      total[(r + 1) * (cols + 1) + c + 1] = mask[r * cols + c] + total[r * (cols + 1) + c + 1] + total[(r + 1) * (cols + 1) + c] - total[r * (cols + 1) + c];
+    }
+  }
+  const landIn = (r0, c0, r1, c1) => {
+    r1 = Math.min(r1, rows); c1 = Math.min(c1, cols);
+    if (r0 >= r1 || c0 >= c1) return [0, 0];
+    return [total[r1 * (cols + 1) + c1] - total[r0 * (cols + 1) + c1] - total[r1 * (cols + 1) + c0] + total[r0 * (cols + 1) + c0], (r1 - r0) * (c1 - c0)];
+  };
+  const tree = (r, c, side) => {
+    const [land, cells] = landIn(r, c, r + side, c + side);
+    if (side === 1) return 1;
+    if (land === 0 || land === cells) return 2;
+    const h = side / 2;
+    return 2 + tree(r, c, h) + tree(r, c + h, h) + tree(r + h, c, h) + tree(r + h, c + h, h);
+  };
+  let side = 1;
+  while (side < Math.max(rows, cols)) side *= 2;
+  // Dots: how much land in four steps, kept as runs of up to 64 cells
+  // of the same step, a byte each.
+  const level = new Uint8Array(rows * cols);
+  let dots = 0, run = 0;
+  for (let i = 0; i < level.length; i++) {
+    level[i] = Math.round(cover[i] * 3);
+    if (i && level[i] === level[i - 1] && run < 64) run++; else { dots++; run = 1; }
+  }
+  grid = {
+    cell, cols, rows, cover, mask, level,
+    landCells: mask.reduce((a, b) => a + b, 0),
+    bytes: { bitmap: Math.ceil(rows * cols / 8), runs, fax, tree: Math.ceil(tree(0, 0, side) / 8), dots },
+  };
+
+  // The picture of it, a few pixels to a cell; the maps stretch it.
+  const mode = $("gridMode").value;
+  const px = Math.max(2, Math.min(12, Math.floor(8192 / cols)));
+  gridImage = document.createElement("canvas");
+  gridImage.width = cols * px;
+  gridImage.height = rows * px;
+  const g = gridImage.getContext("2d");
+  g.fillStyle = LAND;
+  for (let r = 0; r < rows; r++) {
+    if (mode === "dots") {
+      for (let c = 0; c < cols; c++) {
+        const l = level[r * cols + c];
+        if (!l) continue;
+        g.beginPath();
+        g.arc((c + 0.5) * px, (r + 0.5) * px, px / 2 * Math.sqrt(l / 3), 0, 2 * Math.PI);
+        g.fill();
+      }
+      continue;
+    }
+    for (let c = 0; c < cols; c++) {
+      if (!mask[r * cols + c]) continue;
+      let end = c;
+      while (end < cols && mask[r * cols + end]) end++;
+      if (mode === "scan") g.fillRect(c * px, (r + 0.2) * px, (end - c) * px, Math.max(1, 0.6 * px));
+      else g.fillRect(c * px, r * px, (end - c) * px, px);
+      c = end;
+    }
+  }
+
+  gridLakes = $("lakes").checked;
+  const b = grid.bytes;
+  $("gridBytes").innerHTML = `<tr><th>${fmt(cols)} × ${fmt(rows)} cells, ${fmt(grid.landCells)} land</th><th>bytes</th></tr>`
+    + [["a bit a cell", b.bitmap], ["each row: where it changes", b.runs], ["each row: where it differs from the row above", b.fax],
+       ["squares cut in four", b.tree], ["dots: four sizes, in runs", b.dots]]
+      .map(([n, v]) => `<tr><td>${n}</td><td>${fmt(v)}</td></tr>`).join("");
+  gridNote();
+}
+function gridNote() {
+  const vector = result ? result.parts.land.bytes + result.parts.water.bytes : 0;
+  $("gridNote").textContent = `Land and water as lines, with the settings above: ${fmt(vector)} bytes. Borders and states' lines stay lines.`;
+}
+function gridChanged() { labels(); computeGrid(); draw(); }
 
 function compute() {
   const o = options();
@@ -224,6 +380,8 @@ function compute() {
   const c = result.circles.length;
   $("whatIf").innerHTML = (o.circles ? `${fmt(c)} islands as circles: +${fmt(4 * c)} bytes.<br>` : "No circles.<br>")
     + `Shapes' starts as differences from a neighbour: −${fmt(result.starts)} bytes.`;
+  // The grid is painted from the source: only the lakes' tick changes it.
+  if (gridLakes !== $("lakes").checked) computeGrid(); else gridNote();
   draw();
 }
 
@@ -268,9 +426,17 @@ function paint(canvas, p, isRef) {
   const o = options();
   for (const turn of [-360, 0, 360]) {
     ctx.setTransform(sx, 0, 0, -sy, canvas.width / 2 - (view.cx - turn) * sx, canvas.height / 2 + view.cy * sy);
-    ctx.fillStyle = LAND;
-    ctx.fill(p.land);
-    if (!isRef) {
+    const cells = !isRef && $("gridMode").value !== "lines";
+    if (cells) {
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(gridImage, canvas.width / 2 + (-180 - view.cx + turn) * sx, canvas.height / 2 + (view.cy - LAT_TOP) * sy, 360 * sx, grid.rows * grid.cell * sy);
+      ctx.setTransform(sx, 0, 0, -sy, canvas.width / 2 - (view.cx - turn) * sx, canvas.height / 2 + view.cy * sy);
+    } else {
+      ctx.fillStyle = LAND;
+      ctx.fill(p.land);
+    }
+    if (!isRef && !cells) {
       ctx.fillStyle = LAND;
       for (const r of result.circles) {
         // The island's own area, at the middle of its points' box.
@@ -284,8 +450,7 @@ function paint(canvas, p, isRef) {
     ctx.lineWidth = dpr / sx;
     if (states && (isRef || o.countries.size)) { ctx.strokeStyle = STATE; ctx.stroke(p.states); }
     if (isRef || o.borders) { ctx.strokeStyle = BORDER; ctx.stroke(p.borders); }
-    ctx.fillStyle = SEA;
-    ctx.fill(p.water);
+    if (!cells) { ctx.fillStyle = SEA; ctx.fill(p.water); }
     if (!isRef && $("ghost").checked) { ctx.strokeStyle = GHOST; ctx.lineWidth = 0.8 * dpr / sx; ctx.stroke(REF.land); }
   }
   if (!isRef && $("dots").checked) {
@@ -348,6 +513,8 @@ function labels() {
   $("amountOut").textContent = o.method === "vw" ? o.amount.toPrecision(2) + " sq°" : deg(o.amount);
   $("minAreaOut").textContent = o.minArea.toPrecision(2) + " sq°";
   $("circlesOut").textContent = o.circles ? o.circles.toPrecision(2) + " sq°" : "none";
+  $("cellOut").textContent = CELLS[+$("cell").value] + "°";
+  $("coverOut").textContent = $("cover").value + "%";
 }
 $("method").addEventListener("change", () => {
   // Each method starts where it keeps about as many points as the others.
@@ -359,6 +526,8 @@ $("method").addEventListener("change", () => {
 });
 for (const id of ["amount", "minArea", "circles"]) $(id).addEventListener("input", () => { labels(); later(); });
 for (const id of ["grid", "split", "lakes", "borders"]) $(id).addEventListener("change", later);
+$("gridMode").addEventListener("change", gridChanged);
+for (const id of ["cell", "cover"]) $(id).addEventListener("input", gridChanged);
 $("countries").addEventListener("change", later);
 for (const id of ["ghost", "dots", "gate"]) $(id).addEventListener("change", draw);
 $("past8").addEventListener("change", () => { settle(); draw(); });

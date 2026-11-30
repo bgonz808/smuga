@@ -3343,3 +3343,27 @@ Checked in Chrome: it draws; Douglas-Peucker at 0.125° reads 18,330
 bytes and Visvalingam-Whyatt's worst distance 1.524°, as measured by
 the scripts above; circles down to 0.05 square degrees are 272 and
 1,088 bytes.
+
+**The lab also paints a grid** (asked: "fun glitchy ways to make the
+map simpler ... the shapes can paint parts of a grid, the grid from
+latitude and longitude in the current projection"). The source's own
+shapes, not simplified, are painted onto cells of latitude and
+longitude, and each cell knows how much of it is land. Drawn as
+blocks, as dots sized by the land in the cell, or as scanlines;
+borders and states' lines stay lines over it. Bytes for the cells
+that are at least half land, four ways of keeping them:
+
+| Cell | Cells | A bit each | Each row's changes | Each row against the one above | Squares cut in four |
+|---|---|---|---|---|---|
+| 1° | 360 × 142 | 6,390 | 1,848 | 2,547 | 1,563 |
+| 0.75° | 480 × 190 | 11,400 | 2,739 | 3,770 | 2,386 |
+| 0.5° | 720 × 284 | 25,560 | 4,839 | 6,563 | 4,180 |
+| 0.25° | 1,440 × 568 | 102,240 | 12,613 | 16,595 | 11,044 |
+
+Land and water as lines are 9,696 bytes, true to 0.125°. A grid that
+fine would be far larger than its lines: the lines' bytes grow with
+the length of the coast, the grid's with the coast's length times how
+finely it is cut. Coarse, a grid is small: the world in 1° cells is
+1.6 KB. (The row-against-the-row-above form is a plain difference; a
+fax machine's coding of the same idea places each change relative to
+the change above it and would do better. Not tried.)
