@@ -5,7 +5,7 @@
 #   ./build.sh winhttp     the service on Windows' HTTP client, the set-up
 #                          program and the tray
 #   ./build.sh             the service on its own HTTP and TLS, and the tray
-#   ./build.sh test [name] the service's tests
+#   ./build.sh test [name] the tests of all four programs
 #   ./build.sh fetch       download the crates in the lock file
 #   ./build.sh bloat [fn]  where the service's bytes are
 #
@@ -139,6 +139,7 @@ test)
     # tests in those files run above).
     cargo test "${paths[@]}" --locked --offline --target $triple -p smuga-setup -- --nocapture "${@:2}"
     cargo test "${paths[@]}" --locked --offline --target $triple -p smuga-cli -- --nocapture "${@:2}"
+    cargo test "${paths[@]}" --locked --offline --target $triple -p smuga-tray -- --nocapture "${@:2}"
     ;;
 winhttp)
     cargo auditable build "${paths[@]}" "${std[@]}" --locked --offline --release --target $triple -p smuga-tray

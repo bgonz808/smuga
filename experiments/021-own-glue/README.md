@@ -3023,3 +3023,87 @@ used (4,427 points north of 58° S). The outline in the program now is
 So this source is used up at about 9 KB: beyond that, more zoom shows
 no more coast. Finer needs the 1:50m data, and borders the boundary
 lines; neither is on this computer.
+
+## The map: a finer coast, borders, zoom to 8x (2026-11-29)
+
+Asked for: borders, more detail, slightly more zoom. The data is
+Natural Earth's 1:50m land and land borders, public domain, fetched
+from nvkelso/natural-earth-vector at release v5.1.2 (commit
+`f1890d9f`) into `third_party/natural-earth/`, which is not committed.
+The 1:110m land file fetched from the same commit is byte for byte the
+one already there, so the earlier outline has the same origin.
+
+| File | Bytes | SHA-256 |
+|---|---|---|
+| `ne_50m_land.geojson` | 1,636,166 | `e874b27a...2f9826b` |
+| `ne_50m_admin_0_boundary_lines_land.geojson` | 760,189 | `2faac4f6...147fa48` |
+
+`scripts/make_map.py` checks both hashes in full and makes
+`harness/tray/src/land.bin`; `scripts/preview_map.py` draws that file
+to a PNG, which is how the choices below were looked at.
+
+**What was measured, and what was chosen.** Land of at least a quarter
+of a square degree, with borders, simplified to within an eighth of a
+degree unless said:
+
+| Source | Grid | Bytes |
+|---|---|---|
+| 1:110m land alone, as before | half a degree | 2,438 |
+| 1:50m, simplified to a quarter of a degree | half a degree | about 8,900 |
+| 1:50m | a quarter of a degree | 12,330 |
+| **1:50m** | **an eighth of a degree** | **15,923** |
+| 1:50m, simplified to 0.09 of a degree | an eighth of a degree | 17,874 |
+
+The quarter-degree grid was 3.6 KB less and looked blocky at 8x:
+Denmark's islands and the Philippines came out as rectangles, because
+shapes that small were moved onto grid points too far apart. The
+eighth-degree grid has the same number of points, placed better.
+
+What makes it small:
+
+- **A step is one byte** when both of its differences are within 7
+  grid points, which most are; otherwise three. Two bytes always, as
+  before, would be 22 KB.
+- **Borders are joined end to end.** Natural Earth has a line per pair
+  of countries, 389 here, and each costs a header; joined they are 168.
+- **Small land is left out:** under a quarter of a square degree it is
+  smaller, at 8x, than the dot of a city drawn on it. 204 rings of the
+  source's 1,421 remain. Singapore, Malta, Bahrain and Bermuda are
+  therefore dots on the sea.
+- **Nothing south of 58° S**, which the map does not show.
+
+What keeps it right:
+
+- **A border ends on its coast.** A border's end within a tenth of a
+  degree of a point of a coast is moved onto that point, and the point
+  is kept whatever the simplification: 165 ends. Without this the two
+  were simplified apart and borders stopped short of the sea or ran
+  into it.
+- **A border on land left out is left out:** 4 lines.
+- **The Caspian** is the one inland sea in the land file; it is drawn
+  as sea over the land. Lakes are another Natural Earth file, not
+  fetched: the Great Lakes are land here, as they were.
+- **Disputed borders** (35 of the source's lines are marked disputed,
+  indefinite or a line of control) are drawn like any other. Natural
+  Earth draws who controls what; the map says nothing more than that.
+
+**Zoom stops at 8x**, twice what it was. An eighth of a degree is then
+a pixel and a half at 96 dots per inch, and three on a screen scaled to
+200%. The old outline was simplified to 0.6 of a degree, nearly four
+pixels at its 4x, so by the old standard this data would bear 16x; it
+would look as angular there as the old one did at 4x. Borders are a
+pixel wide in a colour between land and sea, at every zoom.
+
+The tray is 495,104 bytes, 14 KB more; one more import,
+`gdi32.dll!Polyline`. The tray's tests now run with `./build.sh test`:
+the outline read in Rust has the shapes and points the script counted
+(204, 1 and 168 shapes; 7,332, 61 and 2,624 points), and a file cut
+short anywhere is read as far as it goes.
+
+**Seen only as the preview script draws it, not in the tray's window.
+Not installed.**
+
+- [ ] in the tray: the world view with borders; 8x over Europe and
+      south-east Asia; dragging at 8x stays smooth
+- [ ] whether borders at the world view crowd Europe under the
+      country codes

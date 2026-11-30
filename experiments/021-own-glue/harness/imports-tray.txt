@@ -32,6 +32,7 @@ gdi32.dll!IntersectClipRect
 gdi32.dll!LineTo
 gdi32.dll!MoveToEx
 gdi32.dll!Polygon
+gdi32.dll!Polyline
 gdi32.dll!RoundRect
 gdi32.dll!SelectClipRgn
 gdi32.dll!SelectObject

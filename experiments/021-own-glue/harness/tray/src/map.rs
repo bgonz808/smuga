@@ -4,7 +4,7 @@
 //!                  first, in a list placed beside the radius, not on it
 //!   double-click   on or near a dot: connect to that city
 //!   wheel, pinch   zoom about the pointer (a touchpad pinch arrives as
-//!                  Ctrl plus wheel), up to 4x
+//!                  Ctrl plus wheel), up to 8x
 //!   drag           pan; east and west wrap around
 //!   typing         find: places whose name holds what is typed are
 //!                  ringed; Enter goes to the first; Backspace, Esc
@@ -18,9 +18,13 @@
 //! for the radius is the true shape on this projection: it widens toward
 //! the poles and wraps from one edge of the map to the other.
 //!
-//! The land outline is `land.bin`, 2.4 KB, made by scripts/make_map.py
-//! from Natural Earth's public-domain 1:110m data. It is on a half-degree
-//! grid, which is why zoom stops at 4x.
+//! The coasts and borders are `land.bin`, 16 KB, made by
+//! scripts/make_map.py from Natural Earth's public-domain 1:50m data.
+//! They are true to an eighth of a degree, which at 8x is a pixel and
+//! a half at 96 dots per inch and three on a screen scaled to 200%:
+//! zooming much further would show the simplification, not more coast.
+//! Every border Natural Earth has is drawn alike, the disputed ones
+//! too: the map takes no side.
 
 use std::sync::{
     atomic::{AtomicBool, AtomicPtr, Ordering},
@@ -56,7 +60,7 @@ const MENU_LIMIT: usize = 14;
 const HOVER_PIXELS: f64 = 7.0;
 /// How near a dot a double-click must land, at 96 dots per inch.
 const REACH_PIXELS: f64 = 10.0;
-const MAX_ZOOM: f64 = 4.0;
+const MAX_ZOOM: f64 = 8.0;
 /// City names are drawn from this zoom up.
 const LABEL_ZOOM: f64 = 2.5;
 const CLICK_TIMER: usize = 1;
@@ -66,6 +70,7 @@ const fn rgb(r: u8, g: u8, b: u8) -> u32 {
 }
 const SEA: u32 = rgb(22, 30, 42);
 const LAND: u32 = rgb(66, 80, 94);
+const BORDER: u32 = rgb(40, 50, 64);
 const CITY: u32 = rgb(120, 190, 255);
 const HERE: u32 = rgb(60, 200, 90);
 const RING: u32 = rgb(255, 200, 60);
@@ -193,30 +198,72 @@ static REGISTERED: AtomicBool = AtomicBool::new(false);
 /// Set while our own menu is open, so losing focus to it does not close the map.
 static IN_MENU: AtomicBool = AtomicBool::new(false);
 
-/// Rings of (longitude, latitude), decoded once from `land.bin`.
-fn land() -> &'static Vec<Vec<(f64, f64)>> {
-    static LAND_RINGS: OnceLock<Vec<Vec<(f64, f64)>>> = OnceLock::new();
-    LAND_RINGS.get_or_init(|| {
-        let data: &[u8] = include_bytes!("land.bin");
-        let u16_at = |o: usize| data.get(o..o + 2).map(|b| u16::from_le_bytes([b[0], b[1]]));
-        let mut rings = Vec::new();
-        let mut o = 2;
-        for _ in 0..u16_at(0).unwrap_or(0) {
-            let (Some(n), Some(x), Some(y)) = (u16_at(o), u16_at(o + 2), u16_at(o + 4)) else { break };
-            o += 6;
-            let (mut x, mut y) = (i32::from(x), i32::from(y));
-            let mut ring = vec![(f64::from(x) / 2.0 - 180.0, 90.0 - f64::from(y) / 2.0)];
-            for _ in 1..n {
-                let Some(d) = data.get(o..o + 2) else { break };
-                o += 2;
-                x += i32::from(d[0] as i8);
-                y += i32::from(d[1] as i8);
-                ring.push((f64::from(x) / 2.0 - 180.0, 90.0 - f64::from(y) / 2.0));
-            }
-            rings.push(ring);
-        }
-        rings
+/// The outline, as (longitude, latitude) points.
+struct Outline {
+    /// Closed rings, filled.
+    land: Vec<Vec<(f64, f64)>>,
+    /// Closed rings filled as sea over the land: the Caspian.
+    seas: Vec<Vec<(f64, f64)>>,
+    /// Open lines.
+    borders: Vec<Vec<(f64, f64)>>,
+}
+
+/// Decoded once from `land.bin`; scripts/make_map.py has the format.
+fn coasts() -> &'static Outline {
+    static OUTLINE: OnceLock<Outline> = OnceLock::new();
+    OUTLINE.get_or_init(|| {
+        let mut sections = shapes(include_bytes!("land.bin")).into_iter();
+        let mut next = || sections.next().unwrap_or_default();
+        Outline { land: next(), seas: next(), borders: next() }
     })
+}
+
+/// The sections of an outline file. A file cut short gives what came
+/// before the cut; nothing is read past its end.
+fn shapes(data: &[u8]) -> Vec<Vec<Vec<(f64, f64)>>> {
+    let mut sections = Vec::new();
+    let Some(&grid) = data.first() else { return sections };
+    let grid = f64::from(grid.max(1));
+    let place = |x: i32, y: i32| (f64::from(x) / grid - 180.0, 90.0 - f64::from(y) / grid);
+    let mut o = 1;
+    let u16_at = |o: usize| data.get(o..o + 2).map(|b| i32::from(u16::from_le_bytes([b[0], b[1]])));
+    'file: while let Some(count) = u16_at(o) {
+        o += 2;
+        let mut section = Vec::new();
+        for _ in 0..count {
+            // The point count: seven bits to a byte, the low ones first.
+            let (mut n, mut shift) = (0usize, 0);
+            loop {
+                let Some(&b) = data.get(o) else { break 'file };
+                o += 1;
+                n |= usize::from(b & 0x7f) << shift;
+                shift += 7;
+                if b < 0x80 || shift > 14 {
+                    break;
+                }
+            }
+            let (Some(mut x), Some(mut y)) = (u16_at(o), u16_at(o + 2)) else { break 'file };
+            o += 4;
+            let mut shape = vec![place(x, y)];
+            for _ in 1..n {
+                let Some(&b) = data.get(o) else { break 'file };
+                o += 1;
+                let (dx, dy) = if b == 0 {
+                    let Some(d) = data.get(o..o + 2) else { break 'file };
+                    o += 2;
+                    (i32::from(d[0] as i8), i32::from(d[1] as i8))
+                } else {
+                    (i32::from(b >> 4) - 8, i32::from(b & 15) - 8)
+                };
+                x += dx;
+                y += dy;
+                shape.push(place(x, y));
+            }
+            section.push(shape);
+        }
+        sections.push(section);
+    }
+    sections
 }
 
 /// Great-circle distance (haversine). Correct across the 180th meridian
@@ -309,22 +356,43 @@ unsafe fn draw(hdc: HDC) {
     let old_brush = SelectObject(hdc, land_brush);
     let (sx, sy) = view.per_degree();
     let (mid_x, mid_y) = (f64::from(view.w) / 2.0, f64::from(view.h) / 2.0);
-    // The world repeats east and west: draw each ring where it falls and
-    // one turn either side, and let the window clip.
-    for ring in land() {
-        for turn in [-360.0, 0.0, 360.0] {
-            let points: Vec<POINT> = ring
-                .iter()
-                .map(|&(lon, lat)| POINT {
-                    x: (mid_x + (lon - view.cx + turn) * sx).round() as i32,
-                    y: (mid_y + (view.cy - lat) * sy).round() as i32,
-                })
-                .collect();
-            if points.iter().any(|p| p.x >= 0 && p.x < view.w) || points.iter().any(|p| p.x < 0) && points.iter().any(|p| p.x >= view.w) {
-                Polygon(hdc, points.as_ptr(), points.len() as i32);
+    // The world repeats east and west: draw each shape where it falls
+    // and one turn either side, and let the window clip. A shape is
+    // drawn if a point of it is in the window, or it spans the window.
+    let placed = |shape: &[(f64, f64)], turn: f64| -> Option<Vec<POINT>> {
+        let points: Vec<POINT> = shape
+            .iter()
+            .map(|&(lon, lat)| POINT {
+                x: (mid_x + (lon - view.cx + turn) * sx).round() as i32,
+                y: (mid_y + (view.cy - lat) * sy).round() as i32,
+            })
+            .collect();
+        let seen = points.iter().any(|p| p.x >= 0 && p.x < view.w)
+            || points.iter().any(|p| p.x < 0) && points.iter().any(|p| p.x >= view.w);
+        seen.then_some(points)
+    };
+    let coasts = coasts();
+    let sea_brush = CreateSolidBrush(SEA);
+    for (rings, brush) in [(&coasts.land, land_brush), (&coasts.seas, sea_brush)] {
+        SelectObject(hdc, brush);
+        for ring in rings {
+            for turn in [-360.0, 0.0, 360.0] {
+                if let Some(points) = placed(ring, turn) {
+                    Polygon(hdc, points.as_ptr(), points.len() as i32);
+                }
             }
         }
     }
+    let border_pen = CreatePen(PS_SOLID, 1, BORDER);
+    SelectObject(hdc, border_pen);
+    for border in &coasts.borders {
+        for turn in [-360.0, 0.0, 360.0] {
+            if let Some(points) = placed(border, turn) {
+                Polyline(hdc, points.as_ptr(), points.len() as i32);
+            }
+        }
+    }
+    SelectObject(hdc, null_pen);
 
     let small = view.pixels(if view.zoom >= 2.0 { 3.0 } else { 2.0 });
     let city_brush = CreateSolidBrush(CITY);
@@ -455,7 +523,7 @@ unsafe fn draw(hdc: HDC) {
     SelectObject(hdc, old_font);
     SelectObject(hdc, old_brush);
     SelectObject(hdc, old_pen);
-    for object in [land_brush, city_brush, here_brush, hover_brush] {
+    for object in [land_brush, sea_brush, border_pen, city_brush, here_brush, hover_brush] {
         DeleteObject(object);
     }
     DeleteObject(ring_pen);
@@ -839,5 +907,37 @@ pub(crate) fn show() {
         WINDOW.store(hwnd, Ordering::Relaxed);
         ShowWindow(hwnd, SW_SHOW);
         SetForegroundWindow(hwnd);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_outline_is_read_whole() {
+        let outline = coasts();
+        // What scripts/make_map.py printed when it made the file.
+        assert_eq!((outline.land.len(), outline.seas.len(), outline.borders.len()), (204, 1, 168));
+        let points = |shapes: &Vec<Vec<(f64, f64)>>| shapes.iter().map(Vec::len).sum::<usize>();
+        assert_eq!((points(&outline.land), points(&outline.seas), points(&outline.borders)), (7332, 61, 2624));
+        for shape in outline.land.iter().chain(&outline.seas).chain(&outline.borders) {
+            for &(lon, lat) in shape {
+                assert!((-180.0..=180.0).contains(&lon) && (LAT_BOTTOM - 10.0..=90.0).contains(&lat), "{lon} {lat}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_outline_cut_short_is_read_as_far_as_it_goes() {
+        let data: &[u8] = include_bytes!("land.bin");
+        for cut in (0..data.len()).step_by(7) {
+            let sections = shapes(&data[..cut]);
+            assert!(sections.len() <= 3);
+        }
+        // Nonsense: every byte the same.
+        for byte in [0u8, 0x7f, 0x80, 0xff] {
+            let _ = shapes(&vec![byte; 4096]);
+        }
     }
 }
