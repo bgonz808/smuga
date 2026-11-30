@@ -3107,3 +3107,79 @@ Not installed.**
       south-east Asia; dragging at 8x stays smooth
 - [ ] whether borders at the world view crowd Europe under the
       country codes
+
+## The map: lakes, states' lines once zoomed in; two simplifiers compared (2026-11-30)
+
+Installed first: `d3c9df2` (the finer coast and borders).
+
+Asked for: lakes and states' lines, the latter only at some zooms; and
+Visvalingam-Whyatt tried against Douglas-Peucker. Two more Natural
+Earth files, same release and commit as before, into
+`third_party/natural-earth/`; `scripts/make_map.py` checks both hashes
+in full:
+
+| File | Bytes | SHA-256 |
+|---|---|---|
+| `ne_50m_lakes.geojson` | 876,018 | `d350b759...df9378a52` |
+| `ne_50m_admin_1_states_provinces_lines.geojson` | 882,513 | `72cca93c...73f0fdcf` |
+
+(The 1:110m states' file was fetched too and is not used: it has the
+United States alone.)
+
+**Lakes:** the 88 of the file's 412 that are at least a quarter of a
+square degree, the rule the land already had. With the Caspian they
+are one section, "water", drawn as sea after the lines, so a border or
+a state's line that crosses a lake is covered by it. 1,863 bytes.
+
+**States' lines:** the 1:50m file has nine countries and no others.
+Kept: the seven where Nord has servers (Australia, Brazil, Canada,
+India, Indonesia, South Africa, the United States), 2,484 bytes. Left
+out: China and Russia, 876 and 2,104 bytes; `STATE_COUNTRIES` in the
+script is the list. Each country alone:
+
+| Country | Bytes | | Country | Bytes |
+|---|---|---|---|---|
+| United States | 717 | | Indonesia | 224 |
+| India | 572 | | Canada | 193 |
+| Brazil | 536 | | South Africa | 155 |
+| Australia | 99 | | | |
+
+They are drawn from 2.5x up, where cities' names appear, in a colour
+nearer the land's than a border's. A state's line ends on a point of
+the coast or of the border it meets, as borders do on coasts (150
+ends), and the border keeps that point through its simplification.
+
+The file's `ADM0_A3` has India's and Indonesia's codes exchanged
+(66 lines marked IDN whose `ADM0_NAME` is India, 31 the other way);
+the script goes by the name.
+
+**The two simplifiers,** on everything (all nine countries' states),
+set to keep about the same number of points:
+
+| | Douglas-Peucker, 0.125° | Visvalingam-Whyatt, 0.04 sq° |
+|---|---|---|
+| points kept, of 85,336 | 14,690 | 14,817 |
+| bytes | 23,217 | 22,163 |
+| a source point's distance from the result: mean | 0.032° | 0.046° |
+| 95% within | 0.095° | 0.160° |
+| 99% within | 0.116° | 0.388° |
+| worst | 0.125° | 1.524° |
+| source points further than 0.125° | 0 | 6,319 |
+
+Drawn side by side at 8x (Scandinavia, the Great Lakes, the
+Philippines) they are hard to tell apart; Visvalingam's is slightly
+rounder and 1 KB smaller, because its points are more evenly spaced
+and more steps fit one byte. But it gets there by removing narrow
+things whole (a thin peninsula or inlet has little area), and a city
+on one would then be drawn in the sea. Douglas-Peucker cannot move
+the coast more than the tolerance. **Kept: Douglas-Peucker.** The
+other is in the script: `make_map.py <folder> <out> vw 0.04`.
+
+The map data is now 20,224 bytes (12,666 points), 4,301 more; the
+tray 500,224 bytes, 5 KB more. No new imports. Tests pass, the
+outline's with the new counts.
+
+**Seen only as the preview script draws it. Not installed.**
+
+- [ ] in the tray: the Great Lakes at any zoom; states' lines
+      appearing at 2.5x and gone below it

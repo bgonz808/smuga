@@ -18,8 +18,10 @@
 //! for the radius is the true shape on this projection: it widens toward
 //! the poles and wraps from one edge of the map to the other.
 //!
-//! The coasts and borders are `land.bin`, 16 KB, made by
-//! scripts/make_map.py from Natural Earth's public-domain 1:50m data.
+//! The coasts, lakes, borders and states' lines are `land.bin`, 20 KB,
+//! made by scripts/make_map.py from Natural Earth's public-domain 1:50m
+//! data. States' lines are those of seven large countries with servers,
+//! which is what that data has, and are drawn once zoomed in.
 //! They are true to an eighth of a degree, which at 8x is a pixel and
 //! a half at 96 dots per inch and three on a screen scaled to 200%:
 //! zooming much further would show the simplification, not more coast.
@@ -63,6 +65,9 @@ const REACH_PIXELS: f64 = 10.0;
 const MAX_ZOOM: f64 = 8.0;
 /// City names are drawn from this zoom up.
 const LABEL_ZOOM: f64 = 2.5;
+/// States' lines are drawn from this zoom up: at the whole world they
+/// would only darken the countries that have them.
+const STATE_ZOOM: f64 = LABEL_ZOOM;
 const CLICK_TIMER: usize = 1;
 
 const fn rgb(r: u8, g: u8, b: u8) -> u32 {
@@ -71,6 +76,8 @@ const fn rgb(r: u8, g: u8, b: u8) -> u32 {
 const SEA: u32 = rgb(22, 30, 42);
 const LAND: u32 = rgb(66, 80, 94);
 const BORDER: u32 = rgb(40, 50, 64);
+/// Fainter than a border: nearer the land's colour.
+const STATE_LINE: u32 = rgb(54, 66, 80);
 const CITY: u32 = rgb(120, 190, 255);
 const HERE: u32 = rgb(60, 200, 90);
 const RING: u32 = rgb(255, 200, 60);
@@ -202,10 +209,13 @@ static IN_MENU: AtomicBool = AtomicBool::new(false);
 struct Outline {
     /// Closed rings, filled.
     land: Vec<Vec<(f64, f64)>>,
-    /// Closed rings filled as sea over the land: the Caspian.
-    seas: Vec<Vec<(f64, f64)>>,
-    /// Open lines.
+    /// Closed rings filled as sea over the land and the lines that
+    /// cross it: the Caspian, and lakes.
+    water: Vec<Vec<(f64, f64)>>,
+    /// Open lines, between countries.
     borders: Vec<Vec<(f64, f64)>>,
+    /// Open lines, between the states of some large countries.
+    states: Vec<Vec<(f64, f64)>>,
 }
 
 /// Decoded once from `land.bin`; scripts/make_map.py has the format.
@@ -214,7 +224,7 @@ fn coasts() -> &'static Outline {
     OUTLINE.get_or_init(|| {
         let mut sections = shapes(include_bytes!("land.bin")).into_iter();
         let mut next = || sections.next().unwrap_or_default();
-        Outline { land: next(), seas: next(), borders: next() }
+        Outline { land: next(), water: next(), borders: next(), states: next() }
     })
 }
 
@@ -372,9 +382,7 @@ unsafe fn draw(hdc: HDC) {
         seen.then_some(points)
     };
     let coasts = coasts();
-    let sea_brush = CreateSolidBrush(SEA);
-    for (rings, brush) in [(&coasts.land, land_brush), (&coasts.seas, sea_brush)] {
-        SelectObject(hdc, brush);
+    let filled = |rings: &[Vec<(f64, f64)>]| {
         for ring in rings {
             for turn in [-360.0, 0.0, 360.0] {
                 if let Some(points) = placed(ring, turn) {
@@ -382,17 +390,31 @@ unsafe fn draw(hdc: HDC) {
                 }
             }
         }
+    };
+    let lined = |lines: &[Vec<(f64, f64)>]| {
+        for line in lines {
+            for turn in [-360.0, 0.0, 360.0] {
+                if let Some(points) = placed(line, turn) {
+                    Polyline(hdc, points.as_ptr(), points.len() as i32);
+                }
+            }
+        }
+    };
+    // Land; the lines on it, states' only once zoomed in; then water,
+    // which covers the lines that cross a lake.
+    filled(&coasts.land);
+    let state_pen = CreatePen(PS_SOLID, 1, STATE_LINE);
+    if view.zoom >= STATE_ZOOM {
+        SelectObject(hdc, state_pen);
+        lined(&coasts.states);
     }
     let border_pen = CreatePen(PS_SOLID, 1, BORDER);
     SelectObject(hdc, border_pen);
-    for border in &coasts.borders {
-        for turn in [-360.0, 0.0, 360.0] {
-            if let Some(points) = placed(border, turn) {
-                Polyline(hdc, points.as_ptr(), points.len() as i32);
-            }
-        }
-    }
+    lined(&coasts.borders);
     SelectObject(hdc, null_pen);
+    let sea_brush = CreateSolidBrush(SEA);
+    SelectObject(hdc, sea_brush);
+    filled(&coasts.water);
 
     let small = view.pixels(if view.zoom >= 2.0 { 3.0 } else { 2.0 });
     let city_brush = CreateSolidBrush(CITY);
@@ -523,7 +545,7 @@ unsafe fn draw(hdc: HDC) {
     SelectObject(hdc, old_font);
     SelectObject(hdc, old_brush);
     SelectObject(hdc, old_pen);
-    for object in [land_brush, sea_brush, border_pen, city_brush, here_brush, hover_brush] {
+    for object in [land_brush, sea_brush, border_pen, state_pen, city_brush, here_brush, hover_brush] {
         DeleteObject(object);
     }
     DeleteObject(ring_pen);
@@ -918,10 +940,10 @@ mod tests {
     fn the_outline_is_read_whole() {
         let outline = coasts();
         // What scripts/make_map.py printed when it made the file.
-        assert_eq!((outline.land.len(), outline.seas.len(), outline.borders.len()), (204, 1, 168));
-        let points = |shapes: &Vec<Vec<(f64, f64)>>| shapes.iter().map(Vec::len).sum::<usize>();
-        assert_eq!((points(&outline.land), points(&outline.seas), points(&outline.borders)), (7332, 61, 2624));
-        for shape in outline.land.iter().chain(&outline.seas).chain(&outline.borders) {
+        let all = [&outline.land, &outline.water, &outline.borders, &outline.states];
+        assert_eq!(all.map(Vec::len), [204, 89, 168, 153]);
+        assert_eq!(all.map(|shapes| shapes.iter().map(Vec::len).sum::<usize>()), [7367, 1221, 2654, 1424]);
+        for shape in all.into_iter().flatten() {
             for &(lon, lat) in shape {
                 assert!((-180.0..=180.0).contains(&lon) && (LAT_BOTTOM - 10.0..=90.0).contains(&lat), "{lon} {lat}");
             }
@@ -933,7 +955,7 @@ mod tests {
         let data: &[u8] = include_bytes!("land.bin");
         for cut in (0..data.len()).step_by(7) {
             let sections = shapes(&data[..cut]);
-            assert!(sections.len() <= 3);
+            assert!(sections.len() <= 4);
         }
         // Nonsense: every byte the same.
         for byte in [0u8, 0x7f, 0x80, 0xff] {

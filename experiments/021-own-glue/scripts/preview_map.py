@@ -12,13 +12,15 @@ import zlib
 
 W, H = 560, 222
 LAT_TOP, LAT_BOTTOM = 84.0, -58.0
-SEA, LAND, BORDER = (22, 30, 42), (66, 80, 94), (40, 50, 64)
+SEA, LAND, BORDER, STATE = (22, 30, 42), (66, 80, 94), (40, 50, 64), (54, 66, 80)
+# States' lines are drawn from this zoom up, as in map.rs.
+STATE_ZOOM = 2.5
 
 
 def sections(data):
     grid, o = data[0], 1
     out = []
-    for _ in range(3):
+    while o < len(data):
         (count,) = struct.unpack_from("<H", data, o)
         o += 2
         shapes = []
@@ -54,7 +56,7 @@ def sections(data):
 def main(source, out, lon=0.0, lat=(LAT_TOP + LAT_BOTTOM) / 2, zoom=1.0, scale=1.0):
     w, h = round(W * scale), round(H * scale)
     sx, sy = w / 360.0 * zoom, h / (LAT_TOP - LAT_BOTTOM) * zoom
-    land, seas, borders = sections(open(source, "rb").read())
+    land, seas, borders, states = sections(open(source, "rb").read())
     rows = [bytearray(bytes(SEA) * w) for _ in range(h)]
 
     def place(shape, turn):
@@ -88,10 +90,13 @@ def main(source, out, lon=0.0, lat=(LAT_TOP + LAT_BOTTOM) / 2, zoom=1.0, scale=1
         for ring in land:
             fill(place(ring, turn), LAND)
     for turn in (-360.0, 0.0, 360.0):
-        for ring in seas:
-            fill(place(ring, turn), SEA)
+        for state in states if zoom >= STATE_ZOOM else ():
+            line(place(state, turn), STATE)
         for border in borders:
             line(place(border, turn), BORDER)
+    for turn in (-360.0, 0.0, 360.0):
+        for ring in seas:
+            fill(place(ring, turn), SEA)
 
     def chunk(kind, body):
         return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
