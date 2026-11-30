@@ -3303,3 +3303,43 @@ shapes, 2,456 bytes as two 16-bit numbers each. In 23 bits (the grid
 needs 12 and 11): 1,842. As differences from the shape before, each
 shape following its nearest neighbour: 1,433, which is 1,023 less and
 loses nothing. Not built; it changes the reader.
+
+## The map lab: the simplification and its bytes, live (2026-11-30)
+
+Asked for: an interactive version of the simplifications and their
+bytes, with the real map and the reference one above the other.
+
+    python -I -B scripts/map_lab.py ../../third_party/natural-earth built/map-lab/index.html
+
+writes one page, 2.6 MB, which is opened as a file: it holds Natural
+Earth's points and fetches nothing. It is made where it is wanted and
+not kept in the repository.
+
+- **Top:** smuga's map as the tray reads it back from the bytes.
+  **Bottom:** Natural Earth's 1:50m, every point (111,085). They zoom
+  and move as one, to the tray's 8x or, ticked, past it.
+- **Settings:** the method (fewest bytes, Douglas-Peucker,
+  Visvalingam-Whyatt) and its amount, the grid, the smallest land and
+  lake kept, steps split or not, lakes, borders, and each country's
+  states' lines.
+- **Shown for each choice:** the bytes, in all and by section, by
+  headers and by kind of step, and against what the tray has now; how
+  far the source's points are from the result (mean, 95%, 99%, worst,
+  in degrees and in pixels at 8x).
+- **The two things not built** can be tried: land left out brought
+  back as circles (drawn, and their bytes), and what cheaper starting
+  points would save.
+- **To look closer:** the source's coast over the map in orange; the
+  map's own points.
+
+`scripts/map_lab.js` is the simplifiers and the format again, in
+JavaScript, in the same order as `make_map.py`. `map_lab.py` runs it
+under node with `make_map.py`'s settings and refuses to write the page
+unless each section comes to `make_map.py`'s bytes: 8,282, 1,414,
+3,490 and 2,120, 15,307 in all. Python rounds a half to the even
+number and JavaScript rounds it up; the page rounds as Python does.
+
+Checked in Chrome: it draws; Douglas-Peucker at 0.125° reads 18,330
+bytes and Visvalingam-Whyatt's worst distance 1.524°, as measured by
+the scripts above; circles down to 0.05 square degrees are 272 and
+1,088 bytes.

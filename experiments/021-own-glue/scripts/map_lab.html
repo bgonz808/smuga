@@ -1,0 +1,386 @@
+<!doctype html>
+<!-- The template of the map lab. scripts/map_lab.py puts map_lab.js and
+     Natural Earth's points into it and writes the page; nothing here
+     is fetched from anywhere when the page is open. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>smuga: the map's simplification and bytes</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; background: #10151c; color: #d5dde6; font: 13px/1.4 "Segoe UI", system-ui, sans-serif; }
+  #page { display: grid; grid-template-columns: 330px 1fr; gap: 14px; padding: 12px; }
+  h1 { font-size: 15px; margin: 0 0 8px; }
+  h2 { font-size: 12px; margin: 14px 0 4px; color: #8fa3b8; text-transform: uppercase; letter-spacing: .06em; }
+  label { display: block; margin: 5px 0; }
+  .row { display: flex; align-items: center; gap: 8px; }
+  .row input[type=range] { flex: 1; }
+  .row output { width: 74px; text-align: right; font-variant-numeric: tabular-nums; }
+  select, button { background: #1c2530; color: inherit; border: 1px solid #34424f; border-radius: 4px; padding: 3px 6px; font: inherit; }
+  button { cursor: pointer; }
+  table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+  td, th { padding: 2px 4px; text-align: right; }
+  td:first-child, th:first-child { text-align: left; }
+  th { color: #8fa3b8; font-weight: 400; }
+  #total { font-size: 26px; font-weight: 600; }
+  .note { color: #8fa3b8; }
+  .warn { color: #e8b468; }
+  canvas { display: block; background: #161e2a; border-radius: 4px; cursor: grab; }
+  .cap { display: flex; justify-content: space-between; margin: 0 0 4px; }
+  .cap b { font-weight: 600; }
+  #maps > div { margin-bottom: 12px; }
+  .countries label { display: inline-block; margin-right: 10px; }
+</style>
+</head>
+<body>
+<div id="page">
+  <div id="side">
+    <h1>The map's simplification and bytes</h1>
+    <div><span id="total">-</span> bytes <span class="note" id="took"></span></div>
+    <div class="note" id="versus"></div>
+
+    <h2>Simplify</h2>
+    <label>Method
+      <select id="method">
+        <option value="fewest">fewest bytes within a distance</option>
+        <option value="dp">Douglas-Peucker (a distance)</option>
+        <option value="vw">Visvalingam-Whyatt (an area)</option>
+      </select>
+    </label>
+    <label><span id="amountName">No point further than</span>
+      <div class="row"><input id="amount" type="range" min="4" max="200" value="25"><output id="amountOut"></output></div>
+    </label>
+    <label>Grid, points to a degree
+      <select id="grid"><option>2</option><option>4</option><option selected>8</option><option>16</option></select>
+    </label>
+    <label>Leave out land and lakes smaller than
+      <div class="row"><input id="minArea" type="range" min="0" max="19" value="8"><output id="minAreaOut"></output></div>
+    </label>
+    <label><input id="split" type="checkbox" checked> a step of 8 to 14 as two short steps</label>
+
+    <h2>What is in it</h2>
+    <label><input id="lakes" type="checkbox" checked> lakes</label>
+    <label><input id="borders" type="checkbox" checked> borders</label>
+    <div>States' lines: <span class="countries" id="countries"></span></div>
+
+    <h2>Not built: what it would do</h2>
+    <label>Land left out, back as circles, down to
+      <div class="row"><input id="circles" type="range" min="0" max="8" value="0"><output id="circlesOut"></output></div>
+    </label>
+    <div class="note" id="whatIf"></div>
+
+    <h2>Bytes</h2>
+    <table id="bytes"></table>
+    <h2>How far from the source</h2>
+    <table id="errors"></table>
+    <div class="note">Distance of each point of the source from the line that replaces it, before the grid moves it by up to <span id="gridMove"></span>.</div>
+
+    <h2>View</h2>
+    <label>Drawn at
+      <select id="size">
+        <option value="1">the tray's size on a screen at 100%</option>
+        <option value="1.5">at 150%</option>
+        <option value="2">at 200%</option>
+      </select>
+    </label>
+    <label><input id="ghost" type="checkbox"> the source's coast over the map, in orange</label>
+    <label><input id="dots" type="checkbox"> the map's points</label>
+    <label><input id="gate" type="checkbox" checked> states' lines only from 2.5x, as the tray</label>
+    <label><input id="past8" type="checkbox"> zoom past the tray's 8x</label>
+    <div class="row" id="places"></div>
+    <div class="note">Wheel: zoom. Drag: move. Double-click: the whole world.</div>
+  </div>
+
+  <div id="maps">
+    <div>
+      <div class="cap"><span><b>smuga's map</b>, as the tray reads it back from the bytes</span><span id="where"></span></div>
+      <canvas id="top"></canvas>
+    </div>
+    <div>
+      <div class="cap"><span><b>The reference</b>: Natural Earth 1:50m, every point (<span id="refPoints"></span>)</span><span></span></div>
+      <canvas id="bottom"></canvas>
+    </div>
+  </div>
+</div>
+
+<script id="data" type="application/json">/*DATA*/</script>
+<script>/*CORE*/</script>
+<script>
+"use strict";
+const DATA = JSON.parse(document.getElementById("data").textContent);
+const $ = (id) => document.getElementById(id);
+const SEA = "#161e2a", LAND = "#42505e", BORDER = "#283240", STATE = "#364250", GHOST = "rgba(255,150,60,.85)";
+const W0 = 560, H0 = 222, LAT_TOP = 84, LAT_BOTTOM = -58, TRAY_ZOOM = 8, STATE_ZOOM = 2.5;
+// What make_map.py ships, to compare against.
+const SHIPPED = { method: "fewest", amount: 0.125, grid: 8, minArea: 0.25 };
+const COUNTRIES = [...new Set(DATA.states.map((s) => s.n))].sort();
+const SHIPPED_COUNTRIES = /*COUNTRIES*/;
+
+// A slider's position is a whole number; these say what it stands for,
+// so that the shipped settings are values a slider can be at exactly.
+const DISTANCE = { to: (t) => t / 200, from: (v) => Math.round(v * 200), min: 4, max: 200 };
+const TRIANGLE = { to: (t) => t / 1000, from: (v) => Math.round(v * 1000), min: 1, max: 500 };
+const AMOUNT = { fewest: DISTANCE, dp: DISTANCE, vw: TRIANGLE };
+const AREAS = [0.01, 0.02, 0.03, 0.05, 0.07, 0.1, 0.15, 0.2, 0.25, 0.3, 0.4, 0.5, 0.75, 1, 1.5, 2, 3, 4, 6, 8];
+// Position 0: no circles.
+const CIRCLES = [0, 0.2, 0.15, 0.1, 0.07, 0.05, 0.03, 0.02, 0.01];
+
+for (const name of COUNTRIES) {
+  const label = document.createElement("label");
+  label.innerHTML = `<input type="checkbox" data-country="${name}"${SHIPPED_COUNTRIES.includes(name) ? " checked" : ""}> ${name.replace("United States of America", "United States")}`;
+  $("countries").appendChild(label);
+}
+for (const [name, lon, lat, zoom] of [["World", 0, 13, 1], ["Europe", 12, 52, 6], ["Nordics", 16, 62, 8], ["Great Lakes", -84, 44, 8], ["Caribbean", -72, 18, 6], ["SE Asia", 115, 8, 6], ["Japan", 137, 37, 8]]) {
+  const b = document.createElement("button");
+  b.textContent = name;
+  b.onclick = () => { view.cx = lon; view.cy = lat; view.zoom = zoom; settle(); draw(); };
+  $("places").appendChild(b);
+}
+$("places").style.flexWrap = "wrap";
+
+function options() {
+  const method = $("method").value;
+  const circles = CIRCLES[+$("circles").value];
+  return {
+    method,
+    amount: AMOUNT[method].to(+$("amount").value),
+    grid: +$("grid").value,
+    minArea: AREAS[+$("minArea").value],
+    reach: 40,
+    split: $("split").checked,
+    lakes: $("lakes").checked,
+    borders: $("borders").checked,
+    countries: new Set([...document.querySelectorAll("[data-country]")].filter((c) => c.checked).map((c) => c.dataset.country)),
+    circles,
+  };
+}
+
+const fmt = (n) => n.toLocaleString("en-US");
+const deg = (v) => v.toFixed(3) + "°";
+let result = null, paths = null, baseline = null;
+
+// A Path2D in degrees; the canvas's transform places it.
+function pathOf(shapes, closed, toDegrees) {
+  const path = new Path2D();
+  for (const shape of shapes) {
+    for (let i = 0; i < shape.length; i++) {
+      const [x, y] = toDegrees(shape[i]);
+      if (i) path.lineTo(x, y); else path.moveTo(x, y);
+    }
+    if (closed) path.closePath();
+  }
+  return path;
+}
+const same = (p) => p;
+const REF = {
+  land: pathOf(DATA.rings.filter((r) => r.k === "land").map((r) => r.p), true, same),
+  water: pathOf(DATA.rings.filter((r) => r.k !== "land").map((r) => r.p), true, same),
+  borders: pathOf(DATA.borders.map((l) => l.p), false, same),
+  states: pathOf(DATA.states.map((l) => l.p), false, same),
+};
+$("refPoints").textContent = fmt(DATA.rings.reduce((n, r) => n + r.p.length, 0) + DATA.borders.concat(DATA.states).reduce((n, l) => n + l.p.length, 0)) + " points";
+
+function compute() {
+  const o = options();
+  const t0 = performance.now();
+  result = RUN(o);
+  const took = performance.now() - t0;
+  const g = o.grid, back = (p) => [p[0] / g - 180, 90 - p[1] / g];
+  paths = {
+    land: pathOf(result.parts.land.shapes, true, back),
+    water: pathOf(result.parts.water.shapes, true, back),
+    borders: pathOf(result.parts.borders.shapes, false, back),
+    states: pathOf(result.parts.states.shapes, false, back),
+  };
+  if (baseline === null) baseline = result.bytes;
+  $("total").textContent = fmt(result.bytes);
+  $("took").textContent = `(${took < 1000 ? took.toFixed(0) + " ms" : (took / 1000).toFixed(1) + " s"})`;
+  const d = result.bytes - baseline;
+  $("versus").textContent = d === 0 ? "as the tray has it now" : `${d > 0 ? "+" : "−"}${fmt(Math.abs(d))} against the ${fmt(baseline)} the tray has now`;
+
+  let rows = "<tr><th></th><th>shapes</th><th>points</th><th>bytes</th></tr>";
+  let head = 1, one = 0, two = 0, three = 0;
+  for (const [name, p] of Object.entries(result.parts)) {
+    rows += `<tr><td>${name}</td><td>${fmt(p.shapes.length)}</td><td>${fmt(p.points)}</td><td>${fmt(p.bytes)}</td></tr>`;
+    head += p.header; one += p.one; two += p.two; three += p.three;
+  }
+  rows += `<tr><td colspan="4">&nbsp;</td></tr>`;
+  rows += `<tr><td colspan="3">headers: where each shape starts, and counts</td><td>${fmt(head)}</td></tr>`;
+  rows += `<tr><td colspan="3">${fmt(one)} steps of one byte</td><td>${fmt(one)}</td></tr>`;
+  rows += `<tr><td colspan="3">${fmt(two)} steps of 8 to 14, as two</td><td>${fmt(2 * two)}</td></tr>`;
+  rows += `<tr><td colspan="3">${fmt(three)} long steps, three bytes</td><td>${fmt(3 * three)}</td></tr>`;
+  $("bytes").innerHTML = rows;
+
+  const e = result.errors, n = e.length;
+  const at = (q) => (n ? e[Math.min(n - 1, Math.floor(n * q))] : 0);
+  const mean = n ? e.reduce((a, b) => a + b, 0) / n : 0;
+  // A degree at the tray's 8x on a screen at 100%.
+  const px = (v) => (v * W0 / 360 * TRAY_ZOOM).toFixed(1) + " px";
+  $("errors").innerHTML = `<tr><th></th><th>degrees</th><th>at 8x, 100%</th></tr>`
+    + [["mean", mean], ["95% within", at(0.95)], ["99% within", at(0.99)], ["worst", n ? e[n - 1] : 0]]
+      .map(([k, v]) => `<tr><td>${k}</td><td>${deg(v)}</td><td>${px(v)}</td></tr>`).join("");
+  $("gridMove").textContent = deg(Math.SQRT1_2 / o.grid);
+
+  const c = result.circles.length;
+  $("whatIf").innerHTML = (o.circles ? `${fmt(c)} islands as circles: +${fmt(4 * c)} bytes.<br>` : "No circles.<br>")
+    + `Shapes' starts as differences from a neighbour: −${fmt(result.starts)} bytes.`;
+  draw();
+}
+
+// make() can take a moment with the widest settings: let the page show
+// the slider's new value first.
+let pending = 0;
+function later() {
+  clearTimeout(pending);
+  $("took").textContent = "(working)";
+  pending = setTimeout(compute, 60);
+}
+const RUN = (o) => make(DATA, o);
+
+const view = { cx: 0, cy: (LAT_TOP + LAT_BOTTOM) / 2, zoom: 1 };
+function size() {
+  const scale = +$("size").value, dpr = window.devicePixelRatio || 1;
+  for (const id of ["top", "bottom"]) {
+    const c = $(id);
+    c.style.width = W0 * scale + "px";
+    c.style.height = H0 * scale + "px";
+    c.width = Math.round(W0 * scale * dpr);
+    c.height = Math.round(H0 * scale * dpr);
+  }
+}
+function settle() {
+  const most = $("past8").checked ? 64 : TRAY_ZOOM;
+  view.zoom = Math.max(1, Math.min(most, view.zoom));
+  const half = (LAT_TOP - LAT_BOTTOM) / 2 / view.zoom;
+  view.cy = Math.max(LAT_BOTTOM + half, Math.min(LAT_TOP - half, view.cy));
+  view.cx = ((view.cx + 540) % 360 + 360) % 360 - 180;
+}
+function perDegree(canvas) {
+  return [canvas.width / 360 * view.zoom, canvas.height / (LAT_TOP - LAT_BOTTOM) * view.zoom];
+}
+function paint(canvas, p, isRef) {
+  const ctx = canvas.getContext("2d"), [sx, sy] = perDegree(canvas);
+  const dpr = canvas.width / (W0 * +$("size").value);
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.fillStyle = SEA;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  const states = !$("gate").checked || view.zoom >= STATE_ZOOM;
+  const o = options();
+  for (const turn of [-360, 0, 360]) {
+    ctx.setTransform(sx, 0, 0, -sy, canvas.width / 2 - (view.cx - turn) * sx, canvas.height / 2 + view.cy * sy);
+    ctx.fillStyle = LAND;
+    ctx.fill(p.land);
+    if (!isRef) {
+      ctx.fillStyle = LAND;
+      for (const r of result.circles) {
+        // The island's own area, at the middle of its points' box.
+        let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
+        for (const q of r.p) { x0 = Math.min(x0, q[0]); x1 = Math.max(x1, q[0]); y0 = Math.min(y0, q[1]); y1 = Math.max(y1, q[1]); }
+        ctx.beginPath();
+        ctx.arc((x0 + x1) / 2, (y0 + y1) / 2, Math.sqrt(r.a / Math.PI), 0, 2 * Math.PI);
+        ctx.fill();
+      }
+    }
+    ctx.lineWidth = dpr / sx;
+    if (states && (isRef || o.countries.size)) { ctx.strokeStyle = STATE; ctx.stroke(p.states); }
+    if (isRef || o.borders) { ctx.strokeStyle = BORDER; ctx.stroke(p.borders); }
+    ctx.fillStyle = SEA;
+    ctx.fill(p.water);
+    if (!isRef && $("ghost").checked) { ctx.strokeStyle = GHOST; ctx.lineWidth = 0.8 * dpr / sx; ctx.stroke(REF.land); }
+  }
+  if (!isRef && $("dots").checked) {
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.fillStyle = "#ffe08a";
+    const g = o.grid, r = 1.2 * dpr;
+    for (const part of Object.values(result.parts)) {
+      for (const shape of part.shapes) {
+        for (const q of shape) {
+          const lon = q[0] / g - 180, lat = 90 - q[1] / g;
+          const x = canvas.width / 2 + ((lon - view.cx + 540) % 360 - 180) * sx, y = canvas.height / 2 + (view.cy - lat) * sy;
+          if (x >= 0 && x < canvas.width && y >= 0 && y < canvas.height) ctx.fillRect(x - r, y - r, 2 * r, 2 * r);
+        }
+      }
+    }
+  }
+}
+function draw() {
+  if (!paths) return;
+  paint($("top"), paths, false);
+  paint($("bottom"), REF, true);
+  const z = view.zoom;
+  $("where").innerHTML = `${z.toFixed(z < 10 ? 1 : 0)}x` + (z > TRAY_ZOOM ? ` <span class="warn">past the tray's 8x</span>` : "")
+    + ` &middot; ${Math.abs(view.cy).toFixed(1)}°${view.cy >= 0 ? "N" : "S"} ${Math.abs(view.cx).toFixed(1)}°${view.cx >= 0 ? "E" : "W"}`;
+}
+
+// The two maps move as one.
+for (const id of ["top", "bottom"]) {
+  const c = $(id);
+  let from = null;
+  c.addEventListener("wheel", (e) => {
+    e.preventDefault();
+    const r = c.getBoundingClientRect(), [sx, sy] = perDegree(c), k = c.width / r.width;
+    const mx = (e.clientX - r.left) * k - c.width / 2, my = (e.clientY - r.top) * k - c.height / 2;
+    const lon = view.cx + mx / sx, lat = view.cy - my / sy;
+    view.zoom *= Math.pow(1.25, -Math.sign(e.deltaY));
+    settle();
+    const [nx, ny] = perDegree(c);
+    view.cx = lon - mx / nx;
+    view.cy = lat + my / ny;
+    settle();
+    draw();
+  }, { passive: false });
+  c.addEventListener("pointerdown", (e) => { from = [e.clientX, e.clientY, view.cx, view.cy]; c.setPointerCapture(e.pointerId); c.style.cursor = "grabbing"; });
+  c.addEventListener("pointermove", (e) => {
+    if (!from) return;
+    const r = c.getBoundingClientRect(), [sx, sy] = perDegree(c), k = c.width / r.width;
+    view.cx = from[2] - (e.clientX - from[0]) * k / sx;
+    view.cy = from[3] + (e.clientY - from[1]) * k / sy;
+    settle();
+    draw();
+  });
+  c.addEventListener("pointerup", () => { from = null; c.style.cursor = "grab"; });
+  c.addEventListener("dblclick", () => { view.cx = 0; view.cy = (LAT_TOP + LAT_BOTTOM) / 2; view.zoom = 1; draw(); });
+}
+
+function labels() {
+  const o = options();
+  $("amountName").textContent = o.method === "vw" ? "No triangle smaller than" : "No point further than";
+  $("amountOut").textContent = o.method === "vw" ? o.amount.toPrecision(2) + " sq°" : deg(o.amount);
+  $("minAreaOut").textContent = o.minArea.toPrecision(2) + " sq°";
+  $("circlesOut").textContent = o.circles ? o.circles.toPrecision(2) + " sq°" : "none";
+}
+$("method").addEventListener("change", () => {
+  // Each method starts where it keeps about as many points as the others.
+  const m = $("method").value;
+  range(m);
+  $("amount").value = AMOUNT[m].from(m === "vw" ? 0.04 : SHIPPED.amount);
+  labels();
+  later();
+});
+for (const id of ["amount", "minArea", "circles"]) $(id).addEventListener("input", () => { labels(); later(); });
+for (const id of ["grid", "split", "lakes", "borders"]) $(id).addEventListener("change", later);
+$("countries").addEventListener("change", later);
+for (const id of ["ghost", "dots", "gate"]) $(id).addEventListener("change", draw);
+$("past8").addEventListener("change", () => { settle(); draw(); });
+$("size").addEventListener("change", () => { size(); draw(); });
+
+function range(method) {
+  $("amount").min = AMOUNT[method].min;
+  $("amount").max = AMOUNT[method].max;
+}
+range("fewest");
+$("amount").value = AMOUNT.fewest.from(SHIPPED.amount);
+$("minArea").max = AREAS.length - 1;
+$("minArea").value = AREAS.indexOf(SHIPPED.minArea);
+$("circles").max = CIRCLES.length - 1;
+$("circles").value = 0;
+// The largest of the three sizes the window has room for.
+for (const option of $("size").options) {
+  if (330 + 60 + W0 * +option.value <= window.innerWidth) $("size").value = option.value;
+}
+labels();
+size();
+compute();
+</script>
+</body>
+</html>
