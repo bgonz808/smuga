@@ -104,23 +104,6 @@ const REPAIR_RETRY: Duration = Duration::from_secs(10);
 /// Signalled, with `Shared` locked, whenever it changes.
 pub(crate) static CHANGED: std::sync::Condvar = std::sync::Condvar::new();
 
-/// The city Nord chose for "fastest" when last asked from our own
-/// address: Nord's number for it. Kept with the other private files,
-/// since it says roughly where this computer is.
-fn home_path() -> std::path::PathBuf {
-    crate::data_dir().join("secret").join("home")
-}
-
-fn load_home() -> Option<u64> {
-    std::fs::read_to_string(home_path()).ok()?.trim().parse().ok().filter(|id| *id != 0)
-}
-
-fn save_home(city: u64) {
-    if city != 0 && load_home() != Some(city) {
-        let _ = std::fs::write(home_path(), city.to_string());
-    }
-}
-
 /// "pt138.nordvpn.com" as "pt138".
 fn short(host: &str) -> String {
     host.split('.').next().unwrap_or(host).to_owned()
@@ -280,6 +263,9 @@ const NO_NETWORK_RETRY: u64 = 3;
 const RETRY_AFTER: [u64; 5] = [3, 5, 10, 20, 30];
 /// How long to wait for a remembered server's handshake.
 const REMEMBERED_HANDSHAKE: Duration = Duration::from_secs(10);
+/// How many kept servers are tried, one after another, before Nord is
+/// asked (owner, 2026-11-30; it was one).
+const KEPT_TRIES: usize = 3;
 
 /// How long a server may stay silent before recovery moves on.
 const RECOVER_AFTER: Duration = Duration::from_secs(30);
@@ -349,7 +335,9 @@ fn similar(s: &Session) -> Result<Vec<net::Pick>> {
 /// link is struggling, and the tunnel figures say little about the server.
 const GATEWAY_SLOW_MS: u32 = 30;
 
-fn sample(conn: u32, s: &mut Session, target: Option<&net::Target>) {
+/// Returns (delay now, usual delay), both in ms, when the delay says
+/// the computer is no longer where this network was (`position.rs`).
+fn sample(conn: u32, s: &mut Session, target: Option<&net::Target>) -> Option<(u32, u32)> {
     use crate::history::{self, Kind};
     s.sampled = Some(Instant::now());
     history::server(&s.host);
@@ -370,6 +358,26 @@ fn sample(conn: u32, s: &mut Session, target: Option<&net::Target>) {
     if let Some(ms) = ping {
         history::note(Kind::TunnelPing, ms as u128, suspect);
     }
+    // On a connection to the city Nord chose for this network, the delay
+    // says whether the network is still where it was. Not while our own
+    // link is slow: then it says nothing about distance.
+    let mut moved = None;
+    if let (Some(first), 0, Some(net::Target::Fastest)) = (ping, suspect, target) {
+        let network = crate::position::network();
+        if let Some(place) = crate::position::of(&network).filter(|p| p.city == s.city_id) {
+            // One slow echo is not a move: the lowest of a few.
+            let mut ms = first;
+            if place.usual_ms.is_some_and(|usual| crate::position::far_above(usual, ms)) {
+                for _ in 1..crate::position::ECHOES {
+                    ms = ms.min(net::tunnel_ping().unwrap_or(ms));
+                }
+            }
+            if let Some(crate::position::Delay::Moved(usual)) = crate::position::judge(&network, s.city_id, ms) {
+                log::event("position", &format!("conn={conn} the delay to {} is {ms} ms, and {usual} ms is usual on this network: taken as a sign the computer has moved, so the next connection to the fastest server asks Nord where that is", s.host));
+                moved = Some((ms, usual));
+            }
+        }
+    }
     let resolver = net::tunnel_round_trip();
     if let Some(d) = resolver {
         history::note(Kind::ResolverConnect, d.as_millis(), suspect);
@@ -384,7 +392,7 @@ fn sample(conn: u32, s: &mut Session, target: Option<&net::Target>) {
     );
     if s.listed.is_some_and(|t| t.elapsed() < LIST_EVERY) {
         log::event("sample", &format!("conn={conn} host={} up_s={} round_trip_ms={round_trip}", s.host, s.since.elapsed().as_secs()));
-        return;
+        return moved;
     }
     match similar(s) {
         Ok(mut list) => {
@@ -423,6 +431,7 @@ fn sample(conn: u32, s: &mut Session, target: Option<&net::Target>) {
             &format!("conn={conn} host={} round_trip_ms={round_trip} server list failed: {e:#}", s.host),
         ),
     }
+    moved
 }
 
 /// What is let out while a tunnel is up.
@@ -1226,6 +1235,9 @@ impl Worker {
             self.kept_tried.push(station);
             net::demote_server(&target, station);
         }
+        // A kept server that said nothing is no reason to wait: the
+        // next one, or Nord, is tried at once.
+        let at_once = result.is_err() && from_kept.is_some();
         match (&result, named_by_nord) {
             (Ok(_), _) => {
                 self.silent.clear();
@@ -1236,7 +1248,7 @@ impl Worker {
         }
         match result {
             Ok(pick) => self.connected(conn, &target, &pick, attempt, started, switching, quantum, held_first),
-            Err(e) => self.not_connected(conn, &label, attempt, started, &crate::proto::tidy(&format!("{e:#}"), 300)),
+            Err(e) => self.not_connected(conn, &label, attempt, started, at_once, &crate::proto::tidy(&format!("{e:#}"), 300)),
         }
     }
 
@@ -1246,13 +1258,24 @@ impl Worker {
     /// that Nord listed or that worked within the last week. Nord's API
     /// is then not asked from our own address at all; the list is
     /// brought up to date through the tunnel once it is up. A kept
-    /// server gets a short wait, and once one has not answered, Nord is
-    /// asked as before.
+    /// server gets a short wait; a few are tried, one after another,
+    /// and then Nord is asked as before.
+    ///
+    /// For "fastest" that holds only on a network Nord has been asked
+    /// from (`position.rs`): where the computer is decides which city
+    /// is fastest, and a kept server says nothing about that.
     ///
     /// With a tunnel up, the request to Nord goes through it. If Nord
     /// cannot be asked but the network is there (a route to the server
-    /// exists), fall back on a kept server of any age.
+    /// exists), fall back on a kept server of any age, then on one kept
+    /// for "fastest" on another network.
     fn choose(&self, conn: u32, target: &net::Target, switching: bool) -> Result<(net::Pick, Duration)> {
+        // Which network this is: looked at when a connection starts
+        // and kept while it lasts.
+        let network = if switching { crate::position::network() } else { crate::position::note_network() };
+        let home = crate::position::of(&network);
+        let fastest = matches!(target, net::Target::Fastest);
+        let placed = !fastest || home.is_some();
         let kept: Vec<(net::Pick, i64)> = match switching {
             true => Vec::new(),
             false => net::kept_servers(target).into_iter().filter(|(p, _)| !self.kept_tried.contains(&p.station) && helpers::best_route(p.station).is_ok()).collect(),
@@ -1261,44 +1284,61 @@ impl Worker {
         if again {
             log::event("attempt", &format!("conn={conn} asked to ask Nord again: what is kept for this place is passed over"));
         }
-        if let Some((pick, age)) = kept.first().filter(|(_, age)| !again && self.kept_tried.is_empty() && *age <= net::KEPT_FRESH_S && !net::flag("ask_nord_first")) {
-            log::event("attempt", &format!("conn={conn} {}, kept for this place {} h ago: trying it without asking Nord's API", pick.hostname, age / 3600));
+        if fastest && !switching && !placed && !again {
+            log::event("attempt", &format!("conn={conn} Nord has not been asked for the fastest server from this network{}, or the delay has since said the computer moved: asking now", if network.is_empty() { " (one with no router to tell it by)" } else { "" }));
+        }
+        if let Some((pick, age)) = kept.first().filter(|(_, age)| !again && placed && self.kept_tried.len() < KEPT_TRIES && *age <= net::KEPT_FRESH_S && !net::flag("ask_nord_first")) {
+            log::event("attempt", &format!("conn={conn} {}, kept for this place {} h ago: trying it without asking Nord's API{}", pick.hostname, age / 3600, if self.kept_tried.is_empty() { "" } else { " (the one before it did not answer)" }));
             return Ok((pick.clone(), REMEMBERED_HANDSHAKE));
         }
         // Nord picks "fastest" by the address the question comes
         // from. Through a tunnel that is the exit, not us, so it
         // offers the place we are already connected to. Ask instead
-        // for the city it chose the last time we asked from home.
-        let asked = match (target, switching, load_home()) {
-            (net::Target::Fastest, true, Some(city)) => {
-                log::event("attempt", &format!("conn={conn} connected already, so asking for the city Nord last chose from our own address (id {city})"));
-                net::Target::City(city)
+        // for the city it chose when asked from our own address on the
+        // network this connection was started on.
+        let asked = match (target, switching, home) {
+            (net::Target::Fastest, true, Some(place)) => {
+                log::event("attempt", &format!("conn={conn} connected already, so asking for the city Nord chose from our own address on this network (id {})", place.city));
+                net::Target::City(place.city)
             }
             _ => target.clone(),
         };
-        let chosen = net::fetch_server(&asked).map(|pick| (pick, net::HANDSHAKE_TIMEOUT)).or_else(|e| match kept.into_iter().next() {
+        let from_nord = net::fetch_server(&asked);
+        // Nord's answer to "fastest", asked from our own address, is
+        // where this network is. Only that: not a server fallen back on.
+        if let (true, false, Ok(pick)) = (fastest, switching, &from_nord) {
+            crate::position::set(&network, pick.city_id);
+        }
+        let elsewhere = |tried: &[Ipv4Addr]| match fastest {
+            true => net::kept_elsewhere().into_iter().map(|(pick, _)| pick).find(|p| !tried.contains(&p.station) && helpers::best_route(p.station).is_ok()),
+            false => None,
+        };
+        from_nord.map(|pick| (pick, net::HANDSHAKE_TIMEOUT)).or_else(|e| match kept.into_iter().next() {
             Some((pick, _)) => {
                 log::event("api", &format!("conn={conn} Nord's API did not answer; trying a server kept for this place, {}", pick.hostname));
                 Ok((pick, REMEMBERED_HANDSHAKE))
             }
-            // Never used this place, and Nord cannot be asked: the copy
-            // of Nord's whole list, if there is one.
-            None if !switching => match crate::store::for_target(target, load_home()) {
-                Some((age, listed)) => match listed.into_iter().find(|p| !self.kept_tried.contains(&p.station) && helpers::best_route(p.station).is_ok()) {
-                    Some(pick) => {
-                        log::event("api", &format!("conn={conn} Nord's API did not answer and no server is kept for this place; trying {} from the copy of Nord's list made {} days ago", pick.hostname, age / 86_400));
-                        Ok((pick, REMEMBERED_HANDSHAKE))
-                    }
-                    None => Err(e),
-                },
-                None => Err(e),
-            },
+            // Never used this place, and Nord cannot be asked. For
+            // "fastest" on a new network, a server that was the fastest
+            // somewhere else: it works from anywhere. Then the copy of
+            // Nord's whole list, if there is one.
+            None if !switching => {
+                let listed = || {
+                    let (age, listed) = crate::store::for_target(target, home.map(|p| p.city))?;
+                    Some((age, listed.into_iter().find(|p| !self.kept_tried.contains(&p.station) && helpers::best_route(p.station).is_ok())?))
+                };
+                if let Some(pick) = elsewhere(&self.kept_tried) {
+                    log::event("api", &format!("conn={conn} Nord's API did not answer and no server is kept for the fastest on this network; trying {}, kept on another network", pick.hostname));
+                    Ok((pick, REMEMBERED_HANDSHAKE))
+                } else if let Some((age, pick)) = listed() {
+                    log::event("api", &format!("conn={conn} Nord's API did not answer and no server is kept for this place; trying {} from the copy of Nord's list made {} days ago", pick.hostname, age / 86_400));
+                    Ok((pick, REMEMBERED_HANDSHAKE))
+                } else {
+                    Err(e)
+                }
+            }
             None => Err(e),
-        });
-        if let (net::Target::Fastest, false, Ok((pick, _))) = (target, switching, &chosen) {
-            save_home(pick.city_id);
-        }
-        chosen
+        })
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1352,7 +1392,7 @@ impl Worker {
         });
     }
 
-    fn not_connected(&mut self, conn: u32, label: &str, attempt: u32, started: Instant, why: &str) {
+    fn not_connected(&mut self, conn: u32, label: &str, attempt: u32, started: Instant, at_once: bool, why: &str) {
         log::event("error", &format!("conn={conn} attempt {attempt} failed after {} ms: {why}", started.elapsed().as_millis()));
         if self.session.is_some() {
             // A failed switch keeps the adapter and the rules: with the
@@ -1380,7 +1420,9 @@ impl Worker {
         // half a second means there is no network to try on. Asking again
         // costs nothing, so ask often and be quick when the network
         // returns.
-        let wait = if started.elapsed() < Duration::from_millis(500) {
+        let wait = if at_once {
+            0
+        } else if started.elapsed() < Duration::from_millis(500) {
             NO_NETWORK_RETRY
         } else {
             RETRY_AFTER[(attempt as usize - 1).min(RETRY_AFTER.len() - 1)]
@@ -1503,7 +1545,11 @@ impl Worker {
             Some(t) => t.elapsed() >= SAMPLE_EVERY,
         };
         if due && s.down_since.is_none() {
-            sample(conn, s, target.as_ref());
+            if let Some((ms, usual)) = sample(conn, s, target.as_ref()) {
+                let place = s.place.clone();
+                update(&self.shared, &|sh| sh.notice = Some(format!("The delay to {place} is {ms} ms; {usual} ms is usual on this network. If this computer has moved, Disconnect and then Quick connect to find a nearer server.")));
+            }
+            let Some(s) = self.session.as_mut() else { return };
             // Nord's whole list, when it has grown old, on a thread of
             // its own; only while this tunnel answers.
             let answering = s.listed.is_some() && s.down_since.is_none();

@@ -508,7 +508,6 @@ const ID_MAP: usize = 6;
 const ID_STAY: usize = 7;
 const ID_RECOVER: usize = 8;
 const ID_AUTOSTART: usize = 9;
-const ID_ASK_AGAIN: usize = 10;
 /// Entries that connect somewhere: this plus an index into a table built
 /// each time the menu opens.
 const ID_TARGET: usize = 100;
@@ -877,10 +876,9 @@ fn show_menu(hwnd: HWND) {
         Building::line(menu);
         // "&" marks the key that picks a row while the menu is open: Q, D.
         b.connects(menu, 0, "&Quick connect", Target::Fastest, "fastest server".into());
-        // Quick connect uses a server kept from last time when there is
-        // one. This asks Nord now: for after travelling, or to see what
-        // Nord thinks is fastest today.
-        Building::row(menu, MF_STRING | offline, ID_ASK_AGAIN, "Find fastest &again");
+        // No row for "ask Nord again" (there was one, 2026-11-29 to 30):
+        // the service asks by itself on a network it has not asked from
+        // (`position.rs` there), and `smuga connect --refresh` remains.
         if !recent.is_empty() {
             let sub = b.recent(&recent, &current);
             Building::row(menu, MF_POPUP, sub as usize, "Recent");
@@ -915,7 +913,6 @@ fn show_menu(hwnd: HWND) {
     }
     match chosen {
         ID_DISCONNECT => send(Command::Disconnect),
-        ID_ASK_AGAIN => send(Command::AskAgain),
         ID_KILL_SWITCH => send(Command::KillSwitch(!kill_switch)),
         ID_AUTOSTART => crate::set_start_at_sign_in(!crate::starts_at_sign_in()),
         ID_STAY => send(Command::Recover(false)),

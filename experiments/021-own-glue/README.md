@@ -3405,3 +3405,83 @@ measured above and to be tried in the lab:
 - [ ] a grid look in the tray, and at what cell; how many of Nord's
       cities would then be drawn off the land is not measured
 - [ ] disputed borders drawn differently; China's and Russia's states
+
+## "Fastest" belongs to a network: a moved laptop, a walk through the kept servers (2026-11-30)
+
+**What Nord's "fastest" is made of.** Not a measurement. A ranking by
+two things: a point on the map, and each server's load. The point is
+where Nord takes the asking address to be, unless it is given:
+`coordinates[latitude]` and `coordinates[longitude]` on the
+recommendations request work. Asked today from one address: plain gave
+San Francisco; Tokyo's coordinates gave Tokyo; Lisbon's gave Lisbon; a
+point in the mid-Atlantic (30°N 40°W) gave New York, so it is not
+simply the nearest city. The formula is Nord's and not known here.
+
+**The fault.** Servers kept for "fastest" were kept under the one word,
+whatever network the computer was on. Carried from San Francisco to
+Lisbon, it would go on using San Francisco: the server answers, only
+slowly, so nothing fails; and the hourly look through the tunnel asks
+for the same city. That held for as long as it connected once a week.
+The tray's "Find fastest again" row was the remedy by hand.
+
+**Now** (`service/src/position.rs`, and `choose` in `worker.rs`):
+
+- "Fastest" is two questions. Which city is near changes when the
+  computer moves and only Nord, asked from our own address, answers
+  it. Which server in that city changes by the hour and is asked
+  through the tunnel. Kept servers answer the second only.
+- A network is told by its router's hardware address, read from
+  Windows' table of neighbours (two imports new to the service:
+  `GetIpNetEntry2`, and `ResolveIpNetEntry2` for when the table has
+  no entry yet). What is written down is a hash of it with a salt made
+  on this computer (`data\secret\network-salt`), since a router's
+  address can be looked up to a street. A network with no router to
+  read (a mobile modem) has the empty name; all such share one.
+- `data\secret\home` has a line for each network Nord has been asked
+  from (twelve at most): the city Nord chose there, and the usual
+  delay to it. Servers for "fastest" are kept under
+  `fastest@<network>`. A kept one is tried without asking Nord only on
+  a network that has its line. On a new network Nord is asked, from
+  our own address, as it always was for a place never used.
+- A router that travels (a phone sharing its connection) keeps its
+  address. So the delay is a second sign: each sample's echo through
+  the tunnel, on a connection to the network's own city, is set
+  against the lowest seen there. More than twice that and 40 ms
+  besides (the lowest of three echoes, and not while our own router
+  is slow to answer) drops the network's line and puts a notice in
+  the tray. The next connection asks Nord. If Nord names the same
+  city, the delay was the network's doing and is learnt again from
+  nothing.
+- A tunnel that is up cannot be moved to a nearer city by asking
+  through it: Nord would see the exit. So the notice says to
+  disconnect and connect again. Not automatic.
+- Three kept servers are tried, one straight after another, before
+  Nord is asked (it was one, then Nord after three seconds). Each
+  gets ten seconds.
+- If Nord cannot be asked on a new network, a server kept for
+  "fastest" on another network is tried before the copy of Nord's
+  list: it works from anywhere, only not as fast. Connecting that way
+  gives the network no line.
+- The kept servers were already brought up to date five seconds after
+  every connection, and hourly; nothing to add there.
+
+The tray's "Find fastest again" row is gone. `smuga connect --refresh`
+and the `ask_nord_first` option remain. The first connection on each
+network after this version asks Nord once: the old `home` file held
+one city and is read as empty.
+
+Tests (`position.rs`, `net_tests.rs`): a network's line; the old file;
+twelve networks kept; a delay far above the usual; how far is far; a
+network's name is not its router's address; "fastest" kept for each
+network, and another network's as the last resort. 37 in the service.
+
+Not tried: any of it on a real change of network. That needs the
+computer carried, or a second network to join, and a connection made
+on each.
+
+**Left open.** A strict way, for a network where Nord's API should not
+be seen being asked: connect to a server kept from anywhere, then find
+the near city from inside. From inside, Nord can be asked for the
+fastest at given coordinates, but ours are not known. They could be
+found by timing handshakes with a few far-apart servers (the packets a
+connection sends anyway), nearest first. Not built, not measured.

@@ -65,6 +65,7 @@ iphlpapi.dll!GetInterfaceDnsSettings
 iphlpapi.dll!GetIpForwardEntry2
 iphlpapi.dll!GetIpForwardTable2
 iphlpapi.dll!GetIpInterfaceEntry
+iphlpapi.dll!GetIpNetEntry2
 iphlpapi.dll!GetUnicastIpAddressTable
 iphlpapi.dll!IcmpCloseHandle
 iphlpapi.dll!IcmpCreateFile
@@ -75,6 +76,7 @@ iphlpapi.dll!InitializeUnicastIpAddressEntry
 iphlpapi.dll!NotifyIpInterfaceChange
 iphlpapi.dll!NotifyRouteChange2
 iphlpapi.dll!NotifyUnicastIpAddressChange
+iphlpapi.dll!ResolveIpNetEntry2
 iphlpapi.dll!SetInterfaceDnsSettings
 iphlpapi.dll!SetIpForwardEntry2
 iphlpapi.dll!SetIpInterfaceEntry

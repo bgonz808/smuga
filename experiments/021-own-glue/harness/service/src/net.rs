@@ -934,9 +934,13 @@ fn servers_path() -> std::path::PathBuf {
     crate::data_dir().join("secret").join("last-servers")
 }
 
+/// What a place's servers are kept under. "Fastest" is a different
+/// place on each network (`position.rs`), so it carries the name of the
+/// network the connection was started on; a network that cannot be told
+/// has the bare word, as every network did at first.
 fn target_key(target: &Target) -> String {
     match target {
-        Target::Fastest => "fastest".to_owned(),
+        Target::Fastest => fastest_key(&crate::position::network()),
         Target::Country(id) => format!("country:{id}"),
         Target::City(id) => format!("city:{id}"),
         Target::Group(name) => format!("group:{name}"),
@@ -1005,11 +1009,28 @@ fn with_kept(old: &str, key: &str, picks: &[Pick], now: i64) -> String {
     lines.join("\n") + "\n"
 }
 
+fn fastest_key(network: &str) -> String {
+    match network {
+        "" => "fastest".to_owned(),
+        name => format!("fastest@{name}"),
+    }
+}
+
 /// The servers kept for `key` in the file's text, in its order, each
 /// with when it was last listed or worked (0 for a line written before
 /// that was recorded). A line that does not read as a server on the
 /// internet is passed over.
 fn kept_in(text: &str, key: &str) -> Vec<(Pick, i64)> {
+    kept_where(text, &|k| k == key)
+}
+
+/// The servers kept for "fastest" on networks other than the one whose
+/// key is `here`, the most lately used network's first.
+fn kept_elsewhere_in(text: &str, here: &str) -> Vec<(Pick, i64)> {
+    kept_where(text, &|k| k != here && (k == "fastest" || k.starts_with("fastest@")))
+}
+
+fn kept_where(text: &str, wanted: &dyn Fn(&str) -> bool) -> Vec<(Pick, i64)> {
     let read = |line: &str| -> Option<(Pick, i64)> {
         let f: Vec<&str> = line.split('\t').collect();
         // Nine fields at first; then the time; then Nord's number.
@@ -1019,7 +1040,7 @@ fn kept_in(text: &str, key: &str) -> Vec<(Pick, i64)> {
             _ => (0, 0, &f[..]),
         };
         let [place_key, host, station, server_key, country, city, lat, lon, place] = f else { return None };
-        if *place_key != key {
+        if !wanted(place_key) {
             return None;
         }
         let at = (lat.parse::<f64>().ok()?, lon.parse::<f64>().ok()?);
@@ -1100,6 +1121,15 @@ pub(crate) fn kept_servers(target: &Target) -> Vec<(Pick, i64)> {
     let now = crate::log::unix_now();
     let text = std::fs::read_to_string(servers_path()).unwrap_or_default();
     kept_in(&text, &target_key(target)).into_iter().map(|(pick, when)| (pick, (now - when).max(0))).collect()
+}
+
+/// Servers kept for "fastest" on other networks, each with its age in
+/// seconds: for a network Nord has not been asked from and cannot be
+/// asked from now. They work from anywhere, only not as fast.
+pub(crate) fn kept_elsewhere() -> Vec<(Pick, i64)> {
+    let now = crate::log::unix_now();
+    let text = std::fs::read_to_string(servers_path()).unwrap_or_default();
+    kept_elsewhere_in(&text, &target_key(&Target::Fastest)).into_iter().map(|(pick, when)| (pick, (now - when).max(0))).collect()
 }
 
 #[cfg(test)]

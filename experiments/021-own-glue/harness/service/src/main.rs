@@ -35,6 +35,7 @@ mod net;
 #[cfg(test)]
 mod neptun_tests;
 mod pipe;
+mod position;
 #[path = "../../shared/place.rs"]
 #[allow(dead_code)]
 mod place;

@@ -255,6 +255,39 @@ pub(crate) fn ping(dest: Ipv4Addr, timeout_ms: u32) -> Option<u32> {
 /// Our own router: the next hop of the default route that is not through
 /// the tunnel. None if there is no such route.
 pub(crate) fn default_gateway(not_luid: u64) -> Option<Ipv4Addr> {
+    default_route(not_luid).map(|(_, hop)| hop)
+}
+
+/// A neighbour's hardware address as Windows already holds it, or, if
+/// it holds none, as the neighbour answers now. None for a neighbour
+/// that has none (a mobile modem's far end) or does not answer.
+pub(crate) fn hardware_address(luid: u64, neighbour: Ipv4Addr) -> Option<Vec<u8>> {
+    use windows_sys::Win32::NetworkManagement::IpHelper::{GetIpNetEntry2, ResolveIpNetEntry2, MIB_IPNET_ROW2};
+    // SAFETY: the row is ours, filled in as both calls ask; the second
+    // may wait for the neighbour, a few seconds at most.
+    unsafe {
+        let mut row: MIB_IPNET_ROW2 = std::mem::zeroed();
+        row.InterfaceLuid.Value = luid;
+        row.Address = sockaddr_v4(neighbour);
+        let known = |row: &MIB_IPNET_ROW2| {
+            let length = (row.PhysicalAddressLength as usize).min(row.PhysicalAddress.len());
+            let address = &row.PhysicalAddress[..length];
+            address.iter().any(|b| *b != 0).then(|| address.to_vec())
+        };
+        if GetIpNetEntry2(&mut row) == 0 {
+            if let Some(address) = known(&row) {
+                return Some(address);
+            }
+        }
+        row = std::mem::zeroed();
+        row.InterfaceLuid.Value = luid;
+        row.Address = sockaddr_v4(neighbour);
+        (ResolveIpNetEntry2(&mut row, std::ptr::null()) == 0).then(|| known(&row)).flatten()
+    }
+}
+
+/// The default route that is not through the tunnel: (adapter, next hop).
+pub(crate) fn default_route(not_luid: u64) -> Option<(u64, Ipv4Addr)> {
     use windows_sys::Win32::NetworkManagement::IpHelper::{FreeMibTable, GetIpForwardTable2, MIB_IPFORWARD_TABLE2};
     const AF_INET: u16 = 2;
     // SAFETY: the table is allocated by the call and freed below; rows are
@@ -268,10 +301,10 @@ pub(crate) fn default_gateway(not_luid: u64) -> Option<Ipv4Addr> {
         let found = rows
             .iter()
             .filter(|r| r.DestinationPrefix.PrefixLength == 0 && r.InterfaceLuid.Value != not_luid)
-            .map(|r| (r.Metric, Ipv4Addr::from(r.NextHop.Ipv4.sin_addr.S_un.S_addr.to_ne_bytes())))
-            .filter(|(_, hop)| !hop.is_unspecified())
-            .min_by_key(|(metric, _)| *metric)
-            .map(|(_, hop)| hop);
+            .map(|r| (r.Metric, r.InterfaceLuid.Value, Ipv4Addr::from(r.NextHop.Ipv4.sin_addr.S_un.S_addr.to_ne_bytes())))
+            .filter(|(_, _, hop)| !hop.is_unspecified())
+            .min_by_key(|(metric, _, _)| *metric)
+            .map(|(_, luid, hop)| (luid, hop));
         FreeMibTable(table.cast());
         found
     }

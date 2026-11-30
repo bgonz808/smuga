@@ -54,6 +54,11 @@ pub(crate) fn sha256(path: &Path) -> Result<String> {
     if bytes.len() > 64 * 1024 * 1024 {
         bail!("{} is far too large to be the library", path.display());
     }
+    Ok(sha256_of(&bytes)?.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// SHA-256 of these bytes (fewer than 4 GB of them).
+pub(crate) fn sha256_of(bytes: &[u8]) -> Result<[u8; 32]> {
     let mut digest = [0u8; 32];
     // SAFETY: no key; the input and output buffers are the sizes given
     // and outlive the call.
@@ -61,7 +66,7 @@ pub(crate) fn sha256(path: &Path) -> Result<String> {
     if status != 0 {
         bail!("Windows could not compute SHA-256 (status {status:#x})");
     }
-    Ok(digest.iter().map(|b| format!("{b:02x}")).collect())
+    Ok(digest)
 }
 
 /// Refuse any wireguard.dll but the one named above.

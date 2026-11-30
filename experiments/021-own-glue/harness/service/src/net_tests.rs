@@ -207,6 +207,25 @@ fn kept_servers_are_few_ordered_and_only_public() {
     assert_eq!(hosts(&format!("{old}\n{local}\nfastest\tshort\n"), "fastest"), [("old".to_owned(), 0)]);
 }
 
+#[test]
+fn the_fastest_is_kept_for_each_network_and_another_networks_is_the_last_resort() {
+    assert_eq!(fastest_key(""), "fastest");
+    assert_eq!(fastest_key("ab12"), "fastest@ab12");
+    let text = with_kept("", "fastest", &[pick("before", 1, 0)], 100);
+    let text = with_kept(&text, "fastest@home", &[pick("h1", 2, 0), pick("h2", 3, 0)], 200);
+    let text = with_kept(&text, "country:81", &[pick("c", 4, 0)], 300);
+    let text = with_kept(&text, "fastest@work", &[pick("w", 5, 0)], 400);
+    let hosts = |list: Vec<(Pick, i64)>| list.into_iter().map(|(p, _)| p.hostname).collect::<Vec<_>>();
+    // A network has its own, and a new one has none.
+    assert_eq!(hosts(kept_in(&text, "fastest@home")), ["h1", "h2"]);
+    assert!(kept_in(&text, "fastest@cafe").is_empty());
+    // From the new one, everybody else's "fastest", the most lately
+    // used network's first; never a country's or the network's own.
+    assert_eq!(hosts(kept_elsewhere_in(&text, "fastest@cafe")), ["w", "h1", "h2", "before"]);
+    assert_eq!(hosts(kept_elsewhere_in(&text, "fastest@home")), ["w", "before"]);
+    assert_eq!(hosts(kept_elsewhere_in(&text, "fastest")), ["w", "h1", "h2"]);
+}
+
 /// Against Nord's API, so not part of the ordinary run: servers come
 /// with their numbers, one asked about by number is confirmed, the
 /// same one with another key is said to differ, and a country Nord
