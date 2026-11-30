@@ -508,6 +508,7 @@ const ID_MAP: usize = 6;
 const ID_STAY: usize = 7;
 const ID_RECOVER: usize = 8;
 const ID_AUTOSTART: usize = 9;
+const ID_AFRESH: usize = 10;
 /// Entries that connect somewhere: this plus an index into a table built
 /// each time the menu opens.
 const ID_TARGET: usize = 100;
@@ -817,8 +818,11 @@ unsafe fn track(hwnd: HWND, menu: HMENU, country_clicks: &[(usize, i32, Target, 
     chosen as usize
 }
 
-/// The service's log in Windows' own Notepad, by full path, as the user:
-/// the log is the service's, and users can read it but not change it.
+/// The service's log in Windows' own Notepad, by full path. As the
+/// user when the user may read it; otherwise Windows asks for an
+/// administrator's approval and Notepad runs as that administrator
+/// (the log is readable by administrators only, unless the owner has
+/// set otherwise).
 fn open_log(hwnd: HWND) {
     let mut system = [0u16; 260];
     // SAFETY: the buffer length is passed; the result is NUL-terminated.
@@ -827,7 +831,9 @@ fn open_log(hwnd: HWND) {
         let notepad = wide(&format!("{}\\notepad.exe", String::from_utf16_lossy(&system[..n])));
         let argument = wide(&format!("\"{}\"", crate::log::path().to_string_lossy()));
         // SAFETY: NUL-terminated strings that outlive the call.
-        unsafe { ShellExecuteW(hwnd, wide("open").as_ptr(), notepad.as_ptr(), argument.as_ptr(), std::ptr::null(), SW_SHOWNORMAL) };
+        let verb = if std::fs::File::open(crate::log::path()).is_ok() { "open" } else { "runas" };
+        // SAFETY: NUL-terminated strings that outlive the call.
+        unsafe { ShellExecuteW(hwnd, wide(verb).as_ptr(), notepad.as_ptr(), argument.as_ptr(), std::ptr::null(), SW_SHOWNORMAL) };
     }
 }
 
@@ -867,6 +873,10 @@ fn show_menu(hwnd: HWND) {
         Building::line(menu);
         // "&" marks the key that picks a row while the menu is open: Q, D.
         b.connects(menu, 0, "&Quick connect", Target::Fastest, "fastest server".into());
+        // Quick connect uses a server kept from last time when there is
+        // one. This asks Nord now: for after travelling, or to see what
+        // Nord thinks is fastest today.
+        Building::row(menu, MF_STRING | offline, ID_AFRESH, "Quick connect, asking Nord &afresh");
         if !recent.is_empty() {
             let sub = b.recent(&recent, &current);
             Building::row(menu, MF_POPUP, sub as usize, "Recent");
@@ -901,6 +911,7 @@ fn show_menu(hwnd: HWND) {
     }
     match chosen {
         ID_DISCONNECT => send(Command::Disconnect),
+        ID_AFRESH => send(Command::Afresh),
         ID_KILL_SWITCH => send(Command::KillSwitch(!kill_switch)),
         ID_AUTOSTART => crate::set_start_at_sign_in(!crate::starts_at_sign_in()),
         ID_STAY => send(Command::Recover(false)),

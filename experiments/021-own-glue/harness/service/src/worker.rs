@@ -20,6 +20,10 @@ const TAILSCALE_ALIAS: &str = "Tailscale";
 const TAILSCALE_DAEMON: &str = r"C:\Program Files\Tailscale\tailscaled.exe";
 const TAILSCALE_RESOLVER: Ipv4Addr = Ipv4Addr::new(100, 100, 100, 100);
 
+/// Set by a request that says "afresh": the next choice of server asks
+/// Nord's API and passes over what is kept for the place.
+pub(crate) static ASK_NORD_NEXT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 pub(crate) enum Command {
     /// Connect to Nord's recommendation for the target; the label is for display.
     Connect(net::Target, String),
@@ -1252,7 +1256,11 @@ impl Worker {
             true => Vec::new(),
             false => net::kept_servers(target).into_iter().filter(|(p, _)| !self.kept_tried.contains(&p.station) && helpers::best_route(p.station).is_ok()).collect(),
         };
-        if let Some((pick, age)) = kept.first().filter(|(_, age)| self.kept_tried.is_empty() && *age <= net::KEPT_FRESH_S && !net::flag("ask_nord_first")) {
+        let afresh = ASK_NORD_NEXT.swap(false, std::sync::atomic::Ordering::Relaxed);
+        if afresh {
+            log::event("attempt", &format!("conn={conn} asked to ask Nord afresh: what is kept for this place is passed over"));
+        }
+        if let Some((pick, age)) = kept.first().filter(|(_, age)| !afresh && self.kept_tried.is_empty() && *age <= net::KEPT_FRESH_S && !net::flag("ask_nord_first")) {
             log::event("attempt", &format!("conn={conn} {}, kept for this place {} h ago: trying it without asking Nord's API", pick.hostname, age / 3600));
             return Ok((pick.clone(), REMEMBERED_HANDSHAKE));
         }

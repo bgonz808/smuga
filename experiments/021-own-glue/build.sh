@@ -138,18 +138,20 @@ test)
     # The set-up program's own (it shares files with the service, whose
     # tests in those files run above).
     cargo test "${paths[@]}" --locked --offline --target $triple -p smuga-setup -- --nocapture "${@:2}"
+    cargo test "${paths[@]}" --locked --offline --target $triple -p smuga-cli -- --nocapture "${@:2}"
     ;;
 winhttp)
     cargo auditable build "${paths[@]}" "${std[@]}" --locked --offline --release --target $triple -p smuga-tray
+    cargo auditable build "${paths[@]}" "${std[@]}" --locked --offline --release --target $triple -p smuga-cli
     cargo auditable build "${paths[@]}" "${std[@]}" --locked --offline --release --target $triple -p smuga-setup ${wg_feature:+--features "${wg_feature#,}"}
     cargo auditable build "${paths[@]}" "${std[@]}" --locked --offline --release --target $triple -p smuga-service --no-default-features --features "winhttp,small$wg_feature"
     vex_features=(-p smuga-service --no-default-features --features winhttp,small)
-    keep "winhttp$wg_suffix" smuga-service.exe smuga-setup.exe smuga-tray.exe
+    keep "winhttp$wg_suffix" smuga-service.exe smuga-setup.exe smuga-tray.exe smuga.exe
     ;;
 "")
     cargo auditable build "${paths[@]}" "${std[@]}" --locked --offline --release --target $triple
     vex_features=(-p smuga-service)
-    keep own-tls smuga-service.exe smuga-setup.exe smuga-tray.exe
+    keep own-tls smuga-service.exe smuga-setup.exe smuga-tray.exe smuga.exe
     ;;
 *)
     echo "unknown: $1" >&2

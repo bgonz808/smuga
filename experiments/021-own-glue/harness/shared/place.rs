@@ -33,10 +33,22 @@ pub(crate) const INSTALL_SDDL: &str = "D:P(A;OICI;FA;;;SY)(A;OICI;0x1200a9;;;BU)
 /// The same while the set-up program works in it.
 #[allow(dead_code)]
 pub(crate) const INSTALL_OPEN_SDDL: &str = "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)";
+/// The service's log: where and when the VPN was used. Administrators
+/// may read it and nobody else (owner, 2026-11-29; until then every
+/// user of the computer could). SYSTEM writes.
+#[allow(dead_code)]
+pub(crate) const LOG_SDDL: &str = "D:P(A;OICI;FA;;;SY)(A;OICI;0x1200a9;;;BA)";
+/// With `log_readers=users` in the options: as it was.
+#[allow(dead_code)]
+pub(crate) const LOG_USERS_SDDL: &str = "D:P(A;OICI;FA;;;SY)(A;OICI;0x1200a9;;;BA)(A;OICI;0x1200a9;;;BU)";
+/// While the set-up program works, which writes to the log itself.
+#[allow(dead_code)]
+pub(crate) const LOG_OPEN_SDDL: &str = "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)";
+
 /// Beside the key: the SHA-256 of each installed file, as the set-up
 /// program copied it. One line each, "hash  name".
 #[allow(dead_code)]
-pub(crate) const INSTALLED_FILES: [&str; 4] = ["smuga-service.exe", "wireguard.dll", "smuga-setup.exe", "smuga-tray.exe"];
+pub(crate) const INSTALLED_FILES: [&str; 5] = ["smuga-service.exe", "wireguard.dll", "smuga-setup.exe", "smuga-tray.exe", "smuga.exe"];
 
 pub(crate) static DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
 

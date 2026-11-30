@@ -36,8 +36,15 @@ pub(crate) enum Target {
 #[serde(deny_unknown_fields)]
 pub(crate) enum Request {
     Status,
-    /// The label is only for display and the log.
-    Connect { target: Target, label: String },
+    /// The label is only for display and the log. `fresh`: ask Nord's
+    /// API for the server even if one is kept for the place (after
+    /// travelling, say). Absent means no, so an older tray still works.
+    Connect {
+        target: Target,
+        label: String,
+        #[serde(default)]
+        fresh: bool,
+    },
     Disconnect,
     /// Whether to move to a similar server when this one stops answering.
     Recover { on: bool },

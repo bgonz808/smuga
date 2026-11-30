@@ -23,7 +23,7 @@ use windows_sys::Win32::System::SystemInformation::GetTickCount64;
 static LOG: OnceLock<Mutex<(File, u64)>> = OnceLock::new();
 
 pub(crate) fn path() -> PathBuf {
-    crate::data_dir().join("service.log")
+    crate::data_dir().join("log").join("service.log")
 }
 
 const MAX_LOG_BYTES: u64 = 2 * 1024 * 1024;

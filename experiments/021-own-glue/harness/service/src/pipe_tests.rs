@@ -64,7 +64,7 @@ fn damaged_requests_are_refused_or_sound() {
         let written = serde_json::to_string(&request).expect("a request can be written");
         let again = parse(&written).unwrap_or_else(|e| panic!("accepted {line:?}, wrote {written:?}, which is refused: {e}"));
         assert_eq!(written, serde_json::to_string(&again).expect("a request can be written"), "from {line:?}");
-        if let Request::Connect { target, label } = &request {
+        if let Request::Connect { target, label, .. } = &request {
             connects += 1;
             let shown = tidy(label, 80);
             assert!(shown.chars().count() <= 80, "{shown:?}");

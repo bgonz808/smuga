@@ -5,9 +5,10 @@
 
 use std::{io::Write, path::PathBuf};
 
-/// The service's log, which any user of this computer may read.
+/// The service's log. Administrators may read it; other users only if
+/// the computer's owner has set `log_readers=users`.
 pub(crate) fn path() -> PathBuf {
-    crate::link::install_dir().join("data").join("service.log")
+    crate::link::install_dir().join("data").join("log").join("service.log")
 }
 
 fn own_path() -> PathBuf {

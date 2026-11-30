@@ -2896,3 +2896,47 @@ servers come with numbers; one asked about by number is confirmed;
 with another server's key it is said to differ; an unknown number is
 "not listed"; the Bahamas' servers read as virtual. 27 and 3 tests
 pass. Not installed.
+
+## A command-line client; asking Nord afresh; the log for administrators (2026-11-29)
+
+**`smuga.exe`**, the fourth program (`harness/cli`): the requests the
+tray makes, typed. Unprivileged like the tray and held to the same
+rule: it names a place, never a server. It uses the tray's own pipe
+code and the tray's saved or built-in country list, and asks Nord
+nothing. 304,640 bytes; it imports from kernel32, advapi32 and ntdll
+only.
+
+    smuga status
+    smuga connect [fastest | COUNTRY [CITY]] [--afresh] [--no-wait]
+    smuga disconnect
+    smuga countries [TEXT]
+
+COUNTRY is a name, the start of one, or the two-letter code ("us dal",
+"united states dallas", "germany"). `connect` says each change until
+connected (leaves 0) or failed (1), for ninety seconds at most. It
+asks the status twice a second while it waits and does not take the
+tray's place as the watcher. Tried against the installed service:
+`status`, `countries bah`, an unknown place, an ambiguous one, a
+command that does not exist. Not yet: a connect.
+
+**Asking afresh.** The connect request has a new field, `fresh`
+(absent means no, so an older tray still works). With it the service
+passes over what is kept for the place and asks Nord's API. In the
+tray: "Quick connect, asking Nord afresh", under Quick connect. At the
+prompt: `--afresh`. For after travelling.
+
+**The log is for administrators.** It says where and when the VPN was
+used, and every user of the computer could read it. It now lives in
+`data\log`, which SYSTEM writes and administrators read; the set-up
+program moves the old file there. The tray's "Open log" opens it as
+the user when the user may read it, and otherwise through Windows'
+elevation prompt. `smuga-setup option log_readers=users` puts it back
+as it was; `admins` is the default.
+
+27, 3 and 6 tests pass. Built; **not installed**.
+
+- [ ] install; the old log is in `data\log`; an ordinary user cannot
+      read it and an administrator can
+- [ ] "Open log" from the tray asks for elevation and shows it
+- [ ] `smuga connect`, then `smuga connect --afresh`: the log shows
+      the kept server passed over

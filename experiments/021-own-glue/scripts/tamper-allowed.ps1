@@ -77,4 +77,4 @@ try {
 }
 finally { [WgT]::WireGuardCloseAdapter($adapter) }
 "`nthe service's log since:"
-Get-Content (Join-Path $Folder 'data\service.log') -Tail 12 | Where-Object { $_ -match 'adapter|warning|tunnel|connected' } | ForEach-Object { '  ' + ($_ -replace '(key=|ip=)\S+', '$1(masked)') }
+Get-Content (Join-Path $Folder 'data\log\service.log') -Tail 12 | Where-Object { $_ -match 'adapter|warning|tunnel|connected' } | ForEach-Object { '  ' + ($_ -replace '(key=|ip=)\S+', '$1(masked)') }

@@ -36,6 +36,8 @@ use proto::{Request, Response};
 pub(crate) enum Command {
     /// Connect to Nord's recommendation for the target; the label is for display.
     Connect(net::Target, String),
+    /// The fastest server, asking Nord now and not using a kept one.
+    Afresh,
     Disconnect,
     /// Needs an administrator: the tray starts an elevated copy of itself.
     KillSwitch(bool),
@@ -151,8 +153,9 @@ fn link(commands: mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>) {
                         save_recent(&s.recent);
                     });
                 }
-                ask(Request::Connect { target, label });
+                ask(Request::Connect { target, label, fresh: false });
             }
+            Ok(Command::Afresh) => ask(Request::Connect { target: net::Target::Fastest, label: "fastest server, asked afresh".into(), fresh: true }),
             Ok(Command::Disconnect) => ask(Request::Disconnect),
             Ok(Command::Recover(on)) => ask(Request::Recover { on }),
             Ok(Command::KillSwitch(on)) => ask_elevated(on),

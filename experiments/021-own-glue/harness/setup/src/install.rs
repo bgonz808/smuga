@@ -30,7 +30,7 @@ use windows_sys::Win32::{
     },
 };
 
-use crate::place::{INSTALLED_FILES, INSTALL_OPEN_SDDL, INSTALL_SDDL, SECRET_OPEN_SDDL};
+use crate::place::{INSTALLED_FILES, INSTALL_OPEN_SDDL, INSTALL_SDDL, LOG_OPEN_SDDL, LOG_SDDL, LOG_USERS_SDDL, SECRET_OPEN_SDDL};
 use crate::{install_dir, keys, log, verify, wfp, wide, DATA_DIR, DISPLAY_NAME, SECRET_SDDL, SERVICE_NAME};
 
 /// Run this program again elevated with the same argument and wait.
@@ -180,9 +180,11 @@ pub(crate) const OPTIONS: [&str; 3] = ["--without-key", "--few-privileges", "--k
 
 /// The settings the service and the tray read from `data\options`,
 /// and what each may be set to. Only these are written.
-const SETTINGS: [(&str, &[&str]); 6] = [
+const SETTINGS: [(&str, &[&str]); 7] = [
     // Ask Nord's API for a server at every connect, as before the kept list.
     ("ask_nord_first", &["0", "1"]),
+    // Who may read the service's log.
+    ("log_readers", &["admins", "users"]),
     // Servers registered in a country but not in it: used and marked, or refused.
     ("virtual_locations", &["use", "refuse"]),
     // How old the tray's saved country list may be before Nord is asked again.
@@ -356,7 +358,22 @@ fn open_installation(target: &Path) -> Result<()> {
     if secret.is_dir() {
         set_permissions(&secret, SECRET_OPEN_SDDL)?;
     }
+    let log = target.join("data").join("log");
+    if log.is_dir() {
+        set_permissions(&log, LOG_OPEN_SDDL)?;
+    }
     Ok(())
+}
+
+/// Who may read the log, by the owner's setting: administrators, or
+/// (`log_readers=users`) every user as before.
+fn log_permissions(target: &Path) -> &'static str {
+    let options = std::fs::read_to_string(target.join("data").join("options")).unwrap_or_default();
+    if options.lines().any(|l| l.trim() == "log_readers=users") {
+        LOG_USERS_SDDL
+    } else {
+        LOG_SDDL
+    }
 }
 
 /// Leave the installation as the service expects to find it: SYSTEM
@@ -364,6 +381,10 @@ fn open_installation(target: &Path) -> Result<()> {
 /// outer one sealed with the inner still open.
 fn seal_installation(target: &Path) -> Result<()> {
     set_permissions(&target.join("data").join("secret"), SECRET_SDDL)?;
+    let log = target.join("data").join("log");
+    if log.is_dir() {
+        set_permissions(&log, log_permissions(target))?;
+    }
     set_permissions(target, INSTALL_SDDL)
 }
 
@@ -501,6 +522,16 @@ pub(crate) fn install() -> Result<()> {
     make_dir(&target, Some(INSTALL_OPEN_SDDL))?;
     make_dir(&target.join("data"), None)?;
     make_dir(&target.join("data").join("secret"), Some(SECRET_OPEN_SDDL))?;
+    make_dir(&target.join("data").join("log"), Some(LOG_OPEN_SDDL))?;
+    // The log used to lie in `data`, readable by every user. Take it
+    // along; the sealing below gives it its new folder's permissions.
+    for name in ["service.log", "service.log.1"] {
+        let (old, new) = (target.join("data").join(name), target.join("data").join("log").join(name));
+        if old.is_file() && !new.exists() {
+            let _ = std::fs::rename(&old, &new);
+        }
+        let _ = std::fs::remove_file(&old);
+    }
     let _ = DATA_DIR.set(target.join("data"));
     let _ = log::init();
     log::event("install", &format!("from {}", log::discreet(&source)));
@@ -511,7 +542,7 @@ pub(crate) fn install() -> Result<()> {
     let tray_was_running = close_trays();
     // This program too: it stays as the way to remove the product, and
     // for `unblock`.
-    for (file, required) in [("smuga-service.exe", true), ("wireguard.dll", true), ("smuga-setup.exe", true), ("smuga-tray.exe", false)] {
+    for (file, required) in [("smuga-service.exe", true), ("wireguard.dll", true), ("smuga-setup.exe", true), ("smuga-tray.exe", false), ("smuga.exe", false)] {
         // A service that has just reported "stopped" can hold its own
         // file for a moment longer: try for a few seconds.
         let mut copied = std::fs::copy(source.join(file), target.join(file));

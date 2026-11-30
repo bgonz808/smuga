@@ -197,7 +197,10 @@ fn answer(request: Request, who: pipe::Caller, shared: &Mutex<Shared>, commands:
         },
         // Answered by the pipe itself, which keeps the connection.
         Request::Watch => Response::Refused("not on this pipe".into()),
-        Request::Connect { target, label } => {
+        Request::Connect { target, label, fresh } => {
+            if fresh {
+                worker::ASK_NORD_NEXT.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
             if let proto::Target::Group(group) = &target {
                 if !proto::GROUPS.contains(&group.as_str()) {
                     return Response::Refused("unknown server group".into());
