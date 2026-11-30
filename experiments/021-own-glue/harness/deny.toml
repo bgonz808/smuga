@@ -68,7 +68,7 @@ allow = [
 # crates named here may have one. A new dependency with a build script,
 # or an existing one that gains one, fails the check until someone has
 # read the script and added the name. What each of these does is in the
-# README ("Build scripts"); scripts/build_scripts.py lists them afresh.
+# README ("Build scripts"); scripts/build_scripts.py lists them again.
 [bans.build]
 executables = "deny"
 # Script files (shell, Perl, Python) that a crate ships are reported,

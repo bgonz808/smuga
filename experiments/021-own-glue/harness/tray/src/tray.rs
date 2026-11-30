@@ -508,7 +508,7 @@ const ID_MAP: usize = 6;
 const ID_STAY: usize = 7;
 const ID_RECOVER: usize = 8;
 const ID_AUTOSTART: usize = 9;
-const ID_AFRESH: usize = 10;
+const ID_ASK_AGAIN: usize = 10;
 /// Entries that connect somewhere: this plus an index into a table built
 /// each time the menu opens.
 const ID_TARGET: usize = 100;
@@ -880,7 +880,7 @@ fn show_menu(hwnd: HWND) {
         // Quick connect uses a server kept from last time when there is
         // one. This asks Nord now: for after travelling, or to see what
         // Nord thinks is fastest today.
-        Building::row(menu, MF_STRING | offline, ID_AFRESH, "Find fastest &again");
+        Building::row(menu, MF_STRING | offline, ID_ASK_AGAIN, "Find fastest &again");
         if !recent.is_empty() {
             let sub = b.recent(&recent, &current);
             Building::row(menu, MF_POPUP, sub as usize, "Recent");
@@ -915,7 +915,7 @@ fn show_menu(hwnd: HWND) {
     }
     match chosen {
         ID_DISCONNECT => send(Command::Disconnect),
-        ID_AFRESH => send(Command::Afresh),
+        ID_ASK_AGAIN => send(Command::AskAgain),
         ID_KILL_SWITCH => send(Command::KillSwitch(!kill_switch)),
         ID_AUTOSTART => crate::set_start_at_sign_in(!crate::starts_at_sign_in()),
         ID_STAY => send(Command::Recover(false)),

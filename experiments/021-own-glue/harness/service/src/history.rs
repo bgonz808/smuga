@@ -25,7 +25,7 @@ use std::{
 /// Bytes per record: time 4, kind and flags 1, value 2, server 5.
 const RECORD: usize = 12;
 /// First bytes of the file. A file without them (the first, 20-byte
-/// format) is started afresh.
+/// format) is started again from nothing.
 const MAGIC: &[u8; 4] = b"SMH2";
 
 /// A server's name in five bytes: its two letters, then its number in
@@ -148,7 +148,7 @@ fn note_in(store: &mut Store, kind: Kind, about: &str, value: u128, flags: u8) {
     }
     store.records.push_back(record);
 
-    // Append; once the file holds twice what memory does, write it afresh.
+    // Append; once the file holds twice what memory does, write it out whole.
     let written = if store.on_disk + 1 > 2 * CAPACITY {
         let all: Vec<u8> = MAGIC.iter().chain(store.records.iter().flatten()).copied().collect();
         std::fs::write(path(), all).map(|()| store.records.len())

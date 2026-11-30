@@ -2633,7 +2633,7 @@ request removed first.
    and says so in the status ("The service stopped 3 times in a row
    while connecting ... Choose Connect to try again, or Disconnect").
    A Connect from a person, any attempt that ends with the service
-   alive, a Disconnect and `unblock` each start the count afresh.
+   alive, a Disconnect and `unblock` each start the count again.
 2. `unblock` left no line in the log: the set-up program wrote it
    before opening the log. Fixed.
 3. While it looped, the pipe was there only between deaths, so the tray
@@ -2717,7 +2717,7 @@ disconnect.
 - "Fastest" is "what was near and lightly loaded when last listed".
   Load changes by the hour; nearness does not.
 - After travelling, "fastest" is still the old city for up to a week,
-  or until asked afresh. There is no menu row for asking afresh yet.
+  or until asked again. There is no menu row for asking again yet.
 - A retired server costs ten seconds once. A kept entry cannot be
   impersonated: only the holder of that server's private key completes
   the handshake.
@@ -2897,7 +2897,7 @@ with another server's key it is said to differ; an unknown number is
 "not listed"; the Bahamas' servers read as virtual. 27 and 3 tests
 pass. Not installed.
 
-## A command-line client; asking Nord afresh; the log for administrators (2026-11-29)
+## A command-line client; asking Nord again; the log for administrators (2026-11-29)
 
 **`smuga.exe`**, the fourth program (`harness/cli`): the requests the
 tray makes, typed. Unprivileged like the tray and held to the same
@@ -2907,7 +2907,7 @@ nothing. 304,640 bytes; it imports from kernel32, advapi32 and ntdll
 only.
 
     smuga status
-    smuga connect [fastest | COUNTRY [CITY]] [--afresh] [--no-wait]
+    smuga connect [fastest | COUNTRY [CITY]] [--refresh] [--no-wait]
     smuga disconnect
     smuga countries [TEXT]
 
@@ -2919,11 +2919,11 @@ tray's place as the watcher. Tried against the installed service:
 `status`, `countries bah`, an unknown place, an ambiguous one, a
 command that does not exist. Not yet: a connect.
 
-**Asking afresh.** The connect request has a new field, `fresh`
+**Asking again.** The connect request has a new field, `fresh`
 (absent means no, so an older tray still works). With it the service
 passes over what is kept for the place and asks Nord's API. In the
 tray: "Find fastest again", under Quick connect (first worded "Quick connect, asking Nord afresh", which the owner found too wide). At the
-prompt: `--afresh`. For after travelling.
+prompt: `--refresh` (first `--afresh`, a word the owner found means nothing to anyone). For after travelling.
 
 **The log is for administrators.** It says where and when the VPN was
 used, and every user of the computer could read it. It now lives in
@@ -2938,12 +2938,12 @@ as it was; `admins` is the default.
 - [ ] install; the old log is in `data\log`; an ordinary user cannot
       read it and an administrator can
 - [ ] "Open log" from the tray asks for elevation and shows it
-- [ ] `smuga connect`, then `smuga connect --afresh`: the log shows
+- [ ] `smuga connect`, then `smuga connect --refresh`: the log shows
       the kept server passed over
 
 ## Nord's whole list, kept small, for when Nord cannot be asked (2026-11-29)
 
-Installed first: `0739e24` (the client, "afresh", the log folder). The
+Installed first: `0739e24` (the client, asking again, the log folder). The
 old log was moved to `data\log`; an ordinary process is refused there
 and an administrator reads it; `smuga status` from the install folder
 answers.

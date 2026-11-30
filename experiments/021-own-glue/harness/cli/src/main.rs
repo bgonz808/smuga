@@ -7,12 +7,12 @@
 //! Nord anything.
 //!
 //!   smuga status
-//!   smuga connect [fastest | COUNTRY [CITY]] [--afresh] [--no-wait]
+//!   smuga connect [fastest | COUNTRY [CITY]] [--refresh] [--no-wait]
 //!   smuga disconnect
 //!   smuga countries [TEXT]
 //!
 //! COUNTRY is a name, the start of one, or its two-letter code.
-//! `--afresh` asks Nord for a server now instead of using a kept one.
+//! `--refresh` asks Nord for a server now instead of using a kept one.
 //! Leaves 0 when what was asked for happened, 1 when it did not, 2 for
 //! a request not understood.
 
@@ -36,7 +36,7 @@ use std::time::{Duration, Instant};
 
 use proto::{Phase, Request, Response, Status, Target};
 
-const USAGE: &str = "usage: smuga status | connect [fastest | COUNTRY [CITY]] [--afresh] [--no-wait] | disconnect | countries [TEXT]";
+const USAGE: &str = "usage: smuga status | connect [fastest | COUNTRY [CITY]] [--refresh] [--no-wait] | disconnect | countries [TEXT]";
 /// How long `connect` watches before giving the prompt back.
 const WAIT: Duration = Duration::from_secs(90);
 
@@ -128,7 +128,7 @@ fn watch_connect() -> i32 {
 
 fn run(arguments: &[String]) -> Result<i32, String> {
     let (flags, words): (Vec<&String>, Vec<&String>) = arguments.iter().skip(1).partition(|a| a.starts_with("--"));
-    if let Some(unknown) = flags.iter().find(|f| !["--afresh", "--no-wait"].contains(&f.as_str())) {
+    if let Some(unknown) = flags.iter().find(|f| !["--refresh", "--no-wait"].contains(&f.as_str())) {
         return Err(format!("{unknown} is not an option. {USAGE}"));
     }
     let has = |flag: &str| flags.iter().any(|f| *f == flag);
@@ -154,11 +154,11 @@ fn run(arguments: &[String]) -> Result<i32, String> {
         }
         Some("connect") => {
             let (target, label) = place(&words, &net::stored().0)?;
-            let fresh = has("--afresh");
+            let fresh = has("--refresh");
             match ask(&Request::Connect { target, label: label.clone(), fresh })? {
                 Response::Refused(why) => Err(format!("refused: {why}")),
                 _ => {
-                    println!("asked to connect: {label}{}", if fresh { ", asking Nord afresh" } else { "" });
+                    println!("asked to connect: {label}{}", if fresh { ", asking Nord again" } else { "" });
                     Ok(if has("--no-wait") { 0 } else { watch_connect() })
                 }
             }

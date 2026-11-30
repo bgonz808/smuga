@@ -15,7 +15,7 @@ fn own_path() -> PathBuf {
     PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_else(|| ".".into())).join("smuga").join("tray.log")
 }
 
-/// One line: seconds since 1970, kind, detail. Started afresh once the
+/// One line: seconds since 1970, kind, detail. Started again from nothing once the
 /// file passes 256 KB.
 pub(crate) fn event(kind: &str, detail: &str) {
     let path = own_path();
