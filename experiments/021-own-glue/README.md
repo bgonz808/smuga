@@ -3263,3 +3263,43 @@ What is left: 93.7% of steps are one byte; 683 long ones cost 2,049
 bytes; headers are 3,086 bytes, a fifth of the file.
 
 **Seen only as the preview script draws it. Not installed.**
+
+**Islands and lakes as circles or ellipses** (asked next). A circle is
+the ring's centre and area (5 bytes); an ellipse adds the direction
+and the two widths of its spread (7 bytes). Against the ring's own
+points in the source:
+
+| Ring's size, square degrees | Rings | Bytes now | Circle within 0.125° / 0.25° | Ellipse within 0.125° / 0.25° |
+|---|---|---|---|---|
+| 0.25 to 0.5 | 111 | 1,077 | 5 / 24 | 38 / 83 |
+| 0.5 to 1 | 77 | 1,031 | 1 / 6 | 11 / 32 |
+| 1 to 2 | 27 | 436 | 0 / 0 | 1 / 5 |
+| 2 to 5 | 27 | 522 | 0 / 0 | 1 / 3 |
+| over 5 | 50 | 6,446 | 0 / 0 | 0 / 0 |
+
+Used wherever it keeps the map's promise of 0.125°, a circle or an
+ellipse replaces 51 rings and saves 132 bytes; at 0.25°, 123 rings and
+411 bytes. A small island is already about ten bytes as a polygon, so
+there is little to take. In between, the same small rings (under 2
+square degrees) as polygons to a looser 0.25° are 1,957 bytes against
+2,544: 587 less.
+
+Where a circle does pay is **land the map leaves out**. Under a
+quarter of a square degree a polygon held to 0.125° collapses to
+nothing; a circle of the island's area at its centre is 4 bytes (the
+centre in 23 bits, the radius in the rest):
+
+| Island's size, square degrees | Islands | Bytes as circles | Radius at 8x, 96 dots per inch |
+|---|---|---|---|
+| 0.1 to 0.25 | 135 | 540 | 2.9 pixels |
+| 0.05 to 0.1 | 137 | 548 | 1.9 |
+| 0.02 to 0.05 | 278 | 1,112 | 1.3 |
+| 0.01 to 0.02 | 249 | 996 | 0.9 |
+
+The place and the area would be true and the shape not. Not built.
+
+**Where shapes start** is the cost that clustering does cut: 614
+shapes, 2,456 bytes as two 16-bit numbers each. In 23 bits (the grid
+needs 12 and 11): 1,842. As differences from the shape before, each
+shape following its nearest neighbour: 1,433, which is 1,023 less and
+loses nothing. Not built; it changes the reader.
