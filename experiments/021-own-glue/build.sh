@@ -6,6 +6,8 @@
 #                          program and the tray
 #   ./build.sh             the service on its own HTTP and TLS, and the tray
 #   ./build.sh test [name] the tests of all four programs
+#   ./build.sh test-one <program> [name]
+#                          the tests of one (not the service)
 #   ./build.sh fetch       download the crates in the lock file
 #   ./build.sh bloat [fn]  where the service's bytes are
 #
@@ -140,6 +142,12 @@ test)
     cargo test "${paths[@]}" --locked --offline --target $triple -p smuga-setup -- --nocapture "${@:2}"
     cargo test "${paths[@]}" --locked --offline --target $triple -p smuga-cli -- --nocapture "${@:2}"
     cargo test "${paths[@]}" --locked --offline --target $triple -p smuga-tray -- --nocapture "${@:2}"
+    ;;
+test-one)
+    # One program's tests: for the long live ones in the files several
+    # programs share, which `test` would run once for each. Not the
+    # service, whose tests need its features named.
+    cargo test "${paths[@]}" --locked --offline --target $triple -p "$2" -- --nocapture "${@:3}"
     ;;
 winhttp)
     cargo auditable build "${paths[@]}" "${std[@]}" --locked --offline --release --target $triple -p smuga-tray

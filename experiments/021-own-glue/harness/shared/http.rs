@@ -16,7 +16,8 @@ use windows_sys::Win32::Foundation::{GetLastError, LocalFree};
 use windows_sys::Win32::Networking::WinHttp::{
     WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest, WinHttpQueryHeaders, WinHttpQueryOption, WinHttpReadData,
     WinHttpReceiveResponse, WinHttpSendRequest, WinHttpSetOption, WinHttpSetTimeouts, WINHTTP_OPTION_ENABLE_HTTP_PROTOCOL,
-    WINHTTP_OPTION_HTTP_PROTOCOL_USED, WINHTTP_OPTION_SERVER_CERT_CHAIN_CONTEXT, WINHTTP_PROTOCOL_FLAG_HTTP2,
+    WINHTTP_OPTION_HTTP_PROTOCOL_REQUIRED, WINHTTP_OPTION_HTTP_PROTOCOL_USED, WINHTTP_OPTION_SERVER_CERT_CHAIN_CONTEXT, WINHTTP_PROTOCOL_FLAG_HTTP2,
+    WINHTTP_PROTOCOL_FLAG_HTTP3,
 };
 use windows_sys::Win32::Security::Cryptography::{
     BCryptHash, CertFreeCertificateChain, CertVerifyCertificateChainPolicy, CryptEncodeObjectEx, BCRYPT_SHA256_ALG_HANDLE,
@@ -48,10 +49,12 @@ pub(crate) struct Ask<'a> {
     pub(crate) path: &'a str,
     /// Connect to this address instead of looking the host up.
     pub(crate) address: Option<Ipv4Addr>,
-    /// For each of: connecting, sending, receiving.
+    /// For each of: connecting, sending, receiving. `get` takes it from
+    /// here; in a session that is kept (`Session`) it is the session's.
     pub(crate) timeout_ms: i32,
     /// Use the signed-in user's proxy settings. Not for the service: it
-    /// is not a user, and the kill switch lets it out directly.
+    /// is not a user, and the kill switch lets it out directly. The
+    /// session's, as the time limit is.
     pub(crate) user_proxy: bool,
     /// The certificate authorities known to vouch for this host (see
     /// `NORD_API_AUTHORITIES`). With none listed the verdict is never
@@ -74,10 +77,10 @@ pub(crate) struct Reply {
     /// refused before it is read.
     #[allow(dead_code)]
     pub(crate) trust: Trust,
-    /// Whether the exchange was HTTP/2. It is offered at every request;
-    /// the server chooses.
+    /// The HTTP the exchange was in: 1 (1.1), 2 or 3. What is offered
+    /// is the session's choice; among that the server chooses.
     #[allow(dead_code)]
-    pub(crate) http2: bool,
+    pub(crate) http: u8,
 }
 
 // ---- Who may vouch for Nord's API ----
@@ -276,111 +279,143 @@ fn check(ok: i32, what: &str) -> Result<()> {
 /// 200 is an error. A new session each time, so no connection outlives a
 /// change of routes.
 pub(crate) fn get(ask: &Ask) -> Result<Reply> {
-    unsafe {
-        let access = if ask.user_proxy { ACCESS_AUTOMATIC_PROXY } else { ACCESS_NO_PROXY };
-        let session = Handle::new(
-            WinHttpOpen(wide("smuga").as_ptr(), access, std::ptr::null(), std::ptr::null(), 0),
-            "starting a web session",
-        )?;
-        let t = ask.timeout_ms;
-        check(WinHttpSetTimeouts(session.0, t, t, t, t), "setting time limits")?;
-        // TLS 1.3 and nothing else (owner, 2026-11-29). 1.3 encrypts the
-        // server's certificate and most of the handshake, has no cipher
-        // without forward secrecy, and cannot be talked down to an older
-        // version. Nord's API speaks it. If Windows will not take the
-        // setting (a Windows without 1.3), there is no request: failing
-        // is the point, not falling back.
-        check(WinHttpSetOption(session.0, OPTION_SECURE_PROTOCOLS, (&TLS_1_3 as *const u32).cast(), 4), "requiring TLS 1.3")?;
-        // Offer HTTP/2 (owner, 2026-11-29). Windows offers only HTTP/1.1
-        // unless told; some servers accept nothing older than 2. Not
-        // fatal if this Windows will not take the setting: the request
-        // is then made the old way, and `Reply::http2` says which it was.
-        let _ = WinHttpSetOption(session.0, WINHTTP_OPTION_ENABLE_HTTP_PROTOCOL, (&WINHTTP_PROTOCOL_FLAG_HTTP2 as *const u32).cast(), 4);
-        let connection = Handle::new(WinHttpConnect(session.0, wide(ask.host).as_ptr(), 443, 0), "naming the server")?;
-        let request = Handle::new(
-            WinHttpOpenRequest(
-                connection.0,
-                wide(if ask.body.is_some() { "POST" } else { "GET" }).as_ptr(),
-                wide(ask.path).as_ptr(),
-                std::ptr::null(),
-                std::ptr::null(),
-                std::ptr::null(),
-                FLAG_SECURE,
-            ),
-            "preparing the request",
-        )?;
-        let set = |option: u32, value: u32| WinHttpSetOption(request.0, option, (&value as *const u32).cast(), 4);
-        check(set(OPTION_REDIRECT_POLICY, REDIRECT_NEVER), "refusing redirects")?;
-        // Smaller transfer when it works; harmless when it does not.
-        let _ = set(OPTION_DECOMPRESSION, DECOMPRESS_GZIP_AND_DEFLATE);
-        if let Some(address) = ask.address {
-            // Must not fail quietly: without it WinHTTP would look the
-            // name up, which is the thing being avoided.
-            //
-            // The text MUST end in a NUL. WinHTTP is given a length and
-            // ignores it: it reads on to the first NUL, and whatever
-            // followed in memory became part of the name ("name not
-            // resolved", some of the time). Measured: experiment 019,
-            // `winhttp_terminator.py`.
-            let text = wide(&address.to_string());
-            check(
-                WinHttpSetOption(request.0, OPTION_RESOLUTION_HOSTNAME, text.as_ptr().cast(), text.len() as u32 - 1),
-                "choosing the address",
+    Session::open(ask.user_proxy, ask.timeout_ms, WINHTTP_PROTOCOL_FLAG_HTTP2, false)?.get(ask)
+}
+
+/// What requests are made in. Windows keeps a session's connections
+/// when a request is done, and a later request in the same session to
+/// the same server goes over one that is still open: no new TCP and TLS
+/// (or QUIC) to set up. Nothing but the tests keeps one yet (measured
+/// 2026-11-30, see the README: what a kept connection saves).
+pub(crate) struct Session(Handle);
+
+impl Session {
+    /// `protocols`: the HTTP versions offered besides 1.1
+    /// (`WINHTTP_PROTOCOL_FLAG_HTTP2`, `..._HTTP3`). `only`: a server
+    /// that takes none of them is not talked to at all.
+    pub(crate) fn open(user_proxy: bool, timeout_ms: i32, protocols: u32, only: bool) -> Result<Self> {
+        unsafe {
+            let access = if user_proxy { ACCESS_AUTOMATIC_PROXY } else { ACCESS_NO_PROXY };
+            let session = Handle::new(
+                WinHttpOpen(wide("smuga").as_ptr(), access, std::ptr::null(), std::ptr::null(), 0),
+                "starting a web session",
             )?;
-        }
-
-        // NUL-terminated, and the length given as "to the NUL".
-        let mut lines = String::new();
-        if let Some(kind) = ask.accept {
-            lines.push_str(&format!("Accept: {kind}\r\n"));
-        }
-        if let Some((kind, _)) = ask.body {
-            lines.push_str(&format!("Content-Type: {kind}\r\n"));
-        }
-        let headers = (!lines.is_empty()).then(|| wide(&lines));
-        let (headers, length) = headers.as_ref().map_or((std::ptr::null(), 0), |h| (h.as_ptr(), u32::MAX));
-        let (body, size) = ask.body.map_or((std::ptr::null(), 0), |(_, bytes)| (bytes.as_ptr().cast::<c_void>(), bytes.len() as u32));
-        check(WinHttpSendRequest(request.0, headers, length, body, size, size, 0), "sending the request")?;
-        check(WinHttpReceiveResponse(request.0, std::ptr::null_mut()), "waiting for the reply")?;
-        // Before anything of the reply is read.
-        let trust = trust_of(request.0, ask.authorities)?;
-        if trust == Trust::Local {
-            bail!("HTTPS to {} is being intercepted on this computer (its certificate comes from a local authority, not a public one); reply refused", ask.host);
-        }
-
-        let (mut status, mut size) = (0u32, 4u32);
-        check(
-            WinHttpQueryHeaders(
-                request.0,
-                QUERY_STATUS_NUMBER,
-                std::ptr::null(),
-                (&mut status as *mut u32).cast(),
-                &mut size,
-                std::ptr::null_mut(),
-            ),
-            "reading the status",
-        )?;
-        if status != 200 {
-            bail!("the server answered {status}");
-        }
-        let (mut used, mut size) = (0u32, 4u32);
-        let http2 = WinHttpQueryOption(request.0, WINHTTP_OPTION_HTTP_PROTOCOL_USED, (&mut used as *mut u32).cast(), &mut size) != 0 && used & WINHTTP_PROTOCOL_FLAG_HTTP2 != 0;
-        let mut text = [0u16; 64];
-        let mut bytes = (text.len() * 2) as u32;
-        let date = (WinHttpQueryHeaders(request.0, QUERY_DATE, std::ptr::null(), text.as_mut_ptr().cast(), &mut bytes, std::ptr::null_mut()) != 0)
-            .then(|| String::from_utf16_lossy(&text[..(bytes as usize / 2).min(text.len())]));
-
-        let mut body = Vec::new();
-        let mut chunk = [0u8; 16 * 1024];
-        loop {
-            let mut read = 0u32;
-            check(WinHttpReadData(request.0, chunk.as_mut_ptr().cast(), chunk.len() as u32, &mut read), "reading the reply")?;
-            if read == 0 {
-                return Ok(Reply { date, body, trust, http2 });
+            let t = timeout_ms;
+            check(WinHttpSetTimeouts(session.0, t, t, t, t), "setting time limits")?;
+            // TLS 1.3 and nothing else (owner, 2026-11-29). 1.3 encrypts the
+            // server's certificate and most of the handshake, has no cipher
+            // without forward secrecy, and cannot be talked down to an older
+            // version. Nord's API speaks it. If Windows will not take the
+            // setting (a Windows without 1.3), there is no request: failing
+            // is the point, not falling back.
+            check(WinHttpSetOption(session.0, OPTION_SECURE_PROTOCOLS, (&TLS_1_3 as *const u32).cast(), 4), "requiring TLS 1.3")?;
+            // Offer HTTP/2 (owner, 2026-11-29). Windows offers only HTTP/1.1
+            // unless told; some servers accept nothing older than 2. Not
+            // fatal if this Windows will not take the setting: the request
+            // is then made the old way, and `Reply::http` says which it was.
+            let offered = WinHttpSetOption(session.0, WINHTTP_OPTION_ENABLE_HTTP_PROTOCOL, (&protocols as *const u32).cast(), 4);
+            if only {
+                check(offered, "offering the HTTP versions")?;
+                check(WinHttpSetOption(session.0, WINHTTP_OPTION_HTTP_PROTOCOL_REQUIRED, (&1u32 as *const u32).cast(), 4), "refusing other HTTP versions")?;
             }
-            body.extend_from_slice(&chunk[..read as usize]);
-            if body.len() > MAX_REPLY {
-                bail!("the reply was longer than {MAX_REPLY} bytes");
+            Ok(Self(session))
+        }
+    }
+
+    /// As `get`, in this session. The time limit and the proxy are the
+    /// session's; `ask`'s are not looked at.
+    pub(crate) fn get(&self, ask: &Ask) -> Result<Reply> {
+        let session = &self.0;
+        unsafe {
+            let connection = Handle::new(WinHttpConnect(session.0, wide(ask.host).as_ptr(), 443, 0), "naming the server")?;
+            let request = Handle::new(
+                WinHttpOpenRequest(
+                    connection.0,
+                    wide(if ask.body.is_some() { "POST" } else { "GET" }).as_ptr(),
+                    wide(ask.path).as_ptr(),
+                    std::ptr::null(),
+                    std::ptr::null(),
+                    std::ptr::null(),
+                    FLAG_SECURE,
+                ),
+                "preparing the request",
+            )?;
+            let set = |option: u32, value: u32| WinHttpSetOption(request.0, option, (&value as *const u32).cast(), 4);
+            check(set(OPTION_REDIRECT_POLICY, REDIRECT_NEVER), "refusing redirects")?;
+            // Smaller transfer when it works; harmless when it does not.
+            let _ = set(OPTION_DECOMPRESSION, DECOMPRESS_GZIP_AND_DEFLATE);
+            if let Some(address) = ask.address {
+                // Must not fail quietly: without it WinHTTP would look the
+                // name up, which is the thing being avoided.
+                //
+                // The text MUST end in a NUL. WinHTTP is given a length and
+                // ignores it: it reads on to the first NUL, and whatever
+                // followed in memory became part of the name ("name not
+                // resolved", some of the time). Measured: experiment 019,
+                // `winhttp_terminator.py`.
+                let text = wide(&address.to_string());
+                check(
+                    WinHttpSetOption(request.0, OPTION_RESOLUTION_HOSTNAME, text.as_ptr().cast(), text.len() as u32 - 1),
+                    "choosing the address",
+                )?;
+            }
+
+            // NUL-terminated, and the length given as "to the NUL".
+            let mut lines = String::new();
+            if let Some(kind) = ask.accept {
+                lines.push_str(&format!("Accept: {kind}\r\n"));
+            }
+            if let Some((kind, _)) = ask.body {
+                lines.push_str(&format!("Content-Type: {kind}\r\n"));
+            }
+            let headers = (!lines.is_empty()).then(|| wide(&lines));
+            let (headers, length) = headers.as_ref().map_or((std::ptr::null(), 0), |h| (h.as_ptr(), u32::MAX));
+            let (body, size) = ask.body.map_or((std::ptr::null(), 0), |(_, bytes)| (bytes.as_ptr().cast::<c_void>(), bytes.len() as u32));
+            check(WinHttpSendRequest(request.0, headers, length, body, size, size, 0), "sending the request")?;
+            check(WinHttpReceiveResponse(request.0, std::ptr::null_mut()), "waiting for the reply")?;
+            // Before anything of the reply is read.
+            let trust = trust_of(request.0, ask.authorities)?;
+            if trust == Trust::Local {
+                bail!("HTTPS to {} is being intercepted on this computer (its certificate comes from a local authority, not a public one); reply refused", ask.host);
+            }
+
+            let (mut status, mut size) = (0u32, 4u32);
+            check(
+                WinHttpQueryHeaders(
+                    request.0,
+                    QUERY_STATUS_NUMBER,
+                    std::ptr::null(),
+                    (&mut status as *mut u32).cast(),
+                    &mut size,
+                    std::ptr::null_mut(),
+                ),
+                "reading the status",
+            )?;
+            if status != 200 {
+                bail!("the server answered {status}");
+            }
+            let (mut used, mut size) = (0u32, 4u32);
+            if WinHttpQueryOption(request.0, WINHTTP_OPTION_HTTP_PROTOCOL_USED, (&mut used as *mut u32).cast(), &mut size) == 0 {
+                used = 0;
+            }
+            let http = if used & WINHTTP_PROTOCOL_FLAG_HTTP3 != 0 { 3 } else if used & WINHTTP_PROTOCOL_FLAG_HTTP2 != 0 { 2 } else { 1 };
+            let mut text = [0u16; 64];
+            let mut bytes = (text.len() * 2) as u32;
+            let date = (WinHttpQueryHeaders(request.0, QUERY_DATE, std::ptr::null(), text.as_mut_ptr().cast(), &mut bytes, std::ptr::null_mut()) != 0)
+                .then(|| String::from_utf16_lossy(&text[..(bytes as usize / 2).min(text.len())]));
+
+            let mut body = Vec::new();
+            let mut chunk = [0u8; 16 * 1024];
+            loop {
+                let mut read = 0u32;
+                check(WinHttpReadData(request.0, chunk.as_mut_ptr().cast(), chunk.len() as u32, &mut read), "reading the reply")?;
+                if read == 0 {
+                    return Ok(Reply { date, body, trust, http });
+                }
+                body.extend_from_slice(&chunk[..read as usize]);
+                if body.len() > MAX_REPLY {
+                    bail!("the reply was longer than {MAX_REPLY} bytes");
+                }
             }
         }
     }
@@ -508,7 +543,7 @@ pub(crate) fn lookup(name: &str, user_proxy: bool) -> Vec<Ipv4Addr> {
 
 /// One resolver asked once: the addresses it gave, and how the exchange
 /// went (for the tests).
-fn ask_resolver(host: &str, address: Ipv4Addr, path: &str, form: Form, name: &str, user_proxy: bool, timeout_ms: i32) -> Result<(Vec<Ipv4Addr>, Trust, bool)> {
+fn ask_resolver(host: &str, address: Ipv4Addr, path: &str, form: Form, name: &str, user_proxy: bool, timeout_ms: i32) -> Result<(Vec<Ipv4Addr>, Trust, u8)> {
     let reply = match form {
         Form::Json => {
             let path = format!("{path}?name={name}&type=A");
@@ -521,7 +556,7 @@ fn ask_resolver(host: &str, address: Ipv4Addr, path: &str, form: Form, name: &st
         }
     };
     let found = if form == Form::Json { addresses_in(&reply.body) } else { addresses_in_message(&reply.body) };
-    Ok((found, reply.trust, reply.http2))
+    Ok((found, reply.trust, reply.http))
 }
 
 /// An address that could be a server on the internet.
@@ -782,7 +817,7 @@ mod tests {
     fn live_each_resolver_answers() {
         for (host, address, path, form) in RESOLVERS {
             let found = ask_resolver(host, address, path, form, "api.nordvpn.com", false, 8_000);
-            println!("{host} ({form:?}): {:?}", found.as_ref().map(|(ips, trust, http2)| (ips.len(), trust, if *http2 { "HTTP/2" } else { "HTTP/1.1" })));
+            println!("{host} ({form:?}): {:?}", found.as_ref().map(|(ips, trust, http)| (ips.len(), trust, format!("HTTP/{http}"))));
             assert!(matches!(found, Ok((ips, _, _)) if !ips.is_empty()), "{host}");
         }
     }
@@ -794,6 +829,218 @@ mod tests {
         let found = lookup("api.nordvpn.com", false);
         println!("found {} address(es)", found.len());
         assert!(!found.is_empty());
+    }
+
+    // ---- What a kept connection saves, and what HTTP/3 adds ----
+    //
+    // Two measurements, for deciding how a resolver of our own would
+    // talk to the public ones (README, 2026-11-30). Neither is a test of
+    // this program: nothing is asserted but that somebody answered.
+
+    /// The resolvers measured: all speak DNS's own message form at
+    /// `/dns-query`, which is what a resolver of ours would send.
+    const MEASURED: [(&str, Ipv4Addr); 5] = [
+        ("cloudflare-dns.com", Ipv4Addr::new(1, 1, 1, 1)),
+        ("dns.google", Ipv4Addr::new(8, 8, 8, 8)),
+        ("dns.quad9.net", Ipv4Addr::new(9, 9, 9, 9)),
+        ("dns.adguard-dns.com", Ipv4Addr::new(94, 140, 14, 14)),
+        ("doh.dns.sb", Ipv4Addr::new(185, 222, 222, 222)),
+    ];
+    /// (what it is called, the versions offered, no other accepted, the
+    /// question in the URL and not in a body)
+    const WAYS: [(&str, u32, bool, bool); 4] = [
+        ("HTTP/2", WINHTTP_PROTOCOL_FLAG_HTTP2, false, false),
+        ("HTTP/3 or 2", WINHTTP_PROTOCOL_FLAG_HTTP2 | WINHTTP_PROTOCOL_FLAG_HTTP3, false, false),
+        ("HTTP/3 only", WINHTTP_PROTOCOL_FLAG_HTTP3, true, false),
+        ("HTTP/2, in the URL", WINHTTP_PROTOCOL_FLAG_HTTP2, false, true),
+    ];
+
+    /// Base64 in the alphabet for URLs, with no padding: how RFC 8484
+    /// puts a question into a GET.
+    fn base64url(bytes: &[u8]) -> String {
+        const LETTERS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+        let mut out = String::new();
+        for chunk in bytes.chunks(3) {
+            let n = chunk.iter().enumerate().fold(0u32, |n, (i, b)| n | (*b as u32) << (16 - 8 * i));
+            for i in 0..chunk.len() + 1 {
+                out.push(LETTERS[(n >> (18 - 6 * i)) as usize & 63] as char);
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn a_question_goes_into_a_url() {
+        // RFC 8484's own example: www.example.com.
+        let asked = question("www.example.com").unwrap();
+        assert_eq!(base64url(&asked), "AAABAAABAAAAAAAAA3d3dwdleGFtcGxlA2NvbQAAAQAB");
+        assert_eq!((base64url(b"f"), base64url(b"fo"), base64url(b"foo")), ("Zg".into(), "Zm8".into(), "Zm9v".into()));
+    }
+
+    /// One question in a session: how long it took in ms, and the HTTP
+    /// it went by (0: no answer).
+    fn timed(session: &Session, host: &str, address: Ipv4Addr, in_url: bool) -> (u128, u8) {
+        let asked = question("example.com").unwrap();
+        let kind = "application/dns-message";
+        let path = if in_url { format!("/dns-query?dns={}", base64url(&asked)) } else { "/dns-query".to_owned() };
+        let started = std::time::Instant::now();
+        let reply = session.get(&Ask { host, path: &path, address: Some(address), timeout_ms: 0, user_proxy: false, authorities: &[], accept: Some(kind), body: (!in_url).then_some((kind, &asked[..])) });
+        let took = started.elapsed().as_millis();
+        match reply {
+            Ok(reply) if !addresses_in_message(&reply.body).is_empty() => (took, reply.http),
+            Ok(_) => (took, 0),
+            Err(e) => {
+                println!("    {host}: {e}");
+                (took, 0)
+            }
+        }
+    }
+
+    /// The same question the old way, for comparison: one packet out,
+    /// one back, nothing to set up. None when nothing came (the kill
+    /// switch, when it holds, lets no port 53 out).
+    fn timed_plain(address: Ipv4Addr) -> Option<u128> {
+        let socket = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+        socket.set_read_timeout(Some(std::time::Duration::from_secs(3))).ok()?;
+        let started = std::time::Instant::now();
+        socket.send_to(&question("example.com")?, (address, 53)).ok()?;
+        let mut reply = [0u8; 1500];
+        let (length, _) = socket.recv_from(&mut reply).ok()?;
+        (!addresses_in_message(&reply[..length]).is_empty()).then(|| started.elapsed().as_millis())
+    }
+
+    fn lowest_and_middle(times: &[u128]) -> String {
+        let mut sorted = times.to_vec();
+        sorted.sort();
+        match sorted.as_slice() {
+            [] => "none".into(),
+            [.., _] => format!("{} / {}", sorted[0], sorted[sorted.len() / 2]),
+        }
+    }
+
+    /// The first question in a session (a connection to set up) against
+    /// the ten after it (the connection kept), by each HTTP, and against
+    /// plain DNS:
+    ///     ./build.sh test-one smuga-tray live_what_a_kept -- --ignored
+    #[test]
+    #[ignore]
+    fn live_what_a_kept_connection_saves() {
+        let mut answered = 0;
+        for (host, address) in MEASURED {
+            let plain: Vec<u128> = (0..6).filter_map(|_| timed_plain(address)).collect();
+            println!("{host}: plain DNS, lowest / middle of {}: {} ms", plain.len(), lowest_and_middle(&plain));
+            for (way, protocols, only, in_url) in WAYS {
+                let session = match Session::open(false, 8_000, protocols, only) {
+                    Ok(session) => session,
+                    Err(e) => {
+                        println!("  {way}: {e}");
+                        continue;
+                    }
+                };
+                let (first, http) = timed(&session, host, address, in_url);
+                let later: Vec<(u128, u8)> = (0..10).map(|_| timed(&session, host, address, in_url)).collect();
+                let times: Vec<u128> = later.iter().filter(|(_, http)| *http != 0).map(|(ms, _)| *ms).collect();
+                let by: String = later.iter().map(|(_, http)| char::from(b'0' + http)).collect();
+                println!("  {way}: first {first} ms by HTTP/{http}; the ten after, lowest / middle: {} ms, by {by}", lowest_and_middle(&times));
+                answered += times.len();
+            }
+        }
+        assert!(answered > 0);
+    }
+
+    /// HTTP/3 with nothing learnt beforehand. A server says it speaks
+    /// HTTP/3 in its replies by HTTP/2, and a client usually has to hear
+    /// that first. Does Windows, in a program that has asked nothing yet?
+    /// Each is to be run by itself, so that it is the first in its process.
+    #[test]
+    #[ignore]
+    fn live_http3_only_at_the_very_first_request() {
+        from_nothing(WAYS[2]);
+    }
+
+    #[test]
+    #[ignore]
+    fn live_http3_or_2_at_the_very_first_request() {
+        from_nothing(WAYS[1]);
+    }
+
+    fn from_nothing((way, protocols, only, in_url): (&str, u32, bool, bool)) {
+        let mut answered = 0;
+        for (host, address) in MEASURED {
+            let session = Session::open(false, 8_000, protocols, only).unwrap();
+            let by: Vec<(u128, u8)> = (0..3).map(|_| timed(&session, host, address, in_url)).collect();
+            println!("{host}, {way}, nothing asked before: {by:?} (ms, HTTP)");
+            answered += by.iter().filter(|(_, http)| *http != 0).count();
+        }
+        assert!(answered > 0);
+    }
+
+    /// A connection left idle: after each wait, is the next question as
+    /// quick as on a kept connection, or as slow as the first? All the
+    /// resolvers at once; about nine minutes.
+    ///     ./build.sh test-one smuga-tray live_how_long_an_idle -- --ignored
+    #[test]
+    #[ignore]
+    fn live_how_long_an_idle_connection_is_kept() {
+        const WAITS: [u64; 6] = [5, 15, 30, 60, 120, 300];
+        let runs: Vec<_> = MEASURED
+            .into_iter()
+            .flat_map(|resolver| WAYS.into_iter().take(2).map(move |way| (resolver, way)))
+            .map(|((host, address), (way, protocols, only, in_url))| {
+                std::thread::spawn(move || {
+                    let Ok(session) = Session::open(false, 8_000, protocols, only) else { return format!("{host}, {way}: no session") };
+                    let (first, _) = timed(&session, host, address, in_url);
+                    let (second, _) = timed(&session, host, address, in_url);
+                    let mut line = format!("{host}, {way}: first {first} ms, straight after {second} ms");
+                    for wait in WAITS {
+                        std::thread::sleep(std::time::Duration::from_secs(wait));
+                        let (took, http) = timed(&session, host, address, in_url);
+                        line.push_str(&format!("; idle {wait} s: {took} ms by {http}"));
+                    }
+                    line
+                })
+            })
+            .collect();
+        let lines: Vec<String> = runs.into_iter().filter_map(|run| run.join().ok()).collect();
+        for line in &lines {
+            println!("{line}");
+        }
+        assert!(!lines.is_empty());
+    }
+
+    /// Left alone, an idle connection was gone somewhere between 60 and
+    /// 120 s, whoever the resolver (the test above, 2026-11-30). Windows
+    /// can be told to send a ping on an idle one. Does a ping each 30 s
+    /// keep it for 150 s? All at once; under three minutes.
+    ///     ./build.sh test-one smuga-tray live_a_ping_keeps -- --ignored
+    #[test]
+    #[ignore]
+    fn live_a_ping_keeps_an_idle_connection() {
+        use windows_sys::Win32::Networking::WinHttp::{WINHTTP_OPTION_HTTP2_KEEPALIVE, WINHTTP_OPTION_HTTP3_KEEPALIVE};
+        let runs: Vec<_> = MEASURED
+            .into_iter()
+            .flat_map(|resolver| WAYS.into_iter().take(2).map(move |way| (resolver, way)))
+            .map(|((host, address), (way, protocols, only, in_url))| {
+                std::thread::spawn(move || {
+                    let Ok(session) = Session::open(false, 8_000, protocols, only) else { return format!("{host}, {way}: no session") };
+                    let every_ms = 30_000u32;
+                    let set: Vec<bool> = [WINHTTP_OPTION_HTTP2_KEEPALIVE, WINHTTP_OPTION_HTTP3_KEEPALIVE]
+                        .into_iter()
+                        .map(|option| unsafe { WinHttpSetOption(session.0 .0, option, (&every_ms as *const u32).cast(), 4) != 0 })
+                        .collect();
+                    let (first, _) = timed(&session, host, address, in_url);
+                    let (second, _) = timed(&session, host, address, in_url);
+                    std::thread::sleep(std::time::Duration::from_secs(150));
+                    let (took, http) = timed(&session, host, address, in_url);
+                    format!("{host}, {way}: ping set for HTTP/2 {}, for HTTP/3 {}; first {first} ms, straight after {second} ms, idle 150 s: {took} ms by {http}", set[0], set[1])
+                })
+            })
+            .collect();
+        let lines: Vec<String> = runs.into_iter().filter_map(|run| run.join().ok()).collect();
+        for line in &lines {
+            println!("{line}");
+        }
+        assert!(!lines.is_empty());
     }
 
     #[test]
@@ -822,9 +1069,9 @@ mod tests {
     fn live_nord_is_pinned_and_another_site_is_only_public() {
         let ask = |host: &'static str, path: &'static str| get(&Ask { host, path, address: None, timeout_ms: 15_000, user_proxy: false, authorities: &NORD_API_AUTHORITIES, accept: None, body: None });
         let nord = ask("api.nordvpn.com", "/v1/servers/count").unwrap();
-        println!("Nord's API: {:?}, {}", nord.trust, if nord.http2 { "HTTP/2" } else { "HTTP/1.1" });
+        println!("Nord's API: {:?}, HTTP/{}", nord.trust, nord.http);
         assert_eq!(nord.trust, Trust::Pinned);
-        assert!(nord.http2, "Nord's API speaks HTTP/2 and we offered it");
+        assert_eq!(nord.http, 2, "Nord's API speaks HTTP/2 and we offered it");
         // Any answer but 200 is an error here, so ask for a page that exists.
         assert_eq!(ask("example.com", "/").unwrap().trust, Trust::Public);
     }

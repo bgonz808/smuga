@@ -3547,3 +3547,162 @@ strangers' packets in a SYSTEM service, almost no code; and no QUIC,
 no say over the cache, no filtering. Or a resolver of our own beside
 the service: everything can be decided there, and it is a new thing
 that every program on the computer sends packets to.
+
+## A kept connection, HTTP/3, pinging for the near city, who may use a resolver of ours: measured (2026-11-30)
+
+The owner asked to try the WinHTTP way, whether a connection kept open
+or resumed answers faster, whether finding the near city by timing
+needs servers that are where they say, and whether a resolver of ours
+could be locked more tightly than "Windows' DNS client only". Nothing
+here touched an adapter or the tunnel, and nothing here is in any
+program: `shared/http.rs` gained a session that can be kept (`Session`;
+`get` opens one for each request, as before), and the rest is tests
+and a script.
+
+### What a kept connection saves
+
+`./build.sh test-one smuga-tray live_what_a_kept --ignored`, twice, and
+`live_http3_only_at_the_very_first_request` and `live_http3_or_2_...`,
+each in a process of its own. From this computer on its home network,
+no tunnel. One question (`example.com`) in DNS's own message form, in
+ms; "later" is the ten questions after the first in the same session.
+
+| Resolver | plain DNS, port 53 | first, HTTP/2 | first, HTTP/3 | later, either |
+|---|---|---|---|---|
+| Cloudflare | 4-6 | 27-36 | 26-43 | 4-11 |
+| Google | 4-17 | 44-119 | 47-117 | 5-14, or 41-45 |
+| Quad9 | 3 | 14-18 | 16-24 | 2-3 |
+| AdGuard | 68-72 | 212-222 | 150-225 | 67-70 |
+| DNS.SB | 4-5 | 22-26 | 25-38 | 4-7 |
+
+- **On a kept connection a question costs what plain DNS costs**: one
+  trip there and back. HTTP/2 or HTTP/3 makes no difference then.
+- **The first question costs 10 to 30 ms more to a resolver that is
+  near, 80 to 150 ms more to one that is far** (AdGuard answers from
+  another continent here). That is the whole price of a connection not
+  kept.
+- **HTTP/3 worked through WinHTTP by setting the flag and nothing
+  else**: all five resolvers, also when no other version was allowed
+  (`WINHTTP_OPTION_HTTP_PROTOCOL_REQUIRED`), also at the first request
+  of a process that had asked nothing, also to an address we give so
+  that nothing is looked up. This answers what the section above left
+  open. With 2 and 3 both offered Windows used 3 from the first
+  request; how it knows the server speaks it is not documented, and I
+  did not find out. AdGuard and DNS.SB answered by HTTP/3 too, which
+  the research pass had not listed.
+- **HTTP/3's first question was not reliably sooner than HTTP/2's**
+  from here. Its gain is one trip, and the trips are short.
+- Google's later questions took 5-14 ms on some connections and 41-45
+  on others, by HTTP/2 in one run and HTTP/3 in the next. A guess, not
+  established: a connection lands on one of several machines.
+- The question in the URL (a GET) or in a body (a POST): no difference.
+
+**How long an idle connection is kept**
+(`live_how_long_an_idle_connection_is_kept`, about nine minutes): after
+5, 15, 30 and 60 s idle the next question was as quick as on a kept
+connection; after 120 s and after 300 s it cost a new connection (16
+to 34 ms to the near ones, 150 to 220 to the far one). The same for all
+five resolvers and for HTTP/2 and HTTP/3 alike, which points at our
+side: Windows drops an idle connection somewhere between one and two
+minutes. A new connection then was a little cheaper than the very
+first (Quad9: 16-28 ms against 27-33); why was not looked into.
+
+**The ping Windows offers did not keep it**
+(`live_a_ping_keeps_an_idle_connection`): with
+`WINHTTP_OPTION_HTTP2_KEEPALIVE` and `..._HTTP3_KEEPALIVE` set to 30 s,
+both accepted, the question after 150 s idle still cost a new
+connection, on all five. So a connection is kept by asking something
+at least once a minute, or the first question after a quiet two
+minutes pays 15 to 30 ms (near) and is no worse than that.
+
+Looked up, to go with it:
+
+- "Resumed" buys less on Windows than elsewhere. Windows' TLS does not
+  do TLS 1.3's 0-RTT (Microsoft's protocol notes, updated 2026-09-25:
+  "0-RTT resumption mode is not supported"), so a resumed connection
+  still costs its trips; whether WinHTTP resumes at all I did not find
+  stated.
+  <https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-tlsp/55bb474d-3770-4037-8798-81b2fedf578a>
+- No resolver was found to publish how long it keeps an idle
+  connection, or to ask for short ones. The standards say the
+  opposite of short: DNS over TLS "SHOULD reuse a single TCP
+  connection", either side may close at any time, and the client must
+  cope (RFC 7858, 3.4). One study found every resolver it measured
+  resumed TLS 1.3 sessions and none took 0-RTT, and that with the
+  connection up the kinds answer alike (Kosek and others, measured
+  2022), which is what the table shows.
+  <https://www.rfc-editor.org/rfc/rfc7858.html> <https://arxiv.org/abs/2305.00790>
+- How long WinHTTP keeps an idle connection is not documented, and no
+  option sets it. The two ping options are documented as a ping after
+  so many ms idle, 5000 at least; measured above, they did not hold a
+  connection past two minutes.
+  <https://learn.microsoft.com/en-us/windows/win32/winhttp/option-flags>
+
+### Finding the near city by pinging
+
+`python -I -B scripts/ping_cities.py`: Nord's public list (no account),
+one server in each city, three echoes each, the lowest kept.
+
+- Nord's servers answer echoes from the internet: all 96 cities where
+  Nord has machines did, in 39 s with 32 at a time. No account, no
+  handshake and no tunnel is needed to time them.
+- **The city that answered soonest was the city Nord recommends from
+  here** (4 ms; the next 12 ms).
+- Delay follows the map closely enough to search by it: about 1.7 to
+  2.1 ms for each 100 km beyond the first few hundred. Played back from
+  the delays measured, a search in two rounds found the same city with
+  14 pings: 8 cities far from one another, then the 6 nearest the best
+  of those.
+- **Only servers that are where they say can be used.** 129 of the
+  225 cities are served from elsewhere (`virtual_location` among a
+  server's specifications; the place given is the advertised one). None
+  of those answered an echo. All opened a TCP connection to port 443,
+  and five did so sooner than light in fibre could reach where the map
+  puts them: one advertised 3,850 km away answered in 32 ms, where 38
+  is the least possible. The list we keep (`store.rs`) already marks
+  them and has every city's place, so a search needs nothing fetched.
+- What it would not give: Nord's choice also counts load. Pinging finds
+  the city; which server there is still Nord's to say, and that can be
+  asked through the tunnel, as now.
+- What the network outside would see: echoes to some fourteen Nord
+  addresses, and no name. It sees packets to a Nord address in any
+  case.
+
+One vantage, one evening. Not tried from a network far from any Nord
+city, where the lowest delays are close together.
+
+### Locking a resolver of ours to Windows' DNS client
+
+Read on this computer: the DNS client (`Dnscache`) runs in a process
+of its own (`svchost.exe -k NetworkService -p`, the only service in
+it), as NetworkService, with a service identity of its own
+(`sc qsidtype`: UNRESTRICTED). So it can be named exactly.
+
+- Windows' firewall, for a rule limited to a service, writes two
+  conditions: the program (`FWPM_CONDITION_ALE_APP_ID`, svchost) and
+  the service's identity (`FWPM_CONDITION_ALE_USER_ID`, a security
+  descriptor naming `NT SERVICE\Dnscache`). Seen in dumps of its
+  filters, not in Microsoft's reference. We would write the same pair,
+  and a block for everyone else, for the one address and port.
+  <https://learn.microsoft.com/en-us/archive/msdn-technet-forums/f2bf0f58-6332-44ec-81c9-61e2b42097dd>
+- Traffic to this computer itself does pass those layers
+  (`FWP_CONDITION_FLAG_IS_LOOPBACK`); for UDP only the first packet to
+  each address and port is judged. Cloudflare's client documents that
+  other products' rules on port 53 to its local address break it,
+  which shows such rules do bite. Not found: anything on UDP to
+  oneself in particular. It would have to be tried.
+  <https://learn.microsoft.com/en-us/windows/win32/fwp/ale-layers>
+- A second lock that needs no firewall: the resolver can ask Windows
+  which process owns the port a question came from
+  (`GetExtendedUdpTable`) and answer only the DNS client's. A snapshot,
+  so not proof against a port that changes hands in between; a second
+  lock, not the first.
+- No local resolver looked at (dnscrypt-proxy, Cloudflare's client,
+  Tailscale, AdGuard) documents limiting who may ask it.
+- **What the lock would cut off**: whatever does its own lookups and
+  does not go through Windows' client. `nslookup` (Microsoft says so),
+  browsers with their own secure DNS switched on, programs told to use
+  their own resolver. Those would get no answer from ours; whether
+  that is wanted, or they should be let through to Nord's resolver as
+  now, is a choice.
+  <https://techcommunity.microsoft.com/blog/networkingblog/resolve-dnsname-vs-nslookup-in-windows/4483858>
