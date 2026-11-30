@@ -165,6 +165,7 @@ fn pick(host: &str, last: u8, load: u32) -> Pick {
         clock_offset: None,
         id: 7,
         virtual_location: false,
+        kinds: 0,
     }
 }
 

@@ -12,7 +12,8 @@ use std::{
 
 use anyhow::{anyhow, bail, Context, Result};
 use serde::Deserialize;
-use telio_crypto::{PublicKey, SecretKey};
+pub(crate) use telio_crypto::PublicKey;
+use telio_crypto::SecretKey;
 use telio_model::constants::LOCAL_TUNNEL_IPV4;
 
 use crate::helpers::*;
@@ -33,6 +34,9 @@ struct Recommended {
     /// it is listed under, only registered as being there.
     #[serde(default)]
     specifications: Vec<Specification>,
+    /// Nord's groups the server is in, by number.
+    #[serde(default)]
+    groups: Vec<Group>,
     station: IpAddr,
     hostname: String,
     #[serde(default)]
@@ -40,6 +44,11 @@ struct Recommended {
     technologies: Vec<Technology>,
     #[serde(default)]
     locations: Vec<Location>,
+}
+#[derive(Deserialize)]
+struct Group {
+    #[serde(default)]
+    id: u64,
 }
 #[derive(Deserialize)]
 struct Specification {
@@ -105,6 +114,9 @@ pub(crate) struct Pick {
     /// Registered in the country it is listed under, but not there.
     /// `place` then ends in `VIRTUAL`.
     pub(crate) virtual_location: bool,
+    /// Nord's special groups it is in, as `store.rs` numbers them:
+    /// dedicated addresses, double VPN, onion. 0 for an ordinary server.
+    pub(crate) kinds: u8,
 }
 
 /// How a virtual location is told apart wherever a place is shown.
@@ -137,7 +149,7 @@ fn http_date(s: &str) -> Option<i64> {
 /// this computer, the local network, a tailnet (100.64.0.0/10) or a
 /// multicast address as "the server" is refused, since the kill switch
 /// would then be opened towards it.
-fn public_address(ip: Ipv4Addr) -> bool {
+pub(crate) fn public_address(ip: Ipv4Addr) -> bool {
     let o = ip.octets();
     !(o[0] == 0
         || ip.is_loopback()
@@ -388,10 +400,27 @@ pub(crate) fn fetch_servers(target: &Target, limit: u32) -> Result<Vec<Pick>> {
 /// characters before it reaches the log or a menu, the address has to be
 /// a public one, and a position has to be on the globe.
 fn picks_from(body: &[u8], clock_offset: Option<i64>) -> Result<Vec<Pick>> {
+    Ok(picks_in(body, clock_offset, SERVERS_PER_REPLY)?.0)
+}
+
+/// The same, reading at most `most` servers; and how many the reply
+/// listed, usable or not.
+fn picks_in(body: &[u8], clock_offset: Option<i64>, most: usize) -> Result<(Vec<Pick>, usize)> {
     use crate::proto::tidy;
     let servers: Vec<Recommended> = serde_json::from_slice(body)?;
+    let listed = servers.len();
     let mut picks = Vec::new();
-    for s in servers.into_iter().take(SERVERS_PER_REPLY) {
+    for s in servers.into_iter().take(most) {
+        // Nord's numbers for its groups: 9 dedicated addresses, 1 double VPN, 3 onion.
+        let kinds = s.groups.iter().fold(0u8, |kinds, g| {
+            kinds
+                | match g.id {
+                    9 => crate::store::DEDICATED,
+                    1 => crate::store::DOUBLE,
+                    3 => crate::store::ONION,
+                    _ => 0,
+                }
+        });
         let virtual_location = s.specifications.iter().any(Specification::is_virtual);
         let key = s
             .technologies
@@ -426,9 +455,9 @@ fn picks_from(body: &[u8], clock_offset: Option<i64>) -> Result<Vec<Pick>> {
             .map(|l| (l.latitude, l.longitude))
             .filter(|(lat, lon)| (-90.0..=90.0).contains(lat) && (-180.0..=180.0).contains(lon));
         let (country_id, city_id) = s.locations.first().map(|l| (l.country.id, l.country.city.id)).unwrap_or((0, 0));
-        picks.push(Pick { hostname, station, key, place, country_id, city_id, load: s.load.min(100), at, clock_offset, id: s.id, virtual_location });
+        picks.push(Pick { hostname, station, key, place, country_id, city_id, load: s.load.min(100), at, clock_offset, id: s.id, virtual_location, kinds });
     }
-    Ok(picks)
+    Ok((picks, listed))
 }
 
 pub(crate) struct Tunnel {
@@ -478,6 +507,38 @@ pub(crate) fn confirm(pick: &Pick) -> Result<Confirmed> {
         Some(now) if now.key != pick.key => Confirmed::Differs(format!("Nord gives the key {} for it", now.key)),
         Some(now) => Confirmed::Differs(format!("Nord gives the address {} for it", now.station)),
     })
+}
+
+/// One page of Nord's whole list, asked for field by field so that it
+/// fits the limit every reply is held to (`store.rs`): the servers in
+/// it we could use, and how many it listed.
+pub(crate) fn fetch_page(offset: u32, limit: u32) -> Result<(Vec<Pick>, usize)> {
+    const FIELDS: [&str; 15] = [
+        "servers.id",
+        "servers.station",
+        "servers.hostname",
+        "servers.load",
+        "servers.technologies.id",
+        "servers.technologies.metadata",
+        "servers.locations.latitude",
+        "servers.locations.longitude",
+        "servers.locations.country.id",
+        "servers.locations.country.name",
+        "servers.locations.country.city.id",
+        "servers.locations.country.city.name",
+        "servers.locations.country.subdivision.code",
+        "servers.specifications.identifier",
+        "servers.groups.id",
+    ];
+    let names: Vec<String> = FIELDS.iter().map(|f| format!("fields[{f}]")).collect();
+    let mut query = vec![
+        ("filters[servers_technologies][id]", WIREGUARD_TECH_ID.to_string()),
+        ("filters[servers_technologies][pivot][status]", "online".to_string()),
+        ("limit", limit.to_string()),
+        ("offset", offset.to_string()),
+    ];
+    query.extend(names.iter().map(|n| (n.as_str(), String::new())));
+    picks_in(&api_get("servers", &query)?.body, None, limit as usize)
 }
 
 /// Drop a server from those kept for a place.
@@ -976,6 +1037,7 @@ fn kept_in(text: &str, key: &str) -> Vec<(Pick, i64)> {
                 clock_offset: None,
                 id,
                 virtual_location: place.ends_with(VIRTUAL),
+                kinds: 0,
             },
             when,
         ))

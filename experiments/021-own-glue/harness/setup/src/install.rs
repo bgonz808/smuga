@@ -180,9 +180,11 @@ pub(crate) const OPTIONS: [&str; 3] = ["--without-key", "--few-privileges", "--k
 
 /// The settings the service and the tray read from `data\options`,
 /// and what each may be set to. Only these are written.
-const SETTINGS: [(&str, &[&str]); 7] = [
+const SETTINGS: [(&str, &[&str]); 8] = [
     // Ask Nord's API for a server at every connect, as before the kept list.
     ("ask_nord_first", &["0", "1"]),
+    // How old the copy of Nord's whole server list may grow; 0: keep none up to date.
+    ("server_list_days", &["0", "1", "7", "30"]),
     // Who may read the service's log.
     ("log_readers", &["admins", "users"]),
     // Servers registered in a country but not in it: used and marked, or refused.

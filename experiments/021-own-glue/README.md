@@ -2940,3 +2940,49 @@ as it was; `admins` is the default.
 - [ ] "Open log" from the tray asks for elevation and shows it
 - [ ] `smuga connect`, then `smuga connect --afresh`: the log shows
       the kept server passed over
+
+## Nord's whole list, kept small, for when Nord cannot be asked (2026-11-29)
+
+Installed first: `0739e24` (the client, "afresh", the log folder). The
+old log was moved to `data\log`; an ordinary process is refused there
+and an administrator reads it; `smuga status` from the install folder
+answers.
+
+**The list** (`service/src/store.rs`). Nord's API gives every online
+WireGuard server (6,730 today) in 25 MB; asked for field by field, in
+4.5 MB. It is fetched 700 servers at a time, so each reply (about half
+a megabyte) fits the 1 MB limit every reply is held to, and is read by
+the reader every reply goes through. No longer reply is ever read, and
+no second reader was written.
+
+Kept as `data\secret\servers.bin`: 45 bytes and its name for each
+server (address, key, Nord's number, place, load, kind), places stored
+once. One page of 700, fetched live, packs to 36 KB, so the whole list
+is about 350 KB. Two thirds of that is public keys.
+
+**When it is fetched.** While connected and the server answers, if the
+copy is more than seven days old, on a thread of its own; it stops if
+the tunnel goes down, so no page is asked for from our own address.
+After a failure, not again within the hour. `server_list_days` (0, 1,
+7, 30) changes it; 0 keeps none up to date.
+
+**What it is used for.**
+- Connecting when Nord's API does not answer and no server is kept
+  for the place: the list's servers for it, one really there before a
+  virtual one, then the least loaded when the list was made. Servers
+  for dedicated addresses are left out (untried; see the owed test).
+  "Fastest" only if the city Nord last chose for us is known.
+- `data\virtual-countries`, readable by all: the countries served
+  virtually, wholly or in part, for the tray and the client to mark.
+  **Written, not yet read by either.**
+
+Tried: a list survives packing; the order for a place; 200,000 lists
+damaged at random are refused or give only servers on the internet; a
+live page reads whole (700 listed, 700 read, 173 of them dedicated).
+30, 3 and 6 tests pass. **Not installed; the fetch itself and the
+fallback have not run.**
+
+- [ ] connected for a few minutes: "Nord's list of servers renewed
+      through the tunnel: N servers, N KB kept"
+- [ ] with Nord's API unreachable, a place never used: connects from
+      the copy

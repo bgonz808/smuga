@@ -676,6 +676,7 @@ fn switch(session: &mut Session, pick: &net::Pick, limit: Duration) -> Result<()
 }
 
 fn disconnect(session: Option<Session>) {
+    crate::store::TUNNEL_UP.store(false, std::sync::atomic::Ordering::Relaxed);
     if let Some(s) = session {
         let had = s.kill_switch.is_some();
         drop(s);
@@ -1280,6 +1281,18 @@ impl Worker {
                 log::event("api", &format!("conn={conn} Nord's API did not answer; trying a server kept for this place, {}", pick.hostname));
                 Ok((pick, REMEMBERED_HANDSHAKE))
             }
+            // Never used this place, and Nord cannot be asked: the copy
+            // of Nord's whole list, if there is one.
+            None if !switching => match crate::store::for_target(target, load_home()) {
+                Some((age, listed)) => match listed.into_iter().find(|p| !self.kept_tried.contains(&p.station) && helpers::best_route(p.station).is_ok()) {
+                    Some(pick) => {
+                        log::event("api", &format!("conn={conn} Nord's API did not answer and no server is kept for this place; trying {} from the copy of Nord's list made {} days ago", pick.hostname, age / 86_400));
+                        Ok((pick, REMEMBERED_HANDSHAKE))
+                    }
+                    None => Err(e),
+                },
+                None => Err(e),
+            },
             None => Err(e),
         });
         if let (net::Target::Fastest, false, Ok((pick, _))) = (target, switching, &chosen) {
@@ -1491,6 +1504,13 @@ impl Worker {
         };
         if due && s.down_since.is_none() {
             sample(conn, s, target.as_ref());
+            // Nord's whole list, when it has grown old, on a thread of
+            // its own; only while this tunnel answers.
+            let answering = s.listed.is_some() && s.down_since.is_none();
+            crate::store::TUNNEL_UP.store(answering, std::sync::atomic::Ordering::Relaxed);
+            if answering {
+                crate::store::refresh_if_due();
+            }
             // With the sample and no oftener: a request to Nord each.
             self.confirm_kept();
         }

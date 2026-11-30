@@ -42,6 +42,7 @@ mod place;
 #[allow(dead_code)]
 mod proto;
 mod shared_driver;
+mod store;
 #[allow(dead_code)]
 mod telio_log;
 mod verify;
