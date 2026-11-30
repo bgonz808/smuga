@@ -732,7 +732,11 @@ impl Building {
         let sub = CreatePopupMenu();
         let mut region_in_use = false;
         let mut n = 0;
+        let virtual_countries = crate::net::virtual_countries();
         for c in in_region() {
+            // Said before the choice is made: such a country's servers
+            // are registered there and run somewhere else.
+            let shown = if virtual_countries.get(&c.id) == Some(&true) { format!("{} (virtual)", c.name) } else { c.name.clone() };
             let column = if n > 0 && n % rows == 0 { self.column_break } else { 0 };
             n += 1;
             let in_use = here.0 != 0 && c.id == here.0;
@@ -743,9 +747,9 @@ impl Building {
                 // recommendation in it (see `menu_filter`).
                 self.country_clicks.push((sub as usize, n as i32 - 1, Target::Country(c.id), c.name.clone()));
                 let cities = self.cities(c, if in_use { here.1 } else { 0 });
-                AppendMenuW(sub, MF_POPUP | column | tick(in_use), cities as usize, wide(&c.name).as_ptr());
+                AppendMenuW(sub, MF_POPUP | column | tick(in_use), cities as usize, wide(&shown).as_ptr());
             } else {
-                self.connects(sub, column | tick(in_use), &c.name, Target::Country(c.id), c.name.clone());
+                self.connects(sub, column | tick(in_use), &shown, Target::Country(c.id), c.name.clone());
             }
         }
         if n == 0 {
@@ -876,7 +880,7 @@ fn show_menu(hwnd: HWND) {
         // Quick connect uses a server kept from last time when there is
         // one. This asks Nord now: for after travelling, or to see what
         // Nord thinks is fastest today.
-        Building::row(menu, MF_STRING | offline, ID_AFRESH, "Quick connect, asking Nord &afresh");
+        Building::row(menu, MF_STRING | offline, ID_AFRESH, "Find fastest &again");
         if !recent.is_empty() {
             let sub = b.recent(&recent, &current);
             Building::row(menu, MF_POPUP, sub as usize, "Recent");

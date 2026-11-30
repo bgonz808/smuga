@@ -212,6 +212,15 @@ pub(crate) fn save_cache(list: &[Country]) {
     }
 }
 
+/// The countries Nord serves from elsewhere: registered there, running
+/// in another country. `true`: every ordinary server; `false`: some.
+/// From the file the service writes when it renews its copy of Nord's
+/// list of servers (`store.rs`); empty until it has.
+pub(crate) fn virtual_countries() -> std::collections::HashMap<u64, bool> {
+    let text = std::fs::read_to_string(crate::link::install_dir().join("data").join("virtual-countries")).unwrap_or_default();
+    text.lines().take(400).filter_map(|l| l.split_once('\t')).filter_map(|(id, how)| Some((id.parse().ok()?, how == "all"))).collect()
+}
+
 /// How old the saved list may be before Nord is asked for it again.
 /// Until 2026-11-29 the tray asked at every start: three requests from
 /// the computer's own address each time someone signed in, connected

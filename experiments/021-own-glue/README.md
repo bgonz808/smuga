@@ -2922,7 +2922,7 @@ command that does not exist. Not yet: a connect.
 **Asking afresh.** The connect request has a new field, `fresh`
 (absent means no, so an older tray still works). With it the service
 passes over what is kept for the place and asks Nord's API. In the
-tray: "Quick connect, asking Nord afresh", under Quick connect. At the
+tray: "Find fastest again", under Quick connect (first worded "Quick connect, asking Nord afresh", which the owner found too wide). At the
 prompt: `--afresh`. For after travelling.
 
 **The log is for administrators.** It says where and when the VPN was
@@ -2986,3 +2986,40 @@ fallback have not run.**
       through the tunnel: N servers, N KB kept"
 - [ ] with Nord's API unreachable, a place never used: connects from
       the copy
+
+## The map: virtual places hollow, country codes, finding by typing (2026-11-29)
+
+Installed first: `3e3dede` (the server list); the start-up check
+passes. No connection since, so the list has not been fetched and
+`data\virtual-countries` does not exist yet: until it does, nothing
+below is marked virtual.
+
+- **Menu:** a country all of whose servers are virtual reads
+  "Bahamas (virtual)", before it is chosen.
+- **Map:** such a country's cities are hollow dots, and the bar says
+  "virtual: registered there, running elsewhere" under the pointer.
+- **Country codes** are written on the map until the zoom at which
+  city names appear; each at the city of its country nearest the
+  middle of them, and left out where it would overlap another.
+- **Typing finds:** what is typed shows in the bar with the places it
+  could mean (the text within "Country, City", or a country's code);
+  they are ringed; Enter goes to the first; Backspace; Esc clears what
+  was typed, and closes the map when nothing is.
+
+No new data in the program. The tray is 480,768 bytes, 18 KB more.
+Built, tests pass. **Not installed; not looked at.**
+
+**What more outline would cost, measured** on the 1:110m land already
+used (4,427 points north of 58° S). The outline in the program now is
+2,438 bytes, far more simplified than its source:
+
+| Form | Bytes |
+|---|---|
+| in the program now | 2,438 |
+| the source on a half-degree grid, simplified to a quarter degree, steps as 1-2 byte differences | 5,230 |
+| a quarter-degree grid, simplified to an eighth | 7,284 |
+| a tenth-degree grid, everything the source has | 9,304 |
+
+So this source is used up at about 9 KB: beyond that, more zoom shows
+no more coast. Finer needs the 1:50m data, and borders the boundary
+lines; neither is on this computer.

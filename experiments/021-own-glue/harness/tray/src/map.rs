@@ -6,6 +6,12 @@
 //!   wheel, pinch   zoom about the pointer (a touchpad pinch arrives as
 //!                  Ctrl plus wheel), up to 4x
 //!   drag           pan; east and west wrap around
+//!   typing         find: places whose name holds what is typed are
+//!                  ringed; Enter goes to the first; Backspace, Esc
+//!
+//! A hollow dot is a virtual location: a city of a country whose
+//! servers Nord registers there and runs somewhere else. Below the zoom
+//! at which city names appear, countries are named by their codes.
 //!
 //! Distances are great-circle distances on a sphere, so a click near the
 //! 180th meridian finds cities on both sides of it, and the circle drawn
@@ -76,6 +82,10 @@ struct City {
     lon: f64,
     /// One of the user's recent places.
     recent: bool,
+    /// In a country all of whose servers are virtual.
+    virtual_location: bool,
+    /// The country's two-letter code.
+    code: String,
 }
 
 /// What part of the world the window shows, and at what size.
@@ -160,6 +170,10 @@ struct Drag {
 
 struct State {
     cities: Vec<City>,
+    /// Each country's code, and the middle of its cities.
+    codes: Vec<(String, f64, f64)>,
+    /// What has been typed to find a place.
+    find: String,
     view: View,
     /// Index of the city under the pointer.
     hover: Option<usize>,
@@ -262,6 +276,17 @@ unsafe fn dot(hdc: HDC, at: POINT, radius: i32) {
     Ellipse(hdc, at.x - radius, at.y - radius, at.x + radius + 1, at.y + radius + 1);
 }
 
+/// The cities that what was typed could mean: the text is in "Country,
+/// City", or is the country's two-letter code. None while nothing is
+/// typed.
+fn found(state: &State) -> Vec<usize> {
+    let wanted = state.find.trim().to_lowercase();
+    if wanted.is_empty() {
+        return Vec::new();
+    }
+    state.cities.iter().enumerate().filter(|(_, c)| c.label.to_lowercase().contains(&wanted) || c.code.to_lowercase() == wanted).map(|(i, _)| i).collect()
+}
+
 /// Draw everything into `hdc`: the map, then the bar under it.
 unsafe fn draw(hdc: HDC) {
     let Ok(guard) = STATE.lock() else { return };
@@ -304,8 +329,22 @@ unsafe fn draw(hdc: HDC) {
     let small = view.pixels(if view.zoom >= 2.0 { 3.0 } else { 2.0 });
     let city_brush = CreateSolidBrush(CITY);
     SelectObject(hdc, city_brush);
-    for city in &state.cities {
+    for city in state.cities.iter().filter(|c| !c.virtual_location) {
         dot(hdc, view.project(city.lat, city.lon), small);
+    }
+    // Hollow: registered there, running elsewhere.
+    let hollow_pen = CreatePen(PS_SOLID, view.pixels(1.0).max(1), CITY);
+    SelectObject(hdc, hollow_pen);
+    SelectObject(hdc, GetStockObject(NULL_BRUSH));
+    for city in state.cities.iter().filter(|c| c.virtual_location) {
+        dot(hdc, view.project(city.lat, city.lon), small);
+    }
+    // What was typed for: ringed.
+    let found = found(state);
+    let found_pen = CreatePen(PS_SOLID, view.pixels(2.0).max(1), RING);
+    SelectObject(hdc, found_pen);
+    for city in found.iter().filter_map(|i| state.cities.get(*i)) {
+        dot(hdc, view.project(city.lat, city.lon), small + view.pixels(4.0));
     }
     // A ring round the user's recent places.
     let ring_pen = CreatePen(PS_SOLID, view.pixels(1.0).max(1), TEXT);
@@ -330,6 +369,27 @@ unsafe fn draw(hdc: HDC) {
     let old_font = SelectObject(hdc, font);
     SetBkMode(hdc, TRANSPARENT as i32);
 
+    // Country codes until the cities' names take over.
+    if view.zoom < LABEL_ZOOM {
+        SetTextColor(hdc, LABEL);
+        let mut taken: Vec<RECT> = Vec::new();
+        for (code, lat, lon) in &state.codes {
+            let p = view.project(*lat, *lon);
+            if p.x < 0 || p.x >= view.w || p.y < 0 || p.y >= view.h {
+                continue;
+            }
+            let text: Vec<u16> = code.encode_utf16().collect();
+            let mut size = windows_sys::Win32::Foundation::SIZE { cx: 0, cy: 0 };
+            GetTextExtentPoint32W(hdc, text.as_ptr(), text.len() as i32, &mut size);
+            let (left, top) = (p.x + small + view.pixels(2.0), p.y - size.cy / 2);
+            let rect = RECT { left, top, right: left + size.cx, bottom: top + size.cy };
+            if taken.iter().any(|t| rect.left < t.right && t.left < rect.right && rect.top < t.bottom && t.top < rect.bottom) {
+                continue;
+            }
+            TextOutW(hdc, left, top, text.as_ptr(), text.len() as i32);
+            taken.push(rect);
+        }
+    }
     // City names once zoomed in; a name that would overlap one already
     // drawn is left out.
     if view.zoom >= LABEL_ZOOM {
@@ -376,9 +436,17 @@ unsafe fn draw(hdc: HDC) {
     SelectClipRgn(hdc, std::ptr::null_mut());
     fill(RECT { left: 0, top: view.h, right: view.w, bottom: view.h + view.bar }, BAR);
     let text = match state.hover.and_then(|i| state.cities.get(i)) {
+        _ if !state.find.is_empty() => {
+            let names: Vec<&str> = found.iter().filter_map(|i| state.cities.get(*i)).map(|c| c.label.as_str()).take(3).collect();
+            match found.len() {
+                0 => format!("Find: {}   nothing by that name", state.find),
+                n => format!("Find: {}   {}{}   Enter goes there", state.find, names.join("; "), if n > 3 { format!("; and {} more", n - 3) } else { String::new() }),
+            }
+        }
+        Some(city) if city.virtual_location => format!("{}  (virtual: registered there, running elsewhere; double-click to connect)", city.label),
         Some(city) => format!("{}  (double-click to connect)", city.label),
         None if state.cities.is_empty() => "No server list yet".to_owned(),
-        None => "Click: servers nearby.  Scroll: zoom.  Drag: move.  Esc closes.".to_owned(),
+        None => "Click: servers nearby.  Scroll: zoom.  Drag: move.  Type: find.  Esc closes.".to_owned(),
     };
     let w: Vec<u16> = text.encode_utf16().collect();
     SetTextColor(hdc, TEXT);
@@ -391,6 +459,8 @@ unsafe fn draw(hdc: HDC) {
         DeleteObject(object);
     }
     DeleteObject(ring_pen);
+    DeleteObject(hollow_pen);
+    DeleteObject(found_pen);
     DeleteObject(font);
 }
 
@@ -594,8 +664,39 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, wparam: WPARAM, 
             InvalidateRect(hwnd, std::ptr::null(), 0);
             0
         }
+        // Esc: first what was typed goes, then the map.
         WM_KEYDOWN if wparam == 0x1B => {
-            DestroyWindow(hwnd);
+            let typed = STATE.lock().ok().and_then(|mut g| g.as_mut().map(|s| !std::mem::take(&mut s.find).is_empty())).unwrap_or(false);
+            if typed {
+                InvalidateRect(hwnd, std::ptr::null(), 0);
+            } else {
+                DestroyWindow(hwnd);
+            }
+            0
+        }
+        // Typing finds a place. Enter goes to the first found, near
+        // enough for the cities' names to show.
+        WM_CHAR => {
+            if let Ok(mut guard) = STATE.lock() {
+                if let Some(state) = guard.as_mut() {
+                    match char::from_u32(wparam as u32) {
+                        Some('\u{8}') => {
+                            state.find.pop();
+                        }
+                        Some('\r') => {
+                            if let Some(city) = found(state).first().and_then(|i| state.cities.get(*i)) {
+                                state.view.cx = city.lon;
+                                state.view.cy = city.lat;
+                                state.view.zoom = state.view.zoom.max(3.0);
+                                state.view.settle();
+                            }
+                        }
+                        Some(c) if (c.is_alphanumeric() || c == ' ' || c == ',' || c == '-') && state.find.chars().count() < 24 => state.find.push(c),
+                        _ => {}
+                    }
+                }
+            }
+            InvalidateRect(hwnd, std::ptr::null(), 0);
             0
         }
         // Clicking anywhere else closes the map, as a menu would.
@@ -631,11 +732,34 @@ pub(crate) fn refresh() {
     }
 }
 
+/// A country's code and where to write it: at the city of its own
+/// nearest the middle of them all, so that it sits on a dot and not in
+/// the sea between two (the United States with Honolulu, say).
+fn middle(country: &crate::net::Country) -> (String, f64, f64) {
+    let n = country.cities.len().max(1) as f64;
+    let (lat, lon) = country.cities.iter().fold((0.0, 0.0), |(a, b), c| (a + c.latitude / n, b + c.longitude / n));
+    let nearest = country.cities.iter().min_by(|a, b| {
+        let far = |c: &crate::net::CityInfo| (c.latitude - lat).powi(2) + (c.longitude - lon).powi(2);
+        far(a).total_cmp(&far(b))
+    });
+    match nearest {
+        Some(city) => (country.code.clone(), city.latitude, city.longitude),
+        None => (country.code.clone(), lat, lon),
+    }
+}
+
 /// Open the map near the pointer. Called on the tray's thread.
 pub(crate) fn show() {
     if !WINDOW.load(Ordering::Relaxed).is_null() {
         return;
     }
+    let virtual_countries = crate::net::virtual_countries();
+    let codes: Vec<(String, f64, f64)> = crate::tray::shared()
+        .and_then(|s| {
+            let s = s.lock().ok()?;
+            Some(s.countries.iter().filter(|c| !c.cities.is_empty()).map(|c| middle(c)).collect())
+        })
+        .unwrap_or_default();
     let cities: Vec<City> = crate::tray::shared()
         .and_then(|s| {
             let s = s.lock().ok()?;
@@ -645,9 +769,12 @@ pub(crate) fn show() {
                     .iter()
                     .flat_map(|c| {
                         let recent = &recent;
+                        let virtual_location = virtual_countries.get(&c.id) == Some(&true);
                         c.cities.iter().map(move |city| {
                             let target = Target::City(city.id);
                             City {
+                                virtual_location,
+                                code: c.code.clone(),
                                 recent: recent.contains(&&target),
                                 target,
                                 label: format!("{}, {}", c.name, city.shown()),
@@ -666,7 +793,7 @@ pub(crate) fn show() {
     let scale = f64::from(unsafe { GetDpiForSystem() }.clamp(96, 480)) / 96.0;
     let view = View::new(scale);
     if let Ok(mut state) = STATE.lock() {
-        *state = Some(State { cities, view, hover: None, click: None, drag: None, waiting: None, skip_up: false });
+        *state = Some(State { cities, codes, find: String::new(), view, hover: None, click: None, drag: None, waiting: None, skip_up: false });
     }
     let class = wide("smuga-tray-poc-map");
     // SAFETY: standard window creation on the thread that runs the message
