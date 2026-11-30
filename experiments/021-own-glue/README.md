@@ -3183,3 +3183,83 @@ outline's with the new counts.
 
 - [ ] in the tray: the Great Lakes at any zoom; states' lines
       appearing at 2.5x and gone below it
+
+## The map's data: other ways to write it and to simplify it, measured (2026-11-30)
+
+Asked for: procedural coasts, shape primitives, low-bit forms, mu-law
+differences, more simplifiers. Each was measured on the map as it
+stood (20,224 bytes: 3,086 of headers, 17,138 of steps). Two were
+worth having and are in; the map data is now **15,307 bytes** and the
+tray 495,616, 4.6 KB less. The reader in the tray is unchanged.
+
+**In: a step of 8 to 14 grid points as two short steps.** 79% of steps
+fit one byte, 16% were 8 to 14 and cost three. Two one-byte steps
+through a grid point on or beside the line cost two. 1,894 bytes less,
+at the price of a point in memory for each.
+
+**In: a simplifier that looks for the fewest bytes.** Douglas-Peucker
+promises that no point left out is further than the tolerance from the
+line that replaces it, and takes the first way it finds of keeping the
+promise. `fewest_bytes` in `scripts/make_map.py` tries every way (a
+line may replace up to 40 points of the source; 80 gains 11 bytes) and
+keeps the one this file's format writes smallest:
+
+| At 0.125°, steps split | Points | Bytes | Mean distance | 99% within | Worst |
+|---|---|---|---|---|---|
+| Douglas-Peucker | 14,560 | 18,330 | 0.032° | 0.115° | 0.125° |
+| fewest bytes | 11,469 | 15,307 | 0.048° | 0.122° | 0.125° |
+
+The promise is the same and is kept (no source point beyond 0.125°,
+of 78,345). What is given up is the slack Douglas-Peucker left unused:
+the mean distance is half as much again, 0.6 of a pixel at 8x and
+96 dots per inch against 0.4. Drawn side by side at 8x the two are
+alike, the new one a little more angular. Tightening it instead costs
+16,166 bytes at 0.11°, 16,820 at 0.1°, 17,655 at 0.09°.
+
+**Out: mu-law differences.** A table of seven magnitudes for the four
+bits each way, spaced by the mu-law instead of evenly, with long steps
+made of two table steps:
+
+| Table | Bytes of steps |
+|---|---|
+| even, 0 to 7 (ours) | 15,244 |
+| mu-law, mu 255, to 127: 0 1 2 5 11 26 57 127 | 21,196 |
+| mu-law, mu 15, to 40: 0 1 3 6 10 17 26 40 | 22,045 |
+| mu-law, mu 4, to 28 | 26,651 |
+
+A search over tables, changing one magnitude at a time, ends at the
+even one. Companding pays when a few values are large and most tiny;
+here the steps are spread evenly up to 7 and rare beyond, because the
+simplifier already made them so. Used lossily, one byte for every step
+and the writer aiming from where the reader will be, the mu-255 table
+gives 12,052 bytes of steps and a mean error of 0.16°, worst 3.9°:
+more error than the simplification itself allows.
+
+**Out: three bits each way,** packed across bytes: 18,373 at best.
+
+**Out: a procedural coast.** A coarse coast (simplified to 0.5°) with
+each line replaced by a wiggle made from a seed by midpoint
+displacement, against the 1:50m land:
+
+| | Bytes | Mean distance | Worst |
+|---|---|---|---|
+| the coarse coast alone | 5,727 | 0.136° | 0.500° |
+| a wiggle from a fixed seed | 5,727 | 0.240° | 3.285° |
+| the best of 64 wiggles for each line, a byte each to say which | 7,922 | 0.078° | 0.613° |
+| real points for those bytes (fewest bytes, 0.2° and 0.125°) | 6,700 / 8,445 | 0.086° / 0.056° | 0.200° / 0.125° |
+
+Invented detail is uncorrelated with the real coast, so it nearly
+doubles the error of having none. Choosing among invented wiggles is
+vector quantisation with a made-up codebook: it helps, and real points
+still beat it at the same size, with a bound on the worst case and no
+generator in the tray. The wiggles also cross themselves.
+
+**Out: primitives for straight lines.** 2,269 steps run exactly along
+a parallel or meridian, but only 389 of them were longer than 7 grid
+points, and a straight line is already two points. After the new
+simplifier 130 remain.
+
+What is left: 93.7% of steps are one byte; 683 long ones cost 2,049
+bytes; headers are 3,086 bytes, a fifth of the file.
+
+**Seen only as the preview script draws it. Not installed.**

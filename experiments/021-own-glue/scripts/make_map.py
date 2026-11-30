@@ -1,7 +1,7 @@
 """Make the tray's map data from Natural Earth's 1:50m files.
 
 Usage: python -I make_map.py <folder of Natural Earth files> <out land.bin>
-                             [dp DEGREES | vw SQUARE_DEGREES]
+                             [dp DEGREES | vw SQUARE_DEGREES | fewest DEGREES]
 
 Input: public domain, https://www.naturalearthdata.com, as geojson from
 the nvkelso/natural-earth-vector repository at release v5.1.2 (commit
@@ -12,7 +12,7 @@ Steps:
   - Leave out what lies wholly south of LAT_BOTTOM (the map does not
     show it) and land and lakes smaller than MIN_AREA square degrees,
     which at the furthest zoom are smaller than the dot of a city.
-  - Simplify, by one of two methods (METHOD, AMOUNT). A line that ends
+  - Simplify, by one of three methods (METHOD, AMOUNT). A line that ends
     within NEAR degrees of a point of a coast (or, for a state's line,
     of a border) is made to end on that point, and the point is kept
     whatever the simplification, so the lines still meet. A line on
@@ -31,7 +31,9 @@ count and that many shapes.
 A shape: point count (LEB128), u16 x, u16 y, then count-1 steps.
   x = (longitude + 180) * GRID, y = (90 - latitude) * GRID
 A step: one byte, high half dx + 8, low half dy + 8, each of -7..7;
-or the byte 0 followed by i8 dx, i8 dy. A longer step is split.
+or the byte 0 followed by i8 dx, i8 dy. A step of 8 to 14 is written as
+two of the first kind, through a point added for the purpose; one over
+127 as several of the second.
 """
 import hashlib
 import heapq
@@ -41,11 +43,19 @@ import struct
 import sys
 
 GRID = 8
-# Douglas-Peucker ("dp"): how far the simplified line may stray from
-# the source, in degrees. Visvalingam-Whyatt ("vw"): the smallest
-# triangle, in square degrees, a point may make with its neighbours
-# and stay.
-METHOD, AMOUNT = "dp", 0.125
+# How to simplify, and by how much:
+#   "fewest"  no point left out further than this many degrees from the
+#             line that replaces it, in the fewest bytes that allows
+#   "dp"      Douglas-Peucker: the same promise, kept by taking the
+#             first way found; about a fifth more bytes
+#   "vw"      Visvalingam-Whyatt: the smallest triangle, in square
+#             degrees, a point may make with its neighbours and stay;
+#             no promise about distance
+METHOD, AMOUNT = "fewest", 0.125
+# "fewest": the most points of the source one line may replace.
+REACH = 40
+# Whether a step of 8 to 14 grid points is written as two short ones.
+SPLIT = True
 MIN_AREA = 0.25
 LAT_BOTTOM = -58.0
 # A line's end this near a point of a coast or a border (degrees) ends on it.
@@ -147,11 +157,58 @@ def visvalingam(points, least):
     return [p for p, g in zip(points, gone) if not g]
 
 
+def on_grid(point):
+    return (round((point[0] + 180) * GRID), round((90 - point[1]) * GRID))
+
+
+def step_bytes(dx, dy):
+    """What section() writes for a step."""
+    longer = max(abs(dx), abs(dy))
+    return 0 if longer == 0 else 1 if longer <= 7 else 2 if longer <= 14 else 3
+
+
+def fewest_bytes(points, tolerance):
+    """Of all the ways to keep some points so that no point left out is
+    further than the tolerance from the line that replaces it, the one
+    that section() writes in the fewest bytes (then the fewest points).
+    Douglas-Peucker keeps to the same tolerance but takes the first way
+    it finds. A line here replaces at most REACH points."""
+    n = len(points)
+    grid = [on_grid(p) for p in points]
+    limit = tolerance * tolerance
+    cost = [(0, 0)] + [None] * (n - 1)
+    back = [0] * n
+    for j in range(1, n):
+        x2, y2 = points[j]
+        for i in range(max(0, j - REACH), j):
+            new = (cost[i][0] + step_bytes(grid[j][0] - grid[i][0], grid[j][1] - grid[i][1]), cost[i][1] + 1)
+            if cost[j] is not None and new >= cost[j]:
+                continue
+            x1, y1 = points[i]
+            dx, dy = x2 - x1, y2 - y1
+            length2 = dx * dx + dy * dy
+            for k in range(i + 1, j):
+                px, py = points[k]
+                if length2 == 0:
+                    d2 = (px - x1) ** 2 + (py - y1) ** 2
+                else:
+                    t = max(0.0, min(1.0, ((px - x1) * dx + (py - y1) * dy) / length2))
+                    d2 = (px - x1 - t * dx) ** 2 + (py - y1 - t * dy) ** 2
+                if d2 > limit:
+                    break
+            else:
+                cost[j], back[j] = new, i
+    kept = [n - 1]
+    while kept[-1]:
+        kept.append(back[kept[-1]])
+    return [points[i] for i in reversed(kept)]
+
+
 def simplify(points):
     """The first and last points are always kept."""
     if len(points) < 3:
         return list(points)
-    return (douglas_peucker if METHOD == "dp" else visvalingam)(points, AMOUNT)
+    return {"dp": douglas_peucker, "vw": visvalingam, "fewest": fewest_bytes}[METHOD](points, AMOUNT)
 
 
 def area(ring):
@@ -160,8 +217,8 @@ def area(ring):
 
 def snap(points):
     out = []
-    for lon, lat in points:
-        p = (round((lon + 180) * GRID), round((90 - lat) * GRID))
+    for point in points:
+        p = on_grid(point)
         if not out or out[-1] != p:
             out.append(p)
     return out
@@ -243,6 +300,22 @@ def section(shapes):
             parts = max(1, -(-max(abs(x - px), abs(y - py)) // 127))
             for s in range(1, parts + 1):
                 final.append((px + (x - px) * s // parts, py + (y - py) * s // parts))
+        # A step of 8 to 14 is two one-byte steps, a byte less than the
+        # long form: by way of the point of the grid nearest its line.
+        halved = [final[0]]
+        for (ax, ay), (bx, by) in zip(final, final[1:]):
+            dx, dy = bx - ax, by - ay
+            if SPLIT and 7 < max(abs(dx), abs(dy)) <= 14:
+                ways = [
+                    (abs(hx * dy - hy * dx), abs(2 * hx - dx) + abs(2 * hy - dy), hx, hy)
+                    for hx in range(-7, 8)
+                    for hy in range(-7, 8)
+                    if abs(dx - hx) <= 7 and abs(dy - hy) <= 7
+                ]
+                _, _, hx, hy = min(ways)
+                halved.append((ax + hx, ay + hy))
+            halved.append((bx, by))
+        final = halved
         blob += leb128(len(final)) + struct.pack("<HH", *final[0])
         for (ax, ay), (bx, by) in zip(final, final[1:]):
             dx, dy = bx - ax, by - ay
@@ -344,12 +417,12 @@ def main(folder, out):
                 (water if sea else land).append(grid)
     water += [grid for grid in (ring_on_grid(ring, ()) for ring in lakes) if len(grid) >= 3]
 
-    def on_grid(lines):
+    def lines_on_grid(lines):
         return joined([g for g in (line_on_grid(line, pinned) for line in lines) if len(g) >= 2])
 
     blob = bytes([GRID])
     total = 0
-    for name, shapes in (("land", land), ("water", water), ("borders", on_grid(borders)), ("states", on_grid(states))):
+    for name, shapes in (("land", land), ("water", water), ("borders", lines_on_grid(borders)), ("states", lines_on_grid(states))):
         part, points = section(shapes)
         blob += part
         total += points

@@ -18,7 +18,7 @@
 //! for the radius is the true shape on this projection: it widens toward
 //! the poles and wraps from one edge of the map to the other.
 //!
-//! The coasts, lakes, borders and states' lines are `land.bin`, 20 KB,
+//! The coasts, lakes, borders and states' lines are `land.bin`, 15 KB,
 //! made by scripts/make_map.py from Natural Earth's public-domain 1:50m
 //! data. States' lines are those of seven large countries with servers,
 //! which is what that data has, and are drawn once zoomed in.
@@ -942,7 +942,7 @@ mod tests {
         // What scripts/make_map.py printed when it made the file.
         let all = [&outline.land, &outline.water, &outline.borders, &outline.states];
         assert_eq!(all.map(Vec::len), [204, 89, 168, 153]);
-        assert_eq!(all.map(|shapes| shapes.iter().map(Vec::len).sum::<usize>()), [7367, 1221, 2654, 1424]);
+        assert_eq!(all.map(|shapes| shapes.iter().map(Vec::len).sum::<usize>()), [6608, 1006, 2545, 1310]);
         for shape in all.into_iter().flatten() {
             for &(lon, lat) in shape {
                 assert!((-180.0..=180.0).contains(&lon) && (LAT_BOTTOM - 10.0..=90.0).contains(&lat), "{lon} {lat}");
