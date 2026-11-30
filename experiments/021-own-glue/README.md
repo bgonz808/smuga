@@ -3510,7 +3510,11 @@ month, which I did not confirm.
   computer (build 26300), with no notice found of its general
   release. Nothing on DNS over QUIC or HTTP/3 in Windows' client.
   Unverified: whether it works when the resolver is reached only
-  through a VPN's adapter.
+  through a VPN's adapter. (Wrong, corrected the same day: experiment
+  014 showed exactly that on 2026-11-24, and decision 0009 and
+  `docs/dev/design/dns.md` rest on it. I had not reread them.
+  Experiment 022 adds that it works for a resolver Windows does not
+  already know.)
   <https://learn.microsoft.com/en-us/windows/win32/api/netioapi/ns-netioapi-dns_interface_settings3>
   <https://learn.microsoft.com/en-us/windows/win32/api/netioapi/ns-netioapi-dns_doh_server_settings>
   <https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/netsh-dnsclient>

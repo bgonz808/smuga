@@ -1,0 +1,8 @@
+# One folder of cargo's working files for the whole repository.
+[build]
+target-dir = "../../../target"
+
+# A clean Windows has no VCRUNTIME140.dll (experiment 013), so the C
+# runtime is linked in: this program runs in the clean virtual machine.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
