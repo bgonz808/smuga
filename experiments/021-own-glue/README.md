@@ -3485,3 +3485,65 @@ the near city from inside. From inside, Nord can be asked for the
 fastest at given coordinates, but ours are not known. They could be
 found by timing handshakes with a few far-apart servers (the packets a
 connection sends anyway), nearest first. Not built, not measured.
+
+## Encrypted DNS for the whole computer: what was looked up, nothing built (2026-11-30)
+
+The owner asked how lookups could be kept from both the network
+outside and Nord, with something exceedingly light.
+
+**Where lookups go today.** The service's own (Nord's API's name) go
+by kept addresses, then compiled-in ones, then seven public resolvers
+over HTTPS, the system's resolver last (above). Everybody else's,
+while connected, go in the clear to Nord's two resolvers through the
+tunnel: the network outside sees none, Nord sees all. All seven
+resolvers answered today (`./build.sh test live_ --ignored`); Mullvad
+is reported to have announced the end of its public resolver for this
+month, which I did not confirm.
+
+**Looked up** (a research pass with sources; "unverified" is its word):
+
+- Windows' own DNS client does DNS over HTTPS for one adapter, set by
+  the documented `SetInterfaceDnsSettings` with `DNS_INTERFACE_SETTINGS3`
+  and `DNS_DOH_SERVER_SETTINGS` (a template, and whether it may fall
+  back to the clear). The service already imports that function. DNS
+  over TLS is in `netsh dnsclient` and shows as enabled on this
+  computer (build 26300), with no notice found of its general
+  release. Nothing on DNS over QUIC or HTTP/3 in Windows' client.
+  Unverified: whether it works when the resolver is reached only
+  through a VPN's adapter.
+  <https://learn.microsoft.com/en-us/windows/win32/api/netioapi/ns-netioapi-dns_interface_settings3>
+  <https://learn.microsoft.com/en-us/windows/win32/api/netioapi/ns-netioapi-dns_doh_server_settings>
+  <https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/netsh-dnsclient>
+- WinHTTP, which we use, has `WINHTTP_PROTOCOL_FLAG_HTTP3`: QUIC
+  without a QUIC library of ours. Whether it can be forced without
+  first finding the server over HTTP/2 is not documented.
+  <https://learn.microsoft.com/en-us/windows/win32/winhttp/option-flags>
+- Windows ships QUIC for the kernel only. On this computer:
+  `drivers\msquic.sys`, no `msquic.dll`. MsQuic's own answers say
+  there is no plan to ship the latter.
+  <https://raw.githubusercontent.com/microsoft/msquic/main/docs/FAQ.md>
+- Rust: nothing both small and proven. hickory is proven (audited
+  2024, in use at ISRG) and large: an async runtime, and for QUIC
+  quinn, rustls and a crypto library. simple-dns reads and writes
+  messages and no more, with one dependency.
+  <https://x41-dsec.de/security/research/job/news/2025/03/10/hickory-review-2025/>
+- Who offers what: HTTPS and TLS, all of Cloudflare, Google, Quad9,
+  AdGuard, DNS.SB, ControlD. HTTP/3: Cloudflare, Google, Quad9,
+  ControlD. QUIC proper: Quad9 (since 2026-03-31), AdGuard, ControlD.
+  <https://quad9.net/news/blog/quad9-enables-dns-over-http-3-and-dns-over-quic/>
+- Nord: resolvers 103.86.96.100 and 103.86.99.100, as we use. Reports
+  from users, not from Nord and not all agreeing, that port 53 to
+  anyone else inside the tunnel is answered by Nord's resolver.
+  <https://support.nordvpn.com/hc/en-us/articles/19587726859793>
+- Speed: the measured gaps between the kinds are in setting up a
+  connection (medians of 156 ms for TCP, 235 ms for QUIC, about 322 ms
+  for TLS and HTTPS, one study, a new connection each time). None
+  found for a connection kept open, which is our case.
+  <https://arxiv.org/abs/2202.02987> <https://arxiv.org/abs/2305.00790>
+
+**Two ways, neither chosen.** Windows' own client pointed at a
+resolver over HTTPS on our adapter: no listener, no reader of
+strangers' packets in a SYSTEM service, almost no code; and no QUIC,
+no say over the cache, no filtering. Or a resolver of our own beside
+the service: everything can be decided there, and it is a new thing
+that every program on the computer sends packets to.
