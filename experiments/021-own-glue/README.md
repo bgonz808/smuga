@@ -3367,3 +3367,29 @@ finely it is cut. Coarse, a grid is small: the world in 1° cells is
 1.6 KB. (The row-against-the-row-above form is a plain difference; a
 fax machine's coding of the same idea places each change relative to
 the change above it and would do better. Not tried.)
+
+**Lines on the grid too** (asked: "I'd want lines, states, and
+borders to also be griddable"). Two ways, from the source's own
+points, chosen in the lab beside the land's:
+
+- **The cells a line crosses**, coloured as the line. Coarse, they eat
+  the land: Belgium is two cells of one degree.
+- **The edges between cells** nearest the line: a staircase that takes
+  no cell from the land. Kept as a bit an edge, or as paths (where
+  each starts, then two bits a step).
+
+| Cell | Borders: cells | States: cells | Borders: edges as paths | States: edges as paths | Borders: a bit an edge |
+|---|---|---|---|---|---|
+| 1° | 1,211 | 656 | 2,235 | 1,596 | 3,367 |
+| 0.5° | 2,840 | 1,535 | 2,973 | 2,070 | 8,007 |
+| 0.25° | 6,385 | 3,432 | 4,346 | 2,811 | 16,942 |
+
+As lines they are 3,490 and 2,120 bytes. The paths here are one for
+each of Natural Earth's lines, 389 and 325, each with four bytes of
+header: joined end to end as the lines are, they would be less. The
+whole map on a half-degree grid, land as squares cut in four and lines
+as paths of edges, is 9.2 KB against 15.3 KB as lines; on a
+one-degree grid with lines as cells, 3.4 KB.
+
+Checked in Chrome: blocks with edges over Europe at half a degree
+draw as a staircase map, and states' edges come and go at 2.5x.
