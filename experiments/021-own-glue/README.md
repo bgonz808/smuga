@@ -3393,3 +3393,15 @@ one-degree grid with lines as cells, 3.4 KB.
 
 Checked in Chrome: blocks with edges over Europe at half a degree
 draw as a staircase map, and states' edges come and go at 2.5x.
+
+**Map work deferred (2026-11-30).** Installed: `d3c9df2` (the finer coast and
+borders). Built and not installed: lakes, states' lines, the
+fewest-bytes simplifier (15,307 bytes of map). Left undecided, each
+measured above and to be tried in the lab:
+
+- [ ] land left out brought back as circles (272 islands, 1.1 KB)
+- [ ] shapes' starts as differences from a neighbour (1 KB less, no
+      loss; changes the reader)
+- [ ] a grid look in the tray, and at what cell; how many of Nord's
+      cities would then be drawn off the land is not measured
+- [ ] disputed borders drawn differently; China's and Russia's states
