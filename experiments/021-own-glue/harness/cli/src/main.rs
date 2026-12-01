@@ -19,7 +19,8 @@
 //! Before its first connection the service knows only the few servers
 //! built into it; `--fetch-list` has it fetch Nord's whole list first,
 //! from this computer's own address, which shows this network the name
-//! of Nord's API (`api.nordvpn.com`).
+//! of Nord's API (`api.nordvpn.com`). That needs an administrator: run
+//! it from an elevated prompt.
 //! COUNTRY is a name, the start of one, or its two-letter code.
 //! `--refresh` asks Nord for a server now instead of using a kept one.
 //! Leaves 0 when what was asked for happened, 1 when it did not, 2 for
@@ -205,7 +206,12 @@ fn run(arguments: &[String]) -> Result<i32, String> {
             // A list fetched for the purpose is a reason to time again.
             let list = has("--fetch-list");
             let how = if has("--again") || list { Seek::Anew } else { Seek::IfNone };
-            if let Response::Refused(why) = ask(&Request::Locate { how, list })? {
+            let asked = ask(&Request::Locate { how, list });
+            if let (true, Err(why)) = (list, &asked) {
+                // The administrators' pipe did not open for us.
+                return Err(format!("--fetch-list needs an administrator: run it from an elevated prompt ({why})"));
+            }
+            if let Response::Refused(why) = asked? {
                 return Err(format!("refused: {why}"));
             }
             if list {

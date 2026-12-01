@@ -56,6 +56,28 @@ fn every_kind_of_request_is_understood() {
     }
 }
 
+/// The flag that asks for Nord's list to be fetched from our own
+/// address is honoured for an administrator and for nobody else,
+/// whatever the request says; timing alone is anyone's to ask for.
+#[test]
+fn only_an_administrator_may_have_the_list_fetched_from_here() {
+    use crate::proto::{Response, Seek};
+    use crate::worker::Command;
+    let shared = crate::new_shared();
+    let (sender, queued) = std::sync::mpsc::channel();
+    let commands = std::sync::Mutex::new(sender);
+    let ask = |line: &str, elevated: bool| crate::answer(parse(line).unwrap(), Caller { elevated }, &shared, &commands);
+    let fetching = r#"{"Locate":{"how":"Anew","list":true}}"#;
+    assert!(matches!(ask(fetching, false), Response::Refused(why) if why.contains("administrator")));
+    assert!(queued.try_recv().is_err(), "nothing reaches the worker");
+    assert!(matches!(ask(fetching, true), Response::Accepted));
+    assert!(matches!(queued.try_recv(), Ok(Command::Locate(Seek::Anew, true))));
+    for line in [r#"{"Locate":{"how":"Anew"}}"#, r#"{"Locate":{"how":"Kept","list":false}}"#] {
+        assert!(matches!(ask(line, false), Response::Accepted), "{line}");
+        assert!(matches!(queued.try_recv(), Ok(Command::Locate(_, false))));
+    }
+}
+
 /// The longest status there can be still fits the line a client will
 /// read: the longest search (as many cities as one can time, every
 /// number as long as it can be) on top of the longest of everything

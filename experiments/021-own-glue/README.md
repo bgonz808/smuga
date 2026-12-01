@@ -4153,3 +4153,20 @@ Tests: service 54, set-up 4, command line 8, tray 10. Service
 1,142,272 bytes (6.6 KB more: the list is 3.1 of it). Imports and the
 strings check as recorded. **Built, not installed; not run against a
 service.**
+
+**The list fetch needs an administrator (same day).** An automated
+review of the commit above pointed out that `Locate` with its `list`
+flag was accepted from anyone on the users' pipe: any program run by
+the signed-in user could have had the SYSTEM service ask Nord's API
+from our own address, which is what an owner who sets
+`find_city=timing` sets it to prevent. It was right, and decision 0008
+already says so: what weakens a protection needs elevation. Now the
+service refuses the flag unless the request came by the
+administrators' pipe (`answer` in `service/src/main.rs`; test
+`only_an_administrator_may_have_the_list_fetched_from_here`), the
+client sends such a request by that pipe, and `smuga locate
+--fetch-list` from an ordinary prompt says it needs an elevated one.
+Timing alone stays anyone's to ask for. What an unprivileged program
+can still cause, as before: a connection to a place never used asks
+Nord's API from our own address, whatever `find_city` says; that
+setting covers "fastest" only.

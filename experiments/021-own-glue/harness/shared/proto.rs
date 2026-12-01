@@ -63,7 +63,8 @@ pub(crate) enum Request {
     /// address: the service times servers from its own copy of Nord's
     /// list, and at most every twenty seconds, whoever asks. `list`:
     /// first fetch Nord's list from this computer's own address, if
-    /// there is no copy of it yet. Absent means no.
+    /// there is no copy of it yet. Absent means no. With it, refused
+    /// unless the caller is an elevated administrator.
     Locate {
         how: Seek,
         #[serde(default)]

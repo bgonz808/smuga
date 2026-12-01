@@ -218,6 +218,17 @@ fn answer(request: Request, who: pipe::Caller, shared: &Mutex<Shared>, commands:
         }
         Request::Disconnect => send(Command::Disconnect),
         Request::Probe => send(Command::Probe),
+        // Timing is anyone's to ask for. Having Nord's list fetched
+        // from our own address is not: it shows the network the name
+        // of Nord's API, which an owner who set `find_city=timing`
+        // set it to prevent, and whatever weakens a protection needs
+        // an administrator (decision 0008). The flag in the request is
+        // only a wish; who sent it decides (a review of 2026-11-30
+        // found it was being taken at its word).
+        Request::Locate { list: true, .. } if !who.elevated => {
+            log::event("refused", "fetching Nord's list from our own address: the caller is not an elevated administrator");
+            Response::Refused("Fetching Nord's list from this computer's own address needs an administrator: run `smuga locate --fetch-list` from an elevated prompt.".into())
+        }
         Request::Locate { how, list } => send(Command::Locate(how, list)),
         Request::Recover { on } => send(Command::Recover(on)),
         Request::KillSwitch { on } => {

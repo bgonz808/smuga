@@ -1482,7 +1482,7 @@ impl Worker {
             return decline("Timing found no city from this network: either nothing answered, or something on the network answered in the servers' place. The log has the detail.");
         }
         if !crate::store::have_nords() {
-            decline("Timed among the cities built into this program only: there is no copy of Nord's whole list yet. It comes through the VPN after a first connection; or `smuga locate --fetch-list` fetches it now from this network, which shows this network the name of Nord's API.");
+            decline("Timed among the cities built into this program only: there is no copy of Nord's whole list yet. It comes through the VPN after a first connection; or `smuga locate --fetch-list`, from an administrator's prompt, fetches it now from this network, which shows this network the name of Nord's API.");
         }
     }
 
