@@ -385,6 +385,68 @@ Not done: the same questions put to Unbound (told to forward) and
 dnscrypt-proxy in the virtual machine, for comparison. Agreed to by
 the owner; the programs have not been fetched.
 
+## Later still: answers past their time, a larger memory, padding taken off
+
+After the owner's second round (2026-11-30: "serve stale while
+re-asking i like. cache size maybe more? also should we consider
+compression in memory"). 306,688 bytes; 863,744 with the validator.
+32 tests, and one more that asks for real.
+
+- **An answer past its time** (RFC 8767) is held for a day more.
+  Asked for within an hour of running out, it is given at once, with
+  thirty seconds to live, and asked for again behind the asker's back;
+  the next asker gets the new one. Only one asking-again runs for a
+  name at a time. Later than that hour it is given only if no resolver
+  answers. Nothing is asked that nobody asked for: the question behind
+  is the asker's own, answered sooner. What it costs is an address up
+  to an hour out of date, once.
+- **The memory holds 4,096 answers**, about a megabyte at the most.
+- **Padding is taken off an answer when it arrives.** Resolvers pad to
+  468 bytes so that length says less on the wire; here that is done
+  with. An answer that came as 468 bytes is kept, and given to the
+  asker, as 69 or 91. That is the compression worth having: what is
+  left is a few dozen bytes DNS has already packed (each name written
+  once and pointed to), and a general compressor would spend more
+  code and time than it saved on things this small.
+- **A mistake of the same evening, found only by asking for real.**
+  The rule that a name of one part never leaves also stopped the
+  validator's own questions about `org` and the root (their keys, the
+  root's word for them), and every signed name was then judged
+  forged. Every test passed. One-part names asked about as zones
+  (name servers, start of authority, DS, DNSKEY) now go out, and
+  `validate.rs` has a test that asks real resolvers about six names
+  whose verdicts are known: `./build.sh test live_ --ignored`.
+
+### Checking signatures with Windows' own cryptography: read, not built
+
+The owner (2026-11-30): "maybe our vendor/patch rules can make us
+target windows vs static crypto? should still be able to support
+non-windows builds". It can be done as a patch carried by rules, and
+hickory is laid out for it: everything it takes from `ring` comes
+through one name, `ring_like` (`hickory-proto/src/dnssec/mod.rs`),
+which is `ring` or `aws-lc-rs` by feature. A third module of the same
+shape over Windows' CNG, chosen for Windows alone, leaves other
+systems on `ring`.
+
+What the module has to give, for checking only: SHA-1, SHA-256 and
+SHA-384 (`BCryptHash`); RSA signatures with either of two hashes, and
+ECDSA on P-256 and P-384, which DNSSEC writes as the two numbers end
+to end, the form `BCryptVerifySignature` takes. What stands in the
+way:
+
+- **Ed25519.** Whether CNG checks it was not found documented. Without
+  it, zones signed that way alone must count as unsigned (hickory has
+  a list of the algorithms it supports, to be shortened by one), not
+  as forged; or a small Ed25519 in Rust is kept beside (the product
+  already carries the curve, for WireGuard).
+- **Signing.** `ring_like` also carries key pairs and random numbers
+  for hickory's signer (544 lines), which a resolver never uses and
+  which would have to be cut out under the same rule.
+- It is a patch to cryptographic code, to be proved against hickory's
+  own tests and the broken zones here before it is believed.
+
+What it would save: `ring`, about 230 KB of the 557.
+
 ## The three runs in the virtual machine
 
 `scripts/vm-resolver-lab.ps1`; the log is `third_party/vm/resolver-lab.log`

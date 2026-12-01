@@ -42,6 +42,7 @@ fn skip_name(m: &[u8], mut at: usize) -> Option<usize> {
     }
 }
 
+#[derive(Clone)]
 pub(crate) struct Question {
     /// Lower case, dots between, none at the end.
     pub(crate) name: String,
@@ -313,6 +314,45 @@ pub(crate) fn incoming(reply: &[u8], read: &Answer, asked: &[u8], q: &Question, 
     out
 }
 
+/// The answer without its padding. A resolver pads what it sends so
+/// that its length says less to whoever watches the line (to a whole
+/// number of 468 bytes: an answer of 70 bytes arrives as 468). That
+/// has done its work once the answer is here: kept, it would be six
+/// times the memory for nothing, and sent on to the asker on this
+/// computer it would be noughts for nobody. (This is the only
+/// "compression" worth having here: what is left is a few dozen bytes
+/// that DNS has already packed, names written once and pointed to.)
+pub(crate) fn without_padding(mut reply: Vec<u8>, read: &Answer) -> Vec<u8> {
+    let Some(record) = read.edns else { return reply };
+    let (mut at, mut kept) = (record + 11, Vec::new());
+    while at + 4 <= reply.len() {
+        let length = u16_at(&reply, at + 2).unwrap_or(0) as usize;
+        let Some(option) = reply.get(at..at + 4 + length) else { return reply };
+        if u16_at(&reply, at) != Some(PADDING) {
+            kept.extend_from_slice(option);
+        }
+        at += 4 + length;
+    }
+    if at != reply.len() {
+        return reply;
+    }
+    reply.truncate(record + 11);
+    reply[record + 9..record + 11].copy_from_slice(&(kept.len() as u16).to_be_bytes());
+    reply.extend_from_slice(&kept);
+    reply
+}
+
+/// Every TTL in an answer set to `seconds`: for one served past its
+/// time, which the asker should not keep long (RFC 8767 says thirty
+/// seconds).
+pub(crate) fn ttls_to(out: &mut [u8], read: &Answer, seconds: u32) {
+    for &at in &read.ttls {
+        if let Some(ttl) = out.get_mut(at..at + 4) {
+            ttl.copy_from_slice(&seconds.to_be_bytes());
+        }
+    }
+}
+
 /// Names that are nobody's business outside this computer or its
 /// network, and are never sent to a resolver on the internet: asking
 /// would tell that resolver what is on the local network, and whoever
@@ -320,7 +360,12 @@ pub(crate) fn incoming(reply: &[u8], read: &Answer, asked: &[u8], q: &Question, 
 /// missing. (Seen leaving in this experiment's first runs: the guest
 /// asked for `wpad.mshome.net` by itself.)
 ///
-/// - a name of one part (`printer`): never a name on the internet;
+/// - a name of one part (`printer`), asked for as a machine is: never
+///   a machine on the internet. (Asked for its name servers or its
+///   zone's keys, a name of one part is `org` or `com`, and that is
+///   the whole internet's business: a validator asks exactly that.
+///   The first version of this rule had no such exception, and every
+///   signed name was then judged forged, its top zone "missing".)
 /// - `localhost`, `invalid`, `test` (RFC 6761); `local` (6762, which
 ///   has its own way of asking); `onion` (7686); `home.arpa` (8375);
 ///   `internal` (set aside by ICANN in 2024); `lan`, `home`, `corp`,
@@ -334,9 +379,15 @@ pub(crate) fn incoming(reply: &[u8], read: &Answer, asked: &[u8], q: &Question, 
 /// What this leaves undone: on a network that does have such names
 /// (an office, a home router that names its machines), they should go
 /// to that network's own resolver. Here they simply do not exist.
-pub(crate) fn kept_here(name: &str) -> bool {
+pub(crate) fn kept_here(name: &str, kind: u16) -> bool {
+    // The root, and what is asked of a zone as a zone: name servers,
+    // start of authority, the parent's word for its keys, its keys.
+    const OF_A_ZONE: [u16; 4] = [2, SOA, 43, 48];
+    if name.is_empty() {
+        return false;
+    }
     let labels: Vec<&str> = name.split('.').collect();
-    if labels.len() < 2 || labels[0] == "wpad" {
+    if (labels.len() < 2 && !OF_A_ZONE.contains(&kind)) || labels[0] == "wpad" {
         return true;
     }
     let ends = |suffix: &str| name == suffix || name.strip_suffix(suffix).is_some_and(|rest| rest.ends_with('.'));
@@ -454,6 +505,36 @@ mod tests {
     }
 
     #[test]
+    fn padding_is_taken_off_and_nothing_else() {
+        let asked = make_question("example.com", A, false);
+        let q = question(&asked).unwrap();
+        let plain = an_answer(&asked, &q, 300);
+        // The same, padded by its resolver to 468 bytes, after another
+        // option that is to stay.
+        let mut padded = plain.clone();
+        let record = padded.len() - 11;
+        let other = [0u8, 15, 0, 2, 0, 9];
+        let padding = 468 - padded.len() - other.len() - 4;
+        padded.extend_from_slice(&other);
+        padded.extend_from_slice(&[0, 12]);
+        padded.extend_from_slice(&(padding as u16).to_be_bytes());
+        padded.resize(468, 0);
+        let length = (padded.len() - record - 11) as u16;
+        padded[record + 9..record + 11].copy_from_slice(&length.to_be_bytes());
+        let read = answer(&padded).unwrap();
+        let bare = without_padding(padded.clone(), &read);
+        assert_eq!(bare.len(), plain.len() + other.len());
+        let again = answer(&bare).unwrap();
+        assert_eq!((again.kind, again.keep, again.addresses.len()), (Kind::Found, Some(300), 1));
+        // Nothing to take off: the same bytes back.
+        assert_eq!(without_padding(plain.clone(), &answer(&plain).unwrap()), plain);
+        // Served past its time: thirty seconds, whatever it said.
+        let mut late = bare.clone();
+        ttls_to(&mut late, &again, 30);
+        assert_eq!(answer(&late).unwrap().keep, Some(30));
+    }
+
+    #[test]
     fn names_that_stay_here() {
         for name in [
             "printer", "wpad", "wpad.example.com", "localhost", "foo.localhost", "nas.local", "x.invalid", "a.test", "abc.onion", "tv.home.arpa",
@@ -461,15 +542,23 @@ mod tests {
             "1.0.0.10.in-addr.arpa", "5.1.168.192.in-addr.arpa", "1.0.16.172.in-addr.arpa", "9.9.31.172.in-addr.arpa", "1.0.0.127.in-addr.arpa",
             "1.1.254.169.in-addr.arpa", "1.0.64.100.in-addr.arpa", "1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.8.e.f.ip6.arpa", "0.0.d.f.ip6.arpa",
         ] {
-            assert!(kept_here(name), "{name} should stay here");
+            assert!(kept_here(name, A), "{name} should stay here");
         }
         for name in [
             "example.com", "www.example.org", "localhost.example.com", "local.example.com", "test.example.com", "mylan.io", "homes.com", "mail.example.com",
             "8.8.8.8.in-addr.arpa", "1.0.32.172.in-addr.arpa", "1.0.15.172.in-addr.arpa", "1.0.128.100.in-addr.arpa", "1.2.169.192.in-addr.arpa",
             "0.0.0.2.ip6.arpa", "xn--mnchen-3ya.de", "notwpad.example.com",
         ] {
-            assert!(!kept_here(name), "{name} should be asked");
+            assert!(!kept_here(name, A), "{name} should be asked");
         }
+        // A top zone asked about as a zone, and the root, are the
+        // internet's own; the same word asked for as a machine is not.
+        for kind in [2, 6, 43, 48] {
+            assert!(!kept_here("org", kind) && !kept_here("", kind), "kind {kind}");
+        }
+        assert!(kept_here("org", A) && kept_here("org", AAAA) && !kept_here("", A));
+        // A local zone is local whatever is asked of it.
+        assert!(kept_here("lan", 48) && kept_here("nas.local", 2));
         let asked = make_question("nas.local", A, false);
         let q = question(&asked).unwrap();
         let reply = no_name(&asked, &q);

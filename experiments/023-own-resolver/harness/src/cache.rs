@@ -31,7 +31,14 @@ pub(crate) const LONGEST: u32 = 3600;
 /// A name that is not there may be there soon (a typo corrected, a new
 /// site): five minutes, the least of the common resolvers' limits.
 pub(crate) const LONGEST_NO: u32 = 300;
-pub(crate) const MOST: usize = 512;
+/// 4,096: an answer without its padding is 60 to 300 bytes, so this is
+/// about a megabyte at the very most. A computer in use asks for a few
+/// hundred different names in an hour and a validator for a few
+/// hundred zone keys; `crowded_out` says if it is ever too few.
+pub(crate) const MOST: usize = 4096;
+/// How long past its time an answer may still be given when nobody
+/// can be asked: a day (RFC 8767, 5: "one to three days").
+pub(crate) const PAST_LONGEST: u64 = 86_400;
 
 /// A question, as far as answers to it are the same: the name in lower
 /// case, what was asked of it, and whether signatures were wanted (an
@@ -51,6 +58,19 @@ struct Kept {
     reply: Vec<u8>,
     since: Instant,
     until: Instant,
+    /// Somebody is already asking again for this one.
+    asking: bool,
+}
+
+/// What the memory has for a question.
+pub(crate) enum Had {
+    /// Within its time: the answer, and the seconds it has been kept.
+    Fresh(Vec<u8>, u32),
+    /// Past its time by so many seconds, and not yet by a day.
+    /// `asking`: somebody was already asking again when this was looked
+    /// up; if not, whoever gets this is the one to ask (`asked` when
+    /// that is over).
+    Past { reply: Vec<u8>, by: u64, asking: bool },
 }
 
 #[derive(Default)]
@@ -69,15 +89,28 @@ const ANY_KIND: u16 = 0;
 impl Cache {
     /// The answer kept for this question, and for how many seconds it
     /// has been kept (to count its TTLs down by).
+    #[cfg(test)]
     pub(crate) fn get(&mut self, key: &Key, now: Instant) -> Option<(Vec<u8>, u32)> {
+        match self.look(key, now) {
+            Some(Had::Fresh(reply, kept_for)) => Some((reply, kept_for)),
+            _ => None,
+        }
+    }
+
+    /// What is kept for this question: within its time, or past it.
+    pub(crate) fn look(&mut self, key: &Key, now: Instant) -> Option<Had> {
         // Under the question itself, or under the name as one that is
         // not there.
         let whole_name = Key { kind: ANY_KIND, ..key.clone() };
         let key = if self.kept.contains_key(key) { key } else { &whole_name };
-        match self.kept.get(key) {
+        match self.kept.get_mut(key) {
             Some(k) if now < k.until => {
                 self.served += 1;
-                Some((k.reply.clone(), now.duration_since(k.since).as_secs() as u32))
+                Some(Had::Fresh(k.reply.clone(), now.duration_since(k.since).as_secs() as u32))
+            }
+            Some(k) if now < k.until + Duration::from_secs(PAST_LONGEST) => {
+                let asking = std::mem::replace(&mut k.asking, true);
+                Some(Had::Past { reply: k.reply.clone(), by: now.duration_since(k.until).as_secs(), asking })
             }
             Some(_) => {
                 self.kept.remove(key);
@@ -87,6 +120,16 @@ impl Cache {
             None => {
                 self.missed += 1;
                 None
+            }
+        }
+    }
+
+    /// The asking again for this question is over, however it went.
+    pub(crate) fn asked(&mut self, key: &Key) {
+        let whole_name = Key { kind: ANY_KIND, ..key.clone() };
+        for key in [key, &whole_name] {
+            if let Some(k) = self.kept.get_mut(key) {
+                k.asking = false;
             }
         }
     }
@@ -114,7 +157,7 @@ impl Cache {
                 }
             }
         }
-        self.kept.insert(key, Kept { reply: reply.to_vec(), since: now, until: now + Duration::from_secs(seconds as u64) });
+        self.kept.insert(key, Kept { reply: reply.to_vec(), since: now, until: now + Duration::from_secs(seconds as u64), asking: false });
     }
 
     pub(crate) fn len(&self) -> usize {
@@ -142,6 +185,19 @@ mod tests {
         c.put(key("a"), b"answer", Kind::Found, Some(60), t);
         assert_eq!(c.get(&key("a"), t + Duration::from_secs(59)), Some((b"answer".to_vec(), 59)));
         assert_eq!(c.get(&key("a"), t + Duration::from_secs(60)), None);
+        c.asked(&key("a"));
+        // Past its time it is still there, for a day, marked as such;
+        // the first to look is told nobody is asking again yet, the
+        // next that somebody is.
+        for expected in [false, true] {
+            match c.look(&key("a"), t + Duration::from_secs(70)) {
+                Some(Had::Past { by: 10, asking, .. }) => assert_eq!(asking, expected),
+                _ => panic!("not there past its time"),
+            }
+        }
+        c.asked(&key("a"));
+        assert!(matches!(c.look(&key("a"), t + Duration::from_secs(70)), Some(Had::Past { asking: false, .. })));
+        assert!(c.look(&key("a"), t + Duration::from_secs(60 + PAST_LONGEST)).is_none());
         assert_eq!(c.len(), 0);
         // With signatures is another question.
         c.put(key("a"), b"answer", Kind::Found, Some(60), t);
@@ -179,7 +235,11 @@ mod tests {
         c.put(key("failed"), b"x", Kind::Failed, Some(60), t);
         c.put(key("zero"), b"x", Kind::Found, Some(0), t);
         c.put(key("unsaid"), b"x", Kind::NoName, None, t);
-        assert_eq!(c.len(), 0);
+        // (The two above are still held, past their time.)
+        assert_eq!(c.len(), 2);
+        for name in ["failed", "zero", "unsaid"] {
+            assert!(c.look(&key(name), t).is_none(), "{name}");
+        }
     }
 
     #[test]

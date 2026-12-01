@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{bail, Result};
 
-use crate::cache::{Cache, Key};
+use crate::cache::{Cache, Had, Key};
 use crate::hist::Hist;
 use crate::http;
 use crate::wire::{self, Answer, Kind, Question};
@@ -33,6 +33,14 @@ pub(crate) const OFFERED: [Resolver; 3] = [
 /// How many must say the same kind of thing before it is believed
 /// without waiting for the rest.
 const ENOUGH: usize = 2;
+/// An answer no more than this far past its time is given at once,
+/// and asked for again behind the asker's back: the asker is not kept
+/// waiting, and the next one gets the new answer. Nothing is asked
+/// that the asker did not ask; it is only answered sooner. Further
+/// past (to a day), it is given only if nobody can be asked.
+const WHILE_ASKING: u64 = 3600;
+/// What an answer given past its time says it may be kept for.
+const PAST_TTL: u32 = 30;
 /// How long the slowest is waited for.
 const WAIT: Duration = Duration::from_millis(2000);
 const KIND: &str = "application/dns-message";
@@ -82,6 +90,9 @@ pub(crate) enum How {
     /// A name that is never sent out (`wire::kept_here`): answered
     /// here, as missing.
     Here,
+    /// From memory, past its time (RFC 8767): either while it is being
+    /// asked for again behind this answer, or because nobody answered.
+    Past,
 }
 
 pub(crate) struct Outcome {
@@ -98,7 +109,9 @@ pub(crate) struct Outcome {
 #[derive(Default)]
 pub(crate) struct Counts {
     pub(crate) questions: u64,
-    pub(crate) how: [u64; 6],
+    pub(crate) how: [u64; 7],
+    /// Askings begun behind an answer given past its time.
+    pub(crate) asked_behind: u64,
     /// Questions for names in their international form (`xn--`).
     /// Counted, nothing more: they are names like any other here.
     pub(crate) international: u64,
@@ -113,7 +126,7 @@ pub(crate) struct Counts {
     /// agreed: what waiting for a second opinion cost.
     pub(crate) waited: Hist,
     /// From the question to the decision, for each way of deciding.
-    pub(crate) took: [Hist; 6],
+    pub(crate) took: [Hist; 7],
     pub(crate) each: Vec<Each>,
 }
 
@@ -136,6 +149,9 @@ pub(crate) struct Core {
     asked: Vec<(&'static str, Asker)>,
     cache: Mutex<Cache>,
     pub(crate) counts: Mutex<Counts>,
+    /// How far ahead of the real clock this one runs: nothing, but in
+    /// tests, which cannot wait an hour.
+    ahead: Mutex<Duration>,
 }
 
 impl Core {
@@ -171,7 +187,7 @@ impl Core {
     /// With resolvers given as they are.
     pub(crate) fn of(asked: Vec<(&'static str, Asker)>) -> Arc<Self> {
         let counts = Counts { each: asked.iter().map(|_| Default::default()).collect(), ..Default::default() };
-        Arc::new(Self { asked, cache: Mutex::new(Cache::default()), counts: Mutex::new(counts) })
+        Arc::new(Self { asked, cache: Mutex::new(Cache::default()), counts: Mutex::new(counts), ahead: Mutex::new(Duration::ZERO) })
     }
 
     pub(crate) fn words(&self) -> Vec<&'static str> {
@@ -192,7 +208,7 @@ impl Core {
     /// once and deciding.
     pub(crate) fn resolve(self: &Arc<Self>, asked: &[u8], q: &Question) -> Outcome {
         let started = Instant::now();
-        if wire::kept_here(&q.name) {
+        if wire::kept_here(&q.name, q.kind) {
             let mut c = self.counts.lock().unwrap();
             c.questions += 1;
             c.how[How::Here as usize] += 1;
@@ -203,17 +219,68 @@ impl Core {
         }
         let key = Key { name: q.name.clone(), kind: q.kind, class: q.class, signatures: q.wants_signatures, unchecked: q.unchecked };
         let ordinary = q.plain || q.edns.is_some();
+        let now = self.now();
+        let mut past = None;
         if ordinary {
-            if let Some((reply, kept_for)) = self.cache.lock().unwrap().get(&key, started) {
-                if let Some(read) = wire::answer(&reply) {
-                    let mut c = self.counts.lock().unwrap();
-                    c.questions += 1;
-                    c.how[How::Memory as usize] += 1;
-                    c.took[How::Memory as usize].note(started.elapsed().as_nanos() as u64);
-                    return Outcome { how: How::Memory, reply: wire::incoming(&reply, &read, asked, q, kept_for), kind: read.kind, said: Vec::new(), ns: started.elapsed().as_nanos() as u64 };
+            let had = self.cache.lock().unwrap().look(&key, now);
+            match had {
+                Some(Had::Fresh(reply, kept_for)) => {
+                    if let Some(read) = wire::answer(&reply) {
+                        return self.from_memory(How::Memory, wire::incoming(&reply, &read, asked, q, kept_for), read.kind, started);
+                    }
                 }
+                Some(Had::Past { reply, by, asking }) if by <= WHILE_ASKING => {
+                    if !asking {
+                        let (core, asked, q, key) = (self.clone(), asked.to_vec(), q.clone(), key.clone());
+                        self.counts.lock().unwrap().asked_behind += 1;
+                        std::thread::spawn(move || {
+                            core.ask(&asked, &q, key.clone(), true, now);
+                            core.cache.lock().unwrap().asked(&key);
+                        });
+                    }
+                    if let Some(read) = wire::answer(&reply) {
+                        let mut out = wire::incoming(&reply, &read, asked, q, 0);
+                        wire::ttls_to(&mut out, &read, PAST_TTL);
+                        return self.from_memory(How::Past, out, read.kind, started);
+                    }
+                }
+                Some(Had::Past { reply, .. }) => past = Some(reply),
+                None => {}
             }
         }
+        let outcome = self.ask(asked, q, key.clone(), ordinary, now);
+        if past.is_some() {
+            self.cache.lock().unwrap().asked(&key);
+        }
+        match (outcome.how, past.and_then(|reply| wire::answer(&reply).map(|read| (reply, read)))) {
+            // Nobody could be asked, and there is an old answer: better
+            // that than none.
+            (How::Nobody, Some((reply, read))) => {
+                let mut out = wire::incoming(&reply, &read, asked, q, 0);
+                wire::ttls_to(&mut out, &read, PAST_TTL);
+                self.from_memory(How::Past, out, read.kind, started)
+            }
+            _ => outcome,
+        }
+    }
+
+    fn now(&self) -> Instant {
+        Instant::now() + *self.ahead.lock().unwrap()
+    }
+
+    fn from_memory(&self, how: How, reply: Vec<u8>, kind: Kind, started: Instant) -> Outcome {
+        let ns = started.elapsed().as_nanos() as u64;
+        let mut c = self.counts.lock().unwrap();
+        c.questions += 1;
+        c.how[how as usize] += 1;
+        c.took[how as usize].note(ns);
+        Outcome { how, reply, kind, said: Vec::new(), ns }
+    }
+
+    /// Put the question to every resolver at once and decide. What is
+    /// agreed is kept, as of `now`.
+    fn ask(self: &Arc<Self>, asked: &[u8], q: &Question, key: Key, ordinary: bool, now: Instant) -> Outcome {
+        let started = Instant::now();
         let question = Arc::new(wire::outgoing(asked, q));
         let (tell, told) = mpsc::channel();
         for who in 0..self.asked.len() {
@@ -238,6 +305,7 @@ impl Core {
             };
             match wire::answer(&reply).filter(|read| wire::answers(&reply, read, &question, q)) {
                 Some(read) => {
+                    let reply = wire::without_padding(reply, &read);
                     let kind = read.kind;
                     said.push(Said { who, ns, reply, read });
                     if said.iter().filter(|s| s.read.kind == kind).count() >= enough {
@@ -275,7 +343,7 @@ impl Core {
             Some(i) => {
                 let s = &said[i];
                 if ordinary && how == How::Agreed {
-                    self.cache.lock().unwrap().put(key, &s.reply, s.read.kind, s.read.keep, started);
+                    self.cache.lock().unwrap().put(key, &s.reply, s.read.kind, s.read.keep, now);
                 }
                 (wire::incoming(&s.reply, &s.read, asked, q, 0), s.read.kind)
             }
@@ -458,6 +526,68 @@ mod tests {
         let again = ask(&core, "EXAMPLE.com");
         assert_eq!((again.how, again.kind), (How::Memory, Kind::Found));
         assert_eq!(ASKED.load(Ordering::SeqCst), 1);
+    }
+
+    impl Core {
+        fn later(&self, by: Duration) {
+            *self.ahead.lock().unwrap() += by;
+        }
+    }
+
+    fn ttl_in(outcome: &Outcome) -> Option<u32> {
+        wire::answer(&outcome.reply).and_then(|a| a.keep)
+    }
+
+    #[test]
+    fn past_its_time_an_answer_is_given_at_once_and_asked_for_again_behind() {
+        static ASKED: AtomicUsize = AtomicUsize::new(0);
+        fn counted(sent: &[u8]) -> Result<Vec<u8>> {
+            ASKED.fetch_add(1, Ordering::SeqCst);
+            honest(sent)
+        }
+        let core = Core::of(vec![("a", says(counted)), ("b", says(honest))]);
+        assert_eq!(ask(&core, "example.com").how, How::Agreed);
+        // Its minute is up, by ten seconds.
+        core.later(Duration::from_secs(70));
+        let late = ask(&core, "example.com");
+        assert_eq!((late.how, late.kind, ttl_in(&late)), (How::Past, Kind::Found, Some(PAST_TTL)));
+        // Behind that answer it was asked for again, once; and the next
+        // asker gets the new one, within its time.
+        for _ in 0..200 {
+            if core.counts.lock().unwrap().how[How::Agreed as usize] == 2 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(ASKED.load(Ordering::SeqCst), 2);
+        let next = ask(&core, "example.com");
+        assert_eq!((next.how, ttl_in(&next)), (How::Memory, Some(60)));
+        assert_eq!(core.counts.lock().unwrap().asked_behind, 1);
+    }
+
+    #[test]
+    fn long_past_its_time_an_answer_is_given_only_if_nobody_answers() {
+        use std::sync::atomic::AtomicBool;
+        static DOWN: AtomicBool = AtomicBool::new(false);
+        fn sometimes(sent: &[u8]) -> Result<Vec<u8>> {
+            if DOWN.load(Ordering::SeqCst) { silent(sent) } else { honest(sent) }
+        }
+        let core = Core::of(vec![("a", says(sometimes)), ("b", says(sometimes))]);
+        assert_eq!(ask(&core, "example.com").how, How::Agreed);
+        // Two hours on, the resolvers there: asked, as if nothing were kept.
+        core.later(Duration::from_secs(7200));
+        assert_eq!(ask(&core, "example.com").how, How::Agreed);
+        // Two hours more, and nobody answers: the old answer, for thirty seconds.
+        core.later(Duration::from_secs(7200));
+        DOWN.store(true, Ordering::SeqCst);
+        let old = ask(&core, "example.com");
+        assert_eq!((old.how, old.kind, ttl_in(&old)), (How::Past, Kind::Found, Some(PAST_TTL)));
+        // A name never asked for has nothing to fall back on.
+        assert_eq!(ask(&core, "example.org").how, How::Nobody);
+        // And after a day it is gone.
+        core.later(Duration::from_secs(90_000));
+        assert_eq!(ask(&core, "example.com").how, How::Nobody);
+        DOWN.store(false, Ordering::SeqCst);
     }
 
     #[test]

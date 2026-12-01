@@ -209,9 +209,10 @@ fn serve(at: &str, seconds: &str, resolvers: &str, check: bool) -> Result<()> {
     }
     let c = core.counts.lock().unwrap();
     println!("\nquestions: {} (TCP connections: {by_tcp_count}; packets that were not a question we pass on: {not_questions})", c.questions);
-    for how in [How::Memory, How::Agreed, How::Split, How::Alone, How::Nobody, How::Here] {
+    for how in [How::Memory, How::Past, How::Agreed, How::Split, How::Alone, How::Nobody, How::Here] {
         println!("  {how:?}: {}; {}", c.how[how as usize], middle(&c.took[how as usize]));
     }
+    println!("  asked for again behind an answer given past its time: {}", c.asked_behind);
     println!("  found by two or more, with other addresses: {}", c.other_addresses);
     println!("  answers with a private address for a public name: {}; questions for names in international form (xn--): {}", c.private_answers, c.international);
     println!("  refused here as wrongly signed: {}", wrong_told.try_iter().count());

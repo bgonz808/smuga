@@ -223,3 +223,33 @@ impl futures_io::AsyncWrite for Never {
 impl DnsTcpStream for Never {
     type Time = Clock;
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Over the real network, to real resolvers: `./build.sh test live_ --ignored`.
+    /// Run after any change to what is asked or kept. (A rule that kept
+    /// one-part names from leaving once also kept the validator's
+    /// questions about `org` from leaving, and every signed name was
+    /// then called forged; nothing but asking for real showed it.)
+    #[test]
+    #[ignore]
+    fn live_the_verdicts_are_what_they_should_be() {
+        let core = Core::new("cloudflare,quad9").unwrap();
+        for (name, expected) in [
+            ("ietf.org", Checked::Signed),
+            ("www.cloudflare.com", Checked::Signed),
+            ("no-such-name-zz9.ietf.org", Checked::Signed),
+            ("google.com", Checked::Unsigned),
+            ("dnssec-failed.org", Checked::Wrong),
+            ("brokendnssec.net", Checked::Wrong),
+        ] {
+            let (verdict, why) = check(&core, name, wire::A);
+            println!("{name}: {verdict:?} ({why})");
+            assert_eq!(verdict, expected, "{name}");
+            // And again, from what is kept.
+            assert_eq!(check(&core, name, wire::A).0, expected, "{name}, again");
+        }
+    }
+}
