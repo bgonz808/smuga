@@ -165,4 +165,41 @@ mod tests {
             assert_eq!(ours, theirs as usize);
         }
     }
+
+    /// Where the time of one check goes: taking the key in, or the
+    /// check itself. Not a test of anything:
+    /// `cargo test --release --target x86_64-pc-windows-msvc -- --ignored --nocapture where_the_time`.
+    #[test]
+    #[ignore]
+    fn where_the_time_of_a_check_goes() {
+        use real::signature::KeyPair as _;
+        use std::time::Instant;
+        fn each(rounds: u32, mut work: impl FnMut()) -> u64 {
+            work();
+            let started = Instant::now();
+            for _ in 0..rounds {
+                work();
+            }
+            started.elapsed().as_nanos() as u64 / rounds as u64
+        }
+        let rng = real::rand::SystemRandom::new();
+        let message = [0x5au8; 300];
+        for (what, signing, hash_handle, hash_len) in [
+            ("P-256", &real::signature::ECDSA_P256_SHA256_FIXED_SIGNING, SHA256, 32usize),
+            ("P-384", &real::signature::ECDSA_P384_SHA384_FIXED_SIGNING, SHA384, 48),
+        ] {
+            let document = real::signature::EcdsaKeyPair::generate_pkcs8(signing, &rng).unwrap();
+            let pair = real::signature::EcdsaKeyPair::from_pkcs8(signing, document.as_ref(), &rng).unwrap();
+            let x_y = pair.public_key().as_ref()[1..].to_vec();
+            let signature = pair.sign(&rng, &message).unwrap();
+            let mut hash = vec![0u8; hash_len];
+            let mut hashing = Hashing::new(hash_handle);
+            hashing.feed(&message);
+            hashing.finish(&mut hash);
+            let taking_in = each(2000, || drop(std::hint::black_box(ecdsa_key(&x_y).unwrap())));
+            let key = ecdsa_key(&x_y).unwrap();
+            let checking = each(2000, || assert!(ecdsa_verified(&key, &hash, signature.as_ref())));
+            println!("{what}: taking the key in {taking_in} ns, the check {checking} ns");
+        }
+    }
 }

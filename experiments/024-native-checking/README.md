@@ -213,6 +213,77 @@ answers already held (`resolvelab ask ... check`, the line "again"):
 Under a millisecond either way, against the tens of milliseconds the
 asking takes, and paid once for as long as the answer is kept.
 
+## More, later the same day
+
+The owner asked what the testing raises beyond "the two agree", and
+whether the differences in speed are worth chasing.
+
+**More real zones.** `scripts/algorithms.sh` now also asks about the
+zones of extended-dns-errors.com, each broken in one named way: 49
+names in all, and the two builds differ on none (19 signed, 8
+unsigned, 22 wrong, by both).
+
+| What is wrong with the zone | Both say |
+|---|---|
+| Nothing; not signed at all; no DS record | Signed; Unsigned; Unsigned |
+| DS record with the wrong key tag, the wrong algorithm, a digest that fits nothing | Wrong |
+| DS record naming an algorithm nobody has assigned | Unsigned |
+| Signatures out of date, or not yet in date (all, or the one asked for) | Wrong |
+| Zone key or key-signing key missing or not the right one | Wrong |
+| Signed with Ed448, DSA or RSA/MD5 | Unsigned |
+| The proof that a name is not there is broken (wrong hash, wrong next name, wrong signature, wrong salt, no parameters), and a name that is not there is asked for | Wrong |
+| The same zones, asked for a name that is there | Signed |
+| That proof made with 200 rounds of hashing (RFC 9276 says to stop trusting above a limit) | Unsigned |
+
+A mistake of mine on the way, kept here because it is the kind that
+hides a failure: the broken proofs were first asked about with a name
+that exists, which never touches the proof, and came back "Signed".
+The table is of the question that does touch it.
+
+**What the comparison raised that is not about Windows or ring:**
+
+- A name that fails is asked for again every time: the second
+  question about a failing name went to the resolvers again (5.9 ms)
+  where a good answer comes from memory (2 us). Experiment 023 keeps
+  no failures. RFC 9520 says a resolver must, for at least a second,
+  or a broken name becomes a way to make us ask without end.
+- Zones signed with RSA/SHA-1 (algorithms 5 and 7), and DS records by
+  SHA-1, count as signed, in both builds: hickory's choice. The IETF
+  has been retiring SHA-1 in DNSSEC; what a validator should do with
+  such zones today was not looked up.
+- Zones signed only with what neither build can check (Ed448) are
+  taken as unsigned, which is what the RFCs ask and also means such a
+  zone gets no protection from us.
+- Both libraries accept Ed25519 keys of small order (above).
+- None of this tests hickory's limits on work per answer (how many
+  signatures or keys it will try for one hostile answer). With a check
+  costing 0.06 to 0.27 ms, that limit times that cost is the most a
+  hostile zone can make us compute. Not read, not measured.
+
+**Where Windows' time goes** (`src/windows.rs`, the ignored test
+`where_the_time_of_a_check_goes`):
+
+| | Taking the key in | The check itself |
+|---|---|---|
+| P-256 | 22.5 us | 115 us |
+| P-384 | 26.1 us | 250 us |
+
+So keeping keys between checks would save a sixth at most, and the
+rest is how fast Windows' own curve code is: about half the speed of
+ring's hand-written P-256, two and a half times the speed of ring's
+P-384. Nothing of ours to tune. Not chased further.
+
+**Where the bytes are now** (`./build.sh bloat`): the cryptography is
+no longer on the list. The curve library is 6.9 KiB and the stand-in
+under one. What is, and belongs to nobody's cryptography: hickory's
+reading of every kind of record (17 KiB in one function), a general
+base-32 encoder used for one thing (18 KiB), the parts of async code
+that one-shot questions drag in (15 KiB), the standard library's
+printer of symbol names for a panic's backtrace (12 KiB, and likely in
+every program of the product), international names (6 KiB) for names
+that arrive as ASCII, and a random-number generator (3 KiB) for
+question numbers that our own asking never uses.
+
 ## What else changes
 
 - **No C is compiled.** `ring` is built from C and assembly by a build
