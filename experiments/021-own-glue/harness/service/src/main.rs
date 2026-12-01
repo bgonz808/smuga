@@ -51,6 +51,7 @@ mod store;
 #[allow(dead_code)]
 mod telio_log;
 mod verify;
+mod wan;
 mod wfp;
 #[path = "../../shared/wfp_engine.rs"]
 #[allow(dead_code)]

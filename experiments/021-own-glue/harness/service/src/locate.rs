@@ -452,6 +452,71 @@ pub(crate) fn find(servers: &[Pick], before: &[u64], say: &mut dyn FnMut(String)
     Some(Search { city: cities[found.city].id, ms: found.ms, record: record(&cities, &found, crate::log::unix_now()) })
 }
 
+// ---- Does an earlier search still hold? ----
+//
+// A search that has grown old, or that something has cast doubt on, is
+// not thrown away and made again: it is checked (owner, 2026-11-30:
+// "once we kinda know where we are, can we use the old results to
+// validate our current position for error?"). The city it found
+// nearest and the few it found next nearest are timed again, properly.
+// If the nearest still answers, about as soon as it did, and is still
+// the soonest of them, the computer is where it was: the search stands,
+// with today's date and today's delays for those cities. Four cities
+// in place of a dozen or more, and a fifth of a second.
+//
+// If not, a search is made as if there had been none.
+
+/// Cities of an earlier search timed again to check it: the nearest
+/// and this many of the next nearest.
+const CHECKED: usize = 4;
+
+/// Whether delays just measured agree with an earlier search. `was`
+/// and `now` are of the same cities, the search's nearest first, in
+/// ms; None for one that did not answer now.
+fn holds(was: &[f64], now: &[Option<f64>]) -> bool {
+    let (Some(&nearest_was), Some(&Some(nearest_now))) = (was.first(), now.first()) else { return false };
+    // Not far above what it was (the rule for "the computer has
+    // moved", `position::far_above`), and no other of them sooner.
+    nearest_now <= nearest_was * 2.0 + 40.0 && now[1..].iter().flatten().all(|other| *other >= nearest_now)
+}
+
+/// Check an earlier search (see above). The search as it now stands,
+/// if it holds; None if it does not, or cannot be checked.
+pub(crate) fn check(servers: &[Pick], old: &Located, say: &mut dyn FnMut(String)) -> Option<Search> {
+    let cities = cities(servers);
+    let nearest = old.timed.get(usize::from(old.soonest))?;
+    // The nearest, then the next nearest, as far as they are still cities of Nord's.
+    let mut again: Vec<&TimedCity> = old.timed.iter().filter(|t| t.city != nearest.city).collect();
+    again.sort_by_key(|t| t.tenths);
+    again.truncate(CHECKED - 1);
+    again.insert(0, nearest);
+    let which: Vec<(usize, &TimedCity)> = again.into_iter().filter_map(|t| Some((cities.iter().position(|c| c.id == t.city)?, t))).collect();
+    if which.first().is_none_or(|(_, t)| t.city != nearest.city) {
+        say(format!("the city the earlier search found (id {}) is not in Nord's list any more", nearest.city));
+        return None;
+    }
+    let started = Instant::now();
+    let soonest_us = std::sync::atomic::AtomicU32::new(u32::MAX);
+    let now = time(&cities, &which.iter().map(|(c, _)| *c).collect::<Vec<_>>(), true, &soonest_us);
+    let was: Vec<f64> = which.iter().map(|(_, t)| f64::from(t.tenths) / 10.0).collect();
+    let floors: Vec<Option<f64>> = now.iter().map(|t| t.map(|t| t.floor)).collect();
+    let told: Vec<String> = which.iter().zip(&now).zip(&was).map(|(((c, _), t), was)| format!("{} {} (was {})", cities[*c].name, t.map_or("-".into(), |t| t.told()), tenths(*was))).collect();
+    let stands = holds(&was, &floors);
+    say(format!("the search of {} checked in {} ms: {}; {}", crate::proto::ago(crate::log::unix_now() - old.when), started.elapsed().as_millis(), told.join(", "), if stands { "it still holds" } else { "it does not hold any more" }));
+    if !stands {
+        return None;
+    }
+    // As it was, with today's delays for the cities timed again.
+    let mut record = old.clone();
+    (record.when, record.stale) = (crate::log::unix_now(), false);
+    for ((_, old), new) in which.iter().zip(&now) {
+        if let (Some(entry), Some(new)) = (record.timed.iter_mut().find(|t| t.city == old.city), new) {
+            (entry.tenths, entry.tries) = ((new.floor * 10.0).round() as u32, new.tries.min(255) as u8);
+        }
+    }
+    Some(Search { city: nearest.city, ms: floors[0]?, record })
+}
+
 /// A search as it is kept and shown.
 fn record(cities: &[City], found: &Found, when: i64) -> Located {
     let timed: Vec<TimedCity> = found
@@ -678,6 +743,34 @@ mod tests {
         // A city that never answers a second look is not asked for ever.
         let found = search(&cities, 0, &[], &mut |which, thorough| which.iter().map(|c| if thorough { None } else { once(real[*c]) }).collect(), &mut |_| {}).unwrap();
         assert_eq!(found.city, nearest);
+    }
+
+    #[test]
+    fn an_earlier_search_holds_while_its_nearest_city_is_still_the_nearest() {
+        // Nearest first: what it was, what it is now.
+        let was = [3.5, 13.0, 17.3, 22.5];
+        assert!(holds(&was, &[Some(3.8), Some(12.6), Some(18.0), Some(23.1)]));
+        // A busy evening is not a move; nor is a neighbour that no longer answers.
+        assert!(holds(&was, &[Some(9.0), Some(14.0), None, Some(40.0)]));
+        assert!(holds(&was, &[Some(47.0), Some(60.0), Some(70.0), Some(80.0)]));
+        // The nearest is silent; is far above what it was; or another is now sooner.
+        assert!(!holds(&was, &[None, Some(12.6), Some(18.0), Some(23.1)]));
+        assert!(!holds(&was, &[Some(47.1), Some(60.0), Some(70.0), Some(80.0)]));
+        assert!(!holds(&was, &[Some(13.0), Some(3.6), Some(18.0), Some(23.1)]));
+        // Nothing to check by.
+        assert!(!holds(&[], &[]) && holds(&[3.5], &[Some(4.0)]));
+    }
+
+    #[test]
+    fn a_search_whose_city_nord_no_longer_has_cannot_be_checked() {
+        let servers = vec![pick(5, (10.0, 10.0), 1, 1), pick(6, (20.0, 20.0), 1, 1)];
+        let timed = |city: u64, tenths: u32| TimedCity { city, lat: 0, lon: 0, tenths, tries: 8, round: 1 };
+        let old = Located { when: 0, timed: vec![timed(6, 300), timed(99, 35), timed(5, 120)], soonest: 1, proven: true, of: 3, stale: true };
+        let mut said = Vec::new();
+        // City 99 was the nearest and is gone: nothing is timed, and it says why.
+        assert!(check(&servers, &old, &mut |line| said.push(line)).is_none());
+        assert!(said.len() == 1 && said[0].contains("not in Nord's list"), "{said:?}");
+        assert!(check(&servers, &Located { soonest: 9, ..old }, &mut |_| {}).is_none());
     }
 
     #[test]

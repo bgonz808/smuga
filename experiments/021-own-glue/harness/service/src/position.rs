@@ -96,6 +96,12 @@ fn salt() -> Option<Vec<u8>> {
     Some(salt.to_vec())
 }
 
+/// A mark of some bytes that means nothing off this computer: salted,
+/// as a network's name is. None if the salt cannot be had.
+pub(crate) fn salted(bytes: &[u8]) -> Option<String> {
+    Some(name_of(&salt()?, bytes))
+}
+
 fn name_of(salt: &[u8], hardware: &[u8]) -> String {
     let digest = crate::verify::sha256_of(&[salt, hardware].concat()).unwrap_or_default();
     digest[..8].iter().map(|b| format!("{b:02x}")).collect()

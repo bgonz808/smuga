@@ -1400,15 +1400,22 @@ impl Worker {
             update(&self.shared, &|s| s.located = search.clone());
         }
         let fastest = matches!(target, net::Target::Fastest);
-        let placed = !fastest || home.is_some();
+        // Is this network seen from where it was when its city was
+        // learnt (`wan.rs`)? Asked only where something kept depends
+        // on it, and not at all with `wan_check=0`.
+        let moved = !switching && fastest && home.is_some() && net::option("wan_check") && crate::wan::seen(&network) == crate::wan::Seen::Changed;
+        if moved {
+            log::event("position", &format!("conn={conn} this network is now seen by the internet from another address than when its city was learnt: taken as a sign the computer may have moved with its router, so what is kept for the city is checked first"));
+        }
+        let placed = !fastest || (home.is_some() && !moved);
         // Where the near city is found by timing, it is a search's
         // finding, and a search grows old (`locate.rs`): with none, or
         // an old one, the city is found again before anything kept for
         // it is used.
         let timing = fastest && !switching && net::setting("find_city").as_deref() == Some("timing");
-        let search_old = timing && search.as_ref().is_none_or(|kept| kept.stale);
+        let search_old = timing && (moved || search.as_ref().is_none_or(|kept| kept.stale));
         if search_old && home.is_some() {
-            log::event("attempt", &format!("conn={conn} the search that found this network's city is {}: timing the cities again", if search.is_some() { "older than a search is kept good for" } else { "not kept" }));
+            log::event("attempt", &format!("conn={conn} the search that found this network's city is {}: its cities are timed again", if moved { "in doubt" } else if search.is_some() { "older than a search is kept good for" } else { "not kept" }));
         }
         let kept: Vec<(net::Pick, i64)> = match switching {
             true => Vec::new(),
@@ -1426,7 +1433,7 @@ impl Worker {
             return Ok((pick.clone(), REMEMBERED_HANDSHAKE));
         }
         if timing && self.kept_tried.len() < KEPT_TRIES {
-            if let Some(pick) = self.by_timing(conn, &network, home.filter(|_| !again && !search_old).map(|p| p.city)) {
+            if let Some(pick) = self.by_timing(conn, &network, home.filter(|_| !again && !search_old).map(|p| p.city), again) {
                 return Ok((pick, REMEMBERED_HANDSHAKE));
             }
         }
@@ -1494,7 +1501,7 @@ impl Worker {
     /// is from the copy of Nord's list: the least loaded there when the
     /// copy was made. None, and Nord is asked as ever, if there is no
     /// copy yet, nothing answered, or its servers there were all tried.
-    fn by_timing(&self, conn: u32, network: &str, city: Option<u64>) -> Option<net::Pick> {
+    fn by_timing(&self, conn: u32, network: &str, city: Option<u64>, anew: bool) -> Option<net::Pick> {
         let Some((age, servers)) = crate::store::whole() else {
             log::event("locate", &format!("conn={conn} find_city=timing, but there is no list of Nord's servers: asking Nord"));
             return None;
@@ -1502,9 +1509,12 @@ impl Worker {
         // A city found among the few built in is a rough answer. Once
         // Nord's own list is here, with four times the cities, it is
         // looked for again.
-        let rough = crate::locate::kept(network).is_some_and(|kept| usize::from(kept.of) * 2 < crate::locate::cities(&servers).len());
+        let kept = crate::locate::kept(network);
+        let rough = kept.as_ref().is_some_and(|kept| usize::from(kept.of) * 2 < crate::locate::cities(&servers).len());
         let city = city.filter(|_| !rough).or_else(|| {
-            let found = self.time_cities(conn, network, &servers);
+            // An earlier search, grown old or in doubt, is checked before
+            // every city is timed again; unless asked to start afresh.
+            let found = self.find_city(conn, network, &servers, kept.as_ref().filter(|_| !rough && !anew));
             if found.is_none() {
                 log::event("locate", &format!("conn={conn} no city could be timed: asking Nord"));
             }
@@ -1518,11 +1528,17 @@ impl Worker {
         pick
     }
 
-    /// Time Nord's cities from here, now. What is found becomes the
-    /// network's city, is kept (`locate.rs`), and is what the status
-    /// shows. Nord's number for the city, or None.
-    fn time_cities(&self, conn: u32, network: &str, servers: &[net::Pick]) -> Option<u64> {
-        let found = crate::locate::find(servers, &crate::position::cities_known(), &mut |line| log::event("locate", &format!("conn={conn} {line}")))?;
+    /// Find the network's city by timing, now: by checking `earlier`,
+    /// a search made before, if there is one and it still holds; else
+    /// by timing Nord's cities as if there had been none. What is
+    /// found becomes the network's city, is kept (`locate.rs`), and is
+    /// what the status shows. Nord's number for the city, or None.
+    fn find_city(&self, conn: u32, network: &str, servers: &[net::Pick], earlier: Option<&crate::proto::Located>) -> Option<u64> {
+        let mut say = |line: String| log::event("locate", &format!("conn={conn} {line}"));
+        let found = match earlier.and_then(|earlier| crate::locate::check(servers, earlier, &mut say)) {
+            Some(still) => still,
+            None => crate::locate::find(servers, &crate::position::cities_known(), &mut say)?,
+        };
         crate::position::found(network, found.city, found.ms.ceil() as u32);
         crate::locate::keep(network, &found.record);
         update(&self.shared, &|s| s.located = Some(found.record.clone()));
@@ -1584,7 +1600,9 @@ impl Worker {
         };
         self.located_at = Some(Instant::now());
         log::event("locate", &format!("conn={conn} asked to time Nord's cities from this network ({how:?}), from {}", crate::store::source()));
-        if self.time_cities(conn, &network, &servers).is_none() {
+        // Asked outright to time them all: all of them. Otherwise what
+        // is kept, old as it is, is checked first.
+        if self.find_city(conn, &network, &servers, kept.as_ref().filter(|_| how != Seek::Anew)).is_none() {
             return decline("Timing found no city from this network: either nothing answered, or something on the network answered in the servers' place. The log has the detail.");
         }
         if !crate::store::have_nords() {

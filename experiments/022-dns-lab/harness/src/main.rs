@@ -19,8 +19,22 @@
 //! Windows documents for it (`SetInterfaceDnsSettings`, version 3), and
 //! reads the setting back. Flags: 2 on, 4 may fall back to plain DNS.
 //!
+//!   dnslab address <file> <source>...
+//!
+//! Asks each source in turn for the address this computer is seen by,
+//! and writes to the file (not to the screen: it is meant to be run
+//! with no shell around it) whether each answered, how fast, and
+//! whether they agree. THE ADDRESS IS NEVER WRITTEN. A source is
+//! `https:1.1.1.1` (Cloudflare's page, by experiment 021's own HTTPS
+//! code) or `stun:162.159.207.0:3478` (one STUN question). For seeing
+//! what Windows' own guard makes of a program that does this.
+//!
 //! The rules belong to a dynamic session: Windows removes them when
 //! this program ends, however it ends.
+
+#[path = "../../../021-own-glue/harness/shared/http.rs"]
+#[allow(dead_code)]
+mod http;
 
 use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
 use std::time::{Duration, Instant};
@@ -51,6 +65,7 @@ fn main() {
     let result = match args.first().map(String::as_str) {
         Some("listen") if args.len() >= 3 => listen(&args[1], &args[2], &args[3..]),
         Some("doh") if args.len() == 5 => doh(&args[1], &args[2], &args[3], &args[4]),
+        Some("address") if args.len() >= 3 => address(&args[1], &args[2..]),
         _ => Err(anyhow::anyhow!("usage: dnslab listen <address> <seconds> [wfp] [wfpin] [pid] | dnslab doh <adapter> <address> <template> <flags>")),
     };
     if let Err(e) = result {
@@ -354,6 +369,74 @@ fn service_sid(service: &str) -> Result<String> {
         LocalFree(text.cast());
         Ok(out)
     }
+}
+
+// ---- The address this computer is seen by ----
+
+/// One STUN question: the address the server says the packet came from.
+fn stun(server: SocketAddr) -> Option<Ipv4Addr> {
+    const COOKIE: [u8; 4] = [0x21, 0x12, 0xA4, 0x42];
+    let socket = UdpSocket::bind("0.0.0.0:0").ok()?;
+    socket.set_read_timeout(Some(Duration::from_millis(1500))).ok()?;
+    // "Tell me where this came from", and twelve bytes to know the
+    // answer by: the clock's, which need not be secret here.
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos().to_le_bytes();
+    let mut asked = vec![0, 1, 0, 0];
+    asked.extend_from_slice(&COOKIE);
+    asked.extend_from_slice(&now[..12]);
+    socket.send_to(&asked, server).ok()?;
+    let mut reply = [0u8; 600];
+    let (length, _) = socket.recv_from(&mut reply).ok()?;
+    let reply = &reply[..length];
+    if reply.len() < 20 || reply[..2] != [1, 1] || reply[4..20] != asked[4..20] {
+        return None;
+    }
+    let mut at = 20;
+    while let Some(head) = reply.get(at..at + 4) {
+        let (kind, size) = (u16::from_be_bytes([head[0], head[1]]), u16::from_be_bytes([head[2], head[3]]) as usize);
+        let value = reply.get(at + 4..at + 4 + size)?;
+        // The address, IPv4, hidden under the cookie (0x0020) or plain (0x0001).
+        if (kind == 0x0020 || kind == 0x0001) && size >= 8 && value[1] == 1 {
+            let mut a = [value[4], value[5], value[6], value[7]];
+            if kind == 0x0020 {
+                a.iter_mut().zip(COOKIE).for_each(|(byte, mask)| *byte ^= mask);
+            }
+            return Some(Ipv4Addr::from(a));
+        }
+        at += 4 + size + (4 - size % 4) % 4;
+    }
+    None
+}
+
+/// Cloudflare's page that says who is asking, at one of its addresses.
+fn page(server: &str) -> Option<Ipv4Addr> {
+    let reply = http::get(&http::Ask { host: server, path: "/cdn-cgi/trace", address: None, timeout_ms: 3000, user_proxy: false, authorities: &[], accept: None, body: None }).ok()?;
+    String::from_utf8_lossy(&reply.body).lines().find_map(|line| line.strip_prefix("ip=")?.trim().parse().ok())
+}
+
+fn address(out: &str, sources: &[String]) -> Result<()> {
+    let mut lines = Vec::new();
+    let mut said: Vec<Ipv4Addr> = Vec::new();
+    for source in sources {
+        let started = Instant::now();
+        let found = match source.split_once(':') {
+            Some(("https", server)) => page(server),
+            Some(("stun", server)) => server.parse().ok().and_then(stun),
+            _ => bail!("a source is https:<address> or stun:<address>:<port>, not {source}"),
+        };
+        lines.push(match found {
+            Some(_) => format!("{source}: an address in {} ms", started.elapsed().as_millis()),
+            None => format!("{source}: no answer in {} ms", started.elapsed().as_millis()),
+        });
+        said.extend(found);
+    }
+    lines.push(match said.as_slice() {
+        [] => "nothing learnt".to_owned(),
+        [first, rest @ ..] => format!("{} answered; all say the same address: {}", said.len(), rest.iter().all(|a| a == first)),
+    });
+    std::fs::write(out, lines.join("
+") + "
+").with_context(|| format!("writing {out}"))
 }
 
 // ---- DNS over HTTPS on one adapter ----

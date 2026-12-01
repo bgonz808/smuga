@@ -4516,3 +4516,87 @@ step). Before the service asks anyone for its address, that should be
 known: tried in the virtual machine, with Defender on, in the form the
 service would do it (one request, from a service, not a script
 spraying fifteen servers).
+
+## An earlier search is checked, not thrown away; and the address we are seen by is asked (2026-11-30)
+
+### Checking (owner: "can we use the old results to validate our current position for error?")
+
+`locate::check`: the city an earlier search found nearest, and the
+three it found next nearest, are timed again, properly. If the nearest
+still answers, not far above what it did (twice and 40 ms, the rule
+for "moved"), and is still the soonest of the four, the search stands,
+with today's date and today's delays for those four. Four cities and
+about a fifth of a second, where a search is a dozen or more.
+
+Used wherever a search is old or in doubt and nobody asked outright
+for a new one: a Quick connect by timing with a search past its thirty
+days, or on a network seen from a new address (below); the map opened;
+`smuga locate`. F5 and `smuga locate --again` time everything, as
+asked. If the check fails, a search is made as if there had been none.
+
+### The address we are seen by (`service/src/wan.rs`)
+
+At a Quick connect on a network whose city is known, the service asks
+which address the internet sees it by, and compares with what it kept
+for that network. Changed: what is kept for the city is put in doubt,
+which with `find_city=timing` means the check above, and otherwise
+that Nord is asked. `wan_check=0` in `data\options` turns it off.
+
+- **Asked of**: Cloudflare's page at 1.1.1.1, then at 1.0.0.1, by
+  HTTPS (addresses we already ask our own DNS questions of; no name
+  looked up; the answer vouched for). Only if neither answers: STUN
+  to Cloudflare's server and Google's, and only an address both say.
+- **Kept**: never the address. A salted mark of its first three
+  numbers, so that a new address in the same block is no change.
+- **Costs**: one HTTPS request, about 40 ms, before such a connection.
+  It is one more thing sent outside the tunnel before it is up, to a
+  party that then knows this address is about to do something.
+- **Windows' guard**: experiment 022's README, added today. In the
+  form the service uses, nothing was reported.
+
+Tests: service 63, set-up 4, command line 9, tray 10. Service
+1,168,384 bytes. **Built, not installed. The asking itself has been
+run only in the virtual machine, by the lab program; the service's own
+copy of it has not been run at all** (running it from a shell here is
+what the guard objected to).
+
+### What there is to bundle in place of a resolver of our own
+
+Read from each project's own pages by a research pass (2026-11-30; to
+be checked before any of it is repeated as fact):
+
+| | Language, size for Windows | Asks several | Checks DNSSEC itself | Pads | Listens for management | Advisories lately |
+|---|---|---|---|---|---|---|
+| dnscrypt-proxy | Go, 5 MB | by speed, by name | no | no | off by default | none published |
+| AdGuard dnsproxy | Go, 5 MB | in parallel, fastest, spare | no (asks for the records only) | not found | no | five in 2026 |
+| AdGuard Home | Go, 11 MB | as above | no | not found | a web page on every address, port 3000 then 80 | three in 2026, one critical |
+| RouteDNS | Go, 26 MB | every way, by name | yes | yes | only if asked | none published |
+| Technitium | C#, needs .NET, 6 MB | at once, by speed | yes | not found | web console and API, port 5380 | several |
+| Unbound | C, 29 MB | TLS only to others | yes | yes | localhost | 43 in 2026 |
+| Acrylic | Delphi, 0.8 MB | at once | not found | not found | no | not found |
+| YogaDNS | closed, 8 MB | pools, by name | yes | not found | not found | not found |
+| smartdns-rs | Rust, 3.7 MB | fastest address | not found | not found | not found | says "not for production" |
+
+(Stubby speaks TLS only and was last released in 2022; Knot Resolver,
+dnsdist and pymumu's smartdns have no Windows build; cloudflared's
+resolver was removed in 2026; hickory ships no program. "DNSMonster"
+watches DNS traffic and resolves nothing.)
+
+**What none of them does**, by their own pages: say which program on
+a Windows computer may ask (they bind to an address, or allow by IP);
+tie what they keep and whom they ask to a tunnel going up and down.
+Several open a port for managing them, or look up their own resolvers'
+names in the clear, unless told not to.
+
+**What some do and a pass-through of ours would not**: check DNSSEC
+themselves (RouteDNS, Technitium, Unbound); pad (RouteDNS, Unbound);
+DoT, DoQ, DNSCrypt; choose by speed or by name.
+
+The owner's question, "why ours would be better": it would not be a
+better resolver. It would be smaller by a factor of ten to a hundred,
+have nothing listening but its one port, open only to Windows' DNS
+client, and speak only through the tunnel while there is one; and it
+would be ours to keep that way. If what is wanted is what RouteDNS
+does (ask several, check DNSSEC, pad), then RouteDNS run behind the
+same lock is the honest alternative: 26 MB of Go, and somebody else's
+to keep right. Not decided.

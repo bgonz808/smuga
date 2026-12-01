@@ -118,3 +118,41 @@ the guest's adapter, which does nothing unless that adapter's server is
 set to 1.1.1.1 again. The adapter's DNS and IPv6 were put back, and the
 two firewall rules removed. The guest was running when the script
 began and was left running.
+
+## Added 2026-11-30: does Windows' guard mind a program asking which address it is seen by?
+
+On the development machine a shell script that asked fifteen STUN
+servers and a page of Cloudflare's for that address was stopped by
+Defender (`Behavior:Win32/PFAppMultiStepRem.A`; experiment 021's
+README). The service is to ask the same question. `dnslab address`
+asks it the way the service would (experiment 021's own HTTPS code,
+and one STUN packet), writes to a file whether each source answered
+and whether they agree, and never the address.
+`scripts/vm-address-lab.ps1` ran it in the guest, started by Windows'
+task scheduler as SYSTEM with no shell round it.
+
+The guest's Defender: real-time protection, behaviour monitoring and
+tamper protection on; cloud protection at level 2; definitions brought
+up to date in the run (1.463.549.0, of that day).
+
+| | What ran | The guard |
+|---|---|---|
+| A | one STUN question, to Cloudflare's server | nothing reported |
+| B | one HTTPS request, to the page at 1.1.1.1 | nothing reported |
+| C | two pages and two STUN servers | nothing reported |
+| D | C five times over, seconds apart | nothing reported |
+| E | the control: a shell starts a script that asks fourteen STUN servers five times each and fetches the page by `curl` fifteen times | **nothing reported** |
+
+Every source answered and all agreed, each time.
+
+**What this shows, and does not.** The form the service would use
+drew nothing from an up-to-date Defender with its behaviour monitoring
+on. But the control drew nothing either: what Defender objected to on
+the development machine was not reproduced here. That detection names
+a chain of several steps, and the chain there was longer than this
+(the shell had been starting scripts, compilers and elevated programs
+all day). So: no sign that the service's own asking is objected to,
+and no proof that it could never be. The service can be told not to
+ask (`wan_check=0`).
+
+The guest was off, was started for this, and was put back as it was.
