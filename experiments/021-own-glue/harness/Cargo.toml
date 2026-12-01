@@ -24,3 +24,14 @@ codegen-units = 1
 # on with a dead task inside it. It also removes the unwinding tables:
 # experiment 019 measured 1.8 MB of the service.
 panic = "abort"
+
+# Test and debug builds (not the programs that are shipped, which are
+# [profile.release]): no state kept for compiling a changed file faster
+# next time, and only as much debug information as a backtrace needs to
+# name a file and a line. For the disk's sake (owner, 2026-12-01: "C:
+# is running out of space"). Measured that day on experiment 024's
+# tests from an empty folder: 413 MB of cargo's working files as it
+# was, 217 MB with these two.
+[profile.dev]
+incremental = false
+debug = "line-tables-only"

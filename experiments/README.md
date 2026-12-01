@@ -47,5 +47,11 @@ NNN-short-name/
   `third_party/`. Python that reads untrusted binaries runs with `-I`.
 - Inputs come from `third_party/` and tools from `.tools/`; neither is
   committed, so each README states the versions and hashes used.
+- Cargo's working files go to one folder shared by the experiments
+  that build (`target/` at the top, set in each `.cargo/config.toml`),
+  and always with `--target` named, so that nothing is compiled twice
+  into two places. That folder only grows: `scripts/clean-build-files.sh`
+  empties it (and any other like it), to be run after a stretch of
+  building. On 2026-12-01 it had reached 20.8 GB.
 - When an experiment's conclusion feeds the design, the decision is recorded
   in `docs/dev/decisions/`, not here.
