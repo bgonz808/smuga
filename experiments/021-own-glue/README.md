@@ -4699,3 +4699,71 @@ WAN IP or is that also OPSEC?" What each tells whom:
 For what the service wants (has this network's place in the world
 changed), the router's answer and the first routers out are signals
 that tell nobody outside anything. Neither is built or measured.
+
+### What experiment 023 found, and what it leaves for here
+
+2026-11-30. The pass-through (choice 2) and hickory's validator over it
+(choice 3) were built and run: `experiments/023-own-resolver/README.md`
+has the sizes (296 KB; 559 KB more for checking), the speeds, the
+supply-chain checks (cackle among them) and what Windows' DNS Client
+made of it in the virtual machine. Neither is in the service.
+
+Found on the way, about this experiment's own code:
+
+- **Our HTTPS requests give their name as "smuga".** `shared/http.rs`
+  opens its session with `WinHttpOpen("smuga", ...)`, and Microsoft's
+  documentation of that call says the string is sent as the
+  `User-Agent` of every request. Inside TLS, so only the server reads
+  it: Nord's API, and Cloudflare when the address is asked. It tells
+  Cloudflare which program is asking, which nothing needs. Not yet
+  seen on the wire (the page at Cloudflare echoes it, and could be
+  asked in the virtual machine). Not changed.
+- **Edition.** Every crate of ours is on the 2021 edition, with a
+  compiler of October 2026 (1.101 nightly); 2024 has been there since
+  1.85. Experiment 023's crate is on 2024 and includes `shared/http.rs`
+  as it is: it compiles, with one kind of warning (operations inside
+  an `unsafe fn` wanting an `unsafe` block of their own). Moving this
+  experiment over is mostly that, by `cargo fix --edition`; a change
+  of its own, with the tests after.
+- **The address by HTTPS is not better than STUN in every way.**
+  Better: the answer is vouched for, so one source is enough; and what
+  the network sees is a TLS connection to 1.1.1.1, as DNS over HTTPS
+  makes. Not better: a new connection costs three round trips where
+  STUN costs one (the same once a connection is kept); it is one
+  operator, where STUN has many; and the request says more of us (the
+  name above, and how this Windows speaks TLS).
+- **Whether the address is needed at all.** What `choose()` asks is
+  whether the network's place in the world is what it was when the
+  search was made. The first public router on the way out answers
+  that, on the network tried, without asking anyone outside
+  (experiment 023, "Signs of the network"). Not built.
+
+What a resolver of ours would have to keep to, so as not to be a
+lesser copy of one. For a forwarder, which is what it is (it asks
+resolvers; it does not walk from the root as Unbound does):
+
+| | RFC | In experiment 023 |
+|---|---|---|
+| The message format, and its clarifications | 1034, 1035, 2181 | read as far as a pass-through needs |
+| Guidelines for exactly this, a DNS proxy | 5625 | followed in part: passes unknown records and flags, does not cut answers |
+| Unknown kinds of record carried untouched | 3597 | yes, by construction |
+| EDNS | 6891 | the asker's kept; ours added and removed |
+| TCP beside UDP | 7766 | yes, since the first run failed without it |
+| DNS over HTTPS | 8484 | yes (POST, number zero) |
+| Padding | 7830, 8467 | questions padded to 128; Cloudflare then pads its answers to 468 |
+| Keeping "no such name" | 2308 | yes, five minutes at most |
+| Names never to be sent out | 6761, 6762, 7686, 8375, 6303 | **no**: seen leaking in the run |
+| DNSSEC | 4033 to 4035, 5155, 6840, 9276 | hickory's, with its limits against the 2024 attacks |
+| The asker's subnet never passed on | 7871 | never added; an asker's own is not yet removed |
+| "ANY" answered short | 8482 | no |
+| Serving a kept answer when nobody answers | 8767 | no |
+| Why a resolver refused (extended errors) | 8914 | passed on, not read |
+| HTTPS and SVCB records | 9460 | carried like any other |
+| Not ours to do: QNAME minimisation (9156), aggressive use of NSEC (8198), cookies (7873) | | a forwarder over TLS has no use for them |
+
+Against what to measure it: not Unbound walking from the root, which
+is another job, but Unbound told to forward, dnscrypt-proxy, and
+Windows' own client with DNS over HTTPS, all in the virtual machine,
+the same questions, the same broken zones, and a resolver of our
+making that answers wrongly on purpose. Not done; fetching those
+programs has not been asked for.

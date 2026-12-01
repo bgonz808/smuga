@@ -1,6 +1,8 @@
 """What does each dependency's build script do?
 
     python -I scripts/build_scripts.py            (from experiments/021-own-glue)
+    python -I scripts/build_scripts.py <harness folder> [cargo tree arguments]
+                                                  another experiment's crates
 
 A crate's `build.rs` is an ordinary program that cargo compiles and runs
 on the build computer, with the rights of whoever is building, before
@@ -21,6 +23,8 @@ import subprocess
 import sys
 
 HARNESS = pathlib.Path(__file__).resolve().parent.parent / "harness"
+# What `cargo tree` is asked for, once for each program.
+PROGRAMS = (["-p", "smuga-service", "--no-default-features", "--features", "winhttp,small"], ["-p", "smuga-tray"])
 TARGET = "x86_64-pc-windows-msvc"
 
 CHECKS = {
@@ -41,7 +45,7 @@ CARGO_SET = re.compile(r"^(CARGO|OUT_DIR$|TARGET$|HOST$|PROFILE$|OPT_LEVEL$|DEBU
 def used():
     """Names and versions of the crates in either program."""
     out = set()
-    for args in (["-p", "smuga-service", "--no-default-features", "--features", "winhttp,small"], ["-p", "smuga-tray"]):
+    for args in PROGRAMS:
         text = subprocess.run(["cargo", "tree", "--offline", "--target", TARGET, "--prefix", "none", "-e", "normal,build", *args],
                               cwd=HARNESS, capture_output=True, text=True, check=True).stdout
         for line in text.splitlines():
@@ -52,7 +56,11 @@ def used():
 
 
 def main():
-    meta = json.loads(subprocess.run(["cargo", "metadata", "--offline", "--format-version", "1", "--filter-platform", TARGET],
+    global HARNESS, PROGRAMS
+    if len(sys.argv) > 1:
+        HARNESS = pathlib.Path(sys.argv[1]).resolve()
+        PROGRAMS = (sys.argv[2:],)
+    meta = json.loads(subprocess.run(["cargo", "metadata", "--offline", "--format-version", "1", "--all-features", "--filter-platform", TARGET],
                                      cwd=HARNESS, capture_output=True, text=True, check=True).stdout)
     wanted = used()
     scripts, macros = [], []
@@ -64,7 +72,7 @@ def main():
                 scripts.append((p, pathlib.Path(t["src_path"])))
             if "proc-macro" in t["kind"]:
                 macros.append(p["name"])
-    print(f"{len(wanted)} crates in the two programs; {len(scripts)} have a build script; {len(macros)} are macro crates")
+    print(f"{len(wanted)} crates in what is built; {len(scripts)} have a build script; {len(macros)} are macro crates")
     print("(a macro crate also runs at build time, inside the compiler; not examined here)\n")
     rows = []
     for p, path in sorted(scripts, key=lambda s: s[0]["name"]):

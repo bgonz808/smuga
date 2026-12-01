@@ -1,0 +1,364 @@
+# 023: a resolver of our own, as small as it can be, and what checking DNSSEC here would add
+
+Status: built and run on 2026-11-30, on the development machine (on a
+loopback port: no adapter, route or firewall rule touched) and in the
+experiment 013 virtual machine (Windows 11 build 26300), where Windows'
+own DNS Client was pointed at it. **Both shapes work.** Nothing here is
+in smuga, and nothing of Nord or a key was involved.
+
+## Questions
+
+Experiment 021's README ("Taking somebody's resolver and cutting it
+down") left four choices and the owner chose two to try
+(2026-11-30: "option 2 and option 3 are good ideas for experimenting",
+"yes fetch hickory and ring and do the security checking and vuln
+checking, cackle too"):
+
+2. **A pass-through of our own**: DNS questions in by UDP and TCP, out
+   to several resolvers at once over HTTPS by Windows' own HTTP client
+   (experiment 021's `shared/http.rs`, as it is), the answers compared.
+3. **The same, with DNSSEC checked here** by hickory's validator
+   (`hickory-net` 0.26.4, feature `dnssec-ring`), over our asking: none
+   of hickory's own networking compiled in.
+
+And beside it (owner: "go ahead and test in VM. Locally fine too if my
+adapter doesn't get disturbed"): what a network can be known by without
+asking anyone outside it: the router's own word for its outer address,
+and the first routers on the way out.
+
+## What was built
+
+`harness/` builds `resolvelab.exe`, twice (`./build.sh`): without and
+with the feature `validate`. Edition 2024. Built as the product is
+(the standard library compiled in for size, `opt-level = "z"`, LTO, one
+codegen unit, panics abort), so that sizes compare.
+
+| File | What it is |
+|---|---|
+| `src/wire.rs` | As much of a DNS message as a pass-through reads: the question; what kind of answer came back; how long it may be kept; where its TTLs are. Everything else is passed on as the bytes it came as |
+| `src/cache.rs` | What was answered lately: 512 entries, in memory |
+| `src/ask.rs` | One kept HTTPS session to each resolver; every question to all of them at once; the decision |
+| `src/validate.rs` | Our asking, as hickory's `DnsHandle`; hickory's `DnssecDnsHandle` around it |
+| `src/signals.rs` | NAT-PMP, UPnP, and the steps out. No address is written |
+| `cackle-probe/` | The validator's part alone, in a form that builds on Linux, for cackle |
+
+### How an answer is decided
+
+Every question goes to every resolver named, at once. Each answer is
+read as one of four kinds: **found**, **nothing of that kind**, **no
+such name**, **could not say**. When two have said the same kind, the
+first of those two to arrive goes back to the asker, and is kept. The
+addresses are not what is compared: of 42 names asked of three
+resolvers, 14 came back with different addresses from different
+resolvers, honestly (a large site gives each asker servers near it).
+
+If no two agree, the most cautious answer goes back and nothing is
+kept: "could not say" before "no such name" before an answer. A
+resolver that checks DNSSEC says "could not say" of a forgery, and one
+that filters says "no such name" of what it blocks; so a block or a
+refusal by one is honoured against an answer by another. That is a
+policy, and would be a setting.
+
+### What is checked of every answer before it is used
+
+It comes from outside, over TLS that says who sent it and not that it
+is right:
+
+- it is a well-formed answer, with nothing after the records it
+  counts, and no length that runs past its end (names are stepped
+  over, never followed, so a name that points at itself cannot loop);
+- it answers the question that was sent: the same name, kind and
+  class. A well-formed answer about another name would otherwise be
+  kept under this one;
+- its TTLs are cut to an hour, and "no such name" to five minutes.
+
+One that fails is counted against its resolver (`unusable`) and not
+used. A question that is not an ordinary one (an update, two
+questions) is not passed on, and is counted. The test
+`damaged_messages_are_harmless` damages real messages at random two
+hundred thousand times (cut short, bytes changed, lengths and counts
+raised) and requires that nothing panics.
+
+**Every kind of record is carried**, because none is interpreted: the
+frame around a record (name, kind, TTL, length) is the same for all of
+them, known or not (RFC 3597). Only three are looked into: addresses
+(to count how often resolvers differ), SOA (for how long "no such
+name" may be kept) and the EDNS record. Windows' DNS Client asked for
+A, AAAA, MX, TXT, SRV and DNSKEY through it in the virtual machine.
+
+### The memory
+
+A whole answer is kept under its whole question (name, kind, class,
+whether signatures were wanted, whether it was asked for unchecked).
+Never a record by itself: the classic poisoning is an answer that
+carries extra records about some other name, and a memory of whole
+answers has nowhere to put them.
+
+- An answer: for its least TTL, at most an hour.
+- "No such name" and "nothing of that kind": yes, kept, for what the
+  zone's SOA record allows (RFC 2308), at most five minutes. Without
+  it every program that asks for a name that is not there asks every
+  resolver every time.
+- "Could not say": not kept. The failure may pass.
+- An answer on which the resolvers did not agree: not kept.
+- 512 entries; when full, what is out of date goes, then whatever
+  would have gone soonest. Nothing on disk.
+
+Why so small, and not a cache library (the owner asked about `moka`):
+Windows' DNS Client keeps answers too and is the only one that may ask
+(experiment 022's lock), so most repeats never arrive. What this
+memory is for is our own questions (a validator asks for the same zone
+keys again and again: 1,057 of 1,254 questions in the run below were
+served from it) and being emptied when the tunnel changes. `moka` is
+made for hundreds of thousands of entries under many threads, with
+admission by frequency; it brings `crossbeam-channel` (which
+experiment 021 removed from libtelio by rule and bans),
+`crossbeam-epoch`, `parking_lot`, `uuid` and `tagptr`. hickory's own
+resolver uses it; hickory's validator uses the older `lru-cache`.
+
+### hickory's validator over our asking
+
+hickory 0.26 is in pieces: `hickory-proto` is the messages (no
+network), `hickory-net` has the validator, `DnssecDnsHandle<H>`, which
+wraps anything that implements `DnsHandle`: given a question, give
+answers. `src/validate.rs` is that for our asking, in about forty
+lines; the rest of the file is the "runtime" hickory's traits want
+named (sockets and timers), which the validator does not use: ours
+has sockets of a type with no values.
+
+What it does with it: asks, through our handle, for the name; then for
+the keys (DNSKEY) and the parent's word for them (DS) of each zone up
+to the root, whose two keys (2017's and 2024's) are compiled into
+hickory; and checks each signature with `ring`. Our handle sets the
+"whether or not the signatures hold" flag (CD) on what it sends, so
+that a resolver hands over a forged answer instead of refusing it, and
+the judging is done here.
+
+One thing that cost an hour: hickory treats `ietf.org` and `ietf.org.`
+as different names, and with the first every answer looked like an
+answer to another question and was called forged.
+
+## Results
+
+### Sizes
+
+| | Bytes |
+|---|---|
+| The pass-through alone | 295,936 |
+| With the validator, as hickory comes | 972,800 |
+| With the validator, international-name tables left out | 855,040 |
+| **What checking here adds** | **559,104** |
+
+(The second row is from before the TCP listener was added, when the
+figure below it was 854,016: the tables are 118,784 bytes.) (The service is 1,168,384 bytes; some of the 559 KB is shared with what
+it already has, so the true figure there is a little less and is only
+known by building it in.)
+
+Where the 559 KB is, from the linker's map and `cargo bloat`:
+
+| | KiB |
+|---|---|
+| `ring`'s table for the P-256 curve (`ecp_nistz256_precomputed`) | 148 |
+| `ring`'s table for Ed25519 | 24 |
+| hickory-proto (reading and writing every kind of record) | 85 |
+| hickory-net (the validator) | 38 |
+| `core`, instantiated for the above | 39 |
+| `ring`'s code | about 33 |
+| data-encoding (base64 and hex, for showing keys) | 18 |
+| futures-util | 15 |
+| idna (the code, without its tables) | 10 |
+
+What was tried for size:
+
+- **International-name tables left out: 119 KB less** (118,784 bytes). hickory-proto
+  depends on `idna` so that a caller can hand it a name typed in any
+  script and have it turned into the `xn--` form DNS carries. A
+  resolver never does that: names reach it already in that form, put
+  so by the browser or by Windows, and DNSSEC signs and compares the
+  bytes. `idna`'s authors provide for this (`idna_adapter`'s README,
+  "Turning off IDNA support"): pin `idna_adapter` to 1.0.0, and the
+  Unicode tables (twenty-one crates of ICU4X) are not built. Checked:
+  `xn--mnchen-3ya.de` resolves and is judged (unsigned), and a missing
+  `xn--` name under `.example` is proved missing (signed). What would
+  break is our own code handing hickory a name with non-ASCII letters
+  in it, which it has no reason to do. `deny.toml` refuses the tables,
+  so that a `cargo update` cannot bring them back unnoticed.
+- hickory's log lines switched off (`tracing`, `release_max_level_off`):
+  2.5 KB.
+- Printing a time as a fraction (`{:.2}`) cost 14 KB, for the code
+  that prints fractions. Times are printed from whole numbers.
+- Not possible without a fork: `ring`'s two tables (it needs them to
+  check the two commonest kinds of signature), and hickory's readers
+  for every kind of record.
+
+### Speed
+
+All times by the clock that only goes forward (`Instant`;
+`perf_counter_ns` in the script), in nanoseconds, shown to the
+microsecond. `scripts/ask.py`: twenty names, A and AAAA of each, to
+the program on a loopback port of the development machine; then the
+same again. Three resolvers.
+
+| | Pass-through | With checking |
+|---|---|---|
+| A question from nothing, middle | 10.4 ms | 22.7 ms |
+| nine in ten within | 44.2 ms | 79.6 ms |
+| The same question again (from memory), middle | 0.32 ms | 0.85 ms |
+| Questions put to resolvers for the 40 asked | 42 | 197 |
+
+- Waiting for a second resolver to agree cost 3.8 ms at the middle
+  (from the first answer to the decision).
+- Quad9 was first 34 times of 42 (middle 5.1 ms), Cloudflare 4 (16.6
+  ms), DNS.SB 4 (7.1 ms, and no answer three times).
+- Checking a name not seen before took 14.2 ms at the middle, nearly
+  all of it the extra questions (the zones' keys); checking one whose
+  keys are in memory, 0.47 ms.
+- Checking here multiplies what is asked of the resolvers by about
+  five on a cold start. The extra questions are for zone names the
+  original question already named: nothing more about the user goes
+  out, only more often.
+
+### Checking, against names made to be wrong
+
+| Name | Resolvers said | Checked here |
+|---|---|---|
+| ietf.org, www.cloudflare.com, nlnetlabs.nl, sigok.verteiltesysteme.net | found, "checked" | signed |
+| google.com | found | unsigned (proved so) |
+| no-such-name-zz9.ietf.org | nothing, "checked" | signed (its absence is proved) |
+| dnssec-failed.org | could not say | **wrong** |
+| sigfail.verteiltesysteme.net | could not say | **wrong** |
+| brokendnssec.net | could not say | **wrong** |
+| rhybar.cz | could not say (one of two in time) | **wrong** |
+
+Four of four deliberately broken zones were judged wrong here, from
+the records themselves, not on the resolvers' word.
+
+### The supply-chain checks
+
+For the 99 crates in `harness/Cargo.lock`:
+
+- `cargo deny check`: advisories ok, licences ok, sources ok (crates.io
+  only), bans ok. The bans are this experiment's own: no tokio, rustls,
+  h2 or quinn (hickory's networking must stay out), no ICU tables, and
+  `ring` only through hickory.
+- `cargo audit`: no advisory against any of the 99.
+- Build scripts (`scripts/build_scripts.py` of experiment 021, now
+  taking another experiment's folder): twelve. One is new to the
+  project, `portable-atomic`'s (through `once_cell`): read; it runs
+  the compiler to learn its version and prints settings. `ring`'s
+  compiles C and assembly, as in the product's own-TLS build.
+- `cargo vet`, against the six organisations' reviews the product
+  imports: 75 of the 99 have no review that covers the version here,
+  among them hickory-proto, hickory-net, `time`, `data-encoding`,
+  `ipnet` and `ring` 0.17.14. (The product itself lists 240 exemptions
+  for the same reason, `ring` among them.) hickory has never been
+  reviewed by any of the six.
+- **cackle** (cargo-acl 0.9.1; Linux only, so run in WSL on
+  `cackle-probe/`, 95 crates): **at run time no crate in the
+  validator's tree uses files, the network or other programs.**
+  hickory-proto and hickory-net use nothing at all, not even `unsafe`.
+  46 crates use `unsafe` (`ring`, `time`, the futures crates and
+  others). Files, programs and environment are used by build scripts
+  only (`ring`, `proc-macro2`, `thiserror`, `libc`, `portable-atomic`,
+  `quote`). `cackle-probe/cackle.toml` is what it wrote.
+
+### Windows' own DNS Client, through it (virtual machine)
+
+The guest's adapter was given 127.0.0.1 as its only resolver, with
+`resolvelab serve 127.0.0.1:53 ... check` running. See the last
+section for the three runs.
+
+### Signs of the network that ask nobody outside
+
+`resolvelab signals`, on the development machine's network and in the
+guest (which is behind Hyper-V's router, then the real one):
+
+| | Development machine | Guest |
+|---|---|---|
+| NAT-PMP to the router | no answer (1.78 s) | no answer |
+| UPnP search | nothing answered (1.8 s). Windows' own search (`HNetCfg.NATUPnP`) finds no gateway either | nothing answered |
+| Steps out: first router with a public address | the 2nd, in 3 to 5 ms | the 3rd |
+| Five steps walked | 14 to 22 ms | 26 ms, or 420 ms when a router kept silent |
+| The same routers each of three walks | yes | the public one yes; the home router answered once in three |
+
+- This router tells nobody its outer address. Where one does, the
+  answer is the router's own outer address, which behind a carrier's
+  NAT is not what the internet sees. And asking costs 1.75 s of
+  waiting when there is no answer: never in the way of a connection.
+- **The first public router on the way out is there in 5 ms, was the
+  same every time, and is learnt from the provider's own routers,
+  which carry everything anyway.** It is not our address. But what
+  the service wants is not the address: it wants to know whether this
+  network's place in the world is what it was when the search was
+  made, and a change of provider (the case a changed address is a
+  sign of) changes this router too. Routers may keep silent (the home
+  router did, twice of three, to the guest), so it is the first
+  *public* one that is compared, and silence means "not known", never
+  "changed".
+- Not built into the service. As a first signal before the page at
+  Cloudflare is asked, it would make that request unnecessary on a
+  network seen before.
+
+## What this does not do yet
+
+Found by running it, or known and not built:
+
+- **One thread for each question**, and looking at its two sockets in
+  turn every fifth of a second. Right for a lab. The service would
+  wait on both, woken by Windows when something arrives (tokio is
+  already there), with a limit on how many questions are in hand, and
+  one asking shared by everyone asking the same thing at once.
+- **Names that must never go to a public resolver do**: the guest
+  asked for `wpad.mshome.net` unprompted, and it went out. RFC 6761's
+  names (`localhost`, `invalid`, `test`), `.local` (6762), `.onion`
+  (7686), `home.arpa` (8375), the reverse names of private addresses
+  (6303) and WPAD are to be answered here, as missing.
+- Answers with private addresses for public names (rebinding) are not
+  looked for.
+- In the lab the validated path asks twice (once as the asker did,
+  once with signatures); a product would give the asker the validated
+  answer.
+- A resolver that keeps giving unusable answers is counted and still
+  asked.
+- "ANY" questions are passed on (RFC 8482 would answer them short).
+- Nothing is served past its time when no resolver answers (RFC 8767).
+- No hostile resolver was stood up to send bad answers over HTTPS; the
+  reading of answers was tested with damaged messages, not through a
+  connection.
+
+## The three runs in the virtual machine
+
+`scripts/vm-resolver-lab.ps1`; the log is `third_party/vm/resolver-lab.log`
+(not tracked).
+
+1. **Long answers failed**: TXT of google.com and DNSKEY of org came
+   back "Bad DNS packet" after 1.6 s. The program cut them to "ask
+   again by TCP", Windows did, and nothing listened on TCP. Everything
+   else worked. TCP (RFC 7766) is not optional.
+2. With a TCP listener: thirteen of thirteen. But PowerShell had split
+   `cloudflare,quad9,dnssb` into three words, and the guest asked
+   Cloudflare alone.
+3. Quoted, with three resolvers: see below.
+
+Run 3, what Windows' DNS Client got (its own timing, whole
+milliseconds):
+
+| Asked | Got | Time |
+|---|---|---|
+| example.com, the ordinary way | 2 addresses | 65 ms |
+| the same again | 2 addresses | 1 ms (Windows' own memory) |
+| A and AAAA of ietf.org (signed) | 2 records each | 72 and 33 ms |
+| dnssec-failed.org | "DNS server failure" | 36 ms |
+| google.com (unsigned) | 6 records | 46 ms |
+| MX of microsoft.com; SRV of _sip._tls.microsoft.com | 1 record each | 40 and 43 ms |
+| TXT of google.com (1,176 bytes) | 17 records, by TCP | 210 ms |
+| DNSKEY of org (869 bytes) | 4 records, by TCP | 178 ms |
+| a name that is not there | the zone's word that it is missing | 24 ms |
+| https://example.com, https://www.wikipedia.org | HTTP 200 | 130 and 107 ms |
+
+What the resolver counted: 193 questions (its own, for zone keys,
+among them), 120 from memory, 73 on which two resolvers agreed, none
+split, none alone; two TCP connections; nothing unusable. An answer
+from memory took 2 to 6 microseconds to find. The long answers cost
+Windows about 150 ms more than the short ones: a UDP question, the
+"ask by TCP" answer, then the TCP connection.

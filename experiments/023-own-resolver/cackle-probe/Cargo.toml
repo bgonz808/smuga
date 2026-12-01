@@ -1,0 +1,19 @@
+# The validator's part of experiment 023, alone, in a form that builds
+# on Linux: cackle (cargo-acl), which says what each crate reaches for,
+# runs only there. The program itself is for Windows and cannot be
+# built there. `src/main.rs` takes ../harness/src/validate.rs and
+# wire.rs as they are and stands in for the asking.
+[workspace]
+
+[package]
+name = "smuga-resolver-probe"
+version = "0.0.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[dependencies]
+hickory-net = { version = "0.26", default-features = false, features = ["dnssec-ring"] }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+futures-io = { version = "0.3", default-features = false, features = ["std"] }
+async-trait = "0.1"

@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# Build experiment 023's program twice, as the product is built (the
+# standard library compiled in and told to prefer small; see experiment
+# 021's build.sh), so that sizes compare:
+#
+#   built/plain/resolvelab.exe      the pass-through alone
+#   built/validate/resolvelab.exe   with hickory's validator and ring
+#
+#   ./build.sh          both, and their sizes
+#   ./build.sh test     the tests (with the validator compiled in)
+#   ./build.sh bloat    where the bytes of the second are, by crate
+#   ./build.sh fetch    download the crates in the lock file
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+repo="$(cd "$here/../.." && pwd)"
+cd "$here/harness"
+export CARGO_TARGET_DIR="$repo/target"
+triple=x86_64-pc-windows-msvc
+remap=""
+for pair in "$repo=smuga" "${CARGO_HOME:-$HOME/.cargo}=cargo" "${RUSTUP_HOME:-$HOME/.rustup}=rustup"; do
+    remap="$remap'--remap-path-prefix=$(cygpath -w "${pair%%=*}")=${pair#*=}', "
+done
+paths=(--config "target.$triple.rustflags=[$remap]")
+std=(-Z build-std=std,panic_abort -Z build-std-features=optimize_for_size)
+case "${1:-}" in
+fetch) cargo fetch "${std[@]}" --locked --target $triple ;;
+test) cargo test --locked --offline --target $triple --features validate -- "${@:2}" ;;
+bloat) cargo bloat "${paths[@]}" "${std[@]}" --locked --offline --release --target $triple --features validate --crates -n "${2:-40}" ;;
+"")
+    for kind in plain validate; do
+        features=()
+        [ "$kind" = validate ] && features=(--features validate)
+        cargo build "${paths[@]}" "${std[@]}" --locked --offline --release --target $triple "${features[@]}"
+        mkdir -p "$here/built/$kind"
+        cp "$CARGO_TARGET_DIR/$triple/release/resolvelab.exe" "$here/built/$kind/"
+    done
+    ls -l "$here"/built/*/resolvelab.exe
+    ;;
+*)
+    echo "unknown: $1" >&2
+    exit 2
+    ;;
+esac

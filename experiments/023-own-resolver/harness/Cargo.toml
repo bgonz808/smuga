@@ -1,0 +1,48 @@
+# Standalone: an experiment, never a dependency of the product.
+[workspace]
+
+[package]
+name = "smuga-resolver-lab"
+version = "0.0.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[[bin]]
+name = "resolvelab"
+path = "src/main.rs"
+
+[features]
+# Check DNSSEC here, with hickory's validator over our own asking.
+# Without it nothing of hickory's or ring's is compiled in.
+validate = ["dep:hickory-net", "dep:futures-util", "dep:futures-io", "dep:async-trait", "dep:tracing"]
+
+[dependencies]
+anyhow = "1"
+# For experiment 021's own HTTPS code (`shared/http.rs`).
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+hickory-net = { version = "0.26", default-features = false, features = ["dnssec-ring"], optional = true }
+futures-util = { version = "0.3", default-features = false, features = ["std"], optional = true }
+futures-io = { version = "0.3", default-features = false, features = ["std"], optional = true }
+async-trait = { version = "0.1", optional = true }
+# Not used by us: named so as to switch hickory's log lines off in a
+# release build. Nothing listens to them here, and the words of every
+# one of them are otherwise carried in the program.
+tracing = { version = "0.1", default-features = false, features = ["release_max_level_off"], optional = true }
+windows-sys = { version = "0.61", features = [
+  "Win32_Foundation",
+  "Win32_Networking_WinHttp",
+  "Win32_Security_Cryptography",
+  "Win32_NetworkManagement_IpHelper",
+  "Win32_NetworkManagement_Ndis",
+  "Win32_Networking_WinSock",
+  "Win32_System_IO",
+] }
+
+# As the product's (experiment 021), so that sizes compare.
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
