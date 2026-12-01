@@ -284,6 +284,12 @@ pub(crate) fn incoming(reply: &[u8], read: &Answer, asked: &[u8], q: &Question, 
     out[1] = asked[1];
     // The asker's own "recursion desired" and "checking disabled".
     out[2] = (out[2] & !0x01) | (asked[2] & 0x01);
+    // And the asker's own kind of record in the question it gets back:
+    // "no such name" is kept for the name whatever was asked of it, so
+    // the answer in hand may have been to a question for another kind.
+    if q.end <= out.len() && q.end <= asked.len() && q.end >= 16 {
+        out[q.end - 4..q.end].copy_from_slice(&asked[q.end - 4..q.end]);
+    }
     for &at in &read.ttls {
         let ttl = u32_at(&out, at).unwrap_or(0).saturating_sub(kept_for);
         out[at..at + 4].copy_from_slice(&ttl.to_be_bytes());
@@ -304,6 +310,57 @@ pub(crate) fn incoming(reply: &[u8], read: &Answer, asked: &[u8], q: &Question, 
         out[2] |= 0x02;
         out[6..12].fill(0);
     }
+    out
+}
+
+/// Names that are nobody's business outside this computer or its
+/// network, and are never sent to a resolver on the internet: asking
+/// would tell that resolver what is on the local network, and whoever
+/// answered could send the asker anywhere. They are answered here, as
+/// missing. (Seen leaving in this experiment's first runs: the guest
+/// asked for `wpad.mshome.net` by itself.)
+///
+/// - a name of one part (`printer`): never a name on the internet;
+/// - `localhost`, `invalid`, `test` (RFC 6761); `local` (6762, which
+///   has its own way of asking); `onion` (7686); `home.arpa` (8375);
+///   `internal` (set aside by ICANN in 2024); `lan`, `home`, `corp`,
+///   `mail` (never to be given out, because so many networks use
+///   them); `mshome.net` (Windows' own name for a shared connection);
+/// - `wpad`, wherever it is asked for: the name programs try in order
+///   to be told a proxy, which whoever answers gets to be;
+/// - the names by which private addresses are looked up backwards
+///   (RFC 6303, and 7793 for a carrier's shared range).
+///
+/// What this leaves undone: on a network that does have such names
+/// (an office, a home router that names its machines), they should go
+/// to that network's own resolver. Here they simply do not exist.
+pub(crate) fn kept_here(name: &str) -> bool {
+    let labels: Vec<&str> = name.split('.').collect();
+    if labels.len() < 2 || labels[0] == "wpad" {
+        return true;
+    }
+    let ends = |suffix: &str| name == suffix || name.strip_suffix(suffix).is_some_and(|rest| rest.ends_with('.'));
+    if ["localhost", "invalid", "test", "local", "onion", "home.arpa", "internal", "lan", "home", "corp", "mail", "mshome.net"].iter().any(|s| ends(s)) {
+        return true;
+    }
+    if ends("in-addr.arpa") {
+        // Written backwards: 10.x.x.x is `x.x.x.10.in-addr.arpa`.
+        let mut numbers = labels.iter().rev().skip(2).map(|l| l.parse::<u8>().ok());
+        return match (numbers.next().flatten(), numbers.next().flatten()) {
+            (Some(10 | 127), _) | (Some(192), Some(168)) | (Some(169), Some(254)) => true,
+            (Some(172), Some(second)) => (16..32).contains(&second),
+            (Some(100), Some(second)) => (64..128).contains(&second),
+            _ => false,
+        };
+    }
+    // fc00::/7 and fe80::/10, a hexadecimal digit to each part, backwards.
+    ["c.f.ip6.arpa", "d.f.ip6.arpa", "8.e.f.ip6.arpa", "9.e.f.ip6.arpa", "a.e.f.ip6.arpa", "b.e.f.ip6.arpa"].iter().any(|s| ends(s))
+}
+
+/// "There is no such name", made here, to the asker's question.
+pub(crate) fn no_name(asked: &[u8], q: &Question) -> Vec<u8> {
+    let mut out = failed(asked, q);
+    out[3] = 0x80 | 3;
     out
 }
 
@@ -394,6 +451,30 @@ mod tests {
         let back = incoming(&reply, &read, &bare, &q, 0);
         assert_eq!(u16_at(&back, 10), Some(0));
         assert!(answer(&back).unwrap().edns.is_none());
+    }
+
+    #[test]
+    fn names_that_stay_here() {
+        for name in [
+            "printer", "wpad", "wpad.example.com", "localhost", "foo.localhost", "nas.local", "x.invalid", "a.test", "abc.onion", "tv.home.arpa",
+            "db.internal", "pc.lan", "router.home", "intranet.corp", "wpad.mshome.net", "host.mshome.net",
+            "1.0.0.10.in-addr.arpa", "5.1.168.192.in-addr.arpa", "1.0.16.172.in-addr.arpa", "9.9.31.172.in-addr.arpa", "1.0.0.127.in-addr.arpa",
+            "1.1.254.169.in-addr.arpa", "1.0.64.100.in-addr.arpa", "1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.8.e.f.ip6.arpa", "0.0.d.f.ip6.arpa",
+        ] {
+            assert!(kept_here(name), "{name} should stay here");
+        }
+        for name in [
+            "example.com", "www.example.org", "localhost.example.com", "local.example.com", "test.example.com", "mylan.io", "homes.com", "mail.example.com",
+            "8.8.8.8.in-addr.arpa", "1.0.32.172.in-addr.arpa", "1.0.15.172.in-addr.arpa", "1.0.128.100.in-addr.arpa", "1.2.169.192.in-addr.arpa",
+            "0.0.0.2.ip6.arpa", "xn--mnchen-3ya.de", "notwpad.example.com",
+        ] {
+            assert!(!kept_here(name), "{name} should be asked");
+        }
+        let asked = make_question("nas.local", A, false);
+        let q = question(&asked).unwrap();
+        let reply = no_name(&asked, &q);
+        assert_eq!(answer(&reply).unwrap().kind, Kind::NoName);
+        assert!(answers(&reply, &answer(&reply).unwrap(), &asked, &q));
     }
 
     #[test]

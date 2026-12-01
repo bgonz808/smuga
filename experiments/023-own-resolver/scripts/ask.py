@@ -34,7 +34,11 @@ def question(name: str, kind: int, number: int) -> bytes:
 
 
 def ms(ns: int) -> str:
-    return f"{ns // 1_000_000}.{ns // 1000 % 1000:03} ms"
+    """Three figures and a unit, as the program shows times (src/show.rs)."""
+    for size, unit in ((1_000_000_000, "s"), (1_000_000, "ms"), (1_000, "us")):
+        if ns >= size:
+            return f"{ns / size:.3g} {unit}" if ns < 1000 * size else f"{ns // size} {unit}"
+    return f"{ns} ns"
 
 
 def ask(port: int, name: str, kind: int, number: int) -> tuple[int, str, int]:
@@ -65,7 +69,7 @@ def main() -> None:
                 number += 1
                 took, said, answers = ask(port, name, kind, number)
                 times.append(took)
-                print(f"  {name:28} {'A' if kind == A else 'AAAA':4} {ms(took):>11}  {said}, {answers} records")
+                print(f"  {name:28} {'A' if kind == A else 'AAAA':4} {ms(took):>8}  {said}, {answers} records")
         times.sort()
         print(f"  {len(times)} questions: middle {ms(times[len(times) // 2])}, nine in ten within {ms(times[int(len(times) * 0.9)])}, slowest {ms(times[-1])}")
 

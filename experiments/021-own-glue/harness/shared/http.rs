@@ -302,7 +302,10 @@ impl Session {
         unsafe {
             let access = if user_proxy { ACCESS_AUTOMATIC_PROXY } else { ACCESS_NO_PROXY };
             let session = Handle::new(
-                WinHttpOpen(wide("smuga").as_ptr(), access, std::ptr::null(), std::ptr::null(), 0),
+                // No name for the session: Windows would send it as the
+                // `User-Agent` of every request made in it. Who is told
+                // our name is decided for each request (`get`).
+                WinHttpOpen(std::ptr::null(), access, std::ptr::null(), std::ptr::null(), 0),
                 "starting a web session",
             )?;
             let t = timeout_ms;
@@ -367,6 +370,16 @@ impl Session {
 
             // NUL-terminated, and the length given as "to the NUL".
             let mut lines = String::new();
+            // Our name goes to Nord's API and to nobody else (owner,
+            // 2026-11-30: "keep as is unless you believe it should
+            // change"). Nord's API is the request with authorities
+            // pinned; it has always been told, and a request with no
+            // name at all might be turned away there. A resolver, or
+            // the page that says what address we are seen by, has no
+            // use for knowing which program asks.
+            if !ask.authorities.is_empty() {
+                lines.push_str("User-Agent: smuga\r\n");
+            }
             if let Some(kind) = ask.accept {
                 lines.push_str(&format!("Accept: {kind}\r\n"));
             }

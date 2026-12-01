@@ -394,6 +394,7 @@ fn sample(conn: u32, s: &mut Session, target: Option<&net::Target>) -> Option<(u
             if let Some(crate::position::Delay::Moved(usual)) = crate::position::judge(&network, s.city_id, ms) {
                 log::event("position", &format!("conn={conn} the delay to {} is {ms} ms, and {usual} ms is usual on this network: taken as a sign the computer has moved, so the next connection to the fastest server asks Nord where that is", s.host));
                 crate::locate::forget(&network);
+                crate::wan::forget(&network);
                 moved = Some((ms, usual));
             }
         }
@@ -1403,9 +1404,10 @@ impl Worker {
         // Is this network seen from where it was when its city was
         // learnt (`wan.rs`)? Asked only where something kept depends
         // on it, and not at all with `wan_check=0`.
-        let moved = !switching && fastest && home.is_some() && net::option("wan_check") && crate::wan::seen(&network) == crate::wan::Seen::Changed;
-        if moved {
-            log::event("position", &format!("conn={conn} this network is now seen by the internet from another address than when its city was learnt: taken as a sign the computer may have moved with its router, so what is kept for the city is checked first"));
+        let sight = (!switching && fastest && home.is_some() && net::option("wan_check")).then(|| crate::wan::seen(&network));
+        let moved = matches!(sight, Some((crate::wan::Seen::Changed, _)));
+        if let Some((crate::wan::Seen::Changed, by)) = sight {
+            log::event("position", &format!("conn={conn} {}: taken as a sign the computer may have moved with its router, so what is kept for the city is checked first", by.changed()));
         }
         let placed = !fastest || (home.is_some() && !moved);
         // Where the near city is found by timing, it is a search's
@@ -1537,7 +1539,14 @@ impl Worker {
         let mut say = |line: String| log::event("locate", &format!("conn={conn} {line}"));
         let found = match earlier.and_then(|earlier| crate::locate::check(servers, earlier, &mut say)) {
             Some(still) => still,
-            None => crate::locate::find(servers, &crate::position::cities_known(), &mut say)?,
+            None => {
+                // The earlier search did not hold (or there was none):
+                // what this network was known by is of where it was.
+                if earlier.is_some() {
+                    crate::wan::forget(network);
+                }
+                crate::locate::find(servers, &crate::position::cities_known(), &mut say)?
+            }
         };
         crate::position::found(network, found.city, found.ms.ceil() as u32);
         crate::locate::keep(network, &found.record);

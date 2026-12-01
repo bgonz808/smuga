@@ -326,6 +326,65 @@ Found by running it, or known and not built:
   reading of answers was tested with damaged messages, not through a
   connection.
 
+## Added the same evening
+
+After the owner's questions on the first results (2026-11-30). The
+program is now 303,104 bytes, 860,160 with the validator (which adds
+557,056). 29 tests.
+
+- **Names that never leave** (`wire::kept_here`): a name of one part;
+  `localhost`, `invalid`, `test`, `local`, `onion`, `home.arpa`,
+  `internal`, `lan`, `home`, `corp`, `mail`, `mshome.net`; `wpad`
+  wherever it is asked for; the backwards names of private addresses.
+  Answered here as missing, counted (`Here`), and no resolver is
+  asked: a test stands up resolvers that count their questions and
+  requires the count to stay at nothing. What it leaves undone: a
+  network that really has such names wants them asked of its own
+  resolver.
+- **"No such name" is kept for the name, whatever was asked of it**
+  (RFC 2308, section 5, "DNS NCACHE"): a name that is not there has no
+  records of any kind, so its IPv6 address, mail servers and the rest
+  are answered from the one kept answer. "Nothing of that kind" stays
+  with the kind asked.
+- **Resolvers that lie**, stood up in tests at the point where an
+  answer arrives (`ask.rs`, tests): one that denies what two find, or
+  finds what two deny, is outvoted; an answer to another question, and
+  rubbish, are counted against their resolver and never used; no two
+  alike gives the cautious answer and keeps nothing; one alone is used
+  and not kept. **And what asking several cannot do**, as a test that
+  says so: two that both "find" a name are believed whatever addresses
+  they give, and the faster one's goes back. Agreement catches denial
+  and refusal. It does not catch a wrong address; only the name's own
+  signature does, where it has one.
+- **Counters** beside those there were: answers with a private address
+  for a public name (counted and passed on: some services do it on
+  purpose); questions for names in international form (`xn--`:
+  counted, and otherwise names like any other); answers put out of
+  the memory while still good (if ever not nothing, it is too small).
+- **Times in histograms** (`hist.rs`): four bins to each doubling, so
+  what is read back is within a quarter of the truth at any size; 560
+  bytes however many times are counted; two added bin by bin are the
+  histogram of both, which gives one for each resolver, each way of
+  deciding, and (`Rolling`) the last so-many spans beside the whole
+  session. Finding a bin is a count of leading zeros and a shift. It
+  knows nothing of DNS and is written to be lifted into the product.
+- **Times shown** as three figures and a unit going up by thousands
+  (`show.rs`): `3.58 us`, `7.34 ms`, `1.77 s`. Kept in whole
+  nanoseconds by the clock that only goes forward.
+
+A run with these, forty questions twice, three resolvers: from memory,
+middle 3.58 us (the lookup itself; 281 us as the asker sees it, over
+loopback); asked anew, middle 7.34 ms, nine in ten within 33.6 ms.
+
+**The name our HTTPS requests give** (`resolvelab agent`, in the
+virtual machine, after experiment 021's `shared/http.rs` was changed):
+to anyone, none (`""`); to a server with its authority pinned, as
+Nord's API is, `smuga`. Before the change it was `smuga` to everyone.
+
+Not done: the same questions put to Unbound (told to forward) and
+dnscrypt-proxy in the virtual machine, for comparison. Agreed to by
+the owner; the programs have not been fetched.
+
 ## The three runs in the virtual machine
 
 `scripts/vm-resolver-lab.ps1`; the log is `third_party/vm/resolver-lab.log`

@@ -834,8 +834,18 @@ impl Building {
             let sub = CreatePopupMenu();
             let choice = dns.map_or("", |d| d.choice.as_str());
             for (i, (word, label)) in crate::proto::DNS_CHOICES.iter().enumerate() {
-                Self::row(sub, MF_STRING | tick(*word == choice), ID_DNS + i, label);
-                asks_for_admin(sub, ID_DNS + i);
+                if *word == choice {
+                    // The one in force: ticked, and a click on it does
+                    // nothing (no number of its own), so it asks for no
+                    // administrator and carries no shield. The shield
+                    // sits where the tick would, so a row has one or
+                    // the other (owner, 2026-11-30: "can't tell which
+                    // items are selected").
+                    Self::row(sub, MF_STRING | MF_CHECKED, 0, label);
+                } else {
+                    Self::row(sub, MF_STRING, ID_DNS + i, label);
+                    asks_for_admin(sub, ID_DNS + i);
+                }
             }
             if choice == crate::proto::DNS_CUSTOM {
                 // An administrator wrote a resolver into data\options; the
@@ -847,7 +857,6 @@ impl Building {
                 Self::row(sub, MF_STRING | MF_GRAYED, 0, &row);
             }
             Self::row(menu, MF_POPUP | self.offline, sub as usize, "DNS");
-
         }
     }
 

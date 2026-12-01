@@ -21,6 +21,8 @@ mod http;
 
 mod ask;
 mod cache;
+mod hist;
+mod show;
 mod signals;
 #[cfg(feature = "validate")]
 mod validate;
@@ -41,6 +43,7 @@ fn main() {
         ["ask", resolvers, name, rest @ ..] => ask_once(resolvers, name, rest),
         ["serve", at, seconds, resolvers, rest @ ..] => serve(at, seconds, resolvers, rest.contains(&"check")),
         ["signals", rest @ ..] => signals(rest),
+        ["agent"] => agent(),
         _ => Err(anyhow::anyhow!("usage: resolvelab ask|serve|signals ... (see the top of src/main.rs)")),
     };
     if let Err(error) = done {
@@ -100,20 +103,15 @@ fn ask_once(resolvers: &str, name: &str, rest: &[&str]) -> Result<()> {
     Ok(())
 }
 
-/// Nanoseconds, shown as milliseconds to the microsecond. All times
-/// here are taken with `Instant`, the clock that only goes forward,
-/// and kept in nanoseconds; whole numbers are divided for showing
-/// (printing a fraction would bring in ten kilobytes of code for it).
-fn ms(ns: u64) -> String {
-    format!("{}.{:03} ms", ns / 1_000_000, ns / 1000 % 1000)
-}
+use show::time as ms;
 
-fn middle(times: &[u64]) -> String {
-    let mut sorted = times.to_vec();
-    sorted.sort_unstable();
-    match sorted.len() {
-        0 => "-".into(),
-        n => format!("{} (least {}, most {})", ms(sorted[n / 2]), ms(sorted[0]), ms(sorted[n - 1])),
+/// What a histogram of times comes to, on one line: the middle, nine
+/// in ten, ninety-nine in a hundred (each read to within a quarter,
+/// see `hist.rs`), and the least and most, which are exact.
+fn middle(times: &hist::Hist) -> String {
+    match (times.at(500), times.at(900), times.at(990), times.mean()) {
+        (Some(p50), Some(p90), Some(p99), Some(mean)) => format!("middle {}, nine in ten {}, 99 in 100 {} (least {}, most {}, mean {}; of {})", ms(p50), ms(p90), ms(p99), ms(times.least), ms(times.most), ms(mean), times.count),
+        _ => "-".into(),
     }
 }
 
@@ -211,17 +209,44 @@ fn serve(at: &str, seconds: &str, resolvers: &str, check: bool) -> Result<()> {
     }
     let c = core.counts.lock().unwrap();
     println!("\nquestions: {} (TCP connections: {by_tcp_count}; packets that were not a question we pass on: {not_questions})", c.questions);
-    for how in [How::Memory, How::Agreed, How::Split, How::Alone, How::Nobody] {
-        println!("  {how:?}: {}", c.how[how as usize]);
+    for how in [How::Memory, How::Agreed, How::Split, How::Alone, How::Nobody, How::Here] {
+        println!("  {how:?}: {}; {}", c.how[how as usize], middle(&c.took[how as usize]));
     }
     println!("  found by two or more, with other addresses: {}", c.other_addresses);
+    println!("  answers with a private address for a public name: {}; questions for names in international form (xn--): {}", c.private_answers, c.international);
     println!("  refused here as wrongly signed: {}", wrong_told.try_iter().count());
     println!("  from the first answer to the decision, when two agreed: {}", middle(&c.waited));
     for (word, each) in core.words().iter().zip(&c.each) {
-        println!("  {word}: answered {}, first {}, no answer {}, unusable {}, middle {}", each.answered, each.first, each.failed, each.unusable, middle(&each.ns));
+        println!("  {word}: answered {}, first {}, no answer {}, unusable {}; {}", each.answered, each.first, each.failed, each.unusable, middle(&each.ns));
     }
-    let (kept, served, missed) = core.memory();
-    println!("  memory: {kept} kept; served {served}, not there {missed} (counts our own questions too)");
+    let (kept, served, missed, crowded_out) = core.memory();
+    println!("  memory: {kept} kept; served {served}, not there {missed}, put out while still good {crowded_out} (counts our own questions too)");
+    Ok(())
+}
+
+/// What name our HTTPS requests give: Cloudflare's page says back the
+/// `User-Agent` it was sent. Asked twice, as experiment 021's code asks
+/// anyone, and as it asks Nord's API (a request with an authority
+/// pinned; the one here is nobody's, which only makes the verdict
+/// "public", not a refusal). Only that line of the page is shown: the
+/// page also says the address it was asked from.
+fn agent() -> Result<()> {
+    let nobody = [[0u8; 32]];
+    for (whom, authorities) in [("anyone", &[][..]), ("a server with its authority pinned, as Nord's API is", &nobody[..])] {
+        let reply = http::get(&http::Ask {
+            host: "1.1.1.1",
+            path: "/cdn-cgi/trace",
+            address: Some(std::net::Ipv4Addr::new(1, 1, 1, 1)),
+            timeout_ms: 5000,
+            user_proxy: false,
+            authorities,
+            accept: None,
+            body: None,
+        })?;
+        let text = String::from_utf8_lossy(&reply.body).into_owned();
+        let said = text.lines().find_map(|l| l.strip_prefix("uag=")).unwrap_or("(the page has no such line)");
+        println!("to {whom}: the name the server was given is \"{said}\"");
+    }
     Ok(())
 }
 

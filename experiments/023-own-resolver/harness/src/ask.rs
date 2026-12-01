@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use anyhow::{bail, Result};
 
 use crate::cache::{Cache, Key};
+use crate::hist::Hist;
 use crate::http;
 use crate::wire::{self, Answer, Kind, Question};
 
@@ -36,6 +37,11 @@ const ENOUGH: usize = 2;
 const WAIT: Duration = Duration::from_millis(2000);
 const KIND: &str = "application/dns-message";
 
+/// One resolver, as the deciding sees it: a question in, an answer
+/// out. Over HTTPS in the program; whatever a test likes in a test,
+/// which is how a resolver that lies is stood up.
+pub(crate) type Asker = Box<dyn Fn(&[u8]) -> Result<Vec<u8>> + Send + Sync>;
+
 /// A session of Windows' HTTP client. Its handles may be used from
 /// several threads at once (Microsoft's documentation of WinHTTP says
 /// so of session handles); the type that holds one does not say so
@@ -43,6 +49,14 @@ const KIND: &str = "application/dns-message";
 struct Kept(http::Session);
 unsafe impl Send for Kept {}
 unsafe impl Sync for Kept {}
+
+impl Kept {
+    /// Through the wrapper, so that a closure which asks holds the
+    /// wrapper (which may cross threads) and not the session inside it.
+    fn get(&self, ask: &http::Ask) -> Result<http::Reply> {
+        self.0.get(ask)
+    }
+}
 
 /// What one resolver said to one question.
 pub(crate) struct Said {
@@ -65,6 +79,9 @@ pub(crate) enum How {
     Alone,
     /// Nobody answered.
     Nobody,
+    /// A name that is never sent out (`wire::kept_here`): answered
+    /// here, as missing.
+    Here,
 }
 
 pub(crate) struct Outcome {
@@ -81,12 +98,22 @@ pub(crate) struct Outcome {
 #[derive(Default)]
 pub(crate) struct Counts {
     pub(crate) questions: u64,
-    pub(crate) how: [u64; 5],
+    pub(crate) how: [u64; 6],
+    /// Questions for names in their international form (`xn--`).
+    /// Counted, nothing more: they are names like any other here.
+    pub(crate) international: u64,
+    /// Answers that gave a private or loopback address for a name on
+    /// the internet. Counted and passed on: some services do it on
+    /// purpose, and it is also how a web page is pointed at the
+    /// asker's own network.
+    pub(crate) private_answers: u64,
     /// Found by two or more, with different addresses.
     pub(crate) other_addresses: u64,
     /// Nanoseconds from the first answer to the decision, when enough
     /// agreed: what waiting for a second opinion cost.
-    pub(crate) waited: Vec<u64>,
+    pub(crate) waited: Hist,
+    /// From the question to the decision, for each way of deciding.
+    pub(crate) took: [Hist; 6],
     pub(crate) each: Vec<Each>,
 }
 
@@ -102,11 +129,11 @@ pub(crate) struct Each {
     /// answer to another question. Never used; counted, because a
     /// resolver that does this is one to stop asking.
     pub(crate) unusable: u64,
-    pub(crate) ns: Vec<u64>,
+    pub(crate) ns: Hist,
 }
 
 pub(crate) struct Core {
-    asked: Vec<(&'static Resolver, Kept)>,
+    asked: Vec<(&'static str, Asker)>,
     cache: Mutex<Cache>,
     pub(crate) counts: Mutex<Counts>,
 }
@@ -114,46 +141,66 @@ pub(crate) struct Core {
 impl Core {
     /// `words`: resolvers by their words, with commas between.
     pub(crate) fn new(words: &str) -> Result<Arc<Self>> {
-        let mut asked = Vec::new();
+        let mut asked: Vec<(&'static str, Asker)> = Vec::new();
         for word in words.split(',') {
             let Some(resolver) = OFFERED.iter().find(|r| r.word == word) else {
                 bail!("no resolver called {word}: one of cloudflare, quad9, dnssb");
             };
             // HTTP/2 offered (1); HTTP/3 is left for a measurement of its own.
-            asked.push((resolver, Kept(http::Session::open(false, WAIT.as_millis() as i32, 1, false)?)));
+            let session = Kept(http::Session::open(false, WAIT.as_millis() as i32, 1, false)?);
+            asked.push((
+                resolver.word,
+                Box::new(move |question: &[u8]| {
+                    let reply = session.get(&http::Ask {
+                        host: resolver.host,
+                        path: resolver.path,
+                        address: Some(resolver.address),
+                        timeout_ms: 0,
+                        user_proxy: false,
+                        authorities: &[],
+                        accept: Some(KIND),
+                        body: Some((KIND, question)),
+                    })?;
+                    Ok(reply.body)
+                }),
+            ));
         }
+        Ok(Self::of(asked))
+    }
+
+    /// With resolvers given as they are.
+    pub(crate) fn of(asked: Vec<(&'static str, Asker)>) -> Arc<Self> {
         let counts = Counts { each: asked.iter().map(|_| Default::default()).collect(), ..Default::default() };
-        Ok(Arc::new(Self { asked, cache: Mutex::new(Cache::default()), counts: Mutex::new(counts) }))
+        Arc::new(Self { asked, cache: Mutex::new(Cache::default()), counts: Mutex::new(counts) })
     }
 
     pub(crate) fn words(&self) -> Vec<&'static str> {
-        self.asked.iter().map(|(r, _)| r.word).collect()
+        self.asked.iter().map(|(word, _)| *word).collect()
     }
 
-    pub(crate) fn memory(&self) -> (usize, u64, u64) {
+    /// Kept; served; not there; put out while still good.
+    pub(crate) fn memory(&self) -> (usize, u64, u64, u64) {
         let c = self.cache.lock().unwrap();
-        (c.len(), c.served, c.missed)
+        (c.len(), c.served, c.missed, c.crowded_out)
     }
 
     fn one(&self, who: usize, question: &[u8]) -> Result<Vec<u8>> {
-        let (resolver, session) = &self.asked[who];
-        let reply = session.0.get(&http::Ask {
-            host: resolver.host,
-            path: resolver.path,
-            address: Some(resolver.address),
-            timeout_ms: 0,
-            user_proxy: false,
-            authorities: &[],
-            accept: Some(KIND),
-            body: Some((KIND, question)),
-        })?;
-        Ok(reply.body)
+        (self.asked[who].1)(question)
     }
 
     /// Answer a question: from memory, or by asking every resolver at
     /// once and deciding.
     pub(crate) fn resolve(self: &Arc<Self>, asked: &[u8], q: &Question) -> Outcome {
         let started = Instant::now();
+        if wire::kept_here(&q.name) {
+            let mut c = self.counts.lock().unwrap();
+            c.questions += 1;
+            c.how[How::Here as usize] += 1;
+            return Outcome { how: How::Here, reply: wire::no_name(asked, q), kind: Kind::NoName, said: Vec::new(), ns: started.elapsed().as_nanos() as u64 };
+        }
+        if q.name.split('.').any(|label| label.starts_with("xn--")) {
+            self.counts.lock().unwrap().international += 1;
+        }
         let key = Key { name: q.name.clone(), kind: q.kind, class: q.class, signatures: q.wants_signatures, unchecked: q.unchecked };
         let ordinary = q.plain || q.edns.is_some();
         if ordinary {
@@ -162,6 +209,7 @@ impl Core {
                     let mut c = self.counts.lock().unwrap();
                     c.questions += 1;
                     c.how[How::Memory as usize] += 1;
+                    c.took[How::Memory as usize].note(started.elapsed().as_nanos() as u64);
                     return Outcome { how: How::Memory, reply: wire::incoming(&reply, &read, asked, q, kept_for), kind: read.kind, said: Vec::new(), ns: started.elapsed().as_nanos() as u64 };
                 }
             }
@@ -236,8 +284,9 @@ impl Core {
         let mut c = self.counts.lock().unwrap();
         c.questions += 1;
         c.how[how as usize] += 1;
+        c.took[how as usize].note(ns);
         if how == How::Agreed {
-            c.waited.push(ns.saturating_sub(said[0].ns));
+            c.waited.note(ns.saturating_sub(said[0].ns));
         }
         let mut found = said.iter().filter(|s| s.read.kind == Kind::Found).map(|s| {
             let mut a = s.read.addresses.clone();
@@ -249,11 +298,18 @@ impl Core {
                 c.other_addresses += 1;
             }
         }
+        let not_public = |a: &std::net::IpAddr| match a {
+            std::net::IpAddr::V4(a) => a.is_private() || a.is_loopback() || a.is_link_local() || a.is_unspecified(),
+            std::net::IpAddr::V6(a) => a.is_loopback() || a.is_unspecified() || (a.segments()[0] & 0xFE00) == 0xFC00 || (a.segments()[0] & 0xFFC0) == 0xFE80,
+        };
+        if said.iter().any(|s| s.read.addresses.iter().any(not_public)) {
+            c.private_answers += 1;
+        }
         for (i, s) in said.iter().enumerate() {
             let each = &mut c.each[s.who];
             each.answered += 1;
             each.first += (i == 0) as u64;
-            each.ns.push(s.ns);
+            each.ns.note(s.ns);
         }
         for who in failures {
             c.each[who].failed += 1;
@@ -263,5 +319,175 @@ impl Core {
         }
         drop(c);
         Outcome { how, reply, kind, said, ns }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! Resolvers that lie, answer something else, answer rubbish or do
+    //! not answer, and what is decided then. They are stood up at the
+    //! point where an answer arrives, not behind TLS: what is tested is
+    //! the deciding, which is all that is ours.
+
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// An answer to the question as sent: one address, for a minute.
+    fn found(sent: &[u8], address: [u8; 4]) -> Vec<u8> {
+        let q = wire::question(sent).unwrap();
+        let mut m = sent[..q.end].to_vec();
+        m[2] = 0x81;
+        m[3] = 0x80;
+        m[6..12].copy_from_slice(&[0, 1, 0, 0, 0, 0]);
+        m.extend_from_slice(&[0xC0, 12, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4]);
+        m.extend_from_slice(&address);
+        m
+    }
+
+    fn no_name(sent: &[u8]) -> Vec<u8> {
+        wire::no_name(sent, &wire::question(sent).unwrap())
+    }
+
+    fn says(reply: fn(&[u8]) -> Result<Vec<u8>>) -> Asker {
+        Box::new(reply)
+    }
+
+    fn honest(sent: &[u8]) -> Result<Vec<u8>> {
+        Ok(found(sent, [192, 0, 2, 7]))
+    }
+    fn elsewhere(sent: &[u8]) -> Result<Vec<u8>> {
+        Ok(found(sent, [198, 51, 100, 66]))
+    }
+    fn missing(sent: &[u8]) -> Result<Vec<u8>> {
+        Ok(no_name(sent))
+    }
+    fn silent(_: &[u8]) -> Result<Vec<u8>> {
+        anyhow::bail!("no answer")
+    }
+    fn rubbish(_: &[u8]) -> Result<Vec<u8>> {
+        Ok(b"<html>sign in to the hotel's network</html>".to_vec())
+    }
+    /// A well-formed answer, to a question nobody put.
+    fn about_another(_: &[u8]) -> Result<Vec<u8>> {
+        Ok(found(&wire::make_question("bank.example", wire::A, false), [198, 51, 100, 66]))
+    }
+
+    fn ask(core: &Arc<Core>, name: &str) -> Outcome {
+        let asked = wire::make_question(name, wire::A, false);
+        core.resolve(&asked, &wire::question(&asked).unwrap())
+    }
+
+    fn address_in(outcome: &Outcome) -> Option<std::net::IpAddr> {
+        wire::answer(&outcome.reply).and_then(|a| a.addresses.first().copied())
+    }
+
+    #[test]
+    fn one_liar_is_outvoted() {
+        let core = Core::of(vec![("liar", says(elsewhere)), ("a", says(missing)), ("b", says(missing))]);
+        let outcome = ask(&core, "example.com");
+        assert_eq!((outcome.how, outcome.kind), (How::Agreed, Kind::NoName));
+        // The other way about: a name two find and one denies is found,
+        // and the address is one of the two's.
+        let core = Core::of(vec![("denier", says(missing)), ("a", says(honest)), ("b", says(honest))]);
+        let outcome = ask(&core, "example.com");
+        assert_eq!((outcome.how, outcome.kind), (How::Agreed, Kind::Found));
+        assert_eq!(address_in(&outcome), Some("192.0.2.7".parse().unwrap()));
+    }
+
+    /// What asking several cannot do. Two that say the same kind of
+    /// thing are believed, and "found" is one kind whatever address is
+    /// given: so of two that find a name, the faster one's address goes
+    /// back, be it the honest one's or not. Agreement catches a
+    /// resolver that denies or refuses what the others find; it does
+    /// not catch one that sends the asker elsewhere. Only the name's
+    /// own signature does that (`validate.rs`), where the name has one.
+    #[test]
+    fn a_wrong_address_is_not_caught_by_asking_several() {
+        let core = Core::of(vec![("liar", says(elsewhere)), ("honest", says(honest))]);
+        let outcome = ask(&core, "example.com");
+        assert_eq!((outcome.how, outcome.kind), (How::Agreed, Kind::Found));
+        // Counted, at least: the two gave other addresses.
+        assert_eq!(core.counts.lock().unwrap().other_addresses, 1);
+    }
+
+    #[test]
+    fn an_answer_to_another_question_or_rubbish_is_counted_and_not_used() {
+        let core = Core::of(vec![("other", says(about_another)), ("rubbish", says(rubbish)), ("a", says(honest)), ("b", says(honest))]);
+        let outcome = ask(&core, "example.com");
+        assert_eq!((outcome.how, outcome.kind), (How::Agreed, Kind::Found));
+        assert_eq!(address_in(&outcome), Some("192.0.2.7".parse().unwrap()));
+        // Deciding does not wait for everyone, so the two may not have
+        // been heard yet when it was made; but neither was ever used.
+        assert!(outcome.said.iter().all(|s| s.who >= 2));
+        // With nobody else to decide early, both are heard and counted.
+        let core = Core::of(vec![("other", says(about_another)), ("rubbish", says(rubbish)), ("silent", says(silent))]);
+        let outcome = ask(&core, "example.com");
+        assert_eq!((outcome.how, outcome.kind), (How::Nobody, Kind::Failed));
+        let c = core.counts.lock().unwrap();
+        assert_eq!((c.each[0].unusable, c.each[1].unusable, c.each[2].failed), (1, 1, 1));
+    }
+
+    #[test]
+    fn no_two_alike_gives_the_cautious_answer_and_keeps_nothing() {
+        static ASKED: AtomicUsize = AtomicUsize::new(0);
+        fn counted(sent: &[u8]) -> Result<Vec<u8>> {
+            ASKED.fetch_add(1, Ordering::SeqCst);
+            honest(sent)
+        }
+        let core = Core::of(vec![("finds", says(counted)), ("denies", says(missing)), ("silent", says(silent))]);
+        let outcome = ask(&core, "example.com");
+        assert_eq!((outcome.how, outcome.kind), (How::Split, Kind::NoName));
+        // Not kept: the next asker's question is put to them again.
+        assert_eq!(ask(&core, "example.com").how, How::Split);
+        assert_eq!(ASKED.load(Ordering::SeqCst), 2);
+        // One alone is used, and not kept either.
+        let core = Core::of(vec![("finds", says(honest)), ("silent", says(silent))]);
+        assert_eq!(ask(&core, "example.com").how, How::Alone);
+        assert_eq!(ask(&core, "example.com").how, How::Alone);
+    }
+
+    #[test]
+    fn what_was_agreed_is_served_from_memory_and_nobody_is_asked() {
+        static ASKED: AtomicUsize = AtomicUsize::new(0);
+        fn counted(sent: &[u8]) -> Result<Vec<u8>> {
+            ASKED.fetch_add(1, Ordering::SeqCst);
+            honest(sent)
+        }
+        let core = Core::of(vec![("a", says(counted)), ("b", says(honest))]);
+        assert_eq!(ask(&core, "example.com").how, How::Agreed);
+        let again = ask(&core, "EXAMPLE.com");
+        assert_eq!((again.how, again.kind), (How::Memory, Kind::Found));
+        assert_eq!(ASKED.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn a_name_that_stays_here_reaches_no_resolver() {
+        static ASKED: AtomicUsize = AtomicUsize::new(0);
+        fn counted(sent: &[u8]) -> Result<Vec<u8>> {
+            ASKED.fetch_add(1, Ordering::SeqCst);
+            honest(sent)
+        }
+        let core = Core::of(vec![("a", says(counted)), ("b", says(counted))]);
+        for name in ["wpad.mshome.net", "printer.local", "nas", "1.1.168.192.in-addr.arpa"] {
+            let outcome = ask(&core, name);
+            assert_eq!((outcome.how, outcome.kind), (How::Here, Kind::NoName), "{name}");
+        }
+        assert_eq!(ASKED.load(Ordering::SeqCst), 0);
+        let c = core.counts.lock().unwrap();
+        assert_eq!((c.questions, c.how[How::Here as usize]), (4, 4));
+    }
+
+    #[test]
+    fn a_private_address_for_a_public_name_is_counted() {
+        fn inward(sent: &[u8]) -> Result<Vec<u8>> {
+            Ok(found(sent, [192, 168, 1, 1]))
+        }
+        let core = Core::of(vec![("a", says(inward)), ("b", says(inward))]);
+        assert_eq!(ask(&core, "example.com").kind, Kind::Found);
+        assert_eq!(core.counts.lock().unwrap().private_answers, 1);
+        let core = Core::of(vec![("a", says(honest)), ("b", says(honest))]);
+        ask(&core, "xn--mnchen-3ya.de");
+        let c = core.counts.lock().unwrap();
+        assert_eq!((c.private_answers, c.international), (0, 1));
     }
 }

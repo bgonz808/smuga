@@ -11,7 +11,11 @@
 //!
 //! Kept: an answer, for its least TTL but no longer than `LONGEST`.
 //! "No such name" and "nothing of that kind", for what the zone's SOA
-//! record allows (RFC 2308) but no longer than `LONGEST_NO`. "Could
+//! record allows (RFC 2308, "DNS NCACHE") but no longer than
+//! `LONGEST_NO`. As that RFC has it (section 5): "nothing of that
+//! kind" is kept for the name and the kind asked; "no such name" for
+//! the name whatever is asked of it, since a name that is not there
+//! has no records of any kind. "Could
 //! not say" is not kept here at all: the caller keeps asking, which is
 //! right for a failure that may pass, and the DNS Client spaces its
 //! own retries.
@@ -54,12 +58,22 @@ pub(crate) struct Cache {
     kept: HashMap<Key, Kept>,
     pub(crate) served: u64,
     pub(crate) missed: u64,
+    /// Put out to make room while still good: if this is not nothing,
+    /// the memory is too small for what is asked.
+    pub(crate) crowded_out: u64,
 }
+
+/// The kind a "no such name" is kept under: no kind at all.
+const ANY_KIND: u16 = 0;
 
 impl Cache {
     /// The answer kept for this question, and for how many seconds it
     /// has been kept (to count its TTLs down by).
     pub(crate) fn get(&mut self, key: &Key, now: Instant) -> Option<(Vec<u8>, u32)> {
+        // Under the question itself, or under the name as one that is
+        // not there.
+        let whole_name = Key { kind: ANY_KIND, ..key.clone() };
+        let key = if self.kept.contains_key(key) { key } else { &whole_name };
         match self.kept.get(key) {
             Some(k) if now < k.until => {
                 self.served += 1;
@@ -88,6 +102,7 @@ impl Cache {
             Some(s) if s > 0 => s.min(most),
             _ => return,
         };
+        let key = if kind == Kind::NoName { Key { kind: ANY_KIND, ..key } } else { key };
         if self.kept.len() >= MOST && !self.kept.contains_key(&key) {
             // Room: what is out of date goes; if nothing is, whatever
             // would have gone soonest.
@@ -95,6 +110,7 @@ impl Cache {
             if self.kept.len() >= MOST {
                 if let Some(soonest) = self.kept.iter().min_by_key(|(_, k)| k.until).map(|(key, _)| key.clone()) {
                     self.kept.remove(&soonest);
+                    self.crowded_out += 1;
                 }
             }
         }
@@ -133,6 +149,23 @@ mod tests {
     }
 
     #[test]
+    fn a_name_that_is_not_there_is_not_there_for_any_kind() {
+        let (mut c, t) = (Cache::default(), Instant::now());
+        c.put(key("gone"), b"no such name", Kind::NoName, Some(60), t);
+        // Asked for its IPv6 address, its mail servers: the same answer.
+        for kind in [1, 28, 15, 65] {
+            assert_eq!(c.get(&Key { kind, ..key("gone") }, t), Some((b"no such name".to_vec(), 0)), "kind {kind}");
+        }
+        assert_eq!(c.len(), 1);
+        // "Nothing of that kind" is for that kind alone.
+        c.put(key("there"), b"nothing", Kind::Nothing, Some(60), t);
+        assert!(c.get(&key("there"), t).is_some());
+        assert!(c.get(&Key { kind: 28, ..key("there") }, t).is_none());
+        // And with signatures wanted it is another question still.
+        assert!(c.get(&Key { signatures: true, ..key("gone") }, t).is_none());
+    }
+
+    #[test]
     fn the_limits_hold() {
         let (mut c, t) = (Cache::default(), Instant::now());
         // A day is cut to an hour; a missing name's hour to five minutes.
@@ -157,7 +190,7 @@ mod tests {
         }
         // Full, nothing out of date: the soonest to go makes room.
         c.put(key("new"), b"x", Kind::Found, Some(1000), t);
-        assert_eq!(c.len(), MOST);
+        assert_eq!((c.len(), c.crowded_out), (MOST, 1));
         assert!(c.get(&key("n0"), t).is_none());
         assert!(c.get(&key("n1"), t).is_some());
         assert!(c.get(&key("new"), t).is_some());

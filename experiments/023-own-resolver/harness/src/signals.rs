@@ -216,10 +216,7 @@ fn steps() -> Vec<Option<(Ipv4Addr, u64)>> {
     out
 }
 
-/// Nanoseconds by `Instant`, shown as milliseconds to the microsecond.
-fn ms(ns: u64) -> String {
-    format!("{}.{:03} ms", ns / 1_000_000, ns / 1000 % 1000)
-}
+use crate::show::time as ms;
 
 /// Everything, as lines. `rounds`: how many times the steps are
 /// walked, to see whether they come out the same.

@@ -4767,3 +4767,78 @@ Windows' own client with DNS over HTTPS, all in the virtual machine,
 the same questions, the same broken zones, and a resolver of our
 making that answers wrongly on purpose. Not done; fetching those
 programs has not been asked for.
+
+### The first public router as the sign of a move; our name to Nord alone; edition 2024
+
+2026-11-30, after experiment 023. **Built, tests pass (66 in the
+service), not installed, none of it tried on a connection.** The
+service is 1,177,088 bytes (8,704 more).
+
+- **`wan.rs` asks the routers first.** The first router on the way out
+  that has a public address (five packets made to die 1 to 5 routers
+  away, all at once; whichever routers they die at say so) is compared
+  with those this network was seen through before, up to four of them,
+  kept as salted marks. The same: nothing else is asked. Another: the
+  earlier search is checked, as a changed address had it checked. Only
+  where no router answers is Cloudflare's page asked, then STUN, as
+  before. `wan_check=routers` never asks anyone outside;
+  `wan_check=0` is all of it off. Tried on this network by the
+  ignored test: a public router answered in 7 to 79 ms, the same one
+  each time (the longer times are the 60 ms allowed for a nearer
+  router that had not yet answered). When a search is found not to
+  hold, what the network was known by is forgotten with it
+  (`wan::forget`), so that the routers of where it was are not taken
+  for where it is.
+- **Who is told what**, for each way of knowing:
+
+  | | Who learns something | What they learn |
+  |---|---|---|
+  | The routers on the way out | the provider's own routers; whoever watches the local network sees five pings that look like `tracert` | nothing they did not carry already |
+  | Cloudflare's page | Cloudflare; the local network sees TLS to 1.1.1.1 | our address, the time, and how this Windows speaks TLS (no longer our name) |
+  | STUN | Cloudflare and Google; the local network reads the question and the answer | our address and the time |
+
+- **Our name goes to Nord's API and nobody else.** The session has no
+  name; `User-Agent: smuga` is added to a request whose authority is
+  pinned, which is Nord's API. Seen on the wire in the virtual
+  machine (experiment 023, `resolvelab agent`): none to anyone,
+  `smuga` to the pinned. Nord's API has always been told and might
+  turn away a request with no name; that request has not been made
+  since the change.
+- **The DNS menu shows which choice is in force**: that row has the
+  tick, no shield, and does nothing when clicked; the others have the
+  shield (owner: "can't tell which items are selected"). Not seen
+  drawn; the owner's to look at.
+- **Edition 2024** (commit af19f77): the workspace, with cargo's
+  resolver 3. The earlier experiments (007 to 020) are records of
+  what was run and stay as they were.
+
+What was answered beside, for the record:
+
+- **`ring` or `aws-lc-rs`** under hickory's validator: hickory offers
+  both. `aws-lc-rs` is Amazon's library in C, larger, with more
+  algorithms and a FIPS build; this project's `deny.toml` refuses
+  `aws-lc-sys` so as not to carry a second cryptography library. Not
+  measured.
+- **`ring`'s curve tables** (172 KiB) go only if the checking of
+  signatures is done by Windows' own cryptography instead, which
+  needs a change inside hickory; or if the commonest kind of signature
+  (ECDSA P-256, which Cloudflare signs every zone it hosts with) is
+  left unchecked, which would make the validator pointless.
+- **International names** (`xn--`): resolvers everywhere treat them as
+  names like any other, and so does this. Whether a name that looks
+  like another is shown as such is the browser's business. Refusing
+  them all would break every site in a script that is not Latin.
+  Counted in experiment 023; nothing else is done.
+- **How much to keep**: an answer is 60 to 500 bytes, so 2,048 of them
+  are under a megabyte. What limits it is not memory: it is that
+  every entry is a name somebody here looked up, held in a SYSTEM
+  process, and that nothing is kept past an hour anyway.
+- **Asking ahead of need**: asking again shortly before an answer runs
+  out, if it was used lately (Unbound's "prefetch"); serving an answer
+  past its time while asking again (RFC 8767); learning what is asked
+  at what hour and asking it beforehand (Knot's "predict"). Each
+  makes the next answer faster by asking questions nobody put. The
+  cost is that a resolver then sees a name asked for at times when
+  nobody at this computer wanted it: the first only for a name in
+  use, the last for habits, on a schedule, with nobody there. For
+  this program: the second only, when nobody answers; the rest not.
