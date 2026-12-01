@@ -4004,3 +4004,11 @@ Tests: service 53, set-up 4, command line 8, tray 10. Service
 1,135,616 bytes, tray 506,880, command line 317,952 (one new import,
 the clock). **Nothing of this has been run against a service**: the
 one installed is older and does not know the request.
+
+**Installed as `27cfb0b`** on the owner's machine, 2026-11-30 17:10, with
+`smuga-setup.exe install` (started unelevated; its own prompt). Checked
+after: the four programs and `wireguard.dll` in the install folder are
+byte for byte the built ones, the service is running, the tray is
+running, and the new command-line program reads the new service's
+status ("Not connected"). Nothing else was run: no connection, no
+search, and the administrators' log was not read.
