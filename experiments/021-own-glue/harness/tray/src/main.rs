@@ -4,6 +4,7 @@
 //! service, over a named pipe, for everything else.
 //!
 //!   smuga-tray                       the icon
+//!   smuga-tray --dns WORD            the same for a choice of DNS servers;
 //!   smuga-tray --kill-switch on|off  send that one request and exit;
 //!                                    the tray starts this elevated
 //!   smuga-tray --write-countries FILE  fetch Nord's list and write the
@@ -39,6 +40,9 @@ pub(crate) enum Command {
     Disconnect,
     /// Needs an administrator: the tray starts an elevated copy of itself.
     KillSwitch(bool),
+    /// Other DNS servers for the tunnel, by a word of
+    /// `proto::DNS_CHOICES`. Needs an administrator, likewise.
+    Dns(String),
     Recover(bool),
     /// The menu is open: have the service measure the round trip now.
     Probe,
@@ -64,6 +68,8 @@ pub(crate) struct Shared {
     /// The search for the near city the service last made or showed,
     /// already checked (`Located::checked`).
     pub(crate) located: Option<proto::Located>,
+    /// How names are looked up, as the service says.
+    pub(crate) dns: Option<proto::DnsStatus>,
     pub(crate) countries: Vec<net::Country>,
     /// Most recent first, at most five. The user's own list, kept in the
     /// user's own folder.
@@ -113,13 +119,14 @@ fn save_recent(list: &[(net::Target, String)]) {
     let _ = std::fs::write(path, text);
 }
 
-/// Start an elevated copy of this program to change the kill switch.
-/// Windows asks the user; the service checks the caller for itself.
-fn ask_elevated(on: bool) {
+/// Start an elevated copy of this program to make one request that
+/// needs an administrator: `arguments` are its two words. Windows asks
+/// the user; the service checks the caller for itself.
+fn ask_elevated(arguments: &str) {
     use windows_sys::Win32::UI::Shell::ShellExecuteW;
     let Ok(exe) = std::env::current_exe() else { return };
     let (verb, exe) = (tray::wide("runas"), tray::wide(&exe.to_string_lossy()));
-    let arguments = tray::wide(if on { "--kill-switch on" } else { "--kill-switch off" });
+    let arguments = tray::wide(arguments);
     // SAFETY: NUL-terminated strings that outlive the call.
     unsafe { ShellExecuteW(std::ptr::null_mut(), verb.as_ptr(), exe.as_ptr(), arguments.as_ptr(), std::ptr::null(), 1) };
 }
@@ -161,7 +168,11 @@ fn link(commands: mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>) {
             }
             Ok(Command::Disconnect) => ask(Request::Disconnect),
             Ok(Command::Recover(on)) => ask(Request::Recover { on }),
-            Ok(Command::KillSwitch(on)) => ask_elevated(on),
+            Ok(Command::KillSwitch(on)) => ask_elevated(if on { "--kill-switch on" } else { "--kill-switch off" }),
+            // Only ever a word from our own list, so nothing in it
+            // needs quoting for the command line.
+            Ok(Command::Dns(word)) if proto::DNS_CHOICES.iter().any(|(known, _)| *known == word) => ask_elevated(&format!("--dns {word}")),
+            Ok(Command::Dns(_)) => {}
             // Not logged: once a second while the menu is open.
             Ok(Command::Probe) => {
                 let _ = link::request(&Request::Probe);
@@ -198,6 +209,7 @@ fn follow(shared: Arc<Mutex<Shared>>) {
             s.step = status.step;
             s.stats = status.stats;
             s.located = status.located.and_then(proto::Located::checked);
+            s.dns = status.dns;
             if fresh {
                 s.notice = status.notice.map(|(_, text)| text);
             }
@@ -327,6 +339,10 @@ fn main() {
             let ok = matches!(link::request(&Request::KillSwitch { on: value == "on" }), Ok(Response::Accepted));
             std::process::exit(if ok { 0 } else { 1 });
         }
+        if flag == "--dns" && proto::DNS_CHOICES.iter().any(|(word, _)| word == value) {
+            let ok = matches!(link::request(&Request::Dns { choice: value.clone() }), Ok(Response::Accepted));
+            std::process::exit(if ok { 0 } else { 1 });
+        }
     }
     // For the build: fetch Nord's list and write the copy that is
     // compiled in (`tray/src/countries.bin`).
@@ -375,6 +391,7 @@ fn main() {
         step: None,
         stats: None,
         located: None,
+        dns: None,
         countries: stored_list,
         recent: load_recent(),
         notice: None,

@@ -1,10 +1,15 @@
-smuga-service.exe	host api.nordvpn.com
+smuga-service.exe	host backdnssec-failed.org
+smuga-service.exe	host cloudflare-dns.com
+smuga-service.exe	host customapi.nordvpn.com
 smuga-service.exe	host dns-messagecloudflare-dns.com
 smuga-service.exe	host dns-querydns.google
+smuga-service.exe	host dns.quad9.net
+smuga-service.exe	host doh.dns.sb
 smuga-service.exe	host index.crates.io
 smuga-service.exe	host resolvedns.quad9.netdoh.dns.sbdns.adguard-dns.comdns.mullvad.netdns.alidns.com
 smuga-service.exe	ipv4 127.0.0.1
 smuga-service.exe	ipv4 128.0.0.0
+smuga-service.exe	url https://cloudflare-dns.com/dns-queryhttps://dns.quad9.net/dns-queryhttps://doh.dns.sb/dns-query
 smuga-service.exe	url https://docs.rs/getrandom#nodejs-es-module-support
 smuga-service.exe	url https://name/path
 smuga-setup.exe	host index.crates.io

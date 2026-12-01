@@ -189,9 +189,9 @@ pub(crate) fn choose(servers: Vec<Pick>, target: &Target, home_city: Option<u64>
     found
 }
 
-/// A few of Nord's servers, built into the program: two in each of two
-/// dozen cities far from one another, in the same form as the list on
-/// disk (`scripts/make_bootstrap.py`, which says how they are chosen;
+/// Some of Nord's servers, built into the program: one in every city
+/// where Nord has machines, and a second in two dozen cities far from
+/// one another, in the same form as the list on disk (`scripts/make_bootstrap.py`, which says how they are chosen;
 /// `bootstrap.txt` beside this names them).
 ///
 /// For a service that has never connected (owner, 2026-11-30). It has
@@ -400,21 +400,22 @@ mod tests {
     fn the_servers_built_in_are_sound() {
         let (age, servers) = built_in().expect("bootstrap.bin is read by the reader of the list on disk");
         println!("{} servers built in, chosen {} days ago, {} bytes", servers.len(), age / 86_400, BUILT_IN.len());
-        assert!((40..=64).contains(&servers.len()) && BUILT_IN.len() < 4096);
+        assert!((100..=160).contains(&servers.len()) && BUILT_IN.len() < 12 * 1024);
         for s in &servers {
             assert!(crate::net::public_address(s.station) && !s.virtual_location && s.kinds == 0, "{}", s.hostname);
             assert!(s.hostname.ends_with(SUFFIX) && s.id != 0 && s.country_id != 0 && s.city_id != 0 && s.at.is_some(), "{}", s.hostname);
             assert!(s.place.contains(", "), "{}", s.place);
         }
-        // No server twice, no key twice, and two to a city.
+        // No server twice, no key twice; every city once, and two dozen
+        // of them twice (for the first connection: a server to spare).
         let distinct = |of: Vec<String>| of.iter().collect::<std::collections::BTreeSet<_>>().len();
         assert_eq!(distinct(servers.iter().map(|s| s.station.to_string()).collect()), servers.len());
         assert_eq!(distinct(servers.iter().map(|s| format!("{:?}", s.key.0)).collect()), servers.len());
         let cities = distinct(servers.iter().map(|s| s.city_id.to_string()).collect());
-        assert!(cities >= 20 && cities * 2 == servers.len(), "{cities} cities");
-        // Every city of them can be timed, by both its servers.
+        assert!(cities >= 80 && servers.len() == cities + 24, "{cities} cities, {} servers", servers.len());
+        // Every city of them can be timed.
         let timed = crate::locate::cities(&servers);
-        assert!(timed.len() == cities && timed.iter().all(|c| c.servers.len() == 2));
+        assert!(timed.len() == cities && timed.iter().filter(|c| c.servers.len() == 2).count() == 24);
         // Packed again by our own packer, it is the same file but for the
         // load, which the maker does not know, and the time.
         let again = pack(&servers, 0);

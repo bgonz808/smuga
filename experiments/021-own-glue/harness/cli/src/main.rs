@@ -11,7 +11,11 @@
 //!   smuga disconnect
 //!   smuga countries [TEXT]
 //!   smuga locate [--again] [--fetch-list]
+//!   smuga dns [nord | cloudflare | quad9 | dnssb]
 //!
+//! `dns` says who is asked for names and how that is going; with a
+//! word, it changes who (from an elevated prompt: it is every lookup
+//! on the computer).
 //! `locate` says which of Nord's cities answers soonest from this
 //! network, as the service found by timing them: what is kept for the
 //! network, or, if nothing is, a search made now. `--again` makes one
@@ -46,7 +50,7 @@ use std::time::{Duration, Instant};
 
 use proto::{Located, Phase, Request, Response, Seek, Status, Target};
 
-const USAGE: &str = "usage: smuga status | connect [fastest | COUNTRY [CITY]] [--refresh] [--no-wait] | disconnect | countries [TEXT] | locate [--again] [--fetch-list]";
+const USAGE: &str = "usage: smuga status | connect [fastest | COUNTRY [CITY]] [--refresh] [--no-wait] | disconnect | countries [TEXT] | locate [--again] [--fetch-list] | dns [nord | cloudflare | quad9 | dnssb]";
 /// How long `locate` waits for the service to have dealt with it; the
 /// longer when the list is to be fetched first.
 const LOCATE_WAIT: Duration = Duration::from_secs(25);
@@ -99,9 +103,26 @@ fn show(status: &Status) {
         if status.kill_switch { "on" } else { "off" },
         if status.kill_switch_engaged { ": internet is allowed only through the VPN" } else { "" }
     );
+    if let Some(dns) = &status.dns {
+        for line in dns_lines(dns, status.kill_switch_engaged) {
+            println!("  {line}");
+        }
+    }
     if let Some((_, notice)) = &status.notice {
         println!("  note: {notice}");
     }
+}
+
+/// The DNS choice by its menu name, then what is known of it.
+fn dns_lines(dns: &proto::DnsStatus, kill_switch_engaged: bool) -> Vec<String> {
+    let name = match proto::DNS_CHOICES.iter().find(|(word, _)| *word == dns.choice) {
+        Some((word, label)) => format!("{label} [{word}]"),
+        None if dns.choice == proto::DNS_CUSTOM => "set by a dns_over_https line in data\\options".to_owned(),
+        None => dns.choice.clone(),
+    };
+    let mut lines = vec![format!("DNS: {name}")];
+    lines.extend(dns.rows(kill_switch_engaged).into_iter().map(|row| format!("  {row}")));
+    lines
 }
 
 /// A search for the near city, in lines: the verdict, then each city
@@ -201,6 +222,27 @@ fn run(arguments: &[String]) -> Result<i32, String> {
             }
             Ok(0)
         }
+        Some("dns") => {
+            if let Some(word) = words.first() {
+                if words.len() > 1 || !proto::DNS_CHOICES.iter().any(|(known, _)| known == word) {
+                    return Err(format!("the choices are: {}", proto::DNS_CHOICES.iter().map(|(known, label)| format!("{known} ({label})")).collect::<Vec<_>>().join("; ")));
+                }
+                match ask(&Request::Dns { choice: word.clone() }) {
+                    // The administrators' pipe did not open for us.
+                    Err(why) => return Err(format!("changing the DNS servers needs an administrator: run it from an elevated prompt ({why})")),
+                    Ok(Response::Refused(why)) => return Err(format!("refused: {why}")),
+                    Ok(_) => println!("asked for DNS: {word}"),
+                }
+                // Long enough for a tunnel that is up to have been given them.
+                std::thread::sleep(Duration::from_millis(1500));
+            }
+            let now = status()?;
+            match &now.dns {
+                Some(dns) => dns_lines(dns, now.kill_switch_engaged).iter().for_each(|line| println!("{line}")),
+                None => println!("the service says nothing of DNS (an older one?)"),
+            }
+            Ok(0)
+        }
         Some("locate") => {
             let before = status()?;
             // A list fetched for the purpose is a reason to time again.
@@ -277,6 +319,16 @@ mod tests {
 
     fn words(text: &str) -> Vec<String> {
         text.split_whitespace().map(str::to_owned).collect()
+    }
+
+    #[test]
+    fn dns_is_told_by_its_menu_name() {
+        let dns = proto::DnsStatus { choice: "quad9".into(), asked: Some("over HTTPS only: 9.9.9.9, 149.112.112.112".into()), plain_to: 0, resolver_ms: Some(9), names_found: Some(true), validates: Some(true) };
+        let lines = dns_lines(&dns, true);
+        assert_eq!(lines[0], "DNS: Quad9, over HTTPS (blocks known-bad names) [quad9]");
+        assert_eq!(lines[1..], ["  Asked over HTTPS only: 9.9.9.9, 149.112.112.112", "  Port 53: shut everywhere", "  Resolver reached in 9 ms", "  Names are found: yes", "  Forged answers refused (DNSSEC): yes"]);
+        let custom = proto::DnsStatus { choice: proto::DNS_CUSTOM.into(), ..Default::default() };
+        assert_eq!(dns_lines(&custom, false), ["DNS: set by a dns_over_https line in data\\options", "  Not connected: no names are asked through the VPN"]);
     }
 
     #[test]

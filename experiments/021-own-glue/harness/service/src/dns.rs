@@ -42,16 +42,86 @@ pub(crate) struct Choice {
     pub(crate) template: Option<String>,
 }
 
+// ---- The resolvers that can be chosen from the menu ----
+//
+// Decision 0009 says naming a resolver is vouching for it, and for a
+// week none was named: the only way to another resolver was the line in
+// `data\options`. The owner then asked for the choice in the menu
+// (2026-11-30). So three are named, each for what its operator says of
+// itself in its own pages, read that day, and for answering our own
+// test (`live_the_resolvers_offered_answer`):
+//
+//   Cloudflare  checks DNSSEC; does not pass the asker's network on;
+//               filters nothing.
+//   Quad9       checks DNSSEC; at these two addresses does not pass the
+//               asker's network on; refuses names on its list of
+//               harmful ones, which is its purpose. Swiss foundation.
+//   DNS.SB      checks DNSSEC; does not pass the asker's network on;
+//               filters nothing. German company.
+//
+// Google is not offered: it passes the asker's network on. To review
+// when a release is made: an operator can change what it does.
+//
+// A request names one of these by its word (`proto::DNS_CHOICES`); the
+// addresses are here and nowhere a client can reach.
+const OFFERED: [(&str, [Ipv4Addr; 2], &str); 3] = [
+    ("cloudflare", [Ipv4Addr::new(1, 1, 1, 1), Ipv4Addr::new(1, 0, 0, 1)], "https://cloudflare-dns.com/dns-query"),
+    ("quad9", [Ipv4Addr::new(9, 9, 9, 9), Ipv4Addr::new(149, 112, 112, 112)], "https://dns.quad9.net/dns-query"),
+    ("dnssb", [Ipv4Addr::new(185, 222, 222, 222), Ipv4Addr::new(45, 11, 45, 11)], "https://doh.dns.sb/dns-query"),
+];
+/// A name whose DNSSEC signature is wrong on purpose (Comcast keeps it
+/// so): a resolver that checks signatures will not answer for it.
+const WRONGLY_SIGNED: &str = "dnssec-failed.org";
+
+/// The word chosen from the menu and kept in `data\settings`; "nord"
+/// if none, or one that is no longer offered.
+pub(crate) fn saved() -> String {
+    let text = std::fs::read_to_string(crate::data_dir().join("settings")).unwrap_or_default();
+    let word = text.lines().find_map(|l| l.trim().strip_prefix("dns=")).unwrap_or("nord");
+    if named(word).is_some() { word } else { "nord" }.to_owned()
+}
+
+/// What a word of `proto::DNS_CHOICES` means.
+pub(crate) fn named(word: &str) -> Option<Choice> {
+    if word == "nord" {
+        return Some(Choice::nords());
+    }
+    OFFERED.iter().find(|(name, _, _)| *name == word).map(|(_, servers, template)| Choice { servers: servers.to_vec(), template: Some((*template).to_owned()) })
+}
+
+/// The choice in force, as the status names it: the word saved, unless
+/// an administrator's line in `data\options` overrides the menu.
+pub(crate) fn word_in_force(saved: &str) -> String {
+    if crate::net::setting("dns_over_https").is_some() { crate::proto::DNS_CUSTOM } else { saved }.to_owned()
+}
+
+/// From the line in `data\options`, if there is one (it is the
+/// administrator's own writing, and wins), else from the word saved.
+fn decide(line: Option<&str>, saved: &str) -> Result<Choice> {
+    match line {
+        Some(text) => parse(text).map_err(|why| anyhow::anyhow!("dns_over_https in data\\options is not understood ({why}); correct it, or remove the line to choose from the menu")),
+        None => Ok(named(saved).unwrap_or_else(Choice::nords)),
+    }
+}
+
 impl Choice {
     pub(crate) fn nords() -> Self {
         Self { servers: crate::net::NORD_DNS.to_vec(), template: None }
     }
 
-    /// What `data\options` asks for.
+    /// What is asked for: by `data\options`, or by the menu.
     pub(crate) fn chosen() -> Result<Self> {
-        match crate::net::setting("dns_over_https") {
-            None => Ok(Self::nords()),
-            Some(text) => parse(&text).map_err(|why| anyhow::anyhow!("dns_over_https in data\\options is not understood ({why}); correct it, or remove the line to use Nord's DNS servers")),
+        decide(crate::net::setting("dns_over_https").as_deref(), &saved())
+    }
+
+    /// In a few words, for a menu row: "over HTTPS only: 9.9.9.9,
+    /// 149.112.112.112".
+    pub(crate) fn brief(&self) -> String {
+        let servers = self.as_text().join(", ");
+        match &self.template {
+            Some(_) => format!("over HTTPS only: {servers}"),
+            None if *self == Self::nords() => "not encrypted: Nord's own two".to_owned(),
+            None => format!("not encrypted: {servers}"),
         }
     }
 
@@ -118,6 +188,14 @@ pub(crate) fn apply(luid: u64, choice: &Choice) -> Result<()> {
     }
 }
 
+/// Whether a name signed wrongly on purpose is refused: asked of
+/// Windows as any name is, so of whatever resolver the adapter has.
+/// Only worth asking once `names_are_found` has said that names are.
+pub(crate) fn forged_answers_refused() -> bool {
+    use std::net::ToSocketAddrs;
+    !(WRONGLY_SIGNED, 443).to_socket_addrs().is_ok_and(|mut found| found.next().is_some())
+}
+
 /// Ask Windows for a name, as any program would: through its DNS
 /// client, so through whatever the adapter was just given.
 pub(crate) fn names_are_found() -> Result<()> {
@@ -166,6 +244,67 @@ mod tests {
             assert!(parse(wrong).is_err(), "{wrong:?}");
         }
         assert!(parse(&format!("9.9.9.9 https://dns.quad9.net/{}", "a".repeat(200))).is_err());
+    }
+
+    #[test]
+    fn the_menus_words_and_what_they_mean() {
+        // Every word a request may name means something here, and nothing else does.
+        for (word, _) in crate::proto::DNS_CHOICES {
+            let choice = named(word).unwrap_or_else(|| panic!("{word}"));
+            assert_eq!(choice.template.is_none(), word == "nord", "{word}");
+            assert!(choice.servers.len() == 2 && choice.servers.iter().all(|s| crate::net::public_address(*s)), "{word}");
+            // What is offered would pass the reading an administrator's own line gets.
+            if let Some(template) = &choice.template {
+                assert_eq!(parse(&format!("{},{} {template}", choice.servers[0], choice.servers[1])).unwrap(), choice);
+            }
+        }
+        assert_eq!(crate::proto::DNS_CHOICES.len(), OFFERED.len() + 1);
+        assert!(named("custom").is_none() && named("").is_none() && named("google").is_none());
+        assert_eq!(named("quad9").unwrap().brief(), "over HTTPS only: 9.9.9.9, 149.112.112.112");
+        assert_eq!(Choice::nords().brief(), "not encrypted: Nord's own two");
+        // The administrator's line wins over the menu; a bad line stops, and is not passed over for the menu's word.
+        assert_eq!(decide(None, "cloudflare").unwrap(), named("cloudflare").unwrap());
+        assert_eq!(decide(None, "no such word").unwrap(), Choice::nords());
+        assert_eq!(decide(Some("9.9.9.9 https://dns.quad9.net/dns-query"), "cloudflare").unwrap().servers, [Ipv4Addr::new(9, 9, 9, 9)]);
+        assert!(decide(Some("nonsense"), "cloudflare").is_err());
+    }
+
+    #[test]
+    fn what_a_menu_says_of_dns() {
+        use crate::proto::DnsStatus;
+        let idle = DnsStatus { choice: "quad9".into(), ..Default::default() };
+        assert_eq!(idle.rows(true), ["Not connected: no names are asked through the VPN"]);
+        let up = DnsStatus { choice: "quad9".into(), asked: Some(named("quad9").unwrap().brief()), plain_to: 0, resolver_ms: Some(12), names_found: Some(true), validates: Some(true) };
+        assert_eq!(
+            up.rows(true),
+            ["Asked over HTTPS only: 9.9.9.9, 149.112.112.112", "Port 53: shut everywhere", "Resolver reached in 12 ms", "Names are found: yes", "Forged answers refused (DNSSEC): yes"]
+        );
+        let nords = DnsStatus { choice: "nord".into(), asked: Some(Choice::nords().brief()), plain_to: 2, resolver_ms: None, names_found: None, validates: Some(false) };
+        assert_eq!(
+            nords.rows(true),
+            ["Asked not encrypted: Nord's own two", "Port 53: open to those 2 only, through the VPN", "Resolver not timed yet", "Names are found: not tried yet", "Forged answers refused (DNSSEC): no"]
+        );
+        assert_eq!(nords.rows(false)[1], "Port 53: not shut (the kill switch is off)");
+        // The same number of lines whatever is known: an open menu keeps its shape.
+        assert_eq!(up.rows(true).len(), nords.rows(false).len());
+    }
+
+    /// Against the real resolvers, so not part of the ordinary run:
+    ///     ./build.sh test live_the_resolvers_offered -- --ignored
+    /// Each resolver offered, at each of its two addresses, answers a
+    /// question over HTTPS under the name its template gives.
+    #[test]
+    #[ignore]
+    fn live_the_resolvers_offered_answer() {
+        for (word, servers, template) in OFFERED {
+            let rest = template.strip_prefix("https://").unwrap();
+            let (host, path) = rest.split_at(rest.find('/').unwrap());
+            for server in servers {
+                let found = crate::http::answers_over_https(host, server, path, "example.com");
+                println!("{word} at {server} ({host}{path}): {found:?}");
+                assert!(matches!(found, Ok(n) if n > 0), "{word} at {server}");
+            }
+        }
     }
 
     #[test]

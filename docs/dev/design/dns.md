@@ -9,6 +9,13 @@ Status: design intent. The default path is tested. The encrypted choice
 is built in experiment 021 (`dns_over_https=` in `data\options`,
 2026-11-30) and not yet tried in a connection; the rest is not built.
 
+As built the same day, it departs from this note in two things, both
+for the owner to confirm: the choice is in the tray's menu and asks for
+an administrator (this note has it open to any user), and three
+resolvers are named there (this note names none until checked: they
+were read up and tested that day; experiment 021's README says which
+and why).
+
 ## Purpose
 
 Names are resolved only where the user has chosen, and never outside the

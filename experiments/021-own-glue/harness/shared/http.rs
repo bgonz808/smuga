@@ -559,6 +559,15 @@ fn ask_resolver(host: &str, address: Ipv4Addr, path: &str, form: Form, name: &st
     Ok((found, reply.trust, reply.http))
 }
 
+/// For a test of the resolvers the service offers: ask one, at one
+/// address, by DNS's own message form over HTTPS; how many addresses
+/// it gave.
+#[cfg(test)]
+#[allow(dead_code)]
+pub(crate) fn answers_over_https(host: &str, address: Ipv4Addr, path: &str, name: &str) -> Result<usize> {
+    Ok(ask_resolver(host, address, path, Form::Message, name, false, 8_000)?.0.len())
+}
+
 /// An address that could be a server on the internet.
 fn usable(ip: &Ipv4Addr) -> bool {
     !(ip.is_private() || ip.is_loopback() || ip.is_link_local() || ip.is_multicast() || ip.is_broadcast() || ip.is_unspecified() || ip.is_documentation())

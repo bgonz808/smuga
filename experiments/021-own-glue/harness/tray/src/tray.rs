@@ -508,6 +508,9 @@ const ID_MAP: usize = 6;
 const ID_STAY: usize = 7;
 const ID_RECOVER: usize = 8;
 const ID_AUTOSTART: usize = 9;
+/// The DNS choices, in the order of `proto::DNS_CHOICES`: this and the
+/// few after it.
+const ID_DNS: usize = 20;
 /// Entries that connect somewhere: this plus an index into a table built
 /// each time the menu opens.
 const ID_TARGET: usize = 100;
@@ -775,6 +778,28 @@ impl Building {
 
     /// The rows below the places: the kill switch, what to do when the
     /// server is lost, and the tray's own.
+    /// "DNS": who is asked for names, to choose (each choice asks for an
+    /// administrator, as changing an adapter's DNS servers does in
+    /// Windows itself), and below that what is known of how it goes.
+    unsafe fn dns(&self, menu: HMENU, dns: Option<&crate::proto::DnsStatus>, kill_switch_engaged: bool) {
+        let sub = CreatePopupMenu();
+        let choice = dns.map_or("", |d| d.choice.as_str());
+        for (i, (word, label)) in crate::proto::DNS_CHOICES.iter().enumerate() {
+            Self::row(sub, MF_STRING | tick(*word == choice), ID_DNS + i, label);
+            asks_for_admin(sub, ID_DNS + i);
+        }
+        if choice == crate::proto::DNS_CUSTOM {
+            // An administrator wrote a resolver into data\options; the
+            // rows above cannot change it, and the service says so.
+            Self::row(sub, MF_STRING | MF_GRAYED | MF_CHECKED, 0, "Set in data\\options (dns_over_https)");
+        }
+        Self::line(sub);
+        for row in dns.map(|d| d.rows(kill_switch_engaged)).unwrap_or_default() {
+            Self::row(sub, MF_STRING | MF_GRAYED, 0, &row);
+        }
+        Self::row(menu, MF_POPUP | self.offline, sub as usize, "DNS");
+    }
+
     unsafe fn settings(&self, menu: HMENU, kill_switch: bool, recover: bool) {
         // The shield takes the place of the tick, so the state is said
         // in words.
@@ -842,10 +867,10 @@ fn open_log(hwnd: HWND) {
 
 fn show_menu(hwnd: HWND) {
     let Some(app) = APP.get() else { return };
-    let (offline, status, session, kill_switch, countries, recent, current, recover) = {
+    let (offline, status, session, kill_switch, countries, recent, current, recover, dns, kill_switch_engaged) = {
         let Ok(s) = app.shared.lock() else { return };
         // With no service to ask, the entries that need it are greyed.
-        (if matches!(s.phase, Phase::NoService(_)) { MF_GRAYED } else { 0 }, status_rows(&s), s.session, s.kill_switch, s.countries.clone(), s.recent.clone(), s.current.clone(), s.recover)
+        (if matches!(s.phase, Phase::NoService(_)) { MF_GRAYED } else { 0 }, status_rows(&s), s.session, s.kill_switch, s.countries.clone(), s.recent.clone(), s.current.clone(), s.recover, s.dns.clone(), s.kill_switch_engaged)
     };
     if let Ok(mut table) = ROWS.lock() {
         table.clear();
@@ -899,6 +924,7 @@ fn show_menu(hwnd: HWND) {
         }
         Building::row(menu, MF_STRING, ID_MAP, "Map...");
         Building::line(menu);
+        b.dns(menu, dns.as_ref(), kill_switch_engaged);
         b.settings(menu, kill_switch, recover);
 
         let chosen = track(hwnd, menu, &b.country_clicks);
@@ -917,6 +943,7 @@ fn show_menu(hwnd: HWND) {
         ID_AUTOSTART => crate::set_start_at_sign_in(!crate::starts_at_sign_in()),
         ID_STAY => send(Command::Recover(false)),
         ID_RECOVER => send(Command::Recover(true)),
+        id if (ID_DNS..ID_DNS + crate::proto::DNS_CHOICES.len()).contains(&id) => send(Command::Dns(crate::proto::DNS_CHOICES[id - ID_DNS].0.to_owned())),
         ID_MAP => crate::map::show(),
         ID_LOG => open_log(hwnd),
         ID_QUIT => send(Command::Quit),

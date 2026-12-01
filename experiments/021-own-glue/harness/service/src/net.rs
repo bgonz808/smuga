@@ -641,12 +641,28 @@ impl Tunnel {
         WATCHED_ADAPTER.store(luid, Ordering::SeqCst);
         // A line there that cannot be understood ends the connection
         // here: see `dns.rs`.
-        self.dns = crate::dns::Choice::chosen()?;
-        // Whatever an earlier adapter of this identity was told about
-        // HTTPS goes first, whichever way this one is to ask.
+        self.give_dns(crate::dns::Choice::chosen()?)?;
+        if let Err(e) = watch_dns(luid) {
+            crate::log::event("warning", &format!("no reports of changed resolvers ({e:#}); the slow check still runs"));
+        }
+        Ok(())
+    }
+
+    /// Give the adapter these DNS servers: when the tunnel comes up, and
+    /// when the choice is changed while it is up.
+    pub(crate) fn give_dns(&mut self, dns: crate::dns::Choice) -> Result<()> {
+        let luid = self.luid;
+        // First, so that the check for meddling compares with what is
+        // being set and not with what was.
+        self.dns = dns;
+        // Whatever this adapter, or an earlier one of its identity, was
+        // told about HTTPS goes first, whichever way it is now to ask.
         let key = crate::dns_https::key_of(&adapter_guid(luid)?);
-        if crate::dns_https::delete(&key)? {
+        if crate::dns_https::delete(&key)? && self.dns_https_key.is_none() {
             crate::log::event("dns", "an earlier connection's DNS-over-HTTPS setting was still in Windows; removed");
+        }
+        if self.dns_https_key.take().is_some() {
+            let _ = std::fs::remove_file(crate::data_dir().join(crate::dns_https::NOTE));
         }
         if self.dns.template.is_some() {
             crate::dns_https::note(&crate::data_dir(), &key)?;
@@ -659,9 +675,6 @@ impl Tunnel {
             Ok(now) if now == self.dns.as_text() => {}
             Ok(now) => crate::log::event("warning", &format!("the resolvers just set read back as {now:?}")),
             Err(e) => crate::log::event("warning", &format!("the resolvers just set could not be read back: {e:#}")),
-        }
-        if let Err(e) = watch_dns(luid) {
-            crate::log::event("warning", &format!("no reports of changed resolvers ({e:#}); the slow check still runs"));
         }
         Ok(())
     }

@@ -18,7 +18,7 @@ use crate::fuzz::{mutate, setting, Rng};
 use crate::proto::{hidden, tidy, Target, GROUPS};
 
 /// One valid line for every kind of request.
-const VALID: [&str; 14] = [
+const VALID: [&str; 15] = [
     r#""Status""#,
     r#"{"Connect":{"target":"Fastest","label":"Fastest"}}"#,
     r#"{"Connect":{"target":{"Country":228},"label":"United States"}}"#,
@@ -33,6 +33,7 @@ const VALID: [&str; 14] = [
     r#"{"Locate":{"how":"IfNone"}}"#,
     r#"{"Locate":{"how":"Anew"}}"#,
     r#"{"Locate":{"how":"Anew","list":true}}"#,
+    r#"{"Dns":{"choice":"quad9"}}"#,
 ];
 
 fn case(rng: &mut Rng) -> Vec<u8> {
@@ -78,13 +79,39 @@ fn only_an_administrator_may_have_the_list_fetched_from_here() {
     }
 }
 
+/// The DNS servers are changed for an administrator and for nobody
+/// else, and only to a choice the service knows by its word: never to
+/// an address, and never to "custom", which is not a request's to make.
+#[test]
+fn only_an_administrator_changes_dns_and_only_by_a_word_we_know() {
+    use crate::proto::Response;
+    use crate::worker::Command;
+    let shared = crate::new_shared();
+    let (sender, queued) = std::sync::mpsc::channel();
+    let commands = std::sync::Mutex::new(sender);
+    let ask = |choice: &str, elevated: bool| crate::answer(crate::proto::Request::Dns { choice: choice.to_owned() }, Caller { elevated }, &shared, &commands);
+    for (word, _) in crate::proto::DNS_CHOICES {
+        assert!(matches!(ask(word, false), Response::Refused(why) if why.contains("administrator")), "{word}");
+        assert!(queued.try_recv().is_err());
+        assert!(matches!(ask(word, true), Response::Accepted), "{word}");
+        assert!(matches!(queued.try_recv(), Ok(Command::Dns(taken)) if taken == word));
+    }
+    for wrong in ["custom", "", "google", "9.9.9.9", "9.9.9.9 https://dns.quad9.net/dns-query", "QUAD9"] {
+        assert!(matches!(ask(wrong, true), Response::Refused(_)), "{wrong}");
+        assert!(queued.try_recv().is_err(), "{wrong}");
+    }
+    // A request cannot carry anything but the word.
+    assert!(parse(r#"{"Dns":{"choice":"quad9","server":"203.0.113.5"}}"#).is_err());
+    assert!(parse(r#"{"Dns":{}}"#).is_err());
+}
+
 /// The longest status there can be still fits the line a client will
 /// read: the longest search (as many cities as one can time, every
 /// number as long as it can be) on top of the longest of everything
 /// else.
 #[test]
 fn the_longest_status_fits_the_line_a_client_reads() {
-    use crate::proto::{Current, Located, Phase, Response, Stats, Status, TimedCity, MAX_REPLY, MOST_TIMED};
+    use crate::proto::{Current, DnsStatus, Located, Phase, Response, Stats, Status, TimedCity, MAX_REPLY, MOST_TIMED};
     let long = "x".repeat(200);
     let timed = vec![TimedCity { city: u64::MAX, lat: -9000, lon: -18000, tenths: u32::MAX, tries: 255, round: 255 }; MOST_TIMED];
     let status = Status {
@@ -101,6 +128,7 @@ fn the_longest_status_fits_the_line_a_client_reads() {
         stats: Some(Stats { host: long, ping_ms: Some(u32::MAX), load: Some(u32::MAX) }),
         located: Some(Located { when: i64::MIN, timed, soonest: u16::MAX, proven: false, of: u16::MAX }),
         locates: u64::MAX,
+        dns: Some(DnsStatus { choice: "x".repeat(40), asked: Some("x".repeat(120)), plain_to: 255, resolver_ms: Some(u32::MAX), names_found: Some(false), validates: Some(false) }),
     };
     let line = serde_json::to_string(&Response::Status(status)).unwrap();
     println!("the longest status is {} bytes of {MAX_REPLY}", line.len());

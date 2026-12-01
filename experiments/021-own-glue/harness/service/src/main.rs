@@ -184,6 +184,11 @@ fn new_shared() -> Arc<Mutex<Shared>> {
         stats: None,
         located: None,
         locates: 0,
+        dns: {
+            let saved = dns::saved();
+            proto::DnsStatus { choice: dns::word_in_force(&saved), ..Default::default() }
+        },
+        dns_saved: dns::saved(),
         version: 1,
         notices: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0),
         last_notice: None,
@@ -218,6 +223,20 @@ fn answer(request: Request, who: pipe::Caller, shared: &Mutex<Shared>, commands:
         }
         Request::Disconnect => send(Command::Disconnect),
         Request::Probe => send(Command::Probe),
+        // Which servers every lookup on this computer goes to is an
+        // administrator's to say, as Windows itself has it for any
+        // adapter's DNS servers. And only by a word we know: a request
+        // never names a resolver.
+        Request::Dns { choice } => {
+            if !who.elevated {
+                log::event("refused", "changing the DNS servers: the caller is not an elevated administrator");
+                Response::Refused("Changing the DNS servers needs an administrator.".into())
+            } else if !proto::DNS_CHOICES.iter().any(|(word, _)| *word == choice) {
+                Response::Refused("unknown DNS choice".into())
+            } else {
+                send(Command::Dns(choice))
+            }
+        }
         // Timing is anyone's to ask for. Having Nord's list fetched
         // from our own address is not: it shows the network the name
         // of Nord's API, which an owner who set `find_city=timing`
@@ -296,6 +315,7 @@ fn status_of(s: &Shared) -> Status {
         stats: s.stats.clone(),
         located: s.located.clone(),
         locates: s.locates,
+        dns: Some(s.dns.clone()),
     }
 }
 

@@ -4170,3 +4170,98 @@ Timing alone stays anyone's to ask for. What an unprivileged program
 can still cause, as before: a connection to a place never used asks
 Nord's API from our own address, whatever `find_city` says; that
 setting covers "fastest" only.
+
+**Installed as `529d5de`**, 2026-11-30 evening, by `smuga-setup.exe
+install` (its own prompt; two earlier tries ran out while the owner was
+away from the keyboard, and said so). Checked after as before: the
+programs in the install folder are the built ones, service and tray
+running, status read.
+
+## The owner's first search found Los Angeles from beside San Francisco; DNS in the menu (2026-11-30)
+
+### Every city is built in now
+
+The owner ran a search on the installed build, before any connection,
+and sent the map: Los Angeles ringed at 12.7 ms, San Francisco a plain
+dot. Not a fault of the search: the list built in had 24 cities, and
+San Francisco was not one. But the picture said "nearest", and it was
+not. So `bootstrap.bin` now has **a server in every city where Nord
+has machines** (96), and a second in the 24 far-apart ones, for the
+first connection: 120 servers, 8,905 bytes (it was 48 and 3,136). A
+search before any connection now has every city to find.
+
+### DNS in the menu
+
+A **DNS** row in the tray's menu, with a list under it:
+
+    Nord's own (not encrypted)
+    Cloudflare, over HTTPS
+    Quad9, over HTTPS (blocks known-bad names)
+    DNS.SB, over HTTPS
+    ---
+    Asked over HTTPS only: 9.9.9.9, 149.112.112.112
+    Port 53: shut everywhere
+    Resolver reached in 12 ms
+    Names are found: yes
+    Forged answers refused (DNSSEC): yes
+
+and `smuga dns [nord | cloudflare | quad9 | dnssb]`; `smuga status`
+says the same lines.
+
+**Who may choose: an administrator.** Each choice carries the shield
+and goes by the administrators' pipe, as the kill switch does. The
+design note (`docs/dev/design/dns.md`) had these choices open to any
+user. Built otherwise, for three reasons: it is every lookup of every
+user of the computer; Windows itself asks an administrator of whoever
+changes an adapter's DNS servers; and the same day's review had just
+found the service taking a request's word where it should have asked
+who sent it. To be reconsidered by the owner; it is one condition in
+`answer`.
+
+**A request names a word, never a resolver.** The words are in
+`shared/proto.rs`; what each means in addresses is in the service
+(`dns.rs`) and nowhere a client reaches. An address of one's own is
+still only the administrator's line in `data\options`, which wins over
+the menu and shows there as "Set in data\options".
+
+**Three resolvers are now named**, which decision 0009 held back from
+("listing one is vouching for it"). Named for what each operator says
+of itself in its own pages, read today, and for answering our own
+test at both addresses (`live_the_resolvers_offered_answer`): all
+three say they check DNSSEC and do not pass the asker's network on;
+Quad9 also refuses names on its list of harmful ones. Google is left
+out because it passes the network on. An operator can change what it
+does: to be read again at each release.
+
+**Chosen while connected, it takes effect at once**: the adapter is
+given the servers and the kill switch's rules are replaced in one
+transaction (`KillSwitch::rebuild`, the same call that repairs
+tampering), so port 53 is opened to the new ones or to nobody without
+a gap. If that fails the choice is kept and the tray says to
+reconnect.
+
+**The figures**, and where each comes from:
+
+| Line | From |
+|---|---|
+| Asked how, and whom | what the adapter was given |
+| Port 53 | the kill switch's rules as built: shut everywhere, or open to the plain servers only, through the VPN |
+| Resolver reached in | a TCP connection to the resolver through the tunnel (port 443 or 53), timed at each sample: one trip |
+| Names are found | Windows asked for a name the ordinary way, after connecting or changing |
+| Forged answers refused | Windows asked for `dnssec-failed.org`, which is signed wrongly on purpose: no answer means the resolver checks |
+
+**What is not there, and why**: how many lookups, how many answered
+from memory, how many different names. Windows' own client does the
+lookups and tells us none of that. It would take a resolver of our
+own, or listening to Windows' record of its DNS client's events, which
+needs to be tried elevated before it is trusted in a SYSTEM service.
+Either would put every name looked up in the service's hands: to be
+counted, never kept or written down.
+
+Tests: service 58, set-up 4, command line 9, tray 10; the six
+addresses answered. Service 1,156,608 bytes (14 KB more, 5.8 of it the
+longer list), tray 514,048, command line 326,144. Imports as recorded;
+the strings check named the five new names (the three resolvers'
+addresses, `dnssec-failed.org`), which are recorded. **Built, not
+installed. The menu has not been seen: it was not drawn in a test as
+the map was.**

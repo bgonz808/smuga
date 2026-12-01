@@ -19,8 +19,14 @@ and not merely convenient: the tunnel comes up only with the holder of
 that key, so a built-in server is vouched for by the program itself,
 as far as the program is what we built.
 
-Which servers. Two in each of 24 cities far from one another, so that
-some are near wherever the computer is. In a city, servers made
+Which servers. One in every city where Nord has machines, so that a
+search by timing made before any connection can find the city that is
+really nearest, and not the nearest of a few (owner, 2026-11-30: the
+first list had 24 cities, Los Angeles among them and San Francisco
+not, and a search from beside San Francisco found Los Angeles). A
+second in each of 24 cities far from one another, for the first
+connection: some city is then near with a server to spare. In a city,
+servers made
 between three months and a year ago come first: comparing Nord's list
 of 2026-11-22 with that of 2026-11-30, 2.3% of those had gone, against
 4.4% of older ones (the README has the table). Older is not safer
@@ -117,16 +123,17 @@ def choose(servers: list[dict]) -> list[dict]:
         by_city.setdefault(s["city"], []).append(s)
     # Cities far from one another: the one with most servers, then each
     # time the one farthest from all chosen so far.
-    chosen = [max(by_city, key=lambda c: (len(by_city[c]), -c))]
-    while len(chosen) < min(CITIES, len(by_city)):
-        chosen.append(max((c for c in by_city if c not in chosen), key=lambda c: (min(km(by_city[c][0]["at"], by_city[o][0]["at"]) for o in chosen), -c)))
+    spread = [max(by_city, key=lambda c: (len(by_city[c]), -c))]
+    while len(spread) < min(CITIES, len(by_city)):
+        spread.append(max((c for c in by_city if c not in spread), key=lambda c: (min(km(by_city[c][0]["at"], by_city[o][0]["at"]) for o in spread), -c)))
     out = []
-    for city in chosen:
+    # Those first, then every other city, by Nord's number.
+    for city in spread + sorted(c for c in by_city if c not in spread):
         # Three months to a year old first; then by Nord's number.
         # Age counts before network: a server of the right age on the
         # same network as the first is taken before an old one on another.
         picked: list[dict] = []
-        while len(picked) < min(PER_CITY, len(by_city[city])):
+        while len(picked) < min(PER_CITY if city in spread else 1, len(by_city[city])):
             rest = [s for s in by_city[city] if s not in picked]
             picked.append(min(rest, key=lambda s: (not 90 <= s["age"] <= 365, any(p["address"][:2] == s["address"][:2] for p in picked), s["id"])))
         out += picked

@@ -48,3 +48,75 @@ br143.nordvpn.com	187.15.85.1	Brazil, Sao Paulo	2026-07-14
 br144.nordvpn.com	187.15.85.21	Brazil, Sao Paulo	2026-07-14
 pt158.nordvpn.com	187.40.246.64	Portugal, Lisbon	2026-07-27
 pt159.nordvpn.com	187.40.246.79	Portugal, Lisbon	2026-07-27
+ae71.nordvpn.com	146.70.238.3	United Arab Emirates, Dubai	2026-10-16
+al133.nordvpn.com	187.15.130.27	Albania, Tirana	2026-07-16
+at145.nordvpn.com	146.70.81.195	Austria, Vienna	2026-07-10
+au1142.nordvpn.com	186.247.72.111	Australia, Adelaide	2026-02-24
+au977.nordvpn.com	187.13.19.144	Australia, Brisbane	2026-02-25
+au1019.nordvpn.com	187.15.118.1	Australia, Sydney	2026-07-14
+be280.nordvpn.com	187.13.23.22	Belgium, Brussels	2026-07-01
+bg81.nordvpn.com	187.15.105.28	Bulgaria, Sofia	2026-07-14
+ca2258.nordvpn.com	187.13.222.13	Canada, Montreal	2026-07-14
+ca2253.nordvpn.com	187.15.139.208	Canada, Toronto	2026-07-21
+ca2091.nordvpn.com	187.15.155.100	Canada, Vancouver	2026-07-28
+ch493.nordvpn.com	187.15.170.3	Switzerland, Zurich	2026-07-29
+cl49.nordvpn.com	187.15.83.61	Chile, Santiago	2026-07-22
+cy30.nordvpn.com	193.19.204.161	Cyprus, Nicosia	2022-04-19
+cz101.nordvpn.com	89.238.186.251	Czech Republic, Prague	2026-07-20
+de1550.nordvpn.com	187.13.8.100	Germany, Berlin	2026-07-27
+de1376.nordvpn.com	187.40.40.173	Germany, Frankfurt	2026-07-02
+de1535.nordvpn.com	187.40.53.100	Germany, Hamburg	2026-07-27
+dk237.nordvpn.com	146.70.80.187	Denmark, Copenhagen	2026-07-10
+ee74.nordvpn.com	187.15.123.100	Estonia, Tallinn	2026-07-23
+es281.nordvpn.com	186.247.191.110	Spain, Barcelona	2026-08-03
+es321.nordvpn.com	187.13.186.93	Spain, Madrid	2026-07-21
+fr1343.nordvpn.com	187.13.12.102	France, Bordeaux	2026-08-03
+fr1280.nordvpn.com	187.13.199.151	France, Marseille	2026-07-22
+fr1327.nordvpn.com	187.14.109.177	France, Paris	2026-07-22
+fr1293.nordvpn.com	187.15.115.66	France, Strasbourg	2026-07-22
+uk2432.nordvpn.com	188.212.154.38	United Kingdom, Edinburgh	2022-03-22
+uk2488.nordvpn.com	188.241.157.74	United Kingdom, Glasgow	2022-04-04
+uk3025.nordvpn.com	103.219.20.77	United Kingdom, Manchester	2026-03-16
+gr86.nordvpn.com	186.247.46.18	Greece, Athens	2026-05-20
+hr76.nordvpn.com	187.15.168.181	Croatia, Zagreb	2026-07-27
+hu77.nordvpn.com	187.13.28.1	Hungary, Budapest	2026-07-15
+ie238.nordvpn.com	187.40.36.1	Ireland, Dublin	2026-07-15
+il93.nordvpn.com	187.15.128.123	Israel, Tel Aviv	2026-07-24
+it526.nordvpn.com	187.13.214.243	Italy, Milan	2026-07-15
+it439.nordvpn.com	187.14.102.13	Italy, Palermo	2026-07-23
+it397.nordvpn.com	187.14.84.102	Italy, Rome	2026-08-03
+jp1208.nordvpn.com	187.14.63.100	Japan, Osaka	2026-07-23
+kr174.nordvpn.com	187.15.99.87	South Korea, Seoul	2026-08-04
+lt31.nordvpn.com	187.15.175.14	Lithuania, Vilnius	2026-08-11
+lv73.nordvpn.com	187.14.82.100	Latvia, Riga	2026-07-23
+my59.nordvpn.com	187.40.240.100	Malaysia, Kuala Lumpur	2026-07-30
+nl1259.nordvpn.com	186.247.163.20	Netherlands, Amsterdam	2026-07-10
+no164.nordvpn.com	95.174.66.83	Norway, Oslo	2026-07-13
+pl296.nordvpn.com	187.15.160.3	Poland, Warsaw	2026-07-16
+ro104.nordvpn.com	187.13.26.3	Romania, Bucharest	2026-07-29
+rs48.nordvpn.com	141.98.103.123	Serbia, Belgrade	2026-07-23
+se493.nordvpn.com	45.83.91.179	Sweden, Stockholm	2026-07-13
+sg683.nordvpn.com	187.15.103.130	Singapore, Singapore	2026-07-02
+si16.nordvpn.com	195.158.249.172	Slovenia, Ljubljana	2022-07-25
+sk60.nordvpn.com	187.13.16.3	Slovakia, Bratislava	2026-07-29
+tw214.nordvpn.com	187.15.122.100	Taiwan, Taipei	2026-07-23
+ua65.nordvpn.com	187.40.16.1	Ukraine, Kyiv	2026-08-20
+us13141.nordvpn.com	187.14.115.100	United States, Phoenix	2026-08-03
+us13478.nordvpn.com	187.14.93.17	United States, San Francisco	2026-07-21
+us12880.nordvpn.com	187.14.251.57	United States, Denver	2026-08-04
+us13331.nordvpn.com	186.247.182.105	United States, Atlanta	2026-07-21
+us13495.nordvpn.com	187.14.234.3	United States, Chicago	2026-07-21
+us13395.nordvpn.com	187.40.235.100	United States, Kansas City	2026-08-03
+us13677.nordvpn.com	187.15.107.120	United States, Saint Louis	2026-07-28
+us12809.nordvpn.com	186.247.38.15	United States, Buffalo	2026-06-11
+us12285.nordvpn.com	84.233.199.80	United States, New York	2025-12-04
+us12779.nordvpn.com	186.247.37.6	United States, Charlotte	2026-05-12
+us14211.nordvpn.com	187.14.116.50	United States, Pittsburgh	2026-07-23
+us14037.nordvpn.com	187.13.252.6	United States, Nashville	2026-07-20
+us13613.nordvpn.com	187.14.249.101	United States, Dallas	2026-08-03
+us13775.nordvpn.com	187.40.229.1	United States, Houston	2026-07-21
+us13797.nordvpn.com	187.13.203.25	United States, McAllen	2026-07-29
+us13703.nordvpn.com	187.14.87.100	United States, Salt Lake City	2026-07-23
+us12993.nordvpn.com	186.247.174.100	United States, Ashburn	2026-07-10
+us12938.nordvpn.com	187.15.89.153	United States, Seattle	2026-08-04
+lu130.nordvpn.com	187.13.184.6	Luxembourg, Luxembourg	2026-07-23

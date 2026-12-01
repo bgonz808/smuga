@@ -57,6 +57,11 @@ pub(crate) enum Request {
     /// Someone is looking at the figures: measure the tunnel's round trip
     /// now. The service does so at most every two seconds, whoever asks.
     Probe,
+    /// Change which DNS servers the tunnel's adapter is given: a word of
+    /// `DNS_CHOICES`. Refused unless the caller is an elevated
+    /// administrator, as Windows itself asks of whoever changes an
+    /// adapter's DNS servers.
+    Dns { choice: String },
     /// Say which of Nord's cities answers soonest from this network, as
     /// found by timing them (`service/src/locate.rs`). What comes of it
     /// shows in later statuses, as `located`. The caller names no
@@ -70,6 +75,68 @@ pub(crate) enum Request {
         #[serde(default)]
         list: bool,
     },
+}
+
+/// The DNS choices a request can name: the word, and what a menu calls
+/// it. What each word means in addresses is the service's alone
+/// (`service/src/dns.rs`): a client can name a choice, never a
+/// resolver. The first is Nord's own two, asked in the clear through
+/// the VPN; the others are asked over HTTPS and no other way.
+pub(crate) const DNS_CHOICES: [(&str, &str); 4] = [
+    ("nord", "Nord's own (not encrypted)"),
+    ("cloudflare", "Cloudflare, over HTTPS"),
+    ("quad9", "Quad9, over HTTPS (blocks known-bad names)"),
+    ("dnssb", "DNS.SB, over HTTPS"),
+];
+/// What the status says the choice is when an administrator has
+/// written a resolver into `data\options`: nothing a request can name.
+pub(crate) const DNS_CUSTOM: &str = "custom";
+
+/// How names are looked up, for the menu and `smuga dns`.
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+pub(crate) struct DnsStatus {
+    /// The choice in force: a word of `DNS_CHOICES`, or `DNS_CUSTOM`.
+    pub(crate) choice: String,
+    /// While a tunnel is up: how its adapter asks, in a few words.
+    pub(crate) asked: Option<String>,
+    /// How many servers port 53 is open to (none when asked over HTTPS).
+    pub(crate) plain_to: u8,
+    /// How long a connection to the resolver takes to open, through
+    /// the tunnel: one trip there and back.
+    pub(crate) resolver_ms: Option<u32>,
+    /// Whether Windows found a name when asked, since the tunnel came
+    /// up; None until it has been tried.
+    pub(crate) names_found: Option<bool>,
+    /// Whether a name whose DNSSEC signature is wrong on purpose was
+    /// refused: the resolver checks signatures. None until tried.
+    pub(crate) validates: Option<bool>,
+}
+
+impl DnsStatus {
+    /// What a menu or a prompt says of it, a line each. Always the
+    /// same lines while connected, so an open menu keeps its shape.
+    pub(crate) fn rows(&self, kill_switch_engaged: bool) -> Vec<String> {
+        let Some(asked) = &self.asked else { return vec!["Not connected: no names are asked through the VPN".to_owned()] };
+        let yes_no = |known: Option<bool>| match known {
+            Some(true) => "yes",
+            Some(false) => "no",
+            None => "not tried yet",
+        };
+        vec![
+            format!("Asked {}", tidy(asked, 60)),
+            match (kill_switch_engaged, self.plain_to) {
+                (false, _) => "Port 53: not shut (the kill switch is off)".to_owned(),
+                (true, 0) => "Port 53: shut everywhere".to_owned(),
+                (true, n) => format!("Port 53: open to those {n} only, through the VPN"),
+            },
+            match self.resolver_ms {
+                Some(ms) => format!("Resolver reached in {ms} ms"),
+                None => "Resolver not timed yet".to_owned(),
+            },
+            format!("Names are found: {}", yes_no(self.names_found)),
+            format!("Forged answers refused (DNSSEC): {}", yes_no(self.validates)),
+        ]
+    }
 }
 
 /// How far a `Locate` goes.
@@ -214,6 +281,9 @@ pub(crate) struct Status {
     /// of it: how the one who asked knows to look.
     #[serde(default)]
     pub(crate) locates: u64,
+    /// How names are looked up.
+    #[serde(default)]
+    pub(crate) dns: Option<DnsStatus>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

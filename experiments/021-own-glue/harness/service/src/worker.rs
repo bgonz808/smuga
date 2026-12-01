@@ -33,6 +33,9 @@ pub(crate) enum Command {
     Recover(bool),
     /// Measure the tunnel's round trip now (someone has the menu open).
     Probe,
+    /// Give the tunnel's adapter other DNS servers: a word of
+    /// `proto::DNS_CHOICES`, from an administrator.
+    Dns(String),
     /// Show, or find by timing, the city nearest this network; and
     /// whether Nord's list may first be fetched from our own address.
     Locate(crate::proto::Seek, bool),
@@ -60,6 +63,11 @@ pub(crate) struct Shared {
     pub(crate) stats: Option<crate::proto::Stats>,
     /// The search for the near city last made or shown.
     pub(crate) located: Option<crate::proto::Located>,
+    /// How names are looked up, as clients are told.
+    pub(crate) dns: crate::proto::DnsStatus,
+    /// The word chosen from the menu, as kept in `data\settings`. Not
+    /// always the choice in force: a line in `data\options` overrides.
+    pub(crate) dns_saved: String,
     /// How many `Locate` requests have been dealt with.
     pub(crate) locates: u64,
     /// Goes up with every change; watchers wait on `CHANGED` for it.
@@ -129,7 +137,7 @@ pub(crate) fn load_settings() -> (bool, bool) {
 
 fn save_settings(shared: &Arc<Mutex<Shared>>) {
     let Ok(s) = shared.lock() else { return };
-    let text = format!("kill_switch={}\nrecover={}\n", s.kill_switch as u8, s.recover as u8);
+    let text = format!("kill_switch={}\nrecover={}\ndns={}\n", s.kill_switch as u8, s.recover as u8, s.dns_saved);
     if let Err(e) = std::fs::write(settings_path(), text) {
         log::event("warning", &format!("settings not saved: {e}"));
     }
@@ -165,6 +173,8 @@ struct Session {
     /// The last echo through the tunnel, and Nord's load figure.
     ping: Option<u32>,
     load: Option<u32>,
+    /// How long a connection to the DNS server last took to open.
+    resolver_ms: Option<u32>,
     /// When an echo was last sent because a client asked.
     probed: Instant,
 }
@@ -388,6 +398,7 @@ fn sample(conn: u32, s: &mut Session, target: Option<&net::Target>) -> Option<(u
         }
     }
     let resolver = net::tunnel_round_trip(s.tunnel.dns.reached_at());
+    s.resolver_ms = resolver.map(|d| d.as_millis().min(u32::MAX as u128) as u32);
     if let Some(d) = resolver {
         history::note(Kind::ResolverConnect, d.as_millis(), suspect);
     }
@@ -679,6 +690,7 @@ fn connect(conn: u32, pick: &net::Pick, held: &mut Option<wfp::KillSwitch>, want
         unconfirmed: None,
         ping: None,
         load: Some(pick.load),
+        resolver_ms: None,
         probed: Instant::now(),
     })
 }
@@ -926,6 +938,86 @@ impl Worker {
         if self.shared.lock().is_ok_and(|sh| sh.stats != stats) {
             update(&self.shared, &|sh| sh.stats = stats.clone());
         }
+        // And how names are asked: what the adapter has, while there is one.
+        let (asked, plain_to, resolver_ms) = match self.session.as_ref() {
+            Some(s) => (Some(s.tunnel.dns.brief()), s.tunnel.dns.plain().len() as u8, s.resolver_ms),
+            None => (None, 0, None),
+        };
+        if self.shared.lock().is_ok_and(|sh| (&sh.dns.asked, sh.dns.plain_to, sh.dns.resolver_ms) != (&asked, plain_to, resolver_ms)) {
+            update(&self.shared, &|sh| {
+                // What was found out about one way of asking says
+                // nothing of another.
+                if sh.dns.asked != asked {
+                    (sh.dns.names_found, sh.dns.validates) = (None, None);
+                }
+                (sh.dns.asked, sh.dns.plain_to, sh.dns.resolver_ms) = (asked.clone(), plain_to, resolver_ms);
+                sh.dns.choice = crate::dns::word_in_force(&sh.dns_saved);
+            });
+        }
+    }
+
+    /// Ask Windows for a name, as any program would, and then for one
+    /// whose signature is wrong on purpose: are names found, and does
+    /// the resolver refuse a forged answer? For the menu; and when the
+    /// DNS server is one asked over HTTPS, where nothing falls back,
+    /// the tray says so if names are not found. On a thread of its
+    /// own, since finding out can take Windows a while.
+    fn check_names(&self, conn: u32) {
+        let Some(dns) = self.session.as_ref().map(|s| s.tunnel.dns.clone()) else { return };
+        let (shared, asked) = (self.shared.clone(), dns.brief());
+        std::thread::spawn(move || {
+            let found = crate::dns::names_are_found();
+            // Only a resolver that answers can be seen to refuse.
+            let validates = found.is_ok().then(crate::dns::forged_answers_refused);
+            match &found {
+                Ok(()) => log::event("dns", &format!("conn={conn} Windows finds names by {}; a name signed wrongly on purpose was {}", dns.told(), if validates == Some(true) { "refused: the resolver checks DNSSEC" } else { "answered: the resolver does not check DNSSEC" })),
+                Err(e) => log::event("warning", &format!("conn={conn} Windows does not find names by {}: {e:#}", dns.told())),
+            }
+            update(&shared, &|s| {
+                // Unless the adapter has been given something else meanwhile.
+                if s.dns.asked.as_deref() == Some(asked.as_str()) {
+                    (s.dns.names_found, s.dns.validates) = (Some(found.is_ok()), validates);
+                    if found.is_err() && dns.template.is_some() {
+                        s.notice = Some(format!("Names are not being found: {} does not answer through this server. Choose another under DNS in the menu.", dns.as_text().join(" and ")));
+                    }
+                }
+            });
+        });
+    }
+
+    /// An administrator chose other DNS servers. Kept for every
+    /// connection from now on; and if a tunnel is up, its adapter is
+    /// given them at once and the kill switch's rules are replaced to
+    /// match (port 53 opened to them, or to nobody), in one step.
+    fn change_dns(&mut self, word: &str) {
+        if crate::net::setting("dns_over_https").is_some() {
+            log::event("user", &format!("DNS choice '{word}' not taken: data\\options has a dns_over_https line, which overrides the menu"));
+            update(&self.shared, &|s| s.notice = Some("DNS is set by a dns_over_https line in data\\options, which an administrator wrote. Remove that line to choose here.".to_owned()));
+            return;
+        }
+        let Some(choice) = crate::dns::named(word) else { return };
+        log::event("user", &format!("DNS: {} ({word})", choice.told()));
+        let word = word.to_owned();
+        update(&self.shared, &|s| {
+            s.dns_saved = word.clone();
+            s.dns.choice = word.clone();
+        });
+        save_settings(&self.shared);
+        let Some(s) = self.session.as_mut() else { return };
+        let changed = s.tunnel.give_dns(choice).and_then(|()| match s.kill_switch.as_mut() {
+            Some(ks) => ks.rebuild(&engage_policy(&s.tunnel, s.station)).map(|()| ks.filters),
+            None => Ok(0),
+        });
+        s.resolver_ms = None;
+        match changed {
+            Ok(filters) => log::event("dns", &format!("{} set on the tunnel's adapter{}", s.tunnel.dns.told(), if filters > 0 { format!("; kill switch replaced to match, {filters} filters") } else { String::new() })),
+            Err(e) => {
+                log::event("warning", &format!("the tunnel's DNS servers could not be changed: {e:#}"));
+                update(&self.shared, &|s| s.notice = Some("The DNS servers could not be changed on this connection. The choice is kept: Disconnect and connect again to use it.".to_owned()));
+            }
+        }
+        self.publish_figures();
+        self.check_names(self.conn);
     }
 
     /// When the next timed job is due. Each entry here has its twin in a
@@ -1049,6 +1141,7 @@ impl Worker {
                 }
                 return After::Skip;
             }
+            Command::Dns(word) => self.change_dns(&word),
             Command::Locate(how, list) => {
                 self.locate(how, list);
                 update(&self.shared, &|s| s.locates += 1);
@@ -1482,7 +1575,7 @@ impl Worker {
             return decline("Timing found no city from this network: either nothing answered, or something on the network answered in the servers' place. The log has the detail.");
         }
         if !crate::store::have_nords() {
-            decline("Timed among the cities built into this program only: there is no copy of Nord's whole list yet. It comes through the VPN after a first connection; or `smuga locate --fetch-list`, from an administrator's prompt, fetches it now from this network, which shows this network the name of Nord's API.");
+            decline("Timed with the servers built into this program, one for each city Nord had machines in when it was made: there is no copy of Nord's own list yet. It comes through the VPN after a first connection; or `smuga locate --fetch-list`, from an administrator's prompt, fetches it now from this network, which shows this network the name of Nord's API.");
         }
     }
 
@@ -1494,18 +1587,10 @@ impl Worker {
         };
         net::lookups_work(true);
         net::remember_server(target, pick);
-        // Asked over HTTPS, the DNS server is one we did not choose and
-        // nothing falls back: say so if names are not found. On a thread
-        // of its own, since finding that out can take Windows a while.
-        if let Some(dns) = self.session.as_ref().map(|s| s.tunnel.dns.clone()).filter(|dns| dns.template.is_some() && !switching) {
-            let shared = self.shared.clone();
-            std::thread::spawn(move || match crate::dns::names_are_found() {
-                Ok(()) => log::event("dns", &format!("conn={conn} Windows finds names by {}", dns.told())),
-                Err(e) => {
-                    log::event("warning", &format!("conn={conn} Windows does not find names by {}: {e:#}", dns.told()));
-                    update(&shared, &|s| s.notice = Some(format!("Names are not being found: {} does not answer through this server. Check dns_over_https in data\\options, or remove that line to use Nord's DNS servers.", dns.servers.iter().map(|s| s.to_string()).collect::<Vec<_>>().join(" and "))));
-                }
-            });
+        // What the adapter was given, then whether names are found by it.
+        self.publish_figures();
+        if !switching {
+            self.check_names(conn);
         }
         if let Some(i) = self.intent.as_mut() {
             i.pending = false;
