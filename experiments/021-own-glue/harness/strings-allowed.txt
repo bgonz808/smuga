@@ -1,0 +1,16 @@
+smuga-service.exe	host api.nordvpn.com
+smuga-service.exe	host dns-messagecloudflare-dns.com
+smuga-service.exe	host dns-querydns.google
+smuga-service.exe	host index.crates.io
+smuga-service.exe	host resolvedns.quad9.netdoh.dns.sbdns.adguard-dns.comdns.mullvad.netdns.alidns.com
+smuga-service.exe	ipv4 127.0.0.1
+smuga-service.exe	ipv4 128.0.0.0
+smuga-service.exe	url https://docs.rs/getrandom#nodejs-es-module-support
+smuga-service.exe	url https://name/path
+smuga-setup.exe	host index.crates.io
+smuga-tray.exe	host api-addressesapi.nordvpn.com
+smuga-tray.exe	host dns-messagecloudflare-dns.com
+smuga-tray.exe	host dns-querydns.google
+smuga-tray.exe	host index.crates.io
+smuga-tray.exe	host resolvedns.quad9.netdoh.dns.sbdns.adguard-dns.comdns.mullvad.netdns.alidns.com
+smuga.exe	host index.crates.io

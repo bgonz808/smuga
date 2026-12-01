@@ -4012,3 +4012,57 @@ byte for byte the built ones, the service is running, the tray is
 running, and the new command-line program reads the new service's
 status ("Not connected"). Nothing else was run: no connection, no
 search, and the administrators' log was not read.
+
+## What the programs say in plain text: looked at, and a check for it (2026-11-30)
+
+The owner asked whether the strings of the programs should ever be
+audited. They had not been. `scripts/strings.py`, in the manner of
+`imports.py`:
+
+    python -I -B scripts/strings.py check built/winhttp/smuga-service.exe built/winhttp/smuga-tray.exe built/winhttp/smuga-setup.exe built/winhttp/smuga.exe harness/strings-allowed.txt
+
+- **Must not be there**, whatever the recorded list says: the name of
+  the account that built it, a path into a user's folders, an e-mail
+  address (a library's own published one apart), a private key in
+  text, a private, tailnet or link-local address. **None found** in
+  the four programs as installed (`27cfb0b`).
+- **Recorded, and compared** (`harness/strings-allowed.txt`, 16 lines):
+  every host name, web address and IPv4 address written out. They
+  are: `api.nordvpn.com`; the seven resolvers' names; `127.0.0.1` and
+  `128.0.0.0` (the second half of the two routes); `index.crates.io`,
+  which is in the shortened source paths kept for panic messages
+  (`cargo\registry\src\index.crates.io-...\tokio-1.54.1\...`: they
+  name each library and its version, and the compiler's date); a
+  `docs.rs` address in a library's error text; and `https://name/path`
+  from our own message about `dns_over_https`.
+- A program's texts lie end to end, so names are found run together
+  (`dns-messagecloudflare-dns.com`) and are recorded as found.
+- **What it cannot see**: an address kept as four bytes and not as
+  text. All of ours are: the resolvers', Nord's two, the API's two.
+  Those are in the source (`shared/http.rs`, `net.rs`), not in this
+  list.
+
+One false alarm on the way, worth knowing: the `strings` on this
+computer's path is Sysinternals', and given an option it does not know
+it prints its own usage, with its own full path under the user's
+folder. That line was the tool's, not the programs'.
+
+### How long Nord's servers last (for the question of building some in)
+
+From Nord's public list today, the 4,631 ordinary servers that are
+where they say, by the date each was made (`created_at`; whether an
+address or a key outlives that record is not known):
+
+| Older than | Share |
+|---|---|
+| 30 days | 99% |
+| 90 days | 98% |
+| 180 days | 22% |
+| 1 year | 18% |
+| 3 years | 10% |
+
+Half were made within 124 days; three quarters within 140. In 75 of
+the 96 cities even the oldest server is under a year old; 21 cities
+have one older. So a list built into the program would be mostly dead
+in half a year unless it is picked from the servers that have already
+lasted years, and remade at each release. Nothing is built in.
