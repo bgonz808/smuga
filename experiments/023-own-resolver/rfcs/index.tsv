@@ -1,453 +1,453 @@
-8	UNKNOWN	1969				ARPA Network Functional Specifications
-46	UNKNOWN	1970				ARPA Network protocol notes
-155	UNKNOWN	1971		168		ARPA Network mailing lists
-168	UNKNOWN	1971		211		ARPA Network mailing lists
-211	UNKNOWN	1971		300		ARPA Network Mailing Lists
-300	UNKNOWN	1972		303		ARPA Network mailing lists
-303	UNKNOWN	1972		329		ARPA Network mailing lists
-304	UNKNOWN	1972				Data Management System Proposal for the ARPA Network
-316	UNKNOWN	1972				ARPA Network Data Management Working Group
-329	UNKNOWN	1972		363		ARPA Network Mailing Lists
-356	UNKNOWN	1972				ARPA Network Control Center
-363	UNKNOWN	1972		402		ARPA Network mailing lists
-377	UNKNOWN	1972				Using TSO via ARPA Network Virtual Terminal
-382	UNKNOWN	1972				Mathematical Software on the ARPA Network
-384	UNKNOWN	1972				Official site idents for organizations in the ARPA Network
-389	UNKNOWN	1972		423		UCLA Campus Computing Network Liaison Staff for ARPA Network
-402	UNKNOWN	1972				ARPA Network Mailing Lists
-569	HISTORIC	1973				NETED: A Common Editor for the ARPA Network
-647	UNKNOWN	1974				Proposed protocol for connecting host computers to ARPA-like networks via front end processors
-724	UNKNOWN	1977		733		Proposed official standard for the format of ARPA Network messages
-733	UNKNOWN	1977		822		Standard for the format of ARPA network text messages
-756	UNKNOWN	1979				NIC name server - a datagram-based information utility
-822	INTERNET STANDARD	1982		2822	1123,1138,1148,1327,2156	STANDARD FOR THE FORMAT OF ARPA INTERNET TEXT MESSAGES
-823	HISTORIC	1982				DARPA Internet gateway
-881	UNKNOWN	1983			897	Domain names plan and schedule
-882	UNKNOWN	1983		1034,1035	973	Domain names: Concepts and facilities
-883	UNKNOWN	1983		1034,1035	973	Domain names: Implementation specification
-897	UNKNOWN	1984			921	Domain name system implementation schedule
-901	UNKNOWN	1984		924		Official ARPA-Internet protocols
-902	UNKNOWN	1984				ARPA Internet Protocol policy
-921	UNKNOWN	1984				Domain name system implementation schedule - revised
-924	UNKNOWN	1984		944		Official ARPA-Internet protocols for connecting personal computers to the Internet
-944	UNKNOWN	1985		961		Official ARPA-Internet protocols
-953	HISTORIC	1985				Hostname Server
-961	UNKNOWN	1985		991		Official ARPA-Internet protocols
-991	UNKNOWN	1986		1011		Official ARPA-Internet protocols
-1034	INTERNET STANDARD	1987			1101,1183,1348,1876,1982,2065,2181,2308,2535,4033,4034,4035,4343,4592,5936,8020,8482,8767,9471	Domain names - concepts and facilities
-1035	INTERNET STANDARD	1987			1101,1183,1348,1876,1982,1995,1996,2065,2136,2137,2181,2308,2535,2673,2845,3425,3658,4033,4034,4035,4343,5936,5966,6604,7766,8482,8490,8767,9619	Domain names - implementation and specification
-1101	UNKNOWN	1989				DNS encoding of network names and other types
-1183	EXPERIMENTAL	1990			5395,5864,6195,6895	New DNS RR Definitions
-1348	EXPERIMENTAL	1992		1637		DNS NSAP RRs
-1383	EXPERIMENTAL	1992				An Experiment in DNS Based IP Routing
-1401	INFORMATIONAL	1993				Correspondence between the IAB and DISA on the use of DNS
-1464	EXPERIMENTAL	1993				Using the Domain Name System To Store Arbitrary String Attributes
-1535	INFORMATIONAL	1993				A Security Problem and Proposed Correction With Widely Deployed DNS Software
-1536	INFORMATIONAL	1993	dns		9210	Common DNS Implementation Errors and Suggested Fixes
-1537	INFORMATIONAL	1993	dns	1912		Common DNS Data File Configuration Errors
-1591	INFORMATIONAL	1994				Domain Name System Structure and Delegation
-1611	HISTORIC	1994	dns			DNS Server MIB Extensions
-1612	HISTORIC	1994	dns			DNS Resolver MIB Extensions
-1637	EXPERIMENTAL	1994		1706		DNS NSAP Resource Records
-1664	EXPERIMENTAL	1994	x400ops	2163		Using the Internet DNS to Distribute RFC1327 Mail Address Mapping Tables
-1706	HISTORIC	1994			9121	DNS NSAP Resource Records
-1712	EXPERIMENTAL	1994				DNS Encoding of Geographical Location
-1713	INFORMATIONAL	1994				Tools for DNS debugging
-1788	HISTORIC	1995		6918		ICMP Domain Name Messages
-1794	INFORMATIONAL	1995	dns			DNS Support for Load Balancing
-1811	INFORMATIONAL	1995		1816		U.S. Government Internet Domain Names
-1816	INFORMATIONAL	1995		2146		U.S. Government Internet Domain Names
-1876	EXPERIMENTAL	1996				A Means for Expressing Location Information in the Domain Name System
-1877	INFORMATIONAL	1995				PPP Internet Protocol Control Protocol Extensions for Name Server Addresses
-1886	PROPOSED STANDARD	1995	ipngwg	3596	2874,3152	DNS Extensions to support IP version 6
-1912	INFORMATIONAL	1996				Common DNS Operational and Configuration Errors
-1982	PROPOSED STANDARD	1996	dnsind			Serial Number Arithmetic
-1995	PROPOSED STANDARD	1996	dnsind		9103	Incremental Zone Transfer in DNS
-1996	PROPOSED STANDARD	1996	dnsind			A Mechanism for Prompt Notification of Zone Changes (DNS NOTIFY)
-2010	INFORMATIONAL	1996		2870		Operational Criteria for Root Name Servers
-2052	EXPERIMENTAL	1996		2782		A DNS RR for specifying the location of services (DNS SRV)
-2065	PROPOSED STANDARD	1997	dnssec	2535		Domain Name System Security Extensions
-2136	PROPOSED STANDARD	1997	dnsind		3007,4033,4034,4035	Dynamic Updates in the Domain Name System (DNS UPDATE)
-2137	PROPOSED STANDARD	1997	dnssec	3007		Secure Domain Name System Dynamic Update
-2146	INFORMATIONAL	1997				U.S. Government Internet Domain Names
-2163	PROPOSED STANDARD	1998	mixer		3597	Using the Internet DNS to Distribute MIXER Conformant Global Address Mapping (MCGAM)
-2168	EXPERIMENTAL	1997	urn	3401,3402,3403,3404	2915	Resolution of Uniform Resource Identifiers using the Domain Name System
-2181	PROPOSED STANDARD	1997	dnsind		2535,4033,4034,4035,4343,5452,8767	Clarifications to the DNS Specification
-2182	BEST CURRENT PRACTICE	1997	dnsind			Selection and Operation of Secondary DNS Servers
-2219	BEST CURRENT PRACTICE	1997	ids			Use of DNS Aliases for Network Services
-2230	INFORMATIONAL	1997				Key Exchange Delegation Record for the DNS
-2240	INFORMATIONAL	1997		2352		A Legal Basis for Domain Name Allocation
-2242	PROPOSED STANDARD	1997	dhc			NetWare/IP Domain Name and Information
-2308	PROPOSED STANDARD	1998	dnsind		4033,4034,4035,6604,8020,8499,9499,9520	Negative Caching of DNS Queries (DNS NCACHE)
-2317	BEST CURRENT PRACTICE	1998	dnsind			Classless IN-ADDR.ARPA delegation
-2345	EXPERIMENTAL	1998				Domain Names and Company Name Retrieval
-2352	INFORMATIONAL	1998				A Convention For Using Legal Names as Domain Names
-2378	INFORMATIONAL	1998	ids			The CCSO Nameserver (Ph) Architecture
-2517	INFORMATIONAL	1999				Building Directories from DNS: Experiences from WWWSeeker
-2535	PROPOSED STANDARD	1999	dnssec	4033,4034,4035	2931,3007,3008,3090,3226,3445,3597,3655,3658,3755,3757,3845	Domain Name System Security Extensions
-2536	PROPOSED STANDARD	1999	dnssec		6944	DSA KEYs and SIGs in the Domain Name System (DNS)
-2537	PROPOSED STANDARD	1999	dnssec	3110		RSA/MD5 KEYs and SIGs in the Domain Name System (DNS)
-2538	PROPOSED STANDARD	1999	dnssec	4398		Storing Certificates in the Domain Name System (DNS)
-2539	PROPOSED STANDARD	1999	dnssec		6944	Storage of Diffie-Hellman Keys in the Domain Name System (DNS)
-2540	EXPERIMENTAL	1999	dnssec			Detached Domain Name System (DNS) Information
-2541	INFORMATIONAL	1999	dnssec	4641		DNS Security Operational Considerations
-2606	BEST CURRENT PRACTICE	1999	dnsind		6761	Reserved Top Level DNS Names
-2671	PROPOSED STANDARD	1999	dnsind	6891		Extension Mechanisms for DNS (EDNS0)
-2672	PROPOSED STANDARD	1999	dnsind	6672	4592,6604	Non-Terminal DNS Name Redirection
-2673	HISTORIC	1999	dnsind	6891	3363,3364	Binary Labels in the Domain Name System
-2694	INFORMATIONAL	1999	nat			DNS extensions to Network Address Translators (DNS_ALG)
-2776	HISTORIC	2000	mboned			Multicast-Scope Zone Announcement Protocol (MZAP)
-2782	PROPOSED STANDARD	2000	dnsext		6335,8553	A DNS RR for specifying the location of services (DNS SRV)
-2825	INFORMATIONAL	2000				A Tangled Web: Issues of I18N, Domain Names, and the Other Internet protocols
-2826	INFORMATIONAL	2000				IAB Technical Comment on the Unique DNS Root
-2845	PROPOSED STANDARD	2000	dnsext	8945	3645,4635,6895	Secret Key Transaction Authentication for DNS (TSIG)
-2870	BEST CURRENT PRACTICE	2000	dnsop	7720		Root Name Server Operational Requirements
-2874	HISTORIC	2000	ipngwg		3152,3226,3363,3364	DNS Extensions to Support IPv6 Address Aggregation and Renumbering
-2915	PROPOSED STANDARD	2000	urn	3401,3402,3403,3404		The Naming Authority Pointer (NAPTR) DNS Resource Record
-2916	PROPOSED STANDARD	2000	enum	3761		E.164 number and DNS
-2929	BEST CURRENT PRACTICE	2000	dnsext	5395		Domain Name System (DNS) IANA Considerations
-2930	PROPOSED STANDARD	2000	dnsext		6895	Secret Key Establishment for DNS (TKEY RR)
-2931	PROPOSED STANDARD	2000	dnsext			DNS Request and Transaction Signatures ( SIG(0)s )
-3007	PROPOSED STANDARD	2000	dnsext			Secure Domain Name System (DNS) Dynamic Update
-3008	PROPOSED STANDARD	2000	dnsext	4033,4034,4035	3658	Domain Name System Security (DNSSEC) Signing Authority
-3071	INFORMATIONAL	2001				Reflections on the DNS, RFC 1591, and Categories of Domains
-3090	PROPOSED STANDARD	2001	dnsext	4033,4034,4035	3658	DNS Security Extension Clarification on Zone Status
-3110	PROPOSED STANDARD	2001	dnsext		6944	RSA/SHA-1 SIGs and RSA KEYs in the Domain Name System (DNS)
-3123	EXPERIMENTAL	2001	dnsext			A DNS RR Type for Lists of Address Prefixes (APL RR)
-3130	INFORMATIONAL	2001				Notes from the State-Of-The-Technology: DNSSEC
-3152	BEST CURRENT PRACTICE	2001		3596		Delegation of IP6.ARPA
-3172	BEST CURRENT PRACTICE	2001			9120	Management Guidelines & Operational Requirements for the Address and Routing Parameter Area Domain ("arpa")
-3197	INFORMATIONAL	2001	dnsext			Applicability Statement for DNS MIB Extensions
-3225	PROPOSED STANDARD	2001	dnsext		4033,4034,4035	Indicating Resolver Support of DNSSEC
-3226	PROPOSED STANDARD	2001	dnsext		4033,4034,4035	DNSSEC and IPv6 A6 aware server/resolver message size requirements
-3258	INFORMATIONAL	2002	dnsop			Distributing Authoritative Name Servers via Shared Unicast Addresses
-3330	INFORMATIONAL	2002		5735		Special-Use IPv4 Addresses
-3363	INFORMATIONAL	2002	dnsext		6672	Representing Internet Protocol version 6 (IPv6) Addresses in the Domain Name System (DNS)
-3364	INFORMATIONAL	2002	dnsext			Tradeoffs in Domain Name System (DNS) Support for Internet Protocol version 6 (IPv6)
-3403	PROPOSED STANDARD	2002	urn			Dynamic Delegation Discovery System (DDDS) Part Three: The Domain Name System (DNS) Database
-3405	BEST CURRENT PRACTICE	2002	urn		8958	Dynamic Delegation Discovery System (DDDS) Part Five: URI.ARPA Assignment Procedures
-3425	PROPOSED STANDARD	2002	dnsext			Obsoleting IQUERY
-3445	PROPOSED STANDARD	2002	dnsext	4033,4034,4035		Limiting the Scope of the KEY Resource Record (RR)
-3467	INFORMATIONAL	2003	NON WORKING GROUP			Role of the Domain Name System (DNS)
-3482	INFORMATIONAL	2003	enum			Number Portability in the Global Switched Telephone Network (GSTN): An Overview
-3490	PROPOSED STANDARD	2003	idn	5890,5891		Internationalizing Domain Names in Applications (IDNA)
-3491	PROPOSED STANDARD	2003	idn	5891		Nameprep: A Stringprep Profile for Internationalized Domain Names (IDN)
-3492	PROPOSED STANDARD	2003	idn		5891	Punycode: A Bootstring encoding of Unicode for Internationalized Domain Names in Applications (IDNA)
-3596	INTERNET STANDARD	2003	dnsext			DNS Extensions to Support IP Version 6
-3597	PROPOSED STANDARD	2003	dnsext		4033,4034,4035,5395,6195,6895	Handling of Unknown DNS Resource Record (RR) Types
-3645	PROPOSED STANDARD	2003	dnsext			Generic Security Service Algorithm for Secret Key Transaction Authentication for DNS (GSS-TSIG)
-3646	PROPOSED STANDARD	2003	dhc			DNS Configuration options for Dynamic Host Configuration Protocol for IPv6 (DHCPv6)
-3655	PROPOSED STANDARD	2003	dnsext	4033,4034,4035		Redefinition of DNS Authenticated Data (AD) bit
-3658	PROPOSED STANDARD	2003	dnsext	4033,4034,4035	3755	Delegation Signer (DS) Resource Record (RR)
-3681	BEST CURRENT PRACTICE	2004	NON WORKING GROUP			Delegation of E.F.F.3.IP6.ARPA
-3731	PROPOSED STANDARD	2004	provreg	4931		Extensible Provisioning Protocol (EPP) Domain Name Mapping
-3743	INFORMATIONAL	2004				Joint Engineering Team (JET) Guidelines for Internationalized Domain Names (IDN) Registration and Administration for Chinese, Japanese, and Korean
-3755	PROPOSED STANDARD	2004	dnsext	4033,4034,4035	3757,3845	Legacy Resolver Compatibility for Delegation Signer (DS)
-3757	PROPOSED STANDARD	2004	dnsext	4033,4034,4035		Domain Name System KEY (DNSKEY) Resource Record (RR) Secure Entry Point (SEP) Flag
-3761	PROPOSED STANDARD	2004	enum	6116,6117		The E.164 to Uniform Resource Identifiers (URI) Dynamic Delegation Discovery System (DDDS) Application (ENUM)
-3762	PROPOSED STANDARD	2004	enum		6118	Telephone Number Mapping (ENUM) Service Registration for H.323
-3764	PROPOSED STANDARD	2004	enum		6118	enumservice registration for Session Initiation Protocol (SIP) Addresses-of-Record
-3832	EXPERIMENTAL	2004	NON WORKING GROUP		8553	Remote Service Discovery in the Service Location Protocol (SLP) via DNS SRV
-3833	INFORMATIONAL	2004	dnsext			Threat Analysis of the Domain Name System (DNS)
-3845	PROPOSED STANDARD	2004	dnsext	4033,4034,4035		DNS Security (DNSSEC) NextSECure (NSEC) RDATA Format
-3901	BEST CURRENT PRACTICE	2004	dnsop	10001		DNS IPv6 Transport Operational Guidelines
-3927	PROPOSED STANDARD	2005	zeroconf			Dynamic Configuration of IPv4 Link-Local Addresses
-3953	PROPOSED STANDARD	2005	enum		6118	Telephone Number Mapping (ENUM) Service Registration for Presence Services
-3958	PROPOSED STANDARD	2005	NON WORKING GROUP		8553	Domain-Based Application Service Location Using SRV RRs and the Dynamic Delegation Discovery Service (DDDS)
-4002	PROPOSED STANDARD	2005	enum		6118	IANA Registration for Enumservice 'web' and 'ft'
-4018	PROPOSED STANDARD	2005	ips		7146	Finding Internet Small Computer Systems Interface (iSCSI) Targets and Name Servers by Using Service Location Protocol version 2 (SLPv2)
-4025	PROPOSED STANDARD	2005	ipseckey			A Method for Storing IPsec Keying Material in DNS
-4027	INFORMATIONAL	2005	NON WORKING GROUP			Domain Name System Media Types
-4033	PROPOSED STANDARD	2005	dnsext		6014,6840	DNS Security Introduction and Requirements
-4034	PROPOSED STANDARD	2005	dnsext		4470,6014,6840,6944,9077,9824,9905	Resource Records for the DNS Security Extensions
-4035	PROPOSED STANDARD	2005	dnsext		4470,6014,6840,8198,9077,9520,9824	Protocol Modifications for the DNS Security Extensions
-4074	INFORMATIONAL	2005	dnsop			Common Misbehavior Against DNS Queries for IPv6 Addresses
-4114	PROPOSED STANDARD	2005	enum			E.164 Number Mapping for the Extensible Provisioning Protocol (EPP)
-4183	INFORMATIONAL	2005				A Suggested Scheme for DNS Resolution of Networks and Gateways
-4185	INFORMATIONAL	2005				National and Local Characters for DNS Top Level Domain (TLD) Names
-4255	PROPOSED STANDARD	2006	secsh			Using DNS to Securely Publish Secure Shell (SSH) Key Fingerprints
-4290	INFORMATIONAL	2005				Suggested Practices for Registration of Internationalized Domain Names (IDN)
-4310	PROPOSED STANDARD	2005	NON WORKING GROUP	5910		Domain Name System (DNS) Security Extensions Mapping for the Extensible Provisioning Protocol (EPP)
-4339	INFORMATIONAL	2006	dnsop			IPv6 Host Configuration of DNS Server Information Approaches
-4343	PROPOSED STANDARD	2006	dnsext		5890	Domain Name System (DNS) Case Insensitivity Clarification
-4355	PROPOSED STANDARD	2006	enum		6118	IANA Registration for Enumservices email, fax, mms, ems, and sms
-4367	INFORMATIONAL	2006				What's in a Name: False Assumptions about DNS Names
-4398	PROPOSED STANDARD	2006	dnsext		6944	Storing Certificates in the Domain Name System (DNS)
-4414	PROPOSED STANDARD	2006	enum			An ENUM Registry Type for the Internet Registry Information Service (IRIS)
-4415	PROPOSED STANDARD	2006	enum		6118	IANA Registration for Enumservice Voice
-4431	HISTORIC	2006	NON WORKING GROUP			The DNSSEC Lookaside Validation (DLV) DNS Resource Record
-4438	PROPOSED STANDARD	2006	imss			Fibre-Channel Name Server MIB
-4470	PROPOSED STANDARD	2006	dnsext			Minimally Covering NSEC Records and DNSSEC On-line Signing
-4471	EXPERIMENTAL	2006	dnsext			Derivation of DNS Name Predecessor and Successor
-4472	INFORMATIONAL	2006	dnsop			Operational Considerations and Issues with IPv6 DNS
-4501	PROPOSED STANDARD	2006	NON WORKING GROUP			Domain Name System Uniform Resource Identifiers
-4509	PROPOSED STANDARD	2006	dnsext			Use of SHA-256 in DNSSEC Delegation Signer (DS) Resource Records (RRs)
-4592	PROPOSED STANDARD	2006	dnsext			The Role of Wildcards in the Domain Name System
-4635	PROPOSED STANDARD	2006	dnsext	8945		HMAC SHA (Hashed Message Authentication Code, Secure Hash Algorithm) TSIG Algorithm Identifiers
-4641	INFORMATIONAL	2006	dnsop	6781		DNSSEC Operational Practices
-4690	INFORMATIONAL	2006				Review and Recommendations for Internationalized Domain Names (IDNs)
-4697	BEST CURRENT PRACTICE	2006	dnsop		9520	Observed DNS Resolution Misbehavior
-4701	PROPOSED STANDARD	2006	dnsext		5494	A DNS Resource Record (RR) for Encoding Dynamic Host Configuration Protocol (DHCP) Information (DHCID RR)
-4702	PROPOSED STANDARD	2006	dhc			The Dynamic Host Configuration Protocol (DHCP) Client Fully Qualified Domain Name (FQDN) Option
-4703	PROPOSED STANDARD	2006	dhc			Resolution of Fully Qualified Domain Name (FQDN) Conflicts among Dynamic Host Configuration Protocol (DHCP) Clients
-4704	PROPOSED STANDARD	2006	dhc			The Dynamic Host Configuration Protocol for IPv6 (DHCPv6) Client Fully Qualified Domain Name (FQDN) Option
-4713	INFORMATIONAL	2006				Registration and Administration Recommendations for Chinese Domain Names
-4725	INFORMATIONAL	2006	enum			ENUM Validation Architecture
-4769	PROPOSED STANDARD	2006	enum		6118	IANA Registration for an Enumservice Containing Public Switched Telephone Network (PSTN) Signaling Information
-4795	INFORMATIONAL	2007	dnsext			Link-local Multicast Name Resolution (LLMNR)
-4870	HISTORIC	2007	NON WORKING GROUP	4871		Domain-Based Email Authentication Using Public Keys Advertised in the DNS (DomainKeys)
-4892	INFORMATIONAL	2007	dnsop			Requirements for a Mechanism Identifying a Name Server Instance
-4931	DRAFT STANDARD	2007	NON WORKING GROUP	5731		Extensible Provisioning Protocol (EPP) Domain Name Mapping
-4936	PROPOSED STANDARD	2007	imss			Fibre Channel Zone Server MIB
-4955	PROPOSED STANDARD	2007	dnsext			DNS Security (DNSSEC) Experiments
-4956	EXPERIMENTAL	2007	dnsext			DNS Security (DNSSEC) Opt-In
-4969	PROPOSED STANDARD	2007	enum		6118	IANA Registration for vCard Enumservice
-4979	PROPOSED STANDARD	2007	enum		6118	IANA Registration for Enumservice 'XMPP'
-4986	INFORMATIONAL	2007	dnsext			Requirements Related to DNS Security (DNSSEC) Trust Anchor Rollover
-5001	PROPOSED STANDARD	2007	dnsext			DNS Name Server Identifier (NSID) Option
-5006	EXPERIMENTAL	2007	NON WORKING GROUP	6106		IPv6 Router Advertisement Option for DNS Configuration
-5011	INTERNET STANDARD	2007	dnsext			Automated Updates of DNS Security (DNSSEC) Trust Anchors
-5028	PROPOSED STANDARD	2007	enum		6118	A Telephone Number Mapping (ENUM) Service Registration for Instant Messaging (IM) Services
-5067	INFORMATIONAL	2007	enum			Infrastructure ENUM Requirements
-5074	HISTORIC	2007	NON WORKING GROUP			DNSSEC Lookaside Validation (DLV)
-5076	PROPOSED STANDARD	2007	enum			ENUM Validation Information Mapping for the Extensible Provisioning Protocol
-5105	PROPOSED STANDARD	2007	enum			ENUM Validation Token Format Definition
-5155	PROPOSED STANDARD	2008	dnsext		6840,6944,9077,9157,9276,9905	DNS Security (DNSSEC) Hashed Authenticated Denial of Existence
-5156	INFORMATIONAL	2008	v6ops	6890		Special-Use IPv6 Addresses
-5158	INFORMATIONAL	2008	NON WORKING GROUP		8996	6to4 Reverse DNS Delegation Specification
-5205	EXPERIMENTAL	2008	hip	8005		Host Identity Protocol (HIP) Domain Name System (DNS) Extensions
-5278	PROPOSED STANDARD	2008	enum		6118	IANA Registration of Enumservices for Voice and Video Messaging
-5333	PROPOSED STANDARD	2009	enum		6118	IANA Registration of Enumservices for Internet Calendaring
-5346	INFORMATIONAL	2008	enum			Operational Requirements for ENUM-Based Softswitch Use
-5358	BEST CURRENT PRACTICE	2008	dnsop			Preventing Use of Recursive Nameservers in Reflector Attacks
-5395	BEST CURRENT PRACTICE	2008	dnsext	6195		Domain Name System (DNS) IANA Considerations
-5452	PROPOSED STANDARD	2009	dnsext			Measures for Making DNS More Resilient against Forged Answers
-5483	INFORMATIONAL	2009	enum			ENUM Implementation Issues and Experiences
-5507	INFORMATIONAL	2009				Design Choices When Expanding the DNS
-5509	PROPOSED STANDARD	2009	NON WORKING GROUP			Internet Assigned Numbers Authority (IANA) Registration of Instant Messaging and Presence DNS SRV RRs for the Session Initiation Protocol (SIP)
-5526	INFORMATIONAL	2009	enum			The E.164 to Uniform Resource Identifiers (URI) Dynamic Delegation Discovery System (DDDS) Application for Infrastructure ENUM
-5527	INFORMATIONAL	2009	enum			Combined User and Infrastructure ENUM in the e164.arpa Tree
-5625	BEST CURRENT PRACTICE	2009	dnsext			DNS Proxy Implementation Guidelines
-5679	PROPOSED STANDARD	2009	mipshop		8553	Locating IEEE 802.21 Mobility Services Using DNS
-5702	PROPOSED STANDARD	2009	dnsext		6944	Use of SHA-2 Algorithms with RSA in DNSKEY and RRSIG Resource Records for DNSSEC
-5731	INTERNET STANDARD	2009	NON WORKING GROUP			Extensible Provisioning Protocol (EPP) Domain Name Mapping
-5782	INFORMATIONAL	2010				DNS Blacklists and Whitelists
-5855	BEST CURRENT PRACTICE	2010	NON WORKING GROUP			Nameservers for IPv4 and IPv6 Reverse Zones
-5864	PROPOSED STANDARD	2010	NON WORKING GROUP		8553	DNS SRV Resource Records for AFS
-5890	PROPOSED STANDARD	2010	idnabis			Internationalized Domain Names for Applications (IDNA): Definitions and Document Framework
-5891	PROPOSED STANDARD	2010	idnabis			Internationalized Domain Names in Applications (IDNA): Protocol
-5892	PROPOSED STANDARD	2010	idnabis		8753	The Unicode Code Points and Internationalized Domain Names for Applications (IDNA)
-5893	PROPOSED STANDARD	2010	idnabis			Right-to-Left Scripts for Internationalized Domain Names for Applications (IDNA)
-5894	INFORMATIONAL	2010	idnabis			Internationalized Domain Names for Applications (IDNA): Background, Explanation, and Rationale
-5895	INFORMATIONAL	2010				Mapping Characters for Internationalized Domain Names in Applications (IDNA) 2008
-5910	PROPOSED STANDARD	2010	NON WORKING GROUP			Domain Name System (DNS) Security Extensions Mapping for the Extensible Provisioning Protocol (EPP)
-5933	HISTORIC	2010	dnsext		6944	Use of GOST Signature Algorithms in DNSKEY and RRSIG Resource Records for DNSSEC
-5936	PROPOSED STANDARD	2010	dnsext		9103	DNS Zone Transfer Protocol (AXFR)
-5966	PROPOSED STANDARD	2010	dnsext	7766		DNS Transport over TCP - Implementation Requirements
-5992	INFORMATIONAL	2010				Internationalized Domain Names Registration and Administration Guidelines for European Languages Using Cyrillic
-6014	PROPOSED STANDARD	2010	dnsext		9157	Cryptographic Algorithm Identifier Allocation for DNSSEC
-6055	INFORMATIONAL	2011				IAB Thoughts on Encodings for Internationalized Domain Names
-6106	PROPOSED STANDARD	2010	6man	8106		IPv6 Router Advertisement Options for DNS Configuration
-6116	PROPOSED STANDARD	2011	enum			The E.164 to Uniform Resource Identifiers (URI) Dynamic Delegation Discovery System (DDDS) Application (ENUM)
-6117	PROPOSED STANDARD	2011	enum			IANA Registration of Enumservices: Guide, Template, and IANA Considerations
-6118	PROPOSED STANDARD	2011	enum			Update of Legacy IANA Registrations of Enumservices
-6147	PROPOSED STANDARD	2011	behave			DNS64: DNS Extensions for Network Address Translation from IPv6 Clients to IPv4 Servers
-6154	PROPOSED STANDARD	2011	morg			IMAP LIST Extension for Special-Use Mailboxes
-6168	INFORMATIONAL	2011	dnsop			Requirements for Management of Name Servers for the DNS
-6195	BEST CURRENT PRACTICE	2011	dnsext	6895		Domain Name System (DNS) IANA Considerations
-6303	BEST CURRENT PRACTICE	2011	dnsop			Locally Served DNS Zones
-6304	INFORMATIONAL	2011	dnsop	7534		AS112 Nameserver Operations
-6305	INFORMATIONAL	2011	dnsop			I'm Being Attacked by PRISONER.IANA.ORG!
-6315	INFORMATIONAL	2011	enum			IANA Registration for Enumservice 'iax'
-6394	INFORMATIONAL	2011	dane			Use Cases and Requirements for DNS-Based Authentication of Named Entities (DANE)
-6440	PROPOSED STANDARD	2011	hokey			The EAP Re-authentication Protocol (ERP) Local Domain Name DHCPv6 Option
-6452	PROPOSED STANDARD	2011	appsawg			The Unicode Code Points and Internationalized Domain Names for Applications (IDNA) - Unicode 6.0
-6471	INFORMATIONAL	2012				Overview of Best Email DNS-Based List (DNSBL) Operational Practices
-6529	HISTORIC	2012				Host/Host Protocol for the ARPA Network
-6557	BEST CURRENT PRACTICE	2012	NON WORKING GROUP			Procedures for Maintaining the Time Zone Database
-6594	PROPOSED STANDARD	2012	NON WORKING GROUP			Use of the SHA-256 Algorithm with RSA, Digital Signature Algorithm (DSA), and Elliptic Curve DSA (ECDSA) in SSHFP Resource Records
-6604	PROPOSED STANDARD	2012	dnsext			xNAME RCODE and Status Bits Clarification
-6605	PROPOSED STANDARD	2012	dnsext			Elliptic Curve Digital Signature Algorithm (DSA) for DNSSEC
-6641	PROPOSED STANDARD	2012	nfsv4			Using DNS SRV to Specify a Global File Namespace with NFS Version 4
-6672	PROPOSED STANDARD	2012	dnsext			DNAME Redirection in the DNS
-6698	PROPOSED STANDARD	2012	dane		7218,7671,8749	The DNS-Based Authentication of Named Entities (DANE) Transport Layer Security (TLS) Protocol: TLSA
-6725	PROPOSED STANDARD	2012	dnsext			DNS Security (DNSSEC) DNSKEY Algorithm IANA Registry Updates
-6731	PROPOSED STANDARD	2012	mif			Improved Recursive DNS Server Selection for Multi-Interfaced Nodes
-6742	EXPERIMENTAL	2012				DNS Resource Records for the Identifier-Locator Network Protocol (ILNP)
-6761	PROPOSED STANDARD	2013	NON WORKING GROUP			Special-Use Domain Names
-6762	PROPOSED STANDARD	2013	NON WORKING GROUP			Multicast DNS
-6763	PROPOSED STANDARD	2013	NON WORKING GROUP		8553	DNS-Based Service Discovery
-6781	INFORMATIONAL	2012	dnsop			DNSSEC Operational Practices, Version 2
-6804	HISTORIC	2012				DISCOVER: Supporting Multicast DNS Queries
-6840	PROPOSED STANDARD	2013	dnsext		8749	Clarifications and Implementation Notes for DNS Security (DNSSEC)
-6841	INFORMATIONAL	2013	dnsop			A Framework for DNSSEC Policies and DNSSEC Practice Statements
-6844	PROPOSED STANDARD	2013	pkix	8659		DNS Certification Authority Authorization (CAA) Resource Record
-6874	PROPOSED STANDARD	2013	6man	9844		Representing IPv6 Zone Identifiers in Address Literals and Uniform Resource Identifiers
-6891	INTERNET STANDARD	2013	dnsext			Extension Mechanisms for DNS (EDNS(0))
-6895	BEST CURRENT PRACTICE	2013	dnsext			Domain Name System (DNS) IANA Considerations
-6912	INFORMATIONAL	2013				Principles for Unicode Code Point Inclusion in Labels in the DNS
-6927	INFORMATIONAL	2013				Variants in Second-Level Names Registered in Top-Level Domains
-6944	PROPOSED STANDARD	2013	dnsext	8624		Applicability Statement: DNS Security (DNSSEC) DNSKEY Algorithm Implementation Status
-6950	INFORMATIONAL	2013				Architectural Considerations on Application Features in the DNS
-6975	PROPOSED STANDARD	2013	dnsext			Signaling Cryptographic Algorithm Understanding in DNS Security Extensions (DNSSEC)
-7043	INFORMATIONAL	2013	NON WORKING GROUP			Resource Records for EUI-48 and EUI-64 Addresses in the DNS
-7085	INFORMATIONAL	2013				Top-Level Domains That Are Already Dotless
-7129	INFORMATIONAL	2014				Authenticated Denial of Existence in the DNS
-7216	PROPOSED STANDARD	2014	geopriv			Location Information Server (LIS) Discovery Using IP Addresses and Reverse DNS
-7218	PROPOSED STANDARD	2014	dane			Adding Acronyms to Simplify Conversations about DNS-Based Authentication of Named Entities (DANE)
-7314	EXPERIMENTAL	2014				Extension Mechanisms for DNS (EDNS) EXPIRE Option
-7344	PROPOSED STANDARD	2014	dnsop		8078,9615,9975	Automating DNSSEC Delegation Trust Maintenance
-7393	INFORMATIONAL	2014				Using the Port Control Protocol (PCP) to Update Dynamic DNS
-7477	PROPOSED STANDARD	2015	dnsop		9975	Child-to-Parent Synchronization in DNS
-7479	INFORMATIONAL	2015	NON WORKING GROUP			Using Ed25519 in SSHFP Resource Records
-7505	PROPOSED STANDARD	2015	appsawg			A "Null MX" No Service Resource Record for Domains That Accept No Mail
-7534	INFORMATIONAL	2015	dnsop			AS112 Nameserver Operations
-7535	INFORMATIONAL	2015	dnsop			AS112 Redirection Using DNAME
-7553	INFORMATIONAL	2015	NON WORKING GROUP			The Uniform Resource Identifier (URI) DNS Resource Record
-7558	INFORMATIONAL	2015	dnssd			Requirements for Scalable DNS-Based Service Discovery (DNS-SD) / Multicast DNS (mDNS) Extensions
-7583	INFORMATIONAL	2015	dnsop			DNSSEC Key Rollover Timing Considerations
-7626	INFORMATIONAL	2015	dprive	9076		DNS Privacy Considerations
-7646	INFORMATIONAL	2015	dnsop			Definition and Use of DNSSEC Negative Trust Anchors
-7671	PROPOSED STANDARD	2015	dane			The DNS-Based Authentication of Named Entities (DANE) Protocol: Updates and Operational Guidance
-7672	PROPOSED STANDARD	2015	dane			SMTP Security via Opportunistic DNS-Based Authentication of Named Entities (DANE) Transport Layer Security (TLS)
-7673	PROPOSED STANDARD	2015	dane			Using DNS-Based Authentication of Named Entities (DANE) TLSA Records with SRV Records
-7686	PROPOSED STANDARD	2015	dnsop			The ".onion" Special-Use Domain Name
-7706	INFORMATIONAL	2015	dnsop	8806		Decreasing Access Time to Root Servers by Running One on Loopback
-7712	PROPOSED STANDARD	2015	xmpp			Domain Name Associations (DNA) in the Extensible Messaging and Presence Protocol (XMPP)
-7719	INFORMATIONAL	2015	dnsop	8499		DNS Terminology
-7720	BEST CURRENT PRACTICE	2015	iab			DNS Root Name Service Protocol and Deployment Requirements
-7745	INFORMATIONAL	2016				XML Schemas for Reverse DNS Management
-7766	PROPOSED STANDARD	2016	dnsop		8490,9103	DNS Transport over TCP - Implementation Requirements
-7793	BEST CURRENT PRACTICE	2016	dnsop			Adding 100.64.0.0/10 Prefixes to the IPv4 Locally-Served DNS Zones Registry
-7808	PROPOSED STANDARD	2016	tzdist			Time Zone Data Distribution Service
-7816	EXPERIMENTAL	2016	dnsop	9156		DNS Query Name Minimisation to Improve Privacy
-7828	PROPOSED STANDARD	2016	dnsop			The edns-tcp-keepalive EDNS0 Option
-7830	PROPOSED STANDARD	2016	dprive			The EDNS(0) Padding Option
-7858	PROPOSED STANDARD	2016	dprive		8310	Specification for DNS over Transport Layer Security (TLS)
-7871	INFORMATIONAL	2016	dnsop			Client Subnet in DNS Queries
-7873	PROPOSED STANDARD	2016	dnsop		9018	Domain Name System (DNS) Cookies
-7901	EXPERIMENTAL	2016	dnsop			CHAIN Query Requests in DNS
-7929	EXPERIMENTAL	2016	dane			DNS-Based Authentication of Named Entities (DANE) Bindings for OpenPGP
-7958	INFORMATIONAL	2016		9718		DNSSEC Trust Anchor Publication for the Root Zone
-8000	PROPOSED STANDARD	2016	nfsv4			Requirements for NFSv4 Multi-Domain Namespace Deployment
-8005	PROPOSED STANDARD	2016	hip			Host Identity Protocol (HIP) Domain Name System (DNS) Extension
-8020	PROPOSED STANDARD	2016	dnsop			NXDOMAIN: There Really Is Nothing Underneath
-8027	BEST CURRENT PRACTICE	2016	dnsop			DNSSEC Roadblock Avoidance
-8078	PROPOSED STANDARD	2017	dnsop		9615	Managing DS Records from the Parent via CDS/CDNSKEY
-8080	PROPOSED STANDARD	2017	curdle			Edwards-Curve Digital Security Algorithm (EdDSA) for DNSSEC
-8094	EXPERIMENTAL	2017	dprive			DNS over Datagram Transport Layer Security (DTLS)
-8099	EXPERIMENTAL	2017	ospf			OSPF Topology-Transparent Zone
-8106	PROPOSED STANDARD	2017	6man			IPv6 Router Advertisement Options for DNS Configuration
-8109	BEST CURRENT PRACTICE	2017	dnsop	9609		Initializing a DNS Resolver with Priming Queries
-8128	INFORMATIONAL	2017				IETF Appointment Procedures for the ICANN Root Zone Evolution Review Committee
-8145	PROPOSED STANDARD	2017	dnsop		8553	Signaling Trust Anchor Knowledge in DNS Security Extensions (DNSSEC)
-8162	EXPERIMENTAL	2017	dane			Using Secure DNS to Associate Certificates with Domain Names for S/MIME
-8198	PROPOSED STANDARD	2017	dnsop		9077	Aggressive Use of DNSSEC-Validated Cache
-8222	INFORMATIONAL	2017	dnssd			Selecting Labels for Use with Conventional DNS and Other Resolution Systems in DNS-Based Service Discovery
-8244	INFORMATIONAL	2017	dnsop			Special-Use Domain Names Problem Statement
-8310	PROPOSED STANDARD	2018	dprive			Usage Profiles for DNS over TLS and DNS over DTLS
-8324	INFORMATIONAL	2018				DNS Privacy, Authorization, Special Uses, Encoding, Characters, Matching, and Root Structure: Time for Another Look?
-8375	PROPOSED STANDARD	2018	homenet			Special-Use Domain 'home.arpa.'
-8427	INFORMATIONAL	2018	NON WORKING GROUP			Representing DNS Messages in JSON
-8457	PROPOSED STANDARD	2018	extra			IMAP "$Important" Keyword and "\Important" Special-Use Attribute
-8467	EXPERIMENTAL	2018	dprive			Padding Policies for Extension Mechanisms for DNS (EDNS(0))
-8482	PROPOSED STANDARD	2019	dnsop			Providing Minimal-Sized Responses to DNS Queries That Have QTYPE=ANY
-8483	INFORMATIONAL	2018				Yeti DNS Testbed
-8484	PROPOSED STANDARD	2018	doh			DNS Queries over HTTPS (DoH)
-8490	PROPOSED STANDARD	2019	dnsop			DNS Stateful Operations
-8499	BEST CURRENT PRACTICE	2019	dnsop	9499		DNS Terminology
-8501	INFORMATIONAL	2018	dnsop			Reverse DNS in IPv6 for Internet Service Providers
-8509	PROPOSED STANDARD	2018	dnsop			A Root Key Trust Anchor Sentinel for DNSSEC
-8536	PROPOSED STANDARD	2019	NON WORKING GROUP	9636		The Time Zone Information Format (TZif)
-8552	BEST CURRENT PRACTICE	2019	dnsop			Scoped Interpretation of DNS Resource Records through "Underscored" Naming of Attribute Leaves
-8553	BEST CURRENT PRACTICE	2019	dnsop			DNS Attrleaf Changes: Fixing Specifications That Use Underscored Node Names
-8567	INFORMATIONAL	2019				Customer Management DNS Resource Records
-8579	PROPOSED STANDARD	2019	extra			Sieve Email Filtering: Delivering to Special-Use Mailboxes
-8598	PROPOSED STANDARD	2019	ipsecme			Split DNS Configuration for the Internet Key Exchange Protocol Version 2 (IKEv2)
-8618	PROPOSED STANDARD	2019	dnsop			Compacted-DNS (C-DNS): A Format for DNS Packet Capture
-8624	PROPOSED STANDARD	2019	dnsop	9904	9157	Algorithm Implementation Requirements and Usage Guidance for DNSSEC
-8659	PROPOSED STANDARD	2019	lamps			DNS Certification Authority Authorization (CAA) Resource Record
-8749	PROPOSED STANDARD	2020	dnsop			Moving DNSSEC Lookaside Validation (DLV) to Historic Status
-8753	PROPOSED STANDARD	2020	NON WORKING GROUP			Internationalized Domain Names for Applications (IDNA) Review for New Unicode Versions
-8764	INFORMATIONAL	2020				Apple's DNS Long-Lived Queries Protocol
-8765	PROPOSED STANDARD	2020	dnssd			DNS Push Notifications
-8766	PROPOSED STANDARD	2020	dnssd			Discovery Proxy for Multicast DNS-Based Service Discovery
-8767	PROPOSED STANDARD	2020	dnsop			Serving Stale Data to Improve DNS Resiliency
-8777	PROPOSED STANDARD	2020	mboned			DNS Reverse IP Automatic Multicast Tunneling (AMT) Discovery
-8801	PROPOSED STANDARD	2020	intarea			Discovering Provisioning Domain Names and Data
-8806	INFORMATIONAL	2020	dnsop			Running a Root Server Local to a Resolver
-8880	PROPOSED STANDARD	2020	NON WORKING GROUP			Special Use Domain Name 'ipv4only.arpa'
-8882	INFORMATIONAL	2020	dnssd			DNS-Based Service Discovery (DNS-SD) Privacy and Security Requirements
-8901	INFORMATIONAL	2020	dnsop			Multi-Signer DNSSEC Models
-8904	INFORMATIONAL	2020				DNS Whitelist (DNSWL) Email Authentication Method Extension
-8906	BEST CURRENT PRACTICE	2020	dnsop			A Common Operational Problem in DNS Servers: Failure to Communicate
-8914	PROPOSED STANDARD	2020	dnsop			Extended DNS Errors
-8932	BEST CURRENT PRACTICE	2020	dprive			Recommendations for DNS Privacy Service Operators
-8945	INTERNET STANDARD	2020	dnsop			Secret Key Transaction Authentication for DNS (TSIG)
-8958	BEST CURRENT PRACTICE	2020	NON WORKING GROUP			Updated Registration Rules for URI.ARPA
-8976	PROPOSED STANDARD	2021	dnsop			Message Digest for DNS Zones
-9018	PROPOSED STANDARD	2021	dnsop			Interoperable Domain Name System (DNS) Server Cookies
-9022	PROPOSED STANDARD	2021	regext			Domain Name Registration Data (DNRD) Objects Mapping
-9076	INFORMATIONAL	2021	dprive			DNS Privacy Considerations
-9077	PROPOSED STANDARD	2021	dnsop			NSEC and NSEC3: TTLs and Aggressive Use
-9095	INFORMATIONAL	2021				Extensible Provisioning Protocol (EPP) Domain Name Mapping Extension for Strict Bundling Registration
-9102	EXPERIMENTAL	2021				TLS DNSSEC Chain Extension
-9103	PROPOSED STANDARD	2021	dprive			DNS Zone Transfer over TLS
-9108	PROPOSED STANDARD	2021	dnsop			YANG Types for DNS Classes and Resource Record Types
-9120	INFORMATIONAL	2021				Nameservers for the Address and Routing Parameter Area ("arpa") Domain
-9156	PROPOSED STANDARD	2021	dnsop			DNS Query Name Minimisation to Improve Privacy
-9157	PROPOSED STANDARD	2021	dnsop		9904	Revised IANA Considerations for DNSSEC
-9199	INFORMATIONAL	2022				Considerations for Large Authoritative DNS Server Operators
-9210	BEST CURRENT PRACTICE	2022	dnsop			DNS Transport over TCP - Operational Requirements
-9230	EXPERIMENTAL	2022				Oblivious DNS over HTTPS
-9233	PROPOSED STANDARD	2022	NON WORKING GROUP			Internationalized Domain Names for Applications 2008 (IDNA2008) and Unicode 12.0.0
-9250	PROPOSED STANDARD	2022	dprive			DNS over Dedicated QUIC Connections
-9267	INFORMATIONAL	2022				Common Implementation Anti-Patterns Related to Domain Name System (DNS) Resource Record (RR) Processing
-9276	BEST CURRENT PRACTICE	2022	dnsop			Guidance for NSEC3 Parameter Settings
-9364	BEST CURRENT PRACTICE	2023	dnsop			DNS Security Extensions (DNSSEC)
-9432	PROPOSED STANDARD	2023	dnsop			DNS Catalog Zones
-9460	PROPOSED STANDARD	2023	dnsop			Service Binding and Parameter Specification via the DNS (SVCB and HTTPS Resource Records)
-9461	PROPOSED STANDARD	2023	add			Service Binding Mapping for DNS Servers
-9462	PROPOSED STANDARD	2023	add			Discovery of Designated Resolvers
-9463	PROPOSED STANDARD	2023	add			DHCP and Router Advertisement Options for the Discovery of Network-designated Resolvers (DNR)
-9464	PROPOSED STANDARD	2023	ipsecme			Internet Key Exchange Protocol Version 2 (IKEv2) Configuration for Encrypted DNS
-9471	PROPOSED STANDARD	2023	dnsop			DNS Glue Requirements in Referral Responses
-9476	PROPOSED STANDARD	2023	dnsop			The .alt Special-Use Top-Level Domain
-9499	BEST CURRENT PRACTICE	2024	dnsop			DNS Terminology
-9520	PROPOSED STANDARD	2023	dnsop			Negative Caching of DNS Resolution Failures
-9539	EXPERIMENTAL	2024	dprive			Unilateral Opportunistic Deployment of Encrypted Recursive-to-Authoritative DNS
-9540	PROPOSED STANDARD	2024	ohai			Discovery of Oblivious Services via Service Binding Records
-9558	INFORMATIONAL	2024				Use of GOST 2012 Signature Algorithms in DNSKEY and RRSIG Resource Records for DNSSEC
-9563	INFORMATIONAL	2024				SM2 Digital Signature Algorithm for DNSSEC
-9567	PROPOSED STANDARD	2024	dnsop			DNS Error Reporting
-9606	PROPOSED STANDARD	2024	add			DNS Resolver Information
-9609	BEST CURRENT PRACTICE	2025	dnsop			Initializing a DNS Resolver with Priming Queries
-9615	PROPOSED STANDARD	2024	dnsop			Automatic DNSSEC Bootstrapping Using Authenticated Signals from the Zone's Operator
-9619	PROPOSED STANDARD	2024	dnsop			In the DNS, QDCOUNT Is (Usually) One
-9636	PROPOSED STANDARD	2024	NON WORKING GROUP			The Time Zone Information Format (TZif)
-9660	PROPOSED STANDARD	2024	dnsop			The DNS Zone Version (ZONEVERSION) Option
-9664	PROPOSED STANDARD	2025	dnssd			An EDNS(0) Option to Negotiate Leases on DNS Updates
-9665	PROPOSED STANDARD	2025	dnssd			Service Registration Protocol for DNS-Based Service Discovery
-9704	PROPOSED STANDARD	2025	add			Establishing Local DNS Authority in Validated Split-Horizon Environments
-9715	INFORMATIONAL	2025	dnsop			IP Fragmentation Avoidance in DNS over UDP
-9718	INFORMATIONAL	2025	dnsop			DNSSEC Trust Anchor Publication for the Root Zone
-9726	BEST CURRENT PRACTICE	2025	opsawg			Operational Considerations for Use of DNS in Internet of Things (IoT) Devices
-9799	PROPOSED STANDARD	2025	acme			Automated Certificate Management Environment (ACME) Extensions for ".onion" Special-Use Domain Names
-9803	PROPOSED STANDARD	2025	regext			Extensible Provisioning Protocol (EPP) Mapping for DNS Time-to-Live (TTL) Values
-9824	PROPOSED STANDARD	2025	dnsop			Compact Denial of Existence in DNSSEC
-9844	PROPOSED STANDARD	2025	6man			Entering IPv6 Zone Identifiers in User Interfaces
-9848	PROPOSED STANDARD	2026	tls			Bootstrapping TLS Encrypted ClientHello with DNS Service Bindings
-9849	PROPOSED STANDARD	2026	tls			TLS Encrypted Client Hello
-9859	PROPOSED STANDARD	2025	dnsop			Generalized DNS Notifications
-9886	PROPOSED STANDARD	2025	drip			DRIP Entity Tags (DETs) in the Domain Name System
-9904	PROPOSED STANDARD	2025	dnsop			DNSSEC Cryptographic Algorithm Recommendation Update Process
-9905	PROPOSED STANDARD	2025	dnsop			Deprecating the Use of SHA-1 in DNSSEC Signature Algorithms
-9906	PROPOSED STANDARD	2025	dnsop			Deprecate Usage of ECC-GOST within DNSSEC
-9953	PROPOSED STANDARD	2026	core			DNS over CoAP (DoC)
-9965	PROPOSED STANDARD	2026	emu			The eap.arpa. Domain and Extensible Authentication Protocol (EAP) Provisioning
-9975	PROPOSED STANDARD	2026	dnsop			Clarifications on CDS/CDNSKEY and CSYNC Consistency
-10001	BEST CURRENT PRACTICE	2026	dnsop			Operational Guidelines for DNS Transport in Mixed IPv4/IPv6 Environments
-10023	INFORMATIONAL	2026	NON WORKING GROUP			The "_for-sale" Underscored and Globally Scoped DNS Node Name
-10026	BEST CURRENT PRACTICE	2026	dnsop			Operational Recommendations for DNSSEC Delegation Signer (DS) Automation
-10029	PROPOSED STANDARD	2026	dnssd			DNS Multiple QTYPEs
-10037	PROPOSED STANDARD	2026	regext			Registration Data Access Protocol (RDAP) Extension for DNS Time-to-Live (TTL) Values
+8	UNKNOWN	1969					ARPA Network Functional Specifications
+46	UNKNOWN	1970					ARPA Network protocol notes
+155	UNKNOWN	1971		168			ARPA Network mailing lists
+168	UNKNOWN	1971		211			ARPA Network mailing lists
+211	UNKNOWN	1971		300			ARPA Network Mailing Lists
+300	UNKNOWN	1972		303			ARPA Network mailing lists
+303	UNKNOWN	1972		329			ARPA Network mailing lists
+304	UNKNOWN	1972				yes	Data Management System Proposal for the ARPA Network
+316	UNKNOWN	1972					ARPA Network Data Management Working Group
+329	UNKNOWN	1972		363			ARPA Network Mailing Lists
+356	UNKNOWN	1972					ARPA Network Control Center
+363	UNKNOWN	1972		402			ARPA Network mailing lists
+377	UNKNOWN	1972					Using TSO via ARPA Network Virtual Terminal
+382	UNKNOWN	1972					Mathematical Software on the ARPA Network
+384	UNKNOWN	1972					Official site idents for organizations in the ARPA Network
+389	UNKNOWN	1972		423			UCLA Campus Computing Network Liaison Staff for ARPA Network
+402	UNKNOWN	1972					ARPA Network Mailing Lists
+569	HISTORIC	1973					NETED: A Common Editor for the ARPA Network
+647	UNKNOWN	1974					Proposed protocol for connecting host computers to ARPA-like networks via front end processors
+724	UNKNOWN	1977		733			Proposed official standard for the format of ARPA Network messages
+733	UNKNOWN	1977		822			Standard for the format of ARPA network text messages
+756	UNKNOWN	1979					NIC name server - a datagram-based information utility
+822	INTERNET STANDARD	1982		2822	1123,1138,1148,1327,2156	yes	STANDARD FOR THE FORMAT OF ARPA INTERNET TEXT MESSAGES
+823	HISTORIC	1982				yes	DARPA Internet gateway
+881	UNKNOWN	1983			897		Domain names plan and schedule
+882	UNKNOWN	1983		1034,1035	973	yes	Domain names: Concepts and facilities
+883	UNKNOWN	1983		1034,1035	973		Domain names: Implementation specification
+897	UNKNOWN	1984			921		Domain name system implementation schedule
+901	UNKNOWN	1984		924			Official ARPA-Internet protocols
+902	UNKNOWN	1984					ARPA Internet Protocol policy
+921	UNKNOWN	1984					Domain name system implementation schedule - revised
+924	UNKNOWN	1984		944			Official ARPA-Internet protocols for connecting personal computers to the Internet
+944	UNKNOWN	1985		961			Official ARPA-Internet protocols
+953	HISTORIC	1985					Hostname Server
+961	UNKNOWN	1985		991			Official ARPA-Internet protocols
+991	UNKNOWN	1986		1011			Official ARPA-Internet protocols
+1034	INTERNET STANDARD	1987			1101,1183,1348,1876,1982,2065,2181,2308,2535,4033,4034,4035,4343,4592,5936,8020,8482,8767,9471	yes	Domain names - concepts and facilities
+1035	INTERNET STANDARD	1987			1101,1183,1348,1876,1982,1995,1996,2065,2136,2137,2181,2308,2535,2673,2845,3425,3658,4033,4034,4035,4343,5936,5966,6604,7766,8482,8490,8767,9619	yes	Domain names - implementation and specification
+1101	UNKNOWN	1989					DNS encoding of network names and other types
+1183	EXPERIMENTAL	1990			5395,5864,6195,6895	yes	New DNS RR Definitions
+1348	EXPERIMENTAL	1992		1637			DNS NSAP RRs
+1383	EXPERIMENTAL	1992					An Experiment in DNS Based IP Routing
+1401	INFORMATIONAL	1993					Correspondence between the IAB and DISA on the use of DNS
+1464	EXPERIMENTAL	1993				yes	Using the Domain Name System To Store Arbitrary String Attributes
+1535	INFORMATIONAL	1993				yes	A Security Problem and Proposed Correction With Widely Deployed DNS Software
+1536	INFORMATIONAL	1993	dns		9210		Common DNS Implementation Errors and Suggested Fixes
+1537	INFORMATIONAL	1993	dns	1912			Common DNS Data File Configuration Errors
+1591	INFORMATIONAL	1994					Domain Name System Structure and Delegation
+1611	HISTORIC	1994	dns				DNS Server MIB Extensions
+1612	HISTORIC	1994	dns				DNS Resolver MIB Extensions
+1637	EXPERIMENTAL	1994		1706			DNS NSAP Resource Records
+1664	EXPERIMENTAL	1994	x400ops	2163			Using the Internet DNS to Distribute RFC1327 Mail Address Mapping Tables
+1706	HISTORIC	1994			9121		DNS NSAP Resource Records
+1712	EXPERIMENTAL	1994				yes	DNS Encoding of Geographical Location
+1713	INFORMATIONAL	1994					Tools for DNS debugging
+1788	HISTORIC	1995		6918			ICMP Domain Name Messages
+1794	INFORMATIONAL	1995	dns				DNS Support for Load Balancing
+1811	INFORMATIONAL	1995		1816			U.S. Government Internet Domain Names
+1816	INFORMATIONAL	1995		2146			U.S. Government Internet Domain Names
+1876	EXPERIMENTAL	1996					A Means for Expressing Location Information in the Domain Name System
+1877	INFORMATIONAL	1995					PPP Internet Protocol Control Protocol Extensions for Name Server Addresses
+1886	PROPOSED STANDARD	1995	ipngwg	3596	2874,3152		DNS Extensions to support IP version 6
+1912	INFORMATIONAL	1996				yes	Common DNS Operational and Configuration Errors
+1982	PROPOSED STANDARD	1996	dnsind				Serial Number Arithmetic
+1995	PROPOSED STANDARD	1996	dnsind		9103	yes	Incremental Zone Transfer in DNS
+1996	PROPOSED STANDARD	1996	dnsind				A Mechanism for Prompt Notification of Zone Changes (DNS NOTIFY)
+2010	INFORMATIONAL	1996		2870			Operational Criteria for Root Name Servers
+2052	EXPERIMENTAL	1996		2782			A DNS RR for specifying the location of services (DNS SRV)
+2065	PROPOSED STANDARD	1997	dnssec	2535			Domain Name System Security Extensions
+2136	PROPOSED STANDARD	1997	dnsind		3007,4033,4034,4035	yes	Dynamic Updates in the Domain Name System (DNS UPDATE)
+2137	PROPOSED STANDARD	1997	dnssec	3007			Secure Domain Name System Dynamic Update
+2146	INFORMATIONAL	1997					U.S. Government Internet Domain Names
+2163	PROPOSED STANDARD	1998	mixer		3597		Using the Internet DNS to Distribute MIXER Conformant Global Address Mapping (MCGAM)
+2168	EXPERIMENTAL	1997	urn	3401,3402,3403,3404	2915		Resolution of Uniform Resource Identifiers using the Domain Name System
+2181	PROPOSED STANDARD	1997	dnsind		2535,4033,4034,4035,4343,5452,8767		Clarifications to the DNS Specification
+2182	BEST CURRENT PRACTICE	1997	dnsind			yes	Selection and Operation of Secondary DNS Servers
+2219	BEST CURRENT PRACTICE	1997	ids				Use of DNS Aliases for Network Services
+2230	INFORMATIONAL	1997					Key Exchange Delegation Record for the DNS
+2240	INFORMATIONAL	1997		2352			A Legal Basis for Domain Name Allocation
+2242	PROPOSED STANDARD	1997	dhc				NetWare/IP Domain Name and Information
+2308	PROPOSED STANDARD	1998	dnsind		4033,4034,4035,6604,8020,8499,9499,9520	yes	Negative Caching of DNS Queries (DNS NCACHE)
+2317	BEST CURRENT PRACTICE	1998	dnsind			yes	Classless IN-ADDR.ARPA delegation
+2345	EXPERIMENTAL	1998					Domain Names and Company Name Retrieval
+2352	INFORMATIONAL	1998					A Convention For Using Legal Names as Domain Names
+2378	INFORMATIONAL	1998	ids				The CCSO Nameserver (Ph) Architecture
+2517	INFORMATIONAL	1999					Building Directories from DNS: Experiences from WWWSeeker
+2535	PROPOSED STANDARD	1999	dnssec	4033,4034,4035	2931,3007,3008,3090,3226,3445,3597,3655,3658,3755,3757,3845	yes	Domain Name System Security Extensions
+2536	PROPOSED STANDARD	1999	dnssec		6944		DSA KEYs and SIGs in the Domain Name System (DNS)
+2537	PROPOSED STANDARD	1999	dnssec	3110			RSA/MD5 KEYs and SIGs in the Domain Name System (DNS)
+2538	PROPOSED STANDARD	1999	dnssec	4398			Storing Certificates in the Domain Name System (DNS)
+2539	PROPOSED STANDARD	1999	dnssec		6944		Storage of Diffie-Hellman Keys in the Domain Name System (DNS)
+2540	EXPERIMENTAL	1999	dnssec				Detached Domain Name System (DNS) Information
+2541	INFORMATIONAL	1999	dnssec	4641			DNS Security Operational Considerations
+2606	BEST CURRENT PRACTICE	1999	dnsind		6761	yes	Reserved Top Level DNS Names
+2671	PROPOSED STANDARD	1999	dnsind	6891			Extension Mechanisms for DNS (EDNS0)
+2672	PROPOSED STANDARD	1999	dnsind	6672	4592,6604		Non-Terminal DNS Name Redirection
+2673	HISTORIC	1999	dnsind	6891	3363,3364	yes	Binary Labels in the Domain Name System
+2694	INFORMATIONAL	1999	nat			yes	DNS extensions to Network Address Translators (DNS_ALG)
+2776	HISTORIC	2000	mboned				Multicast-Scope Zone Announcement Protocol (MZAP)
+2782	PROPOSED STANDARD	2000	dnsext		6335,8553	yes	A DNS RR for specifying the location of services (DNS SRV)
+2825	INFORMATIONAL	2000				yes	A Tangled Web: Issues of I18N, Domain Names, and the Other Internet protocols
+2826	INFORMATIONAL	2000				yes	IAB Technical Comment on the Unique DNS Root
+2845	PROPOSED STANDARD	2000	dnsext	8945	3645,4635,6895		Secret Key Transaction Authentication for DNS (TSIG)
+2870	BEST CURRENT PRACTICE	2000	dnsop	7720			Root Name Server Operational Requirements
+2874	HISTORIC	2000	ipngwg		3152,3226,3363,3364		DNS Extensions to Support IPv6 Address Aggregation and Renumbering
+2915	PROPOSED STANDARD	2000	urn	3401,3402,3403,3404			The Naming Authority Pointer (NAPTR) DNS Resource Record
+2916	PROPOSED STANDARD	2000	enum	3761		yes	E.164 number and DNS
+2929	BEST CURRENT PRACTICE	2000	dnsext	5395			Domain Name System (DNS) IANA Considerations
+2930	PROPOSED STANDARD	2000	dnsext		6895		Secret Key Establishment for DNS (TKEY RR)
+2931	PROPOSED STANDARD	2000	dnsext				DNS Request and Transaction Signatures ( SIG(0)s )
+3007	PROPOSED STANDARD	2000	dnsext				Secure Domain Name System (DNS) Dynamic Update
+3008	PROPOSED STANDARD	2000	dnsext	4033,4034,4035	3658		Domain Name System Security (DNSSEC) Signing Authority
+3071	INFORMATIONAL	2001					Reflections on the DNS, RFC 1591, and Categories of Domains
+3090	PROPOSED STANDARD	2001	dnsext	4033,4034,4035	3658		DNS Security Extension Clarification on Zone Status
+3110	PROPOSED STANDARD	2001	dnsext		6944	yes	RSA/SHA-1 SIGs and RSA KEYs in the Domain Name System (DNS)
+3123	EXPERIMENTAL	2001	dnsext				A DNS RR Type for Lists of Address Prefixes (APL RR)
+3130	INFORMATIONAL	2001					Notes from the State-Of-The-Technology: DNSSEC
+3152	BEST CURRENT PRACTICE	2001		3596			Delegation of IP6.ARPA
+3172	BEST CURRENT PRACTICE	2001			9120		Management Guidelines & Operational Requirements for the Address and Routing Parameter Area Domain ("arpa")
+3197	INFORMATIONAL	2001	dnsext				Applicability Statement for DNS MIB Extensions
+3225	PROPOSED STANDARD	2001	dnsext		4033,4034,4035		Indicating Resolver Support of DNSSEC
+3226	PROPOSED STANDARD	2001	dnsext		4033,4034,4035	yes	DNSSEC and IPv6 A6 aware server/resolver message size requirements
+3258	INFORMATIONAL	2002	dnsop				Distributing Authoritative Name Servers via Shared Unicast Addresses
+3330	INFORMATIONAL	2002		5735		yes	Special-Use IPv4 Addresses
+3363	INFORMATIONAL	2002	dnsext		6672		Representing Internet Protocol version 6 (IPv6) Addresses in the Domain Name System (DNS)
+3364	INFORMATIONAL	2002	dnsext			yes	Tradeoffs in Domain Name System (DNS) Support for Internet Protocol version 6 (IPv6)
+3403	PROPOSED STANDARD	2002	urn			yes	Dynamic Delegation Discovery System (DDDS) Part Three: The Domain Name System (DNS) Database
+3405	BEST CURRENT PRACTICE	2002	urn		8958	yes	Dynamic Delegation Discovery System (DDDS) Part Five: URI.ARPA Assignment Procedures
+3425	PROPOSED STANDARD	2002	dnsext				Obsoleting IQUERY
+3445	PROPOSED STANDARD	2002	dnsext	4033,4034,4035		yes	Limiting the Scope of the KEY Resource Record (RR)
+3467	INFORMATIONAL	2003	NON WORKING GROUP				Role of the Domain Name System (DNS)
+3482	INFORMATIONAL	2003	enum				Number Portability in the Global Switched Telephone Network (GSTN): An Overview
+3490	PROPOSED STANDARD	2003	idn	5890,5891		yes	Internationalizing Domain Names in Applications (IDNA)
+3491	PROPOSED STANDARD	2003	idn	5891			Nameprep: A Stringprep Profile for Internationalized Domain Names (IDN)
+3492	PROPOSED STANDARD	2003	idn		5891	yes	Punycode: A Bootstring encoding of Unicode for Internationalized Domain Names in Applications (IDNA)
+3596	INTERNET STANDARD	2003	dnsext				DNS Extensions to Support IP Version 6
+3597	PROPOSED STANDARD	2003	dnsext		4033,4034,4035,5395,6195,6895	yes	Handling of Unknown DNS Resource Record (RR) Types
+3645	PROPOSED STANDARD	2003	dnsext			yes	Generic Security Service Algorithm for Secret Key Transaction Authentication for DNS (GSS-TSIG)
+3646	PROPOSED STANDARD	2003	dhc				DNS Configuration options for Dynamic Host Configuration Protocol for IPv6 (DHCPv6)
+3655	PROPOSED STANDARD	2003	dnsext	4033,4034,4035			Redefinition of DNS Authenticated Data (AD) bit
+3658	PROPOSED STANDARD	2003	dnsext	4033,4034,4035	3755		Delegation Signer (DS) Resource Record (RR)
+3681	BEST CURRENT PRACTICE	2004	NON WORKING GROUP				Delegation of E.F.F.3.IP6.ARPA
+3731	PROPOSED STANDARD	2004	provreg	4931			Extensible Provisioning Protocol (EPP) Domain Name Mapping
+3743	INFORMATIONAL	2004				yes	Joint Engineering Team (JET) Guidelines for Internationalized Domain Names (IDN) Registration and Administration for Chinese, Japanese, and Korean
+3755	PROPOSED STANDARD	2004	dnsext	4033,4034,4035	3757,3845		Legacy Resolver Compatibility for Delegation Signer (DS)
+3757	PROPOSED STANDARD	2004	dnsext	4033,4034,4035		yes	Domain Name System KEY (DNSKEY) Resource Record (RR) Secure Entry Point (SEP) Flag
+3761	PROPOSED STANDARD	2004	enum	6116,6117			The E.164 to Uniform Resource Identifiers (URI) Dynamic Delegation Discovery System (DDDS) Application (ENUM)
+3762	PROPOSED STANDARD	2004	enum		6118		Telephone Number Mapping (ENUM) Service Registration for H.323
+3764	PROPOSED STANDARD	2004	enum		6118		enumservice registration for Session Initiation Protocol (SIP) Addresses-of-Record
+3832	EXPERIMENTAL	2004	NON WORKING GROUP		8553		Remote Service Discovery in the Service Location Protocol (SLP) via DNS SRV
+3833	INFORMATIONAL	2004	dnsext				Threat Analysis of the Domain Name System (DNS)
+3845	PROPOSED STANDARD	2004	dnsext	4033,4034,4035			DNS Security (DNSSEC) NextSECure (NSEC) RDATA Format
+3901	BEST CURRENT PRACTICE	2004	dnsop	10001			DNS IPv6 Transport Operational Guidelines
+3927	PROPOSED STANDARD	2005	zeroconf				Dynamic Configuration of IPv4 Link-Local Addresses
+3953	PROPOSED STANDARD	2005	enum		6118		Telephone Number Mapping (ENUM) Service Registration for Presence Services
+3958	PROPOSED STANDARD	2005	NON WORKING GROUP		8553	yes	Domain-Based Application Service Location Using SRV RRs and the Dynamic Delegation Discovery Service (DDDS)
+4002	PROPOSED STANDARD	2005	enum		6118		IANA Registration for Enumservice 'web' and 'ft'
+4018	PROPOSED STANDARD	2005	ips		7146		Finding Internet Small Computer Systems Interface (iSCSI) Targets and Name Servers by Using Service Location Protocol version 2 (SLPv2)
+4025	PROPOSED STANDARD	2005	ipseckey			yes	A Method for Storing IPsec Keying Material in DNS
+4027	INFORMATIONAL	2005	NON WORKING GROUP				Domain Name System Media Types
+4033	PROPOSED STANDARD	2005	dnsext		6014,6840	yes	DNS Security Introduction and Requirements
+4034	PROPOSED STANDARD	2005	dnsext		4470,6014,6840,6944,9077,9824,9905	yes	Resource Records for the DNS Security Extensions
+4035	PROPOSED STANDARD	2005	dnsext		4470,6014,6840,8198,9077,9520,9824	yes	Protocol Modifications for the DNS Security Extensions
+4074	INFORMATIONAL	2005	dnsop				Common Misbehavior Against DNS Queries for IPv6 Addresses
+4114	PROPOSED STANDARD	2005	enum			yes	E.164 Number Mapping for the Extensible Provisioning Protocol (EPP)
+4183	INFORMATIONAL	2005					A Suggested Scheme for DNS Resolution of Networks and Gateways
+4185	INFORMATIONAL	2005					National and Local Characters for DNS Top Level Domain (TLD) Names
+4255	PROPOSED STANDARD	2006	secsh			yes	Using DNS to Securely Publish Secure Shell (SSH) Key Fingerprints
+4290	INFORMATIONAL	2005				yes	Suggested Practices for Registration of Internationalized Domain Names (IDN)
+4310	PROPOSED STANDARD	2005	NON WORKING GROUP	5910			Domain Name System (DNS) Security Extensions Mapping for the Extensible Provisioning Protocol (EPP)
+4339	INFORMATIONAL	2006	dnsop			yes	IPv6 Host Configuration of DNS Server Information Approaches
+4343	PROPOSED STANDARD	2006	dnsext		5890	yes	Domain Name System (DNS) Case Insensitivity Clarification
+4355	PROPOSED STANDARD	2006	enum		6118		IANA Registration for Enumservices email, fax, mms, ems, and sms
+4367	INFORMATIONAL	2006				yes	What's in a Name: False Assumptions about DNS Names
+4398	PROPOSED STANDARD	2006	dnsext		6944	yes	Storing Certificates in the Domain Name System (DNS)
+4414	PROPOSED STANDARD	2006	enum				An ENUM Registry Type for the Internet Registry Information Service (IRIS)
+4415	PROPOSED STANDARD	2006	enum		6118		IANA Registration for Enumservice Voice
+4431	HISTORIC	2006	NON WORKING GROUP				The DNSSEC Lookaside Validation (DLV) DNS Resource Record
+4438	PROPOSED STANDARD	2006	imss			yes	Fibre-Channel Name Server MIB
+4470	PROPOSED STANDARD	2006	dnsext			yes	Minimally Covering NSEC Records and DNSSEC On-line Signing
+4471	EXPERIMENTAL	2006	dnsext				Derivation of DNS Name Predecessor and Successor
+4472	INFORMATIONAL	2006	dnsop				Operational Considerations and Issues with IPv6 DNS
+4501	PROPOSED STANDARD	2006	NON WORKING GROUP			yes	Domain Name System Uniform Resource Identifiers
+4509	PROPOSED STANDARD	2006	dnsext			yes	Use of SHA-256 in DNSSEC Delegation Signer (DS) Resource Records (RRs)
+4592	PROPOSED STANDARD	2006	dnsext			yes	The Role of Wildcards in the Domain Name System
+4635	PROPOSED STANDARD	2006	dnsext	8945		yes	HMAC SHA (Hashed Message Authentication Code, Secure Hash Algorithm) TSIG Algorithm Identifiers
+4641	INFORMATIONAL	2006	dnsop	6781		yes	DNSSEC Operational Practices
+4690	INFORMATIONAL	2006					Review and Recommendations for Internationalized Domain Names (IDNs)
+4697	BEST CURRENT PRACTICE	2006	dnsop		9520		Observed DNS Resolution Misbehavior
+4701	PROPOSED STANDARD	2006	dnsext		5494	yes	A DNS Resource Record (RR) for Encoding Dynamic Host Configuration Protocol (DHCP) Information (DHCID RR)
+4702	PROPOSED STANDARD	2006	dhc				The Dynamic Host Configuration Protocol (DHCP) Client Fully Qualified Domain Name (FQDN) Option
+4703	PROPOSED STANDARD	2006	dhc				Resolution of Fully Qualified Domain Name (FQDN) Conflicts among Dynamic Host Configuration Protocol (DHCP) Clients
+4704	PROPOSED STANDARD	2006	dhc				The Dynamic Host Configuration Protocol for IPv6 (DHCPv6) Client Fully Qualified Domain Name (FQDN) Option
+4713	INFORMATIONAL	2006					Registration and Administration Recommendations for Chinese Domain Names
+4725	INFORMATIONAL	2006	enum				ENUM Validation Architecture
+4769	PROPOSED STANDARD	2006	enum		6118		IANA Registration for an Enumservice Containing Public Switched Telephone Network (PSTN) Signaling Information
+4795	INFORMATIONAL	2007	dnsext			yes	Link-local Multicast Name Resolution (LLMNR)
+4870	HISTORIC	2007	NON WORKING GROUP	4871			Domain-Based Email Authentication Using Public Keys Advertised in the DNS (DomainKeys)
+4892	INFORMATIONAL	2007	dnsop				Requirements for a Mechanism Identifying a Name Server Instance
+4931	DRAFT STANDARD	2007	NON WORKING GROUP	5731			Extensible Provisioning Protocol (EPP) Domain Name Mapping
+4936	PROPOSED STANDARD	2007	imss				Fibre Channel Zone Server MIB
+4955	PROPOSED STANDARD	2007	dnsext				DNS Security (DNSSEC) Experiments
+4956	EXPERIMENTAL	2007	dnsext			yes	DNS Security (DNSSEC) Opt-In
+4969	PROPOSED STANDARD	2007	enum		6118		IANA Registration for vCard Enumservice
+4979	PROPOSED STANDARD	2007	enum		6118		IANA Registration for Enumservice 'XMPP'
+4986	INFORMATIONAL	2007	dnsext				Requirements Related to DNS Security (DNSSEC) Trust Anchor Rollover
+5001	PROPOSED STANDARD	2007	dnsext				DNS Name Server Identifier (NSID) Option
+5006	EXPERIMENTAL	2007	NON WORKING GROUP	6106			IPv6 Router Advertisement Option for DNS Configuration
+5011	INTERNET STANDARD	2007	dnsext				Automated Updates of DNS Security (DNSSEC) Trust Anchors
+5028	PROPOSED STANDARD	2007	enum		6118		A Telephone Number Mapping (ENUM) Service Registration for Instant Messaging (IM) Services
+5067	INFORMATIONAL	2007	enum				Infrastructure ENUM Requirements
+5074	HISTORIC	2007	NON WORKING GROUP				DNSSEC Lookaside Validation (DLV)
+5076	PROPOSED STANDARD	2007	enum				ENUM Validation Information Mapping for the Extensible Provisioning Protocol
+5105	PROPOSED STANDARD	2007	enum				ENUM Validation Token Format Definition
+5155	PROPOSED STANDARD	2008	dnsext		6840,6944,9077,9157,9276,9905	yes	DNS Security (DNSSEC) Hashed Authenticated Denial of Existence
+5156	INFORMATIONAL	2008	v6ops	6890			Special-Use IPv6 Addresses
+5158	INFORMATIONAL	2008	NON WORKING GROUP		8996	yes	6to4 Reverse DNS Delegation Specification
+5205	EXPERIMENTAL	2008	hip	8005			Host Identity Protocol (HIP) Domain Name System (DNS) Extensions
+5278	PROPOSED STANDARD	2008	enum		6118		IANA Registration of Enumservices for Voice and Video Messaging
+5333	PROPOSED STANDARD	2009	enum		6118		IANA Registration of Enumservices for Internet Calendaring
+5346	INFORMATIONAL	2008	enum			yes	Operational Requirements for ENUM-Based Softswitch Use
+5358	BEST CURRENT PRACTICE	2008	dnsop				Preventing Use of Recursive Nameservers in Reflector Attacks
+5395	BEST CURRENT PRACTICE	2008	dnsext	6195		yes	Domain Name System (DNS) IANA Considerations
+5452	PROPOSED STANDARD	2009	dnsext				Measures for Making DNS More Resilient against Forged Answers
+5483	INFORMATIONAL	2009	enum				ENUM Implementation Issues and Experiences
+5507	INFORMATIONAL	2009					Design Choices When Expanding the DNS
+5509	PROPOSED STANDARD	2009	NON WORKING GROUP				Internet Assigned Numbers Authority (IANA) Registration of Instant Messaging and Presence DNS SRV RRs for the Session Initiation Protocol (SIP)
+5526	INFORMATIONAL	2009	enum				The E.164 to Uniform Resource Identifiers (URI) Dynamic Delegation Discovery System (DDDS) Application for Infrastructure ENUM
+5527	INFORMATIONAL	2009	enum				Combined User and Infrastructure ENUM in the e164.arpa Tree
+5625	BEST CURRENT PRACTICE	2009	dnsext				DNS Proxy Implementation Guidelines
+5679	PROPOSED STANDARD	2009	mipshop		8553		Locating IEEE 802.21 Mobility Services Using DNS
+5702	PROPOSED STANDARD	2009	dnsext		6944	yes	Use of SHA-2 Algorithms with RSA in DNSKEY and RRSIG Resource Records for DNSSEC
+5731	INTERNET STANDARD	2009	NON WORKING GROUP			yes	Extensible Provisioning Protocol (EPP) Domain Name Mapping
+5782	INFORMATIONAL	2010				yes	DNS Blacklists and Whitelists
+5855	BEST CURRENT PRACTICE	2010	NON WORKING GROUP				Nameservers for IPv4 and IPv6 Reverse Zones
+5864	PROPOSED STANDARD	2010	NON WORKING GROUP		8553	yes	DNS SRV Resource Records for AFS
+5890	PROPOSED STANDARD	2010	idnabis			yes	Internationalized Domain Names for Applications (IDNA): Definitions and Document Framework
+5891	PROPOSED STANDARD	2010	idnabis			yes	Internationalized Domain Names in Applications (IDNA): Protocol
+5892	PROPOSED STANDARD	2010	idnabis		8753	yes	The Unicode Code Points and Internationalized Domain Names for Applications (IDNA)
+5893	PROPOSED STANDARD	2010	idnabis				Right-to-Left Scripts for Internationalized Domain Names for Applications (IDNA)
+5894	INFORMATIONAL	2010	idnabis				Internationalized Domain Names for Applications (IDNA): Background, Explanation, and Rationale
+5895	INFORMATIONAL	2010					Mapping Characters for Internationalized Domain Names in Applications (IDNA) 2008
+5910	PROPOSED STANDARD	2010	NON WORKING GROUP			yes	Domain Name System (DNS) Security Extensions Mapping for the Extensible Provisioning Protocol (EPP)
+5933	HISTORIC	2010	dnsext		6944		Use of GOST Signature Algorithms in DNSKEY and RRSIG Resource Records for DNSSEC
+5936	PROPOSED STANDARD	2010	dnsext		9103		DNS Zone Transfer Protocol (AXFR)
+5966	PROPOSED STANDARD	2010	dnsext	7766			DNS Transport over TCP - Implementation Requirements
+5992	INFORMATIONAL	2010					Internationalized Domain Names Registration and Administration Guidelines for European Languages Using Cyrillic
+6014	PROPOSED STANDARD	2010	dnsext		9157		Cryptographic Algorithm Identifier Allocation for DNSSEC
+6055	INFORMATIONAL	2011				yes	IAB Thoughts on Encodings for Internationalized Domain Names
+6106	PROPOSED STANDARD	2010	6man	8106			IPv6 Router Advertisement Options for DNS Configuration
+6116	PROPOSED STANDARD	2011	enum				The E.164 to Uniform Resource Identifiers (URI) Dynamic Delegation Discovery System (DDDS) Application (ENUM)
+6117	PROPOSED STANDARD	2011	enum				IANA Registration of Enumservices: Guide, Template, and IANA Considerations
+6118	PROPOSED STANDARD	2011	enum				Update of Legacy IANA Registrations of Enumservices
+6147	PROPOSED STANDARD	2011	behave			yes	DNS64: DNS Extensions for Network Address Translation from IPv6 Clients to IPv4 Servers
+6154	PROPOSED STANDARD	2011	morg			yes	IMAP LIST Extension for Special-Use Mailboxes
+6168	INFORMATIONAL	2011	dnsop				Requirements for Management of Name Servers for the DNS
+6195	BEST CURRENT PRACTICE	2011	dnsext	6895			Domain Name System (DNS) IANA Considerations
+6303	BEST CURRENT PRACTICE	2011	dnsop				Locally Served DNS Zones
+6304	INFORMATIONAL	2011	dnsop	7534			AS112 Nameserver Operations
+6305	INFORMATIONAL	2011	dnsop				I'm Being Attacked by PRISONER.IANA.ORG!
+6315	INFORMATIONAL	2011	enum				IANA Registration for Enumservice 'iax'
+6394	INFORMATIONAL	2011	dane				Use Cases and Requirements for DNS-Based Authentication of Named Entities (DANE)
+6440	PROPOSED STANDARD	2011	hokey				The EAP Re-authentication Protocol (ERP) Local Domain Name DHCPv6 Option
+6452	PROPOSED STANDARD	2011	appsawg				The Unicode Code Points and Internationalized Domain Names for Applications (IDNA) - Unicode 6.0
+6471	INFORMATIONAL	2012					Overview of Best Email DNS-Based List (DNSBL) Operational Practices
+6529	HISTORIC	2012					Host/Host Protocol for the ARPA Network
+6557	BEST CURRENT PRACTICE	2012	NON WORKING GROUP				Procedures for Maintaining the Time Zone Database
+6594	PROPOSED STANDARD	2012	NON WORKING GROUP			yes	Use of the SHA-256 Algorithm with RSA, Digital Signature Algorithm (DSA), and Elliptic Curve DSA (ECDSA) in SSHFP Resource Records
+6604	PROPOSED STANDARD	2012	dnsext				xNAME RCODE and Status Bits Clarification
+6605	PROPOSED STANDARD	2012	dnsext				Elliptic Curve Digital Signature Algorithm (DSA) for DNSSEC
+6641	PROPOSED STANDARD	2012	nfsv4				Using DNS SRV to Specify a Global File Namespace with NFS Version 4
+6672	PROPOSED STANDARD	2012	dnsext			yes	DNAME Redirection in the DNS
+6698	PROPOSED STANDARD	2012	dane		7218,7671,8749		The DNS-Based Authentication of Named Entities (DANE) Transport Layer Security (TLS) Protocol: TLSA
+6725	PROPOSED STANDARD	2012	dnsext				DNS Security (DNSSEC) DNSKEY Algorithm IANA Registry Updates
+6731	PROPOSED STANDARD	2012	mif				Improved Recursive DNS Server Selection for Multi-Interfaced Nodes
+6742	EXPERIMENTAL	2012				yes	DNS Resource Records for the Identifier-Locator Network Protocol (ILNP)
+6761	PROPOSED STANDARD	2013	NON WORKING GROUP			yes	Special-Use Domain Names
+6762	PROPOSED STANDARD	2013	NON WORKING GROUP			yes	Multicast DNS
+6763	PROPOSED STANDARD	2013	NON WORKING GROUP		8553	yes	DNS-Based Service Discovery
+6781	INFORMATIONAL	2012	dnsop			yes	DNSSEC Operational Practices, Version 2
+6804	HISTORIC	2012					DISCOVER: Supporting Multicast DNS Queries
+6840	PROPOSED STANDARD	2013	dnsext		8749	yes	Clarifications and Implementation Notes for DNS Security (DNSSEC)
+6841	INFORMATIONAL	2013	dnsop				A Framework for DNSSEC Policies and DNSSEC Practice Statements
+6844	PROPOSED STANDARD	2013	pkix	8659		yes	DNS Certification Authority Authorization (CAA) Resource Record
+6874	PROPOSED STANDARD	2013	6man	9844		yes	Representing IPv6 Zone Identifiers in Address Literals and Uniform Resource Identifiers
+6891	INTERNET STANDARD	2013	dnsext			yes	Extension Mechanisms for DNS (EDNS(0))
+6895	BEST CURRENT PRACTICE	2013	dnsext				Domain Name System (DNS) IANA Considerations
+6912	INFORMATIONAL	2013					Principles for Unicode Code Point Inclusion in Labels in the DNS
+6927	INFORMATIONAL	2013					Variants in Second-Level Names Registered in Top-Level Domains
+6944	PROPOSED STANDARD	2013	dnsext	8624		yes	Applicability Statement: DNS Security (DNSSEC) DNSKEY Algorithm Implementation Status
+6950	INFORMATIONAL	2013					Architectural Considerations on Application Features in the DNS
+6975	PROPOSED STANDARD	2013	dnsext				Signaling Cryptographic Algorithm Understanding in DNS Security Extensions (DNSSEC)
+7043	INFORMATIONAL	2013	NON WORKING GROUP				Resource Records for EUI-48 and EUI-64 Addresses in the DNS
+7085	INFORMATIONAL	2013					Top-Level Domains That Are Already Dotless
+7129	INFORMATIONAL	2014				yes	Authenticated Denial of Existence in the DNS
+7216	PROPOSED STANDARD	2014	geopriv				Location Information Server (LIS) Discovery Using IP Addresses and Reverse DNS
+7218	PROPOSED STANDARD	2014	dane				Adding Acronyms to Simplify Conversations about DNS-Based Authentication of Named Entities (DANE)
+7314	EXPERIMENTAL	2014				yes	Extension Mechanisms for DNS (EDNS) EXPIRE Option
+7344	PROPOSED STANDARD	2014	dnsop		8078,9615,9975	yes	Automating DNSSEC Delegation Trust Maintenance
+7393	INFORMATIONAL	2014					Using the Port Control Protocol (PCP) to Update Dynamic DNS
+7477	PROPOSED STANDARD	2015	dnsop		9975	yes	Child-to-Parent Synchronization in DNS
+7479	INFORMATIONAL	2015	NON WORKING GROUP			yes	Using Ed25519 in SSHFP Resource Records
+7505	PROPOSED STANDARD	2015	appsawg				A "Null MX" No Service Resource Record for Domains That Accept No Mail
+7534	INFORMATIONAL	2015	dnsop				AS112 Nameserver Operations
+7535	INFORMATIONAL	2015	dnsop				AS112 Redirection Using DNAME
+7553	INFORMATIONAL	2015	NON WORKING GROUP				The Uniform Resource Identifier (URI) DNS Resource Record
+7558	INFORMATIONAL	2015	dnssd				Requirements for Scalable DNS-Based Service Discovery (DNS-SD) / Multicast DNS (mDNS) Extensions
+7583	INFORMATIONAL	2015	dnsop				DNSSEC Key Rollover Timing Considerations
+7626	INFORMATIONAL	2015	dprive	9076			DNS Privacy Considerations
+7646	INFORMATIONAL	2015	dnsop				Definition and Use of DNSSEC Negative Trust Anchors
+7671	PROPOSED STANDARD	2015	dane				The DNS-Based Authentication of Named Entities (DANE) Protocol: Updates and Operational Guidance
+7672	PROPOSED STANDARD	2015	dane			yes	SMTP Security via Opportunistic DNS-Based Authentication of Named Entities (DANE) Transport Layer Security (TLS)
+7673	PROPOSED STANDARD	2015	dane				Using DNS-Based Authentication of Named Entities (DANE) TLSA Records with SRV Records
+7686	PROPOSED STANDARD	2015	dnsop			yes	The ".onion" Special-Use Domain Name
+7706	INFORMATIONAL	2015	dnsop	8806		yes	Decreasing Access Time to Root Servers by Running One on Loopback
+7712	PROPOSED STANDARD	2015	xmpp				Domain Name Associations (DNA) in the Extensible Messaging and Presence Protocol (XMPP)
+7719	INFORMATIONAL	2015	dnsop	8499			DNS Terminology
+7720	BEST CURRENT PRACTICE	2015	iab				DNS Root Name Service Protocol and Deployment Requirements
+7745	INFORMATIONAL	2016					XML Schemas for Reverse DNS Management
+7766	PROPOSED STANDARD	2016	dnsop		8490,9103		DNS Transport over TCP - Implementation Requirements
+7793	BEST CURRENT PRACTICE	2016	dnsop				Adding 100.64.0.0/10 Prefixes to the IPv4 Locally-Served DNS Zones Registry
+7808	PROPOSED STANDARD	2016	tzdist			yes	Time Zone Data Distribution Service
+7816	EXPERIMENTAL	2016	dnsop	9156		yes	DNS Query Name Minimisation to Improve Privacy
+7828	PROPOSED STANDARD	2016	dnsop				The edns-tcp-keepalive EDNS0 Option
+7830	PROPOSED STANDARD	2016	dprive				The EDNS(0) Padding Option
+7858	PROPOSED STANDARD	2016	dprive		8310	yes	Specification for DNS over Transport Layer Security (TLS)
+7871	INFORMATIONAL	2016	dnsop			yes	Client Subnet in DNS Queries
+7873	PROPOSED STANDARD	2016	dnsop		9018		Domain Name System (DNS) Cookies
+7901	EXPERIMENTAL	2016	dnsop			yes	CHAIN Query Requests in DNS
+7929	EXPERIMENTAL	2016	dane			yes	DNS-Based Authentication of Named Entities (DANE) Bindings for OpenPGP
+7958	INFORMATIONAL	2016		9718		yes	DNSSEC Trust Anchor Publication for the Root Zone
+8000	PROPOSED STANDARD	2016	nfsv4				Requirements for NFSv4 Multi-Domain Namespace Deployment
+8005	PROPOSED STANDARD	2016	hip				Host Identity Protocol (HIP) Domain Name System (DNS) Extension
+8020	PROPOSED STANDARD	2016	dnsop			yes	NXDOMAIN: There Really Is Nothing Underneath
+8027	BEST CURRENT PRACTICE	2016	dnsop			yes	DNSSEC Roadblock Avoidance
+8078	PROPOSED STANDARD	2017	dnsop		9615	yes	Managing DS Records from the Parent via CDS/CDNSKEY
+8080	PROPOSED STANDARD	2017	curdle			yes	Edwards-Curve Digital Security Algorithm (EdDSA) for DNSSEC
+8094	EXPERIMENTAL	2017	dprive				DNS over Datagram Transport Layer Security (DTLS)
+8099	EXPERIMENTAL	2017	ospf				OSPF Topology-Transparent Zone
+8106	PROPOSED STANDARD	2017	6man				IPv6 Router Advertisement Options for DNS Configuration
+8109	BEST CURRENT PRACTICE	2017	dnsop	9609			Initializing a DNS Resolver with Priming Queries
+8128	INFORMATIONAL	2017					IETF Appointment Procedures for the ICANN Root Zone Evolution Review Committee
+8145	PROPOSED STANDARD	2017	dnsop		8553		Signaling Trust Anchor Knowledge in DNS Security Extensions (DNSSEC)
+8162	EXPERIMENTAL	2017	dane			yes	Using Secure DNS to Associate Certificates with Domain Names for S/MIME
+8198	PROPOSED STANDARD	2017	dnsop		9077		Aggressive Use of DNSSEC-Validated Cache
+8222	INFORMATIONAL	2017	dnssd				Selecting Labels for Use with Conventional DNS and Other Resolution Systems in DNS-Based Service Discovery
+8244	INFORMATIONAL	2017	dnsop				Special-Use Domain Names Problem Statement
+8310	PROPOSED STANDARD	2018	dprive				Usage Profiles for DNS over TLS and DNS over DTLS
+8324	INFORMATIONAL	2018				yes	DNS Privacy, Authorization, Special Uses, Encoding, Characters, Matching, and Root Structure: Time for Another Look?
+8375	PROPOSED STANDARD	2018	homenet				Special-Use Domain 'home.arpa.'
+8427	INFORMATIONAL	2018	NON WORKING GROUP			yes	Representing DNS Messages in JSON
+8457	PROPOSED STANDARD	2018	extra				IMAP "$Important" Keyword and "\Important" Special-Use Attribute
+8467	EXPERIMENTAL	2018	dprive				Padding Policies for Extension Mechanisms for DNS (EDNS(0))
+8482	PROPOSED STANDARD	2019	dnsop				Providing Minimal-Sized Responses to DNS Queries That Have QTYPE=ANY
+8483	INFORMATIONAL	2018					Yeti DNS Testbed
+8484	PROPOSED STANDARD	2018	doh			yes	DNS Queries over HTTPS (DoH)
+8490	PROPOSED STANDARD	2019	dnsop				DNS Stateful Operations
+8499	BEST CURRENT PRACTICE	2019	dnsop	9499			DNS Terminology
+8501	INFORMATIONAL	2018	dnsop				Reverse DNS in IPv6 for Internet Service Providers
+8509	PROPOSED STANDARD	2018	dnsop				A Root Key Trust Anchor Sentinel for DNSSEC
+8536	PROPOSED STANDARD	2019	NON WORKING GROUP	9636		yes	The Time Zone Information Format (TZif)
+8552	BEST CURRENT PRACTICE	2019	dnsop			yes	Scoped Interpretation of DNS Resource Records through "Underscored" Naming of Attribute Leaves
+8553	BEST CURRENT PRACTICE	2019	dnsop				DNS Attrleaf Changes: Fixing Specifications That Use Underscored Node Names
+8567	INFORMATIONAL	2019					Customer Management DNS Resource Records
+8579	PROPOSED STANDARD	2019	extra			yes	Sieve Email Filtering: Delivering to Special-Use Mailboxes
+8598	PROPOSED STANDARD	2019	ipsecme				Split DNS Configuration for the Internet Key Exchange Protocol Version 2 (IKEv2)
+8618	PROPOSED STANDARD	2019	dnsop				Compacted-DNS (C-DNS): A Format for DNS Packet Capture
+8624	PROPOSED STANDARD	2019	dnsop	9904	9157		Algorithm Implementation Requirements and Usage Guidance for DNSSEC
+8659	PROPOSED STANDARD	2019	lamps			yes	DNS Certification Authority Authorization (CAA) Resource Record
+8749	PROPOSED STANDARD	2020	dnsop				Moving DNSSEC Lookaside Validation (DLV) to Historic Status
+8753	PROPOSED STANDARD	2020	NON WORKING GROUP				Internationalized Domain Names for Applications (IDNA) Review for New Unicode Versions
+8764	INFORMATIONAL	2020				yes	Apple's DNS Long-Lived Queries Protocol
+8765	PROPOSED STANDARD	2020	dnssd			yes	DNS Push Notifications
+8766	PROPOSED STANDARD	2020	dnssd				Discovery Proxy for Multicast DNS-Based Service Discovery
+8767	PROPOSED STANDARD	2020	dnsop				Serving Stale Data to Improve DNS Resiliency
+8777	PROPOSED STANDARD	2020	mboned			yes	DNS Reverse IP Automatic Multicast Tunneling (AMT) Discovery
+8801	PROPOSED STANDARD	2020	intarea				Discovering Provisioning Domain Names and Data
+8806	INFORMATIONAL	2020	dnsop			yes	Running a Root Server Local to a Resolver
+8880	PROPOSED STANDARD	2020	NON WORKING GROUP				Special Use Domain Name 'ipv4only.arpa'
+8882	INFORMATIONAL	2020	dnssd				DNS-Based Service Discovery (DNS-SD) Privacy and Security Requirements
+8901	INFORMATIONAL	2020	dnsop				Multi-Signer DNSSEC Models
+8904	INFORMATIONAL	2020					DNS Whitelist (DNSWL) Email Authentication Method Extension
+8906	BEST CURRENT PRACTICE	2020	dnsop			yes	A Common Operational Problem in DNS Servers: Failure to Communicate
+8914	PROPOSED STANDARD	2020	dnsop				Extended DNS Errors
+8932	BEST CURRENT PRACTICE	2020	dprive			yes	Recommendations for DNS Privacy Service Operators
+8945	INTERNET STANDARD	2020	dnsop			yes	Secret Key Transaction Authentication for DNS (TSIG)
+8958	BEST CURRENT PRACTICE	2020	NON WORKING GROUP				Updated Registration Rules for URI.ARPA
+8976	PROPOSED STANDARD	2021	dnsop			yes	Message Digest for DNS Zones
+9018	PROPOSED STANDARD	2021	dnsop				Interoperable Domain Name System (DNS) Server Cookies
+9022	PROPOSED STANDARD	2021	regext			yes	Domain Name Registration Data (DNRD) Objects Mapping
+9076	INFORMATIONAL	2021	dprive				DNS Privacy Considerations
+9077	PROPOSED STANDARD	2021	dnsop				NSEC and NSEC3: TTLs and Aggressive Use
+9095	INFORMATIONAL	2021				yes	Extensible Provisioning Protocol (EPP) Domain Name Mapping Extension for Strict Bundling Registration
+9102	EXPERIMENTAL	2021				yes	TLS DNSSEC Chain Extension
+9103	PROPOSED STANDARD	2021	dprive				DNS Zone Transfer over TLS
+9108	PROPOSED STANDARD	2021	dnsop				YANG Types for DNS Classes and Resource Record Types
+9120	INFORMATIONAL	2021					Nameservers for the Address and Routing Parameter Area ("arpa") Domain
+9156	PROPOSED STANDARD	2021	dnsop				DNS Query Name Minimisation to Improve Privacy
+9157	PROPOSED STANDARD	2021	dnsop		9904		Revised IANA Considerations for DNSSEC
+9199	INFORMATIONAL	2022					Considerations for Large Authoritative DNS Server Operators
+9210	BEST CURRENT PRACTICE	2022	dnsop				DNS Transport over TCP - Operational Requirements
+9230	EXPERIMENTAL	2022					Oblivious DNS over HTTPS
+9233	PROPOSED STANDARD	2022	NON WORKING GROUP				Internationalized Domain Names for Applications 2008 (IDNA2008) and Unicode 12.0.0
+9250	PROPOSED STANDARD	2022	dprive			yes	DNS over Dedicated QUIC Connections
+9267	INFORMATIONAL	2022					Common Implementation Anti-Patterns Related to Domain Name System (DNS) Resource Record (RR) Processing
+9276	BEST CURRENT PRACTICE	2022	dnsop			yes	Guidance for NSEC3 Parameter Settings
+9364	BEST CURRENT PRACTICE	2023	dnsop				DNS Security Extensions (DNSSEC)
+9432	PROPOSED STANDARD	2023	dnsop			yes	DNS Catalog Zones
+9460	PROPOSED STANDARD	2023	dnsop				Service Binding and Parameter Specification via the DNS (SVCB and HTTPS Resource Records)
+9461	PROPOSED STANDARD	2023	add				Service Binding Mapping for DNS Servers
+9462	PROPOSED STANDARD	2023	add			yes	Discovery of Designated Resolvers
+9463	PROPOSED STANDARD	2023	add			yes	DHCP and Router Advertisement Options for the Discovery of Network-designated Resolvers (DNR)
+9464	PROPOSED STANDARD	2023	ipsecme				Internet Key Exchange Protocol Version 2 (IKEv2) Configuration for Encrypted DNS
+9471	PROPOSED STANDARD	2023	dnsop				DNS Glue Requirements in Referral Responses
+9476	PROPOSED STANDARD	2023	dnsop				The .alt Special-Use Top-Level Domain
+9499	BEST CURRENT PRACTICE	2024	dnsop				DNS Terminology
+9520	PROPOSED STANDARD	2023	dnsop			yes	Negative Caching of DNS Resolution Failures
+9539	EXPERIMENTAL	2024	dprive			yes	Unilateral Opportunistic Deployment of Encrypted Recursive-to-Authoritative DNS
+9540	PROPOSED STANDARD	2024	ohai				Discovery of Oblivious Services via Service Binding Records
+9558	INFORMATIONAL	2024					Use of GOST 2012 Signature Algorithms in DNSKEY and RRSIG Resource Records for DNSSEC
+9563	INFORMATIONAL	2024					SM2 Digital Signature Algorithm for DNSSEC
+9567	PROPOSED STANDARD	2024	dnsop				DNS Error Reporting
+9606	PROPOSED STANDARD	2024	add				DNS Resolver Information
+9609	BEST CURRENT PRACTICE	2025	dnsop				Initializing a DNS Resolver with Priming Queries
+9615	PROPOSED STANDARD	2024	dnsop			yes	Automatic DNSSEC Bootstrapping Using Authenticated Signals from the Zone's Operator
+9619	PROPOSED STANDARD	2024	dnsop			yes	In the DNS, QDCOUNT Is (Usually) One
+9636	PROPOSED STANDARD	2024	NON WORKING GROUP			yes	The Time Zone Information Format (TZif)
+9660	PROPOSED STANDARD	2024	dnsop				The DNS Zone Version (ZONEVERSION) Option
+9664	PROPOSED STANDARD	2025	dnssd				An EDNS(0) Option to Negotiate Leases on DNS Updates
+9665	PROPOSED STANDARD	2025	dnssd				Service Registration Protocol for DNS-Based Service Discovery
+9704	PROPOSED STANDARD	2025	add			yes	Establishing Local DNS Authority in Validated Split-Horizon Environments
+9715	INFORMATIONAL	2025	dnsop				IP Fragmentation Avoidance in DNS over UDP
+9718	INFORMATIONAL	2025	dnsop				DNSSEC Trust Anchor Publication for the Root Zone
+9726	BEST CURRENT PRACTICE	2025	opsawg				Operational Considerations for Use of DNS in Internet of Things (IoT) Devices
+9799	PROPOSED STANDARD	2025	acme				Automated Certificate Management Environment (ACME) Extensions for ".onion" Special-Use Domain Names
+9803	PROPOSED STANDARD	2025	regext			yes	Extensible Provisioning Protocol (EPP) Mapping for DNS Time-to-Live (TTL) Values
+9824	PROPOSED STANDARD	2025	dnsop				Compact Denial of Existence in DNSSEC
+9844	PROPOSED STANDARD	2025	6man				Entering IPv6 Zone Identifiers in User Interfaces
+9848	PROPOSED STANDARD	2026	tls				Bootstrapping TLS Encrypted ClientHello with DNS Service Bindings
+9849	PROPOSED STANDARD	2026	tls				TLS Encrypted Client Hello
+9859	PROPOSED STANDARD	2025	dnsop				Generalized DNS Notifications
+9886	PROPOSED STANDARD	2025	drip			yes	DRIP Entity Tags (DETs) in the Domain Name System
+9904	PROPOSED STANDARD	2025	dnsop				DNSSEC Cryptographic Algorithm Recommendation Update Process
+9905	PROPOSED STANDARD	2025	dnsop				Deprecating the Use of SHA-1 in DNSSEC Signature Algorithms
+9906	PROPOSED STANDARD	2025	dnsop				Deprecate Usage of ECC-GOST within DNSSEC
+9953	PROPOSED STANDARD	2026	core			yes	DNS over CoAP (DoC)
+9965	PROPOSED STANDARD	2026	emu				The eap.arpa. Domain and Extensible Authentication Protocol (EAP) Provisioning
+9975	PROPOSED STANDARD	2026	dnsop				Clarifications on CDS/CDNSKEY and CSYNC Consistency
+10001	BEST CURRENT PRACTICE	2026	dnsop				Operational Guidelines for DNS Transport in Mixed IPv4/IPv6 Environments
+10023	INFORMATIONAL	2026	NON WORKING GROUP			yes	The "_for-sale" Underscored and Globally Scoped DNS Node Name
+10026	BEST CURRENT PRACTICE	2026	dnsop			yes	Operational Recommendations for DNSSEC Delegation Signer (DS) Automation
+10029	PROPOSED STANDARD	2026	dnssd				DNS Multiple QTYPEs
+10037	PROPOSED STANDARD	2026	regext				Registration Data Access Protocol (RDAP) Extension for DNS Time-to-Live (TTL) Values

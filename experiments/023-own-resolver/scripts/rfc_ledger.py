@@ -4,11 +4,13 @@
     python -I -B scripts/rfc_ledger.py --check    fail if RFCS.md is not what this would write
 
 The list of RFCs is not from memory. `rfcs/index.tsv` is cut from the
-RFC Editor's own index (https://www.rfc-editor.org/rfc-index.xml, read
-2026-12-01): every entry whose working group is one of the DNS ones or
-whose title names the DNS, with its status and what has replaced it.
+RFC Editor's own index (https://www.rfc-editor.org/rfc-index.xml) by
+`scripts/rfc_ingest.py`: every entry whose working group is one of the
+DNS ones or whose title names the DNS, with its status, what has
+replaced it, what updates it and whether errata are reported.
 `rfcs/below.tsv` is the same for RFCs about what the DNS is carried by,
-chosen by hand and their titles taken from the same index.
+chosen by hand (`BELOW`) and their titles taken from the same index.
+`rfcs/source.txt` says when the index was read.
 
 What is from judgement is in this file: which RFCs bind a resolver of
 our kind (`OURS`, each with where we stand and how that is known), and
@@ -215,7 +217,8 @@ def rows(name: str, width: int) -> list[list[str]]:
 
 
 def ledger() -> str:
-    index = {int(r[0]): r for r in rows("index.tsv", 7)}
+    index = {int(r[0]): r for r in rows("index.tsv", 8)}
+    read = (HERE / "rfcs" / "source.txt").read_text(encoding="utf-8").splitlines()[1]
     below = {int(r[0]): r for r in rows("below.tsv", 5)}
     current = {n: r for n, r in index.items() if not r[4]}
     listed = [n for _, numbers in SECTIONS for n in numbers]
@@ -233,11 +236,11 @@ def ledger() -> str:
             placed[BY_HAND[n]].append(n)
             continue
         for title, pattern in SORTED_BY_TITLE:
-            if re.search(pattern, r[6], re.I):
+            if re.search(pattern, r[7], re.I):
                 placed[title].append(n)
                 break
         else:
-            lost.append(f"{n} {r[6]}")
+            lost.append(f"{n} {r[7]}")
     assert not lost, "no rule places:\n  " + "\n  ".join(lost)
 
     counts: dict[str, int] = {}
@@ -254,7 +257,7 @@ def ledger() -> str:
         "and the like? Also any RFCs relating to how DNS is transported or any",
         "of the other lower layers that can impact it.\"",
         "",
-        f"The RFC Editor's index, read 2026-12-01, has {len(index)} RFCs about the DNS and",
+        f"The RFC Editor's index ({read}) has {len(index)} RFCs about the DNS and",
         f"names; {len(index) - len(current)} have been replaced by later ones, leaving {len(current)}. Each of those",
         "is in exactly one place below. The script stops if one is not.",
         "",
@@ -275,14 +278,44 @@ def ledger() -> str:
     for n in listed:
         standing, note = OURS[n]
         if standing == "not kept":
-            out.append(f"- **RFC {n}**, {index[n][6]}. {note}")
+            out.append(f"- **RFC {n}**, {index[n][7]}. {note}")
     out.append("")
     for title, numbers in SECTIONS:
         out += [f"## {title}", "", "| RFC | Title | Standing | What is known |", "|---|---|---|---|"]
         for n in numbers:
             standing, note = OURS[n]
             r = index[n]
-            out.append(f"| {n} | {r[6]} ({SHORT.get(r[1], r[1].lower())}, {r[2]}) | {standing} | {note} |")
+            errata = "; errata reported" if r[6] else ""
+            out.append(f"| {n} | {r[7]} ({SHORT.get(r[1], r[1].lower())}, {r[2]}{errata}) | {standing} | {note} |")
+        out.append("")
+
+    # A check on the sorting, from the index itself: an RFC that updates
+    # one that binds us, and is itself sorted as not binding.
+    heading = {n: title for title, numbers in placed.items() for n in numbers}
+    doubtful = []
+    for n in listed:
+        for updater in filter(None, index[n][5].split(",")):
+            u = int(updater)
+            if u in current and u not in OURS:
+                doubtful.append((u, n))
+    if doubtful:
+        out += [
+            "## To be looked at again: they update an RFC that binds us",
+            "",
+            "From the index, not from judgement: each of these says of itself",
+            "that it changes an RFC in the tables above, and was sorted (by its",
+            "title) as not binding us. Most add a kind of record, which is passed",
+            "through as bytes. Any that changes how a question is answered",
+            "belongs above.",
+            "",
+            "| RFC | Title | Updates | Sorted under |",
+            "|---|---|---|---|",
+        ]
+        by_updater: dict[int, list[int]] = {}
+        for u, n in doubtful:
+            by_updater.setdefault(u, []).append(n)
+        for u in sorted(by_updater):
+            out.append(f"| {u} | {index[u][7]} | {', '.join(str(n) for n in sorted(set(by_updater[u])))} | {heading[u]} |")
         out.append("")
 
     out += ["## What the DNS is carried by", "", "| RFC | Title | Standing | What is known |", "|---|---|---|---|"]

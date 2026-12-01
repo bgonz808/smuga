@@ -1,0 +1,268 @@
+"""Take in the RFC Editor's own list of RFCs, and the text of the ones we read.
+
+    python -I -B scripts/rfc_ingest.py index            fetch the index, rewrite rfcs/*.tsv, say what changed
+    python -I -B scripts/rfc_ingest.py index --from F   the same from a copy of rfc-index.xml already on disk
+    python -I -B scripts/rfc_ingest.py text 5625 8906   fetch those RFCs' text into the cache, print the paths
+    python -I -B scripts/rfc_ingest.py text --ours      the same for every RFC the ledger says binds us
+    python -I -B scripts/rfc_ingest.py errata 5625      print the reported errata of an RFC
+
+The owner (2026-12-01): "Do we have a way of ingesting RFCs from the
+canonical APIs? So that we can decide which RFCs are available and in
+scope?"
+
+**Where it reads from.** The RFC Editor publishes one file that lists
+every RFC with its title, status, working group, what it replaces and
+is replaced by, what it updates and is updated by, and whether errata
+have been reported: https://www.rfc-editor.org/rfc-index.xml. That file
+is the canonical list; nothing here is from memory or from a third
+party's page. The text of an RFC is at
+https://www.rfc-editor.org/rfc/rfcN.txt and its errata, as JSON, at
+https://www.rfc-editor.org/errata/rfcN.json.
+
+**What it writes.**
+
+- `rfcs/index.tsv`: every RFC that is about the DNS or names: its
+  working group is one of the DNS ones (`GROUPS`) or its title says so
+  (`TITLE`). Columns: number, status, year, working group, replaced
+  by, updated by, errata reported (yes or nothing), title.
+- `rfcs/below.tsv`: the RFCs about what the DNS is carried by, whose
+  numbers `rfc_ledger.py` names (`BELOW`): number, status, year,
+  replaced by, title.
+- `rfcs/source.txt`: when the index was read and what the server said
+  of its age.
+
+**What it says.** Against the files as they were: RFCs that are new,
+RFCs whose status changed, RFCs replaced since, and, loudest, any of
+those that `rfc_ledger.py` lists as binding us. Then run
+`rfc_ledger.py`, which stops if an RFC is not sorted.
+
+The text of RFCs goes to a cache outside the repository (the IETF
+allows copying them, but they are not ours to keep in history):
+`SMUGA_RFC_CACHE_DIR` if set, else the user's cache folder.
+
+This is the one script here that needs more than Python itself:
+`httpx` (with HTTP/2), `platformdirs` and `defusedxml`.
+"""
+
+import argparse
+import datetime
+import importlib.util
+import json
+import os
+import pathlib
+import re
+import sys
+from xml.etree.ElementTree import Element
+
+import defusedxml.ElementTree
+import httpx
+import platformdirs
+
+HERE = pathlib.Path(__file__).resolve().parent.parent
+RFCS = HERE / "rfcs"
+EDITOR = "https://www.rfc-editor.org"
+NS = "{https://www.rfc-editor.org/rfc-index}"
+
+# Working groups whose RFCs are about the DNS, as the index names them.
+GROUPS = {
+    "dnsop", "dnsext", "dnsind", "dnssec", "dprive", "doh", "add", "dnssd", "dane", "deleg",
+    "dbound", "dnsmf", "idn", "idnabis", "enum", "dnsbind", "zeroconf", "dns",
+}
+# Words in a title that make an RFC one to look at. Wide on purpose:
+# what it lets in by mistake is sorted out by rfc_ledger.py, in the open.
+TITLE = re.compile(
+    r"\bDNS|Domain Name|DNSSEC|\bEDNS|\bNSEC|DNSKEY|RRSIG|Resource Record|\bRR\b|\bRRs\b|Resolver"
+    r"|Name Server|Nameserver|\bzone\b|Multicast DNS|\bmDNS\b|TSIG|\bDANE\b|TLSA|Special-Use"
+    r"|\.arpa\b|ARPA\b|Reverse Mapping|Internationali[sz]ed Domain|Punycode|IDNA|Top-Level Domain"
+    r"|\bTLD|\bSVCB\b|\bHTTPS RR|Service Binding|Encrypted Client Hello|LLMNR|NXDOMAIN|\bDoH\b"
+    r"|\bDoT\b|\bDoQ\b|\.onion|home\.arpa|localhost",
+    re.I,
+)
+
+
+def client() -> httpx.Client:
+    """One client for the whole run: HTTP/2, retries, and no wait without an end."""
+    return httpx.Client(
+        http2=True,
+        timeout=httpx.Timeout(connect=10.0, read=60.0, write=10.0, pool=10.0),
+        transport=httpx.HTTPTransport(retries=3, http2=True),
+        # A plain name for the program. Nothing about who runs it.
+        headers={"User-Agent": "rfc-index-reader"},
+        follow_redirects=True,
+    )
+
+
+def cache_dir() -> pathlib.Path:
+    chosen = os.environ.get("SMUGA_RFC_CACHE_DIR")
+    folder = pathlib.Path(chosen) if chosen else pathlib.Path(platformdirs.user_cache_dir("smuga-rfc"))
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder
+
+
+def ledger_module():
+    """rfc_ledger.py, for the numbers it names. Loaded by path: with `-I`
+    Python does not look beside the script."""
+    spec = importlib.util.spec_from_file_location("rfc_ledger", HERE / "scripts" / "rfc_ledger.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def numbers_of(entry: Element, tag: str) -> str:
+    """The RFC numbers in one of an entry's lists (BCPs and the like left out)."""
+    ids = (d.text or "" for d in entry.findall(f"{NS}{tag}/{NS}doc-id"))
+    return ",".join(i[3:].lstrip("0") for i in ids if i.startswith("RFC"))
+
+
+def read_index(xml: bytes, below: set[int]) -> tuple[list[tuple], list[tuple]]:
+    # Read as a file from outside, however well known its publisher:
+    # the parser that refuses a document which declares entities of its
+    # own or reaches out for anything (defusedxml).
+    root = defusedxml.ElementTree.fromstring(xml)
+    about_dns, carried_by = [], []
+    for entry in root.iter(NS + "rfc-entry"):
+        def get(tag: str) -> str:
+            return (entry.findtext(NS + tag) or "").strip()
+
+        number = int(get("doc-id")[3:])
+        title, group = get("title"), get("wg_acronym")
+        year = entry.findtext(f"{NS}date/{NS}year") or ""
+        replaced, updated = numbers_of(entry, "obsoleted-by"), numbers_of(entry, "updated-by")
+        if number in below:
+            carried_by.append((number, get("current-status"), year, replaced, title))
+        if group.lower() in GROUPS or TITLE.search(title):
+            errata = "yes" if get("errata-url") else ""
+            about_dns.append((number, get("current-status"), year, group, replaced, updated, errata, title))
+    return sorted(about_dns), sorted(carried_by)
+
+
+def as_tsv(rows: list[tuple]) -> str:
+    return "".join("\t".join(str(field) for field in row) + "\n" for row in rows)
+
+
+def what_changed(before: dict[int, list[str]], after: list[tuple], ours: set[int]) -> list[str]:
+    said = []
+    for row in after:
+        number, status, replaced, title = row[0], row[1], row[4], row[-1]
+        mark = "  ** BINDS US ** " if number in ours else "  "
+        old = before.get(number)
+        if old is None:
+            said.append(f"{mark}new: RFC {number} ({status.lower()}) {title}")
+            continue
+        if old[1] != status:
+            said.append(f"{mark}status: RFC {number} was {old[1].lower()}, is {status.lower()}: {title}")
+        if old[4] != replaced and replaced:
+            said.append(f"{mark}replaced: RFC {number} by {replaced}: {title}")
+    for number in sorted(set(before) - {row[0] for row in after}):
+        said.append(f"  gone from the list: RFC {number} {before[number][-1]}")
+    return said
+
+
+def index(args: argparse.Namespace) -> None:
+    ledger = ledger_module()
+    below = {number for number, _, _ in ledger.BELOW}
+    if args.source:
+        xml, age = pathlib.Path(args.source).read_bytes(), f"read from {args.source}"
+    else:
+        with client() as http:
+            reply = http.get(f"{EDITOR}/rfc-index.xml")
+            reply.raise_for_status()
+            xml = reply.content
+            age = f"Last-Modified: {reply.headers.get('last-modified', 'not said')}; {reply.http_version}"
+    about_dns, carried_by = read_index(xml, below)
+    if len(about_dns) < 300:
+        sys.exit(f"only {len(about_dns)} RFCs about the DNS in what was read: not the index, or cut short")
+
+    target = RFCS / "index.tsv"
+    before = {}
+    if target.exists():
+        for line in target.read_text(encoding="utf-8").splitlines():
+            fields = line.split("\t")
+            # The file as first written had no column for errata.
+            if len(fields) == 7:
+                fields.insert(6, "")
+            before[int(fields[0])] = fields
+    changes = what_changed(before, about_dns, set(ledger.OURS)) if before else []
+
+    RFCS.mkdir(exist_ok=True)
+    target.write_text(as_tsv(about_dns), encoding="utf-8", newline="\n")
+    (RFCS / "below.tsv").write_text(as_tsv(carried_by), encoding="utf-8", newline="\n")
+    today = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
+    (RFCS / "source.txt").write_text(f"{EDITOR}/rfc-index.xml\nread {today} (UTC)\n{age}\n", encoding="utf-8", newline="\n")
+
+    current = sum(1 for row in about_dns if not row[4])
+    print(f"{len(about_dns)} RFCs about the DNS ({current} not replaced); {len(carried_by)} of {len(below)} named as carrying it")
+    missing = below - {row[0] for row in carried_by}
+    if missing:
+        print(f"named in rfc_ledger.py and not in the index: {sorted(missing)}")
+    if not before:
+        print("no earlier list to compare with")
+    elif changes:
+        print(f"{len(changes)} changes since the list was last written:")
+        print("\n".join(changes))
+    else:
+        print("nothing changed since the list was last written")
+    print("now run: python -I -B scripts/rfc_ledger.py")
+
+
+def text(args: argparse.Namespace) -> None:
+    numbers = [int(n) for n in args.numbers]
+    if args.ours:
+        ledger = ledger_module()
+        numbers += sorted(set(ledger.OURS) | {number for number, _, _ in ledger.BELOW})
+    if not numbers:
+        sys.exit("which RFCs? numbers, or --ours")
+    folder = cache_dir()
+    with client() as http:
+        for number in numbers:
+            path = folder / f"rfc{number}.txt"
+            if not path.exists() or args.again:
+                reply = http.get(f"{EDITOR}/rfc/rfc{number}.txt")
+                if reply.status_code != 200:
+                    print(f"RFC {number}: the server said {reply.status_code}")
+                    continue
+                path.write_bytes(reply.content)
+            print(path)
+
+
+def errata(args: argparse.Namespace) -> None:
+    with client() as http:
+        for number in args.numbers:
+            reply = http.get(f"{EDITOR}/errata/rfc{int(number)}.json")
+            if reply.status_code != 200:
+                print(f"RFC {number}: the server said {reply.status_code}")
+                continue
+            try:
+                found = reply.json()
+            except json.JSONDecodeError:
+                print(f"RFC {number}: what came back is not JSON")
+                continue
+            entries = found if isinstance(found, list) else found.get("errata", [])
+            print(f"RFC {number}: {len(entries)} errata reported")
+            for e in entries:
+                where = e.get("section", "?")
+                print(f"  {e.get('errata_status_code', '?')}, {e.get('errata_type_code', '?')}, section {where}:")
+                for line in (e.get("notes") or e.get("correct_text") or "").strip().splitlines()[:6]:
+                    print(f"      {line.strip()}")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    actions = parser.add_subparsers(dest="action", required=True)
+    one = actions.add_parser("index", help="fetch the index and rewrite rfcs/*.tsv")
+    one.add_argument("--from", dest="source", help="a copy of rfc-index.xml already on disk")
+    one.set_defaults(run=index)
+    two = actions.add_parser("text", help="fetch the text of RFCs into the cache")
+    two.add_argument("numbers", nargs="*")
+    two.add_argument("--ours", action="store_true", help="every RFC the ledger says binds us")
+    two.add_argument("--again", action="store_true", help="fetch even what is already there")
+    two.set_defaults(run=text)
+    three = actions.add_parser("errata", help="print the reported errata of RFCs")
+    three.add_argument("numbers", nargs="+")
+    three.set_defaults(run=errata)
+    args = parser.parse_args()
+    args.run(args)
+
+
+if __name__ == "__main__":
+    main()
