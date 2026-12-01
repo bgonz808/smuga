@@ -11,6 +11,7 @@ advapi32.dll!OpenProcessToken
 advapi32.dll!OpenSCManagerW
 advapi32.dll!OpenServiceW
 advapi32.dll!QueryServiceStatus
+advapi32.dll!RegDeleteTreeW
 advapi32.dll!SetNamedSecurityInfoW
 advapi32.dll!StartServiceW
 api-ms-win-core-synch-l1-2-0.dll!WaitOnAddress

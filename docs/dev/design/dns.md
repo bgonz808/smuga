@@ -5,7 +5,9 @@ Fits under: [architecture overview](../architecture/overview.md), the
 Measurements: `experiments/011-full-tunnel-dns`, `experiments/012-nord-resolvers`.
 Decision: [0009](../decisions/0009-dns-choices.md) (Proposed).
 
-Status: design intent. The default path is tested; the rest is not built.
+Status: design intent. The default path is tested. The encrypted choice
+is built in experiment 021 (`dns_over_https=` in `data\options`,
+2026-11-30) and not yet tried in a connection; the rest is not built.
 
 ## Purpose
 

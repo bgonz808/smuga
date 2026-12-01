@@ -31,8 +31,11 @@
 //!     possible delay is `b` or more is out, untimed.
 //!
 //! It times a few cities far from one another, then, round by round,
-//! the cities that could still be sooner than the soonest, least
-//! possible delay first, until none could be. The answer is then not a
+//! cities that could still be sooner than the soonest, until none
+//! could be. Which of those to time first is a guess, and a good guess
+//! is what makes it quick: each is tried as "suppose we are there",
+//! and the ones the delays so far fit best go first (`misfit`). A bad
+//! guess costs a round; it cannot cost the answer. The answer is then not a
 //! guess: no city left untimed could have answered sooner, slow paths
 //! or not. (A slow path makes the search longer, not wrong.)
 //!
@@ -68,15 +71,38 @@
 //! the timing, the tunnel comes up only with the holder of the
 //! server's own key; a lie here can cost speed, not safety.
 //!
+//! **One try says little** (owner: "don't just assume the first ping you
+//! get characterizes it fully, it's path behavior variability").
+//! Measured 2026-11-30, forty connections to one server in each of
+//! twelve cities: the quickest of k tries one after another was above
+//! the quickest of all forty by
+//!
+//!   k = 1: 3.4 ms in the middle, 53 ms one time in ten, 146 ms at worst
+//!   k = 2: 2.0, 9.5, 106        k = 5: 1.1, 5.7, 101
+//!   k = 8: 0.7, 2.3, 11         k = 12: 0.5, 1.8, 5.7
+//!
+//! Two far servers answered in one of two times a hundred ms apart,
+//! try by try: two paths, and each new connection is put on one or the
+//! other. So a city that could be the soonest is tried eight times,
+//! over both its servers, and the quickest counts (the floor: nothing
+//! can make a try quicker than the path allows, anything can make it
+//! slower). A city whose first try is already far above the soonest so
+//! far is not tried again: a delay that is too high only makes its
+//! circle too wide, which rules out less and never wrongly. The middle
+//! and the worst of the tries go to the log beside the floor.
+//!
+//! The tunnel is one flow and stays on whichever path it is given, so
+//! the floor is the best it can get, not a promise. The tunnel's own
+//! delay, measured once it is up (`worker.rs`), says what it got.
+//!
 //! **Variety** (owner: "maximize ... entropy in ping candidate
 //! diversity"). The first round starts from a city picked by the
 //! clock, so no two searches open alike; it also times the cities this
 //! computer has been near before on any network, which is usually
-//! where it still is, and the search is then shorter. Each city is timed
-//! by two servers, and the quicker counts: two machines, often two
-//! paths. After the first round the cities timed are those with the
-//! least possible delay, which are the ones whose answer rules out
-//! the most.
+//! where it still is, and the search is then shorter. A city's tries go
+//! to two servers turn about: two machines, often two paths. After the
+//! first round the cities timed are those the delays best fit, which
+//! is where an answer rules out the most.
 
 use std::net::{Ipv4Addr, SocketAddr};
 use std::time::{Duration, Instant};
@@ -92,10 +118,12 @@ const PER_ROUND: usize = 6;
 /// Cities timed at most. Past this the soonest so far is taken, and
 /// said not to be proven.
 const MOST: usize = 40;
-/// Connections opened to each of a city's servers; the quickest of all
-/// counts. The others were held up somewhere, which says nothing about
-/// distance.
-const TRIES: u32 = 2;
+/// Connections opened to a city's servers, turn about, while it could
+/// still be the soonest; the quickest counts.
+const TRIES: u32 = 8;
+/// A city is tried again only while its quickest is within twice the
+/// soonest city's and this much more, in millionths of a second.
+const NEAR_ENOUGH_US: u32 = 10_000;
 /// How far a server may be from where the list puts its city.
 const OFF_KM: f64 = 50.0;
 /// Cities from before that are timed in the first round.
@@ -169,6 +197,23 @@ fn least_ms(cities: &[City], timed: &[(usize, f64)], c: usize) -> f64 {
     timed.iter().map(|(s, ms)| apart_ms(cities, *s, c) - ms).fold(0.0, f64::max)
 }
 
+/// How badly "we are at city `c`" fits the delays measured: if we were
+/// there, each delay would be the distance from `c` to that city times
+/// some one number (how roundabout paths are, which nobody knows
+/// beforehand, so the number that fits best is taken, and never less
+/// than light allows). What is left over, each delay counting alike
+/// whether long or short. The cities that fit best are timed first:
+/// this is what makes the search quick. It proves nothing, and is not
+/// asked to: what ends the search is `least_ms`.
+fn misfit(cities: &[City], timed: &[(usize, f64)], c: usize) -> f64 {
+    // Delay over distance, for each city timed; and the one ratio
+    // that leaves least over when every delay counts alike.
+    let ratios: Vec<f64> = timed.iter().map(|(s, ms)| km(cities[*s].at, cities[c].at).max(OFF_KM) / ms.max(0.1)).collect();
+    let (sum, squares) = ratios.iter().fold((0.0, 0.0), |(sum, squares), r| (sum + r, squares + r * r));
+    let roundabout = (sum / squares).max(1.0 / KM_PER_MS);
+    ratios.iter().map(|r| (1.0 - roundabout * r).powi(2)).sum()
+}
+
 /// The least a packet needs from one city's servers to another's and
 /// back, allowing for each being some way from its city's centre.
 fn apart_ms(cities: &[City], a: usize, b: usize) -> f64 {
@@ -209,7 +254,7 @@ pub(crate) struct Found {
 /// each one's delay in ms, or None for no answer; `say` is told each
 /// round, for the log. None if no city answered at all, or if the
 /// answers cannot be true.
-pub(crate) fn search(cities: &[City], start: usize, before: &[usize], time: &mut dyn FnMut(&[usize]) -> Vec<Option<f64>>, say: &mut dyn FnMut(String)) -> Option<Found> {
+pub(crate) fn search(cities: &[City], start: usize, before: &[usize], time: &mut dyn FnMut(&[usize]) -> Vec<Option<Timed>>, say: &mut dyn FnMut(String)) -> Option<Found> {
     if cities.is_empty() {
         return None;
     }
@@ -223,9 +268,9 @@ pub(crate) fn search(cities: &[City], start: usize, before: &[usize], time: &mut
     let mut proven = false;
     for number in 1.. {
         let delays = time(&round);
-        let line: Vec<String> = round.iter().zip(&delays).map(|(c, ms)| format!("{} {}", cities[*c].name, ms.map_or("-".into(), tenths))).collect();
+        let line: Vec<String> = round.iter().zip(&delays).map(|(c, t)| format!("{} {}", cities[*c].name, t.map_or("-".into(), |t| t.told()))).collect();
         asked.extend(&round);
-        timed.extend(round.iter().zip(delays).filter_map(|(c, ms)| Some((*c, ms?))));
+        timed.extend(round.iter().zip(delays).filter_map(|(c, t)| Some((*c, t?.floor))));
         let Some(&(best, best_ms)) = timed.iter().min_by(|a, b| a.1.total_cmp(&b.1)) else {
             say(format!("round {number}: {}; nothing answered", line.join(", ")));
             return None;
@@ -242,15 +287,10 @@ pub(crate) fn search(cities: &[City], start: usize, before: &[usize], time: &mut
             ));
             return None;
         }
-        // Who could still be sooner, least possible delay first; among
-        // equals (those the bounds say nothing about yet), nearest the
-        // soonest so far.
-        let mut open: Vec<(f64, f64, usize)> = (0..cities.len())
-            .filter(|c| !asked.contains(c))
-            .map(|c| (least_ms(cities, &timed, c), km(cities[best].at, cities[c].at), c))
-            .filter(|(least, _, _)| *least < best_ms)
-            .collect();
-        open.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
+        // Who could still be sooner; of those, the ones that best fit
+        // being where we are come first.
+        let mut open: Vec<(f64, usize)> = (0..cities.len()).filter(|c| !asked.contains(c) && least_ms(cities, &timed, *c) < best_ms).map(|c| (misfit(cities, &timed, c), c)).collect();
+        open.sort_by(|a, b| a.0.total_cmp(&b.0));
         say(format!("round {number}: {}; soonest {} at {} ms; {} untimed could be sooner", line.join(", "), cities[best].name, tenths(best_ms), open.len()));
         if open.is_empty() {
             proven = true;
@@ -259,33 +299,78 @@ pub(crate) fn search(cities: &[City], start: usize, before: &[usize], time: &mut
         if asked.len() >= MOST {
             break;
         }
-        round = open.iter().take(PER_ROUND.min(MOST - asked.len())).map(|(_, _, c)| *c).collect();
+        round = open.iter().take(PER_ROUND.min(MOST - asked.len())).map(|(_, c)| *c).collect();
     }
     let (city, ms) = *timed.iter().min_by(|a, b| a.1.total_cmp(&b.1))?;
     Some(Found { city, ms, timed: asked.len(), proven })
 }
 
-/// How long a TCP connection to the server's port 443 takes to open:
-/// the quickest of a few, in ms.
-fn connect_ms(address: Ipv4Addr) -> Option<f64> {
-    let mut best: Option<f64> = None;
-    for _ in 0..TRIES {
-        let started = Instant::now();
-        if std::net::TcpStream::connect_timeout(&SocketAddr::new(address.into(), 443), WAIT).is_err() {
-            // Down, or shut out: the other tries would only wait as long.
-            break;
-        }
-        let ms = started.elapsed().as_secs_f64() * 1000.0;
-        best = Some(best.map_or(ms, |b| b.min(ms)));
-    }
-    best
+/// What a city's tries came to, in ms.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Timed {
+    /// The quickest: what the path allows, and what the search goes by.
+    pub(crate) floor: f64,
+    /// The middle one and the slowest: how the path behaves.
+    pub(crate) middle: f64,
+    pub(crate) worst: f64,
+    pub(crate) tries: u32,
 }
 
-/// Time these cities, all at once: each by both its servers, the
-/// quicker counting.
-fn time(cities: &[City], which: &[usize]) -> Vec<Option<f64>> {
+impl Timed {
+    fn of(mut tries: Vec<f64>) -> Option<Self> {
+        tries.sort_by(f64::total_cmp);
+        Some(Self { floor: *tries.first()?, middle: tries[tries.len() / 2], worst: *tries.last()?, tries: tries.len() as u32 })
+    }
+
+    /// For the log: "5.3 (8 tries, middle 7.0, worst 69.3)".
+    fn told(&self) -> String {
+        match self.tries {
+            1 => format!("{} (1 try)", tenths(self.floor)),
+            n => format!("{} ({n} tries, middle {}, worst {})", tenths(self.floor), tenths(self.middle), tenths(self.worst)),
+        }
+    }
+}
+
+/// Time one city: connections to its servers, turn about, for as long
+/// as it could still be the soonest (`soonest_us` is the quickest any
+/// city has answered, kept up to date by all of them).
+fn time_city(servers: &[Ipv4Addr], soonest_us: &std::sync::atomic::AtomicU32) -> Option<Timed> {
+    use std::sync::atomic::Ordering::Relaxed;
+    let (mut tries, mut failed) = (Vec::new(), 0);
+    for turn in 0..TRIES as usize {
+        match connect_once(*servers.get(turn % servers.len().max(1))?) {
+            Some(ms) => tries.push(ms),
+            // Down, or shut out. One more may be the other server; after
+            // that there is only waiting to be had.
+            None => {
+                failed += 1;
+                if failed == 2 {
+                    break;
+                }
+                continue;
+            }
+        }
+        let floor_us = (tries.iter().copied().fold(f64::MAX, f64::min) * 1000.0) as u32;
+        let soonest = soonest_us.fetch_min(floor_us, Relaxed).min(floor_us);
+        if floor_us > soonest.saturating_mul(2).saturating_add(NEAR_ENOUGH_US) {
+            break;
+        }
+    }
+    Timed::of(tries)
+}
+
+/// One TCP connection to the server's port 443, opened and dropped:
+/// how long the opening took, in ms.
+fn connect_once(address: Ipv4Addr) -> Option<f64> {
+    let started = Instant::now();
+    std::net::TcpStream::connect_timeout(&SocketAddr::new(address.into(), 443), WAIT).ok()?;
+    Some(started.elapsed().as_secs_f64() * 1000.0)
+}
+
+/// Time these cities, all at once.
+fn time(cities: &[City], which: &[usize], soonest_us: &std::sync::atomic::AtomicU32) -> Vec<Option<Timed>> {
     std::thread::scope(|scope| {
-        let waiting: Vec<_> = which.iter().map(|c| scope.spawn(|| cities[*c].servers.iter().filter_map(|s| connect_ms(*s)).reduce(f64::min))).collect();
+        let waiting: Vec<_> = which.iter().map(|c| scope.spawn(|| time_city(&cities[*c].servers, soonest_us))).collect();
         waiting.into_iter().map(|w| w.join().ok().flatten()).collect()
     })
 }
@@ -300,7 +385,8 @@ pub(crate) fn find(servers: &[Pick], before: &[u64], say: &mut dyn FnMut(String)
     // Not a secret, only a different opening each time.
     let start = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos() as usize / 1000);
     let before: Vec<usize> = before.iter().filter_map(|id| cities.iter().position(|c| c.id == *id)).collect();
-    let found = search(&cities, start, &before, &mut |which| time(&cities, which), say)?;
+    let soonest_us = std::sync::atomic::AtomicU32::new(u32::MAX);
+    let found = search(&cities, start, &before, &mut |which| time(&cities, which, &soonest_us), say)?;
     say(format!(
         "{} at {} ms is the soonest of {} cities timed, out of {}, in {} ms{}",
         cities[found.city].name,
@@ -350,11 +436,27 @@ mod tests {
     /// Delays from `here` as a real network gives them: never less than
     /// light allows, usually nearly twice that and a little besides,
     /// and `slow` times worse to every seventh city.
-    fn delays<'a>(cities: &'a [City], here: (f64, f64), slow: f64, timed: &'a std::cell::Cell<usize>) -> impl FnMut(&[usize]) -> Vec<Option<f64>> + 'a {
+    fn delays<'a>(cities: &'a [City], here: (f64, f64), slow: f64, timed: &'a std::cell::Cell<usize>) -> impl FnMut(&[usize]) -> Vec<Option<Timed>> + 'a {
         move |which| {
             timed.set(timed.get() + which.len());
-            which.iter().map(|c| Some((km(here, cities[*c].at) / KM_PER_MS * 1.8 + 2.0) * if c % 7 == 3 { slow } else { 1.0 })).collect()
+            which.iter().map(|c| once((km(here, cities[*c].at) / KM_PER_MS * 1.8 + 2.0) * if c % 7 == 3 { slow } else { 1.0 })).collect()
         }
+    }
+
+    /// A city that answered once, in so many ms.
+    fn once(ms: f64) -> Option<Timed> {
+        Timed::of(vec![ms])
+    }
+
+    #[test]
+    fn the_quickest_try_is_the_floor_and_the_rest_are_told() {
+        let timed = Timed::of(vec![7.0, 69.3, 5.3, 9.0]).unwrap();
+        assert_eq!(timed, Timed { floor: 5.3, middle: 9.0, worst: 69.3, tries: 4 });
+        assert_eq!(timed.told(), "5.3 (4 tries, middle 9.0, worst 69.3)");
+        assert_eq!(once(251.84).unwrap().told(), "251.8 (1 try)");
+        assert!(Timed::of(Vec::new()).is_none());
+        // No servers: nothing to time, and no waiting.
+        assert!(time_city(&[], &std::sync::atomic::AtomicU32::new(u32::MAX)).is_none());
     }
 
     #[test]
@@ -369,7 +471,7 @@ mod tests {
                 // What timing every city would have found.
                 let all: Vec<usize> = (0..cities.len()).collect();
                 let every = delays(&cities, here, slow, &std::cell::Cell::new(0))(&all);
-                let soonest = (0..cities.len()).min_by(|a, b| every[*a].unwrap().total_cmp(&every[*b].unwrap())).unwrap();
+                let soonest = (0..cities.len()).min_by(|a, b| every[*a].unwrap().floor.total_cmp(&every[*b].unwrap().floor)).unwrap();
                 assert_eq!(found.city, soonest, "from {here:?}, slow x{slow}");
                 assert!(found.proven && found.timed == timed.get() && found.timed < cities.len(), "from {here:?}: {} timed", found.timed);
                 most = most.max(found.timed);
@@ -400,14 +502,14 @@ mod tests {
     fn a_search_that_runs_out_says_it_is_not_proven() {
         // Every path so slow that the bounds rule nothing out.
         let cities = world(96);
-        let found = search(&cities, 0, &[], &mut |which| which.iter().map(|c| Some(900.0 - *c as f64)).collect(), &mut |_| {}).unwrap();
+        let found = search(&cities, 0, &[], &mut |which| which.iter().map(|c| once(900.0 - *c as f64)).collect(), &mut |_| {}).unwrap();
         assert!(!found.proven && found.timed == MOST);
         // Nothing answers; no cities.
         assert!(search(&cities, 0, &[], &mut |which| vec![None; which.len()], &mut |_| {}).is_none());
         assert!(search(&[], 0, &[], &mut |_| Vec::new(), &mut |_| {}).is_none());
         // One city, and it answers.
         let one = world(1);
-        let found = search(&one, 5, &[9], &mut |_| vec![Some(7.0)], &mut |_| {}).unwrap();
+        let found = search(&one, 5, &[9], &mut |_| vec![once(7.0)], &mut |_| {}).unwrap();
         assert!(found.proven && found.timed == 1 && found.city == 0);
     }
 
@@ -416,7 +518,7 @@ mod tests {
         // Something on the network answers for every server, at once.
         let cities = world(96);
         let mut said = Vec::new();
-        assert!(search(&cities, 0, &[], &mut |which| vec![Some(1.5); which.len()], &mut |line| said.push(line)).is_none());
+        assert!(search(&cities, 0, &[], &mut |which| vec![once(1.5); which.len()], &mut |line| said.push(line)).is_none());
         assert!(said.len() == 1 && said[0].contains("cannot both be true"), "{said:?}");
         // The real thing, from anywhere, is never taken for that.
         for here in [(37.8, -122.4), (-54.8, -68.3), (0.0, -30.0), (89.0, 0.0)] {
@@ -432,7 +534,7 @@ mod tests {
         let here = (51.5, -0.1);
         let all: Vec<usize> = (0..cities.len()).collect();
         let every = delays(&cities, here, 1.0, &std::cell::Cell::new(0))(&all);
-        let soonest = (0..cities.len()).min_by(|a, b| every[*a].unwrap().total_cmp(&every[*b].unwrap())).unwrap();
+        let soonest = (0..cities.len()).min_by(|a, b| every[*a].unwrap().floor.total_cmp(&every[*b].unwrap().floor)).unwrap();
         let (cold, warm) = (std::cell::Cell::new(0), std::cell::Cell::new(0));
         let without = search(&cities, 0, &[], &mut delays(&cities, here, 1.0, &cold), &mut |_| {}).unwrap();
         let with = search(&cities, 0, &[soonest], &mut delays(&cities, here, 1.0, &warm), &mut |_| {}).unwrap();
@@ -487,13 +589,7 @@ mod tests {
         assert_eq!(km((12.0, 34.0), (12.0, 34.0)), 0.0);
     }
 
-    /// Against Nord's real servers, so not part of the ordinary run:
-    ///     ./build.sh test live_the_near_city -- --ignored
-    /// Fetches Nord's list as the service does, times its cities from
-    /// here, and prints each round and what Nord itself recommends.
-    #[test]
-    #[ignore]
-    fn live_the_near_city_is_found_by_timing() {
+    fn nords_list() -> Vec<Pick> {
         let mut servers = Vec::new();
         for page in 0..30 {
             let (picks, listed) = crate::net::fetch_page(page * 700, 700).unwrap();
@@ -502,6 +598,86 @@ mod tests {
                 break;
             }
         }
+        servers
+    }
+
+    /// The value a `part` of the way up a sorted list (0.5: the middle).
+    fn at(sorted: &[f64], part: f64) -> f64 {
+        sorted[((sorted.len() - 1) as f64 * part).round() as usize]
+    }
+
+    /// How many tries does it take to find a host's floor, and does the
+    /// kind of packet matter? Forty connections to one server in each
+    /// of twelve cities (the six nearest and six far apart), all
+    /// cities at once as the search does it, and ten echoes to the
+    /// same servers. The floor is the quickest of the forty.
+    ///     ./build.sh test live_how_many_tries -- --ignored
+    #[test]
+    #[ignore]
+    fn live_how_many_tries_find_the_floor() {
+        let servers = nords_list();
+        let cities = cities(&servers);
+        let near = find(&servers, &[], &mut |_| {}).unwrap();
+        let near = cities.iter().position(|c| c.id == near).unwrap();
+        let mut chosen: Vec<usize> = (0..cities.len()).collect();
+        chosen.sort_by(|a, b| km(cities[near].at, cities[*a].at).total_cmp(&km(cities[near].at, cities[*b].at)));
+        chosen.truncate(6);
+        for far in spread(&cities, near, 7).into_iter().skip(1) {
+            chosen.push(far);
+        }
+        let measured: Vec<(usize, Vec<f64>, Option<u32>)> = std::thread::scope(|scope| {
+            let waiting: Vec<_> = chosen
+                .iter()
+                .map(|c| {
+                    let server = cities[*c].servers[0];
+                    scope.spawn(move || {
+                        let tcp: Vec<f64> = (0..40).filter_map(|_| connect_once(server)).collect();
+                        let echo = (0..10).filter_map(|_| crate::helpers::ping(server, 1500)).min();
+                        (*c, tcp, echo)
+                    })
+                })
+                .collect();
+            waiting.into_iter().filter_map(|w| w.join().ok()).collect()
+        });
+        println!("city: connections answered; floor, middle, nine in ten under, worst (ms); quickest echo (whole ms)");
+        let tries = [1usize, 2, 3, 5, 8, 12];
+        let mut over: Vec<Vec<f64>> = vec![Vec::new(); tries.len()];
+        let mut over_part: Vec<Vec<f64>> = vec![Vec::new(); tries.len()];
+        for (c, tcp, echo) in &measured {
+            if tcp.len() < 12 {
+                println!("  {}: only {} answered", cities[*c].name, tcp.len());
+                continue;
+            }
+            let mut sorted = tcp.clone();
+            sorted.sort_by(f64::total_cmp);
+            let floor = sorted[0];
+            println!("  {}: {}; {} {} {} {}; echo {}", cities[*c].name, tcp.len(), tenths(floor), tenths(at(&sorted, 0.5)), tenths(at(&sorted, 0.9)), tenths(sorted[sorted.len() - 1]), echo.map_or("-".into(), |e| e.to_string()));
+            // Every run of k tries one after another, as a search would make them.
+            for (i, k) in tries.iter().enumerate() {
+                for run in tcp.windows(*k) {
+                    let found = run.iter().copied().fold(f64::MAX, f64::min);
+                    over[i].push(found - floor);
+                    over_part[i].push((found - floor) / floor * 100.0);
+                }
+            }
+        }
+        println!("how far above the floor the quickest of k tries was: middle, nine in ten under, worst (ms; and as a part of the floor)");
+        for (i, k) in tries.iter().enumerate() {
+            over[i].sort_by(f64::total_cmp);
+            over_part[i].sort_by(f64::total_cmp);
+            println!("  {k:2} tries: {} {} {} ms; {}% {}% {}%", tenths(at(&over[i], 0.5)), tenths(at(&over[i], 0.9)), tenths(at(&over[i], 1.0)), tenths(at(&over_part[i], 0.5)), tenths(at(&over_part[i], 0.9)), tenths(at(&over_part[i], 1.0)));
+        }
+        assert!(!over[0].is_empty());
+    }
+
+    /// Against Nord's real servers, so not part of the ordinary run:
+    ///     ./build.sh test live_the_near_city -- --ignored
+    /// Fetches Nord's list as the service does, times its cities from
+    /// here, and prints each round and what Nord itself recommends.
+    #[test]
+    #[ignore]
+    fn live_the_near_city_is_found_by_timing() {
+        let servers = nords_list();
         println!("{} servers, {} cities that can be timed", servers.len(), cities(&servers).len());
         let found = find(&servers, &[], &mut |line| println!("{line}")).unwrap();
         let nord = crate::net::fetch_server(&crate::net::Target::Fastest).unwrap();

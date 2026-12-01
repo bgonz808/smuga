@@ -13,6 +13,8 @@
 //! the window system). This one runs for a second or two, when a person
 //! asks, and ends.
 
+#[path = "../../shared/dns_https.rs"]
+mod dns_https;
 mod encryption;
 mod install;
 #[path = "../../shared/keys.rs"]

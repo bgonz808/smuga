@@ -192,9 +192,9 @@ pub(crate) fn tunnel_ping_within(timeout_ms: u32) -> Option<u32> {
     crate::helpers::ping(telio_model::constants::VPN_EXTERNAL_IPV4, timeout_ms)
 }
 
-pub(crate) fn tunnel_round_trip() -> Option<Duration> {
+pub(crate) fn tunnel_round_trip(resolver: Option<SocketAddr>) -> Option<Duration> {
     let started = Instant::now();
-    std::net::TcpStream::connect_timeout(&SocketAddr::new(NORD_DNS[0].into(), 53), Duration::from_secs(2)).ok()?;
+    std::net::TcpStream::connect_timeout(&resolver?, Duration::from_secs(2)).ok()?;
     Some(started.elapsed())
 }
 
@@ -466,6 +466,12 @@ pub(crate) struct Tunnel {
     pub(crate) luid: u64,
     /// True: the server is connected and answering. False: it is not.
     pub(crate) events: mpsc::Receiver<bool>,
+    /// The DNS servers the adapter was given (`dns.rs`): read from the
+    /// settings when the tunnel came up, and kept for as long as it is.
+    pub(crate) dns: crate::dns::Choice,
+    /// Where Windows keeps "ask over HTTPS" for this adapter, if we
+    /// set it: to be removed when the adapter goes.
+    dns_https_key: Option<String>,
 }
 
 /// An option from `data\options`, a file only administrators can write.
@@ -587,7 +593,7 @@ impl Tunnel {
         // link reported down after about 15 s of sending with nothing back.
         let client = crate::client::Client::start(key, ADAPTER_NAME, option("link_detection"), tx)?;
         let luid = client.luid;
-        let mut tunnel = Tunnel { client, borrowed: None, luid, events: rx };
+        let mut tunnel = Tunnel { client, borrowed: None, luid, events: rx, dns: crate::dns::Choice::nords(), dns_https_key: None };
         if luid == 0 {
             bail!("could not get the adapter's LUID");
         }
@@ -633,11 +639,24 @@ impl Tunnel {
         retry(|| add_route(luid, Ipv4Addr::new(0, 0, 0, 0), 1))?;
         retry(|| add_route(luid, Ipv4Addr::new(128, 0, 0, 0), 1))?;
         WATCHED_ADAPTER.store(luid, Ordering::SeqCst);
-        set_dns(luid, &NORD_DNS)?;
+        // A line there that cannot be understood ends the connection
+        // here: see `dns.rs`.
+        self.dns = crate::dns::Choice::chosen()?;
+        // Whatever an earlier adapter of this identity was told about
+        // HTTPS goes first, whichever way this one is to ask.
+        let key = crate::dns_https::key_of(&adapter_guid(luid)?);
+        if crate::dns_https::delete(&key)? {
+            crate::log::event("dns", "an earlier connection's DNS-over-HTTPS setting was still in Windows; removed");
+        }
+        if self.dns.template.is_some() {
+            crate::dns_https::note(&crate::data_dir(), &key)?;
+            self.dns_https_key = Some(key);
+        }
+        crate::dns::apply(luid, &self.dns)?;
         // Read back what was just set: `mend_dns` relies on the two
         // agreeing, and would otherwise "repair" at every check.
         match get_dns(luid) {
-            Ok(now) if now == nord_dns() => {}
+            Ok(now) if now == self.dns.as_text() => {}
             Ok(now) => crate::log::event("warning", &format!("the resolvers just set read back as {now:?}")),
             Err(e) => crate::log::event("warning", &format!("the resolvers just set could not be read back: {e:#}")),
         }
@@ -647,16 +666,16 @@ impl Tunnel {
         Ok(())
     }
 
-    /// Set Nord's resolvers on the adapter again if it has others.
-    /// Returns what was found there, if it was not ours.
+    /// Set the adapter's DNS servers again if it has others than it
+    /// was given. Returns what was found there, if it was not ours.
     pub(crate) fn mend_dns(&self) -> Result<Option<Vec<String>>> {
         // First, so that a change made while we look is still reported.
         rearm_dns();
         let now = get_dns(self.luid)?;
-        if now == nord_dns() {
+        if now == self.dns.as_text() {
             return Ok(None);
         }
-        set_dns(self.luid, &NORD_DNS)?;
+        crate::dns::apply(self.luid, &self.dns)?;
         Ok(Some(now))
     }
 
@@ -691,6 +710,13 @@ impl Drop for Tunnel {
         unwatch_dns();
         // Dropping the client removes the adapter.
         self.client.disconnect();
+        // Windows would keep this for the next adapter of the same
+        // identity (`shared/dns_https.rs`).
+        if self.dns_https_key.take().is_some() {
+            if let Some(Err(e)) = crate::dns_https::forget_noted(&crate::data_dir()) {
+                crate::log::event("warning", &format!("the DNS-over-HTTPS setting was not removed from Windows: {e:#}"));
+            }
+        }
         if let Some(b) = self.borrowed.take() {
             if let Err(e) = retry(|| add_address(b.luid, LOCAL_TUNNEL_IPV4, b.prefix)) {
                 crate::log::event("warning", &format!("tunnel address not returned to the idle adapter: {e:#}"));
@@ -762,10 +788,6 @@ pub(crate) fn drop_route() -> Result<()> {
 // registry, under a key per adapter, and reports changes to a key to
 // whoever asks. The report is for the whole key and comes once, so each
 // one is followed by a look at the setting and a new request.
-
-fn nord_dns() -> Vec<String> {
-    NORD_DNS.iter().map(|s| s.to_string()).collect()
-}
 
 struct DnsWatch {
     key: windows_sys::Win32::System::Registry::HKEY,

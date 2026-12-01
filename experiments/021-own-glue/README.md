@@ -3775,3 +3775,110 @@ the C library's, with its arcsine, were another 7 KB.
 
 **Not tried**: any connection made this way. Nothing is installed. The
 log lines name cities, as the log already does for every connection.
+
+## Timing again: many tries a host, a guess at where we are; and DNS over HTTPS as a choice (2026-11-30)
+
+### One try says little (owner: "don't just assume the first ping you get characterizes it fully")
+
+`./build.sh test live_how_many_tries --ignored`: forty connections to
+one server in each of twelve cities (the six nearest, six far apart),
+and ten echoes to the same servers. How far the quickest of k tries,
+one after another, was above the quickest of all forty:
+
+| Tries | Middle | Nine in ten under | Worst |
+|---|---|---|---|
+| 1 | 3.4 ms | 53 ms | 146 ms |
+| 2 | 2.0 | 9.5 | 106 |
+| 3 | 1.6 | 6.8 | 105 |
+| 5 | 1.1 | 5.7 | 101 |
+| 8 | 0.7 | 2.3 | 11 |
+| 12 | 0.5 | 1.8 | 5.7 |
+
+- The owner was right, and the first version (two tries to each of
+  two servers) was not enough: one time in ten, two tries were 10 ms
+  off, which is the whole gap between this city and the next.
+- **Two far servers had two delays, a hundred ms apart**, try by try
+  (136 or 236 ms; 177 or 241). Each new connection is a new flow, and
+  the networks between put a flow on one path or another. Their echoes
+  all took one path (240 ms for the first, the slow one; 179 for the
+  second, the quick one).
+- **The kind of packet matters** (owner: "does it matter what
+  transport is being used?"). Quickest connection against quickest
+  echo, same server: 5.3 against 3 ms, 12.7 against 12, 22.5 against
+  32, 26.1 against 37, 136 against 240. Neither is always the lower.
+  The tunnel is neither: it is UDP, and one flow for as long as it is
+  up, so it gets one of the paths and keeps it. What timing finds is
+  the floor, the best the tunnel could get. What it got is measured
+  once it is up, through it, as before (`sample` in `worker.rs`).
+
+So now (`locate.rs`): a city is tried up to **eight** times, over both
+its servers turn about, while its quickest is within twice the soonest
+city's and 10 ms; a city whose first try is already far above that is
+not tried again, since too high a delay only makes its circle too wide.
+Far cities cost one trip; near ones get all eight, which is cheap
+because they are near. The middle and the worst try go to the log
+beside the floor.
+
+### Getting there quickly (owner: "how rapidly do we converge, versus how long we spend?")
+
+One run opened with no city near here and then walked the continent a
+city at a time: 5 rounds, 32 cities, 3.0 s. What may still be sooner
+was being timed in order of least possible delay, which says where we
+cannot be and not where we are. Now each candidate is tried as "suppose
+we are there": the delays so far should then be its distances to the
+cities timed, times some one number (how roundabout paths are; the
+best-fitting is taken). Those that fit best are timed first
+(`misfit`). The proof is unchanged; this only chooses the order.
+
+| Opening | Before | Now |
+|---|---|---|
+| a city near here in the first round | 12-15 cities, 1.0-1.2 s | 10-14 cities, 0.4-0.5 s |
+| none nearer than 4000 km | 32 cities, 5 rounds, 3.0 s | 16 cities, 3 rounds, 1.5 s |
+
+The made-up world: 20 cities timed on average, 27 at most (23 and 31
+before). The time is now mostly one trip to the farthest city of the
+first round (about 0.3 s from here to anywhere).
+
+### DNS over HTTPS as a choice (`service/src/dns.rs`)
+
+Decision 0009's encrypted option, built; the owner chose it over a
+resolver of our own. A line in `data\options`:
+
+    dns_over_https=9.9.9.9,149.112.112.112 https://dns.quad9.net/dns-query
+
+- The adapter gets those servers (one or two), and Windows' DNS client
+  is told to ask them over HTTPS and no other way
+  (`SetInterfaceDnsSettings`, flags 2). Through the tunnel, as all else.
+- Port 53 is then opened to nobody, on any adapter. Before, it was
+  opened to Nord's two through the tunnel.
+- **A line that cannot be understood stops the connection**, saying
+  why. Falling back on Nord's servers would do quietly what the line
+  is there to prevent.
+- What Windows keeps in the registry for the adapter is removed when
+  the connection ends, at the next start if the service died, and at
+  uninstall (`shared/dns_https.rs`; experiment 014 found it outlives
+  the adapter). Also before every connection, whichever way DNS is
+  then asked.
+- After connecting, Windows is asked for a name; if none comes, the
+  tray says the resolver does not answer and which line to look at.
+- The check that the adapter's servers are still ours, and the repair,
+  go by what was chosen.
+- No line: Nord's servers in the clear, exactly as before.
+
+**Not tried in a connection.** The pieces are: the call (experiments
+014 and 022), the rules (as before, with the port-53 permits left
+out), the registry removal (new; its name check is tested, the removal
+itself is not). Nothing is installed.
+
+Looked up for choosing a resolver (each from the operator's own pages,
+2026-11-30): Cloudflare and DNS.SB say they do not pass the asker's
+network on to the servers they ask (RFC 7871), and Quad9's 9.9.9.9
+likewise (its 9.9.9.11 does); Google does; AdGuard passes a stand-in.
+All of these say they validate DNSSEC. Windows' client does not
+validate ("nonvalidating security-aware stub resolvers", Microsoft).
+Whether Windows' client pads its questions (RFC 8467), and whether
+any of these pad their answers: not found. Through the tunnel the
+network a resolver could pass on is Nord's exit, not ours.
+
+Tests: service 50, set-up 4, command line 7, tray 8. Service
+1,116,672 bytes, set-up 276,992 (one new import, `RegDeleteTreeW`).

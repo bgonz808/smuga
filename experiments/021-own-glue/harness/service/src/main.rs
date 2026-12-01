@@ -19,6 +19,9 @@
 mod fuzz;
 mod harden;
 mod client;
+mod dns;
+#[path = "../../shared/dns_https.rs"]
+mod dns_https;
 mod helpers;
 #[cfg(feature = "winhttp")]
 #[path = "../../shared/http.rs"]

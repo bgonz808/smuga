@@ -665,6 +665,13 @@ pub(crate) fn uninstall() -> Result<()> {
     }
     let gone = wfp::purge(true)?;
     println!("removed {gone} firewall rules, the sublayer and the provider");
+    // Left in Windows only if the service died while connected with
+    // dns_over_https set; it removes it itself otherwise.
+    match install_dir().ok().and_then(|folder| crate::dns_https::forget_noted(&folder.join("data"))) {
+        Some(Ok(true)) => println!("removed the DNS-over-HTTPS setting Windows had kept for the tunnel's adapter"),
+        Some(Err(e)) => println!("the DNS-over-HTTPS setting Windows kept for the tunnel's adapter was not removed: {e:#}"),
+        _ => {}
+    }
     // A tray running from the folder would keep it from being removed.
     close_trays();
     // What the tray left in the account of the person at the desktop:

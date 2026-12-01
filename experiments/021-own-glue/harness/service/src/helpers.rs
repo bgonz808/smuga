@@ -369,6 +369,63 @@ pub(crate) fn set_dns(luid: u64, servers: &[Ipv4Addr]) -> Result<()> {
     Ok(())
 }
 
+/// The adapter's identity, which Windows files its settings under.
+pub(crate) fn adapter_guid(luid: u64) -> Result<windows_sys::core::GUID> {
+    use windows_sys::Win32::NetworkManagement::{IpHelper::ConvertInterfaceLuidToGuid, Ndis::NET_LUID_LH};
+    // SAFETY: plain-data structs.
+    unsafe {
+        let mut l: NET_LUID_LH = std::mem::zeroed();
+        l.Value = luid;
+        let mut guid = std::mem::zeroed();
+        let status = ConvertInterfaceLuidToGuid(&l, &mut guid);
+        if status != 0 {
+            bail!("ConvertInterfaceLuidToGuid failed with Windows error {status}");
+        }
+        Ok(guid)
+    }
+}
+
+/// Set the adapter's DNS servers, each to be asked over HTTPS at
+/// `template` and never in the clear (experiments 014 and 022). Windows
+/// keeps this after the adapter is gone: see `shared/dns_https.rs`.
+pub(crate) fn set_dns_https(luid: u64, servers: &[Ipv4Addr], template: &str) -> Result<()> {
+    use windows_sys::Win32::NetworkManagement::IpHelper::{
+        DnsServerDohProperty, SetInterfaceDnsSettings, DNS_DOH_SERVER_SETTINGS, DNS_DOH_SERVER_SETTINGS_ENABLE, DNS_INTERFACE_SETTINGS3,
+        DNS_INTERFACE_SETTINGS_VERSION3, DNS_SERVER_PROPERTY, DNS_SERVER_PROPERTY_VERSION1, DNS_SETTING_DOH, DNS_SETTING_NAMESERVER,
+    };
+    let guid = adapter_guid(luid)?;
+    let list = servers.iter().map(|s| s.to_string()).collect::<Vec<_>>().join(",");
+    let mut list: Vec<u16> = list.encode_utf16().chain(std::iter::once(0)).collect();
+    let mut template: Vec<u16> = template.encode_utf16().chain(std::iter::once(0)).collect();
+    // On, and nothing else: not "may fall back to plain DNS".
+    let mut over_https = DNS_DOH_SERVER_SETTINGS { Template: template.as_mut_ptr(), Flags: DNS_DOH_SERVER_SETTINGS_ENABLE as u64 };
+    // SAFETY: plain-data structs; the strings, the one setting every
+    // property points at and the properties outlive the call.
+    unsafe {
+        let mut properties: Vec<DNS_SERVER_PROPERTY> = (0..servers.len() as u32)
+            .map(|index| {
+                let mut property: DNS_SERVER_PROPERTY = std::mem::zeroed();
+                property.Version = DNS_SERVER_PROPERTY_VERSION1;
+                property.ServerIndex = index;
+                property.Type = DnsServerDohProperty;
+                property.Property.DohSettings = &mut over_https;
+                property
+            })
+            .collect();
+        let mut settings: DNS_INTERFACE_SETTINGS3 = std::mem::zeroed();
+        settings.Version = DNS_INTERFACE_SETTINGS_VERSION3;
+        settings.Flags = (DNS_SETTING_NAMESERVER | DNS_SETTING_DOH) as u64;
+        settings.NameServer = list.as_mut_ptr();
+        settings.cServerProperties = properties.len() as u32;
+        settings.ServerProperties = properties.as_mut_ptr();
+        let status = SetInterfaceDnsSettings(guid, (&settings as *const DNS_INTERFACE_SETTINGS3).cast());
+        if status != 0 {
+            bail!("SetInterfaceDnsSettings (DNS over HTTPS) failed with Windows error {status}");
+        }
+    }
+    Ok(())
+}
+
 /// The DNS servers set on the adapter, as Windows gives them: the
 /// entries of its comma-separated list, as text, so that anything set
 /// there shows, not only what parses as an IPv4 address.

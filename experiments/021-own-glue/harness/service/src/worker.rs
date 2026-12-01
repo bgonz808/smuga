@@ -378,7 +378,7 @@ fn sample(conn: u32, s: &mut Session, target: Option<&net::Target>) -> Option<(u
             }
         }
     }
-    let resolver = net::tunnel_round_trip();
+    let resolver = net::tunnel_round_trip(s.tunnel.dns.reached_at());
     if let Some(d) = resolver {
         history::note(Kind::ResolverConnect, d.as_millis(), suspect);
     }
@@ -439,7 +439,10 @@ fn engage_policy(tunnel: &net::Tunnel, station: Ipv4Addr) -> wfp::Policy {
     let mut policy = wfp::Policy { dhcp: true, ..Default::default() };
     policy.interfaces.push((net::ADAPTER_NAME.to_owned(), tunnel.luid));
     policy.udp_endpoints.push(SocketAddrV4::new(station, helpers::WIREGUARD_PORT));
-    policy.dns_servers.extend(net::NORD_DNS.map(|s| (s, tunnel.luid)));
+    // Port 53 is shut everywhere, and opened only to the servers the
+    // adapter asks in the clear: none, when it asks over HTTPS.
+    policy.block_dns = true;
+    policy.dns_servers.extend(tunnel.dns.plain().iter().map(|s| (*s, tunnel.luid)));
     if let Some(luid) = wfp::luid_by_alias(TAILSCALE_ALIAS) {
         policy.interfaces.push((TAILSCALE_ALIAS.to_owned(), luid));
         policy.dns_servers.push((TAILSCALE_RESOLVER, luid));
@@ -601,8 +604,8 @@ fn mend_dns(s: &Session, told: bool) -> Mend {
         Ok(Some(found)) => {
             let found = if found.is_empty() { "none".to_owned() } else { found.join(", ") };
             Mend::Mended(
-                format!("the adapter's resolvers had been changed, not by us, to {found} ({how}); Nord's set again"),
-                format!("The tunnel's DNS servers had been changed by another program (to {found}). Nord's are set again."),
+                format!("the adapter's resolvers had been changed, not by us, to {found} ({how}); {} set again", s.tunnel.dns.told()),
+                format!("The tunnel's DNS servers had been changed by another program (to {found}). They are set back."),
             )
         }
         Err(e) => Mend::Failed(
@@ -638,10 +641,10 @@ fn connect(conn: u32, pick: &net::Pick, held: &mut Option<wfp::KillSwitch>, want
         }
         return Err(e);
     }
-    log::event("route", &format!("conn={conn} 0.0.0.0/1 and 128.0.0.0/1 through the tunnel; Nord's resolvers set on it"));
+    log::event("route", &format!("conn={conn} 0.0.0.0/1 and 128.0.0.0/1 through the tunnel; {} set on it", tunnel.dns.told()));
     let kill_switch = match held.as_mut() {
         Some(ks) => {
-            ks.permit_tunnel(net::ADAPTER_NAME, tunnel.luid, &net::NORD_DNS)?;
+            ks.permit_tunnel(net::ADAPTER_NAME, tunnel.luid, tunnel.dns.plain())?;
             log::event("kill-switch", &format!("tunnel admitted, {} filters", ks.filters));
             held.take()
         }
@@ -837,6 +840,13 @@ impl Worker {
     /// keep holding and connect again. Otherwise nothing would ever
     /// remove them, so remove them now.
     fn resume(&mut self) {
+        // A run that died while an adapter was set to ask its DNS
+        // server over HTTPS left that in Windows.
+        match crate::dns_https::forget_noted(&crate::data_dir()) {
+            Some(Ok(true)) => log::event("dns", "a DNS-over-HTTPS setting left in Windows by a run that did not end properly: removed"),
+            Some(Err(e)) => log::event("warning", &format!("a DNS-over-HTTPS setting left in Windows by an earlier run was not removed: {e:#}")),
+            _ => {}
+        }
         let left = wfp::leftover().unwrap_or_else(|e| {
             log::event("warning", &format!("could not look for earlier rules: {e:#}"));
             0
@@ -1382,6 +1392,19 @@ impl Worker {
         };
         net::lookups_work(true);
         net::remember_server(target, pick);
+        // Asked over HTTPS, the DNS server is one we did not choose and
+        // nothing falls back: say so if names are not found. On a thread
+        // of its own, since finding that out can take Windows a while.
+        if let Some(dns) = self.session.as_ref().map(|s| s.tunnel.dns.clone()).filter(|dns| dns.template.is_some() && !switching) {
+            let shared = self.shared.clone();
+            std::thread::spawn(move || match crate::dns::names_are_found() {
+                Ok(()) => log::event("dns", &format!("conn={conn} Windows finds names by {}", dns.told())),
+                Err(e) => {
+                    log::event("warning", &format!("conn={conn} Windows does not find names by {}: {e:#}", dns.told()));
+                    update(&shared, &|s| s.notice = Some(format!("Names are not being found: {} does not answer through this server. Check dns_over_https in data\\options, or remove that line to use Nord's DNS servers.", dns.servers.iter().map(|s| s.to_string()).collect::<Vec<_>>().join(" and "))));
+                }
+            });
+        }
         if let Some(i) = self.intent.as_mut() {
             i.pending = false;
         }
