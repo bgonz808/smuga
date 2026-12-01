@@ -181,7 +181,17 @@ impl Cache {
     }
 
     /// Keep an answer that says it may be kept for `seconds`.
+    #[cfg(test)]
     pub(crate) fn put(&mut self, key: Key, reply: &[u8], kind: Kind, seconds: Option<u32>, now: Instant) {
+        self.put_as(key, reply, kind, seconds, now, false);
+    }
+
+    /// The same. `through_an_alias`: the answer is "no such name" with
+    /// records in it: the name asked for is an alias, and it is what
+    /// the alias points to that is not there (RFC 6604, 3). The name
+    /// asked for does exist, so the answer is kept for the question
+    /// that was asked and not for the name whatever is asked of it.
+    pub(crate) fn put_as(&mut self, key: Key, reply: &[u8], kind: Kind, seconds: Option<u32>, now: Instant, through_an_alias: bool) {
         let most = match kind {
             Kind::Found => LONGEST,
             Kind::Nothing | Kind::NoName => LONGEST_NO,
@@ -191,7 +201,7 @@ impl Cache {
             Some(s) if s > 0 => s.min(most),
             _ => return,
         };
-        let key = if kind == Kind::NoName { Key { kind: ANY_KIND, ..key } } else { key };
+        let key = if kind == Kind::NoName && !through_an_alias { Key { kind: ANY_KIND, ..key } } else { key };
         if self.kept.len() >= MOST && !self.kept.contains_key(&key) {
             // Room: what is out of date goes; if nothing is, whatever
             // would have gone soonest.
@@ -300,6 +310,12 @@ mod tests {
             assert_eq!(c.get(&Key { kind, ..key("gone") }, t), Some((b"no such name".to_vec(), 0)), "kind {kind}");
         }
         assert_eq!(c.len(), 1);
+        // An alias to a name that is not there: "no such name", with
+        // the alias in it. The name asked for is there; kept for the
+        // kind asked, and another kind is asked for afresh.
+        c.put_as(key("alias"), b"an alias, and no such name", Kind::NoName, Some(60), t, true);
+        assert!(c.get(&key("alias"), t).is_some());
+        assert!(c.get(&Key { kind: 5, ..key("alias") }, t).is_none());
         // "Nothing of that kind" is for that kind alone.
         c.put(key("there"), b"nothing", Kind::Nothing, Some(60), t);
         assert!(c.get(&key("there"), t).is_some());

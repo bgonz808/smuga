@@ -268,6 +268,9 @@ pub(crate) struct Answer {
     pub(crate) code: u16,
     /// The resolver says it checked DNSSEC and the answer held (AD).
     pub(crate) checked: bool,
+    /// "No such name", with records in the answer: the name asked for
+    /// is an alias to a name that is not there (RFC 6604, 3).
+    pub(crate) through_an_alias: bool,
     /// The addresses in it, in order.
     pub(crate) addresses: Vec<IpAddr>,
     /// For how many seconds it may be kept: the least TTL among the
@@ -303,6 +306,11 @@ pub(crate) fn answer(m: &[u8]) -> Option<Answer> {
             let start = at;
             at = skip_name(m, at)?;
             let (kind, ttl, length) = (u16_at(m, at)?, u32_at(m, at + 4)?, u16_at(m, at + 8)? as usize);
+            // A time with its highest bit set is no time at all: "treat
+            // TTL values received with the most significant bit set as
+            // if the entire value received was zero" (RFC 2181, 8).
+            // Read as it stands it would be 68 years, cut to our hour.
+            let time = if ttl > i32::MAX as u32 { 0 } else { ttl };
             let data = m.get(at + 10..at + 10 + length)?;
             if kind == OPT && section == 2 {
                 // The EDNS record: only ever among the records at the
@@ -318,7 +326,7 @@ pub(crate) fn answer(m: &[u8]) -> Option<Answer> {
             } else {
                 ttls.push(at + 4);
                 if section == 0 {
-                    least = Some(least.map_or(ttl, |l| l.min(ttl)));
+                    least = Some(least.map_or(time, |l| l.min(time)));
                     match (kind, data.len()) {
                         (A, 4) => addresses.push(IpAddr::V4(Ipv4Addr::new(data[0], data[1], data[2], data[3]))),
                         (AAAA, 16) => addresses.push(IpAddr::V6(Ipv6Addr::from(<[u8; 16]>::try_from(data).ok()?))),
@@ -327,7 +335,7 @@ pub(crate) fn answer(m: &[u8]) -> Option<Answer> {
                 }
                 if section == 1 && kind == SOA && length >= 20 {
                     let minimum = u32_at(data, length - 4)?;
-                    negative = Some(ttl.min(minimum));
+                    negative = Some(time.min(if minimum > i32::MAX as u32 { 0 } else { minimum }));
                 }
             }
             at += 10 + length;
@@ -349,7 +357,7 @@ pub(crate) fn answer(m: &[u8]) -> Option<Answer> {
         Kind::Nothing | Kind::NoName => negative,
         Kind::Failed => None,
     };
-    Some(Answer { kind, code, checked: m[3] & 0x20 != 0, addresses, keep, ttls, edns, question_end })
+    Some(Answer { kind, code, checked: m[3] & 0x20 != 0, through_an_alias: kind == Kind::NoName && counts[0] > 0, addresses, keep, ttls, edns, question_end })
 }
 
 /// Is this an answer to the question that was sent? TLS says who
@@ -401,26 +409,43 @@ pub(crate) fn incoming(reply: &[u8], read: &Answer, asked: &[u8], q: &Question, 
             out[10..12].copy_from_slice(&extra.to_be_bytes());
         }
     } else if let Some(at) = read.edns {
-        // The size in the record is the sender's: here, ours.
-        if let Some(size) = out.get_mut(at + 3..at + 5) {
-            size.copy_from_slice(&OUR_SIZE.to_be_bytes());
+        // The record is the resolver's, written to us. What it says of
+        // sizes, versions and flags is replaced by what we say to the
+        // asker: our size, version 0, "signatures wanted" as the asker
+        // set it and no other flag (RFC 8906, 3.2.4 and 3.2.6: flags
+        // not understood are not passed back, and that one is). The
+        // higher part of the answer's code and the options stay.
+        if let Some(ours) = out.get_mut(at + 3..at + 9) {
+            ours[..2].copy_from_slice(&OUR_SIZE.to_be_bytes());
+            ours[3..].copy_from_slice(&[0, if q.wants_signatures { 0x80 } else { 0 }, 0]);
         }
     } else if let Some(extra) = u16_at(&out, 10).and_then(|n| n.checked_add(1)) {
         // The asker sent an EDNS record and the answer in hand has
         // none: it gets ours (RFC 6891, 6.1.1: a question with one is
         // answered with one).
         out[10..12].copy_from_slice(&extra.to_be_bytes());
-        out.push(0);
-        out.extend_from_slice(&OPT.to_be_bytes());
-        out.extend_from_slice(&OUR_SIZE.to_be_bytes());
-        out.extend_from_slice(&[0, 0, if q.wants_signatures { 0x80 } else { 0 }, 0, 0, 0]);
+        out.extend_from_slice(&our_record(q));
     }
     if !q.roomy && out.len() > q.size as usize {
         out.truncate(q.end.min(out.len()));
         out[2] |= 0x02;
         out[6..12].fill(0);
+        // Cut short, it still carries an EDNS record for an asker that
+        // sent one (RFC 8906, 3.2.5).
+        if q.edns.is_some() {
+            out[11] = 1;
+            out.extend_from_slice(&our_record(q));
+        }
     }
     out
+}
+
+/// Our own EDNS record with nothing in it: the root's name, the kind,
+/// the size we take, no higher part of a code, version 0, "signatures
+/// wanted" as the asker set it, no options.
+fn our_record(q: &Question) -> [u8; 11] {
+    let size = OUR_SIZE.to_be_bytes();
+    [0, 0, OPT as u8, size[0], size[1], 0, 0, if q.wants_signatures { 0x80 } else { 0 }, 0, 0, 0]
 }
 
 /// The answer without its padding. A resolver pads what it sends so
@@ -730,6 +755,16 @@ mod tests {
             reply[3] = 0x80 | code;
             assert_eq!(answer(&reply).unwrap().kind, kind, "code {code}");
             assert_eq!(answer(&reply[..record]).is_none(), true, "cut before the record it counts");
+        }
+    }
+
+    #[test]
+    fn a_time_with_its_highest_bit_set_is_no_time() {
+        let asked = make_question("example.com", A, false);
+        let q = question(&asked).unwrap();
+        for (ttl, keep) in [(300u32, Some(300)), (0x7FFF_FFFF, Some(0x7FFF_FFFF)), (0x8000_0000, Some(0)), (0xFFFF_FFFF, Some(0))] {
+            let reply = an_answer(&asked, &q, ttl);
+            assert_eq!(answer(&reply).unwrap().keep, keep, "{ttl:#x}");
         }
     }
 

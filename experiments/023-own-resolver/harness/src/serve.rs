@@ -851,4 +851,84 @@ mod tests {
         // Afterwards it serves as before.
         assert_eq!(code_of(&lab.asked(&question(0x9100, RD, "after.example", 1, 1, &[], 0))), 0);
     }
+
+    /// RFC 8906 ("failure to communicate"), the points that apply to
+    /// anything answering questions. 3.1.3: a flag we do not know the
+    /// meaning of "must not" be copied to the answer. 3.2.2: "bad
+    /// version" is an answer (it says so). 3.2.4: EDNS flags not
+    /// understood are ignored and not sent back. 3.2.5: an answer cut
+    /// short still carries an EDNS record, and is no longer than the
+    /// asker said. 3.2.6: an EDNS question always gets an EDNS answer,
+    /// with "signatures wanted" as the asker set it.
+    #[test]
+    fn rfc8906_flags_are_not_echoed_and_edns_is_answered_with_edns_whatever_happens() {
+        // Resolvers whose own EDNS record is full of things that are
+        // theirs to say to us and not ours to pass on: a size, a
+        // version, every flag.
+        let seen: Seen = Default::default();
+        let loud = |seen: &Seen| -> Asker {
+            let seen = seen.clone();
+            Box::new(move |sent: &[u8]| {
+                seen.lock().unwrap().push(sent.to_vec());
+                let q = wire::question(sent).unwrap();
+                let long = q.name.starts_with("long");
+                let mut m = answer_with(sent, q.kind, q.class, &vec![0xAB; if long { 2000 } else { 4 }]);
+                m[11] = 1;
+                m.extend_from_slice(&[0, 0, 41, 0xFF, 0xFF, 0, 7, 0x7F, 0xFF, 0, 0]);
+                Ok(m)
+            })
+        };
+        let core = Core::of(vec![("a", loud(&seen)), ("b", loud(&seen))]);
+        let lab = Lab::over(core, seen, Limits { tick: Duration::from_millis(10), ..Limits::default() });
+        // The last eleven bytes: an EDNS record with no options.
+        let record = |reply: &[u8]| -> [u8; 11] { reply[reply.len() - 11..].try_into().unwrap() };
+
+        // Every flag set in the question, and every EDNS flag but
+        // "signatures wanted": answered, and none of them comes back.
+        let mut every = edns(1232, 0, &[]);
+        every[7..9].copy_from_slice(&[0x7F, 0xFF]);
+        let asked = question(0xA001, [0x01, 0x70], "flags.example", 1, 1, &every, 1);
+        let reply = lab.asked(&asked);
+        assert_eq!((code_of(&reply), reply[3] & 0x40), (0, 0), "the flag with no meaning came back");
+        assert_eq!(record(&reply), [0, 0, 41, 0x04, 0xD0, 0, 0, 0, 0, 0, 0], "our size, version 0, no flags");
+        // With "signatures wanted": that one comes back, alone.
+        every[7] = 0xFF;
+        let asked = question(0xA002, RD, "signed.example", 1, 1, &every, 1);
+        assert_eq!(record(&lab.asked(&asked)), [0, 0, 41, 0x04, 0xD0, 0, 0, 0x80, 0, 0, 0]);
+        // The same in answers written here: a local name, a refusal.
+        let asked = question(0xA003, [0x01, 0x70], "printer.lan", 1, 1, &every, 1);
+        let reply = lab.asked(&asked);
+        assert_eq!((code_of(&reply), reply[3] & 0x70, record(&reply)), (3, 0, [0, 0, 41, 0x04, 0xD0, 0, 0, 0x80, 0, 0, 0]));
+        let mut update = question(0xA004, [0x29, 0x70], "flags.example", 1, 1, &[], 0);
+        update[2] = 0x29;
+        let reply = lab.asked(&update);
+        assert_eq!((code_of(&reply), reply[3] & 0x70, reply[2]), (wire::NOT_IMPLEMENTED, 0, 0xA9));
+
+        // An answer too long for what the asker takes: cut, marked, no
+        // longer than it said, and still with an EDNS record.
+        for size in [512u16, 600, 1232] {
+            let asked = question(0xA010 + size, RD, "long.example", 16, 1, &edns(size, 0, &[]), 1);
+            let reply = lab.asked(&asked);
+            assert!(reply.len() <= size as usize && reply[2] & 0x02 != 0, "{} bytes for an asker that takes {size}", reply.len());
+            assert_eq!((reply[11], record(&reply)), (1, [0, 0, 41, 0x04, 0xD0, 0, 0, 0, 0, 0, 0]), "cut short without its EDNS record");
+            assert!(wire::answer(&reply).is_some(), "cut short and not well formed");
+        }
+        // Without EDNS: cut, marked, and no record.
+        let reply = lab.asked(&question(0xA020, RD, "long.example", 16, 1, &[], 0));
+        assert!(reply.len() <= 512 && reply[2] & 0x02 != 0 && reply[11] == 0);
+
+        // "Bad version" is itself an answer: it says so.
+        let reply = lab.asked(&question(0xA030, RD, "future.example", 1, 1, &edns(1232, 3, &[]), 1));
+        assert_eq!(reply[2] & 0x80, 0x80);
+
+        // 3.2.1: a plain question, a run of EDNS questions that take
+        // 512 bytes, a plain question again: every one answered.
+        for i in 0..12u16 {
+            let after = if i == 0 || i == 11 { Vec::new() } else { edns(512, 0, &[]) };
+            let asked = question(0xA100 + i, RD, &format!("run{i}.example"), 1, 1, &after, if after.is_empty() { 0 } else { 1 });
+            assert_eq!(code_of(&lab.asked(&asked)), 0, "question {i} of the run");
+        }
+        lab.stop();
+    }
 }
+

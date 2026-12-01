@@ -471,7 +471,7 @@ impl Core {
                     // again without asking, for a while.
                     self.cache.lock().unwrap().fail(key, &s.reply, false, now);
                 } else if ordinary && how == How::Agreed {
-                    self.cache.lock().unwrap().put(key, &s.reply, s.read.kind, s.read.keep, now);
+                    self.cache.lock().unwrap().put_as(key, &s.reply, s.read.kind, s.read.keep, now, s.read.through_an_alias);
                 }
                 (wire::incoming(&s.reply, &s.read, asked, q, 0), s.read.kind)
             }
@@ -1012,6 +1012,48 @@ mod tests {
         assert_eq!(&outcome.reply[4..], &asked[4..]);
         // Nothing of it is kept: asked again, it goes out again.
         put(&core, &asked);
+        assert_eq!(seen.lock().unwrap().len(), 4);
+    }
+
+    /// "No such name" reached through an alias (RFC 6604): the name
+    /// asked for exists. It must not be remembered as a name that is
+    /// not there whatever is asked of it.
+    #[test]
+    fn an_alias_to_a_name_that_is_not_there_is_not_itself_forgotten() {
+        fn alias_to_nowhere(sent: &[u8]) -> Result<Vec<u8>> {
+            let q = wire::question(sent).unwrap();
+            let mut m = sent[..q.end].to_vec();
+            m[2] = 0x81;
+            if q.kind == 5 {
+                // Asked for the alias itself: there it is.
+                m[3] = 0x80;
+            } else {
+                m[3] = 0x83;
+            }
+            m[6..12].copy_from_slice(&[0, 1, 0, 1, 0, 0]);
+            // alias.example CNAME gone.example, and the zone's SOA.
+            m.extend_from_slice(&[0xC0, 12, 0, 5, 0, 1, 0, 0, 0, 60, 0, 7, 4, b'g', b'o', b'n', b'e', 0xC0, 18]);
+            m.extend_from_slice(&[0xC0, 18, 0, 6, 0, 1, 0, 0, 0, 60, 0, 22, 0, 0]);
+            // (Its last number is how long "not there" may be kept.)
+            m.extend_from_slice(&[0u8; 16]);
+            m.extend_from_slice(&60u32.to_be_bytes());
+            if q.kind == 5 {
+                m.truncate(m.len() - 34);
+                m[8..10].copy_from_slice(&[0, 0]);
+            }
+            Ok(m)
+        }
+        let seen: Seen = Default::default();
+        let none = Duration::ZERO;
+        let core = Core::of(vec![("a", watching(&seen, none, alias_to_nowhere)), ("b", watching(&seen, none, alias_to_nowhere))]);
+        let first = put(&core, &wire::make_question("alias.example", wire::A, false));
+        assert_eq!((first.how, first.kind), (How::Agreed, Kind::NoName));
+        // The same question again: from memory.
+        assert_eq!(put(&core, &wire::make_question("alias.example", wire::A, false)).how, How::Memory);
+        // The alias itself, asked for: it is asked of the resolvers,
+        // not answered "no such name" from what was kept, and found.
+        let alias = put(&core, &wire::make_question("alias.example", 5, false));
+        assert_eq!((alias.how, alias.kind), (How::Agreed, Kind::Found));
         assert_eq!(seen.lock().unwrap().len(), 4);
     }
 }

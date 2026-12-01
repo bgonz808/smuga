@@ -657,6 +657,17 @@ From the RFCs beside it:
   signed and wrong (6), nobody answered (23), past its time (3, 19).
 - **RFC 9520**: failures are remembered (below).
 
+- **RFC 8906** ("failure to communicate"), read after 5625: a flag
+  not understood is not copied into the answer; a resolver's own EDNS
+  size, version and flags are replaced by ours on the way back; **an
+  answer cut short to "ask again by TCP" had lost its EDNS record**,
+  and now keeps one.
+- **RFC 2181, 8**: a time with its highest bit set is no time at all.
+  It had been read as 68 years and cut to our hour.
+- **RFC 6604**: "no such name" reached through an alias had been kept
+  as "this name does not exist, whatever is asked of it". The name
+  does exist (it is an alias); what it points to does not.
+
 ### The three things planned
 
 **One asking for all who wait for it.** Forty questions at once for
@@ -686,15 +697,17 @@ tell nobody anything by it.
 
 ### Is each test worth having
 
-`scripts/each_fix_out.sh` takes out, one at a time, sixteen things the
+`scripts/each_fix_out.sh` takes out, one at a time, twenty things the
 resolver does on purpose (the two leak fixes, the error answers, bad
 version, the address check, both limits, the shared asking, both
-kinds of remembered failure, and six points of reading and writing
-messages) and runs the test meant to notice. All sixteen fail when
-they should. It is to be run whenever one of those tests is changed,
+kinds of remembered failure, and eleven points of reading, writing
+and keeping messages) and runs the test meant to notice. All twenty
+fail when they should. It first requires every test to pass as the
+code stands: without that, a test failing for some other reason was
+once counted as noticing. It is to be run whenever one of those tests is changed,
 and added to with every fix.
 
-Tests: 55 (33 yesterday), and the test of damaged messages now puts
+Tests: 58 (33 yesterday), and the test of damaged messages now puts
 all 200,000 through every function that reads or writes one, and
 requires every answer written here to be one we can read ourselves.
 

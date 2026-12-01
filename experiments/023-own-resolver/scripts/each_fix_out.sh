@@ -27,6 +27,17 @@ restore() { [ -n "$held" ] && cp "$keep" "$held"; rm -f "$keep"; }
 trap restore EXIT
 caught=0
 missed=0
+# First, as it stands: every test must pass, or "the test fails with the
+# fix out" would mean nothing. (It did, once: a test that was failing
+# for another reason was counted as catching.)
+standing="$(./build.sh test 2>&1 | grep -E '^test result' | head -1)"
+case "$standing" in
+"test result: ok."*) echo "as it stands: $standing" ;;
+*)
+    echo "the tests do not pass as the code stands: $standing" >&2
+    exit 2
+    ;;
+esac
 out() {
     local file="harness/src/$1" change="$2" test="$3" what="$4" result
     held="$file"
@@ -77,6 +88,12 @@ out wire.rs 's/            if kind == OPT \&\& section == 2 {/            if kin
 out wire.rs 's/    out.extend(m\[12..q.end - 4\].iter().map(u8::to_ascii_lowercase));/    out.extend(m[12..q.end].iter().map(u8::to_ascii_lowercase));/' what_goes_to_a_resolver "the kind of record not lowered with the name"
 
 out wire.rs 's/        if record == OPT \&\& edns.is_some() {/        if false \&\& record == OPT \&\& edns.is_some() {/' rfc5625_6_3 "two EDNS records are a format error"
+
+# RFC 8906, 2181 and 6604.
+out wire.rs 's/        if q.edns.is_some() {$/        if false \&\& q.edns.is_some() {/' rfc8906_flags "an answer cut short still carries an EDNS record"
+out wire.rs 's/            ours\[3..\].copy_from_slice(\&\[0, if q.wants_signatures { 0x80 } else { 0 }, 0\]);//' rfc8906_flags "a resolver's EDNS flags and version are not passed back"
+out wire.rs 's/            let time = if ttl > i32::MAX as u32 { 0 } else { ttl };/            let time = ttl;/' a_time_with_its_highest_bit_set "a time with its highest bit set is no time"
+out ask.rs 's/s.read.keep, now, s.read.through_an_alias);/s.read.keep, now, false);/' an_alias_to_a_name_that_is_not_there "no such name through an alias is kept for the question asked"
 
 echo "caught: $caught; not caught or not made: $missed"
 [ "$missed" -eq 0 ]
