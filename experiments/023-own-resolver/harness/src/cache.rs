@@ -15,10 +15,22 @@
 //! `LONGEST_NO`. As that RFC has it (section 5): "nothing of that
 //! kind" is kept for the name and the kind asked; "no such name" for
 //! the name whatever is asked of it, since a name that is not there
-//! has no records of any kind. "Could
-//! not say" is not kept here at all: the caller keeps asking, which is
-//! right for a failure that may pass, and the DNS Client spaces its
-//! own retries.
+//! has no records of any kind.
+//!
+//! "Could not say" is kept too, briefly (RFC 9520: a resolver "MUST
+//! implement a cache for resolution failures", for at least a second
+//! and at most five minutes, and should wait longer each time the same
+//! thing fails again). Until 2026-12-01 it was not kept at all, and a
+//! name that failed was asked for again at every question. Now: five
+//! seconds after the first failure, doubling to five minutes, when a
+//! resolver said it could not say; one second doubling to thirty when
+//! nobody answered at all, which is more likely our own connection and
+//! should mend as soon as that does. `forget_failures` is for the
+//! caller that knows the connection has changed.
+//!
+//! A failure never takes the place of a good answer that is merely
+//! past its time: that answer stays, to be given instead (RFC 8767),
+//! and is marked not to be asked for again until the wait is over.
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -60,6 +72,23 @@ struct Kept {
     until: Instant,
     /// Somebody is already asking again for this one.
     asking: bool,
+    /// How many times running asking for this has failed. On an entry
+    /// that is itself a failure, `reply` is the failure to give.
+    failures: u8,
+    /// This entry is a failure, not an answer.
+    is_failure: bool,
+    /// Nobody is to be asked for this before then: a failure is being
+    /// waited out.
+    quiet_until: Option<Instant>,
+}
+
+/// The waits after a failure: the first, and the longest.
+const AFTER_A_REFUSAL: (u64, u64) = (5, 300);
+const AFTER_SILENCE: (u64, u64) = (1, 30);
+
+fn wait_after(failures: u8, nobody: bool) -> Duration {
+    let (first, longest) = if nobody { AFTER_SILENCE } else { AFTER_A_REFUSAL };
+    Duration::from_secs((first << (failures.saturating_sub(1)).min(10)).min(longest))
 }
 
 /// What the memory has for a question.
@@ -69,8 +98,12 @@ pub(crate) enum Had {
     /// Past its time by so many seconds, and not yet by a day.
     /// `asking`: somebody was already asking again when this was looked
     /// up; if not, whoever gets this is the one to ask (`asked` when
-    /// that is over).
-    Past { reply: Vec<u8>, by: u64, asking: bool },
+    /// that is over). `quiet`: asking for it failed lately and is not
+    /// to be tried again yet: this is the answer there is.
+    Past { reply: Vec<u8>, by: u64, asking: bool, quiet: bool },
+    /// Asking for this failed lately: the failure to give, without
+    /// asking again.
+    Failed(Vec<u8>),
 }
 
 #[derive(Default)]
@@ -81,6 +114,8 @@ pub(crate) struct Cache {
     /// Put out to make room while still good: if this is not nothing,
     /// the memory is too small for what is asked.
     pub(crate) crowded_out: u64,
+    /// Questions answered with a remembered failure, nobody asked.
+    pub(crate) failures_served: u64,
 }
 
 /// The kind a "no such name" is kept under: no kind at all.
@@ -104,13 +139,24 @@ impl Cache {
         let whole_name = Key { kind: ANY_KIND, ..key.clone() };
         let key = if self.kept.contains_key(key) { key } else { &whole_name };
         match self.kept.get_mut(key) {
-            Some(k) if now < k.until => {
+            Some(k) if k.is_failure && now < k.until => {
+                self.failures_served += 1;
+                Some(Had::Failed(k.reply.clone()))
+            }
+            // A failure whose wait is over: as if nothing were kept. It
+            // stays, so that the next failure waits longer.
+            Some(k) if k.is_failure && now < k.until + Duration::from_secs(2 * AFTER_A_REFUSAL.1) => {
+                self.missed += 1;
+                None
+            }
+            Some(k) if !k.is_failure && now < k.until => {
                 self.served += 1;
                 Some(Had::Fresh(k.reply.clone(), now.duration_since(k.since).as_secs() as u32))
             }
-            Some(k) if now < k.until + Duration::from_secs(PAST_LONGEST) => {
-                let asking = std::mem::replace(&mut k.asking, true);
-                Some(Had::Past { reply: k.reply.clone(), by: now.duration_since(k.until).as_secs(), asking })
+            Some(k) if !k.is_failure && now < k.until + Duration::from_secs(PAST_LONGEST) => {
+                let quiet = k.quiet_until.is_some_and(|until| now < until);
+                let asking = if quiet { true } else { std::mem::replace(&mut k.asking, true) };
+                Some(Had::Past { reply: k.reply.clone(), by: now.duration_since(k.until).as_secs(), asking, quiet })
             }
             Some(_) => {
                 self.kept.remove(key);
@@ -157,7 +203,48 @@ impl Cache {
                 }
             }
         }
-        self.kept.insert(key, Kept { reply: reply.to_vec(), since: now, until: now + Duration::from_secs(seconds as u64), asking: false });
+        self.kept.insert(key, Kept { reply: reply.to_vec(), since: now, until: now + Duration::from_secs(seconds as u64), asking: false, failures: 0, is_failure: false, quiet_until: None });
+    }
+
+    /// Asking for this failed: `reply` is what the asker was told.
+    /// `nobody`: no resolver answered at all (as against one saying it
+    /// could not say). Kept for a wait that doubles each time running,
+    /// and never in place of an answer that could still be given.
+    pub(crate) fn fail(&mut self, key: Key, reply: &[u8], nobody: bool, now: Instant) {
+        let whole_name = Key { kind: ANY_KIND, ..key.clone() };
+        for held in [&key, &whole_name] {
+            if let Some(k) = self.kept.get_mut(held) {
+                if !k.is_failure && now < k.until + Duration::from_secs(PAST_LONGEST) {
+                    k.failures = k.failures.saturating_add(1);
+                    k.quiet_until = Some(now + wait_after(k.failures, nobody));
+                    return;
+                }
+            }
+        }
+        let failures = match self.kept.get(&key) {
+            Some(k) if k.is_failure => k.failures.saturating_add(1),
+            _ => 1,
+        };
+        if self.kept.len() >= MOST && !self.kept.contains_key(&key) {
+            // No room is made for a failure by putting out an answer: a
+            // flood of names that fail must not empty the memory.
+            self.kept.retain(|_, k| now < k.until);
+            if self.kept.len() >= MOST {
+                return;
+            }
+        }
+        self.kept.insert(key, Kept { reply: reply.to_vec(), since: now, until: now + wait_after(failures, nobody), asking: false, failures, is_failure: true, quiet_until: None });
+    }
+
+    /// Forget every failure, and every wait: the connection has changed,
+    /// and what could not be reached a moment ago may be reachable now.
+    #[allow(dead_code)]
+    pub(crate) fn forget_failures(&mut self) {
+        self.kept.retain(|_, k| !k.is_failure);
+        for k in self.kept.values_mut() {
+            k.quiet_until = None;
+            k.failures = 0;
+        }
     }
 
     pub(crate) fn len(&self) -> usize {
@@ -231,7 +318,8 @@ mod tests {
         assert!(c.get(&key("long"), t + Duration::from_secs(3600)).is_none());
         assert!(c.get(&key("none"), t + Duration::from_secs(299)).is_some());
         assert!(c.get(&key("none"), t + Duration::from_secs(300)).is_none());
-        // Not kept: a failure, a TTL of nothing, an answer that names no time.
+        // Not kept this way: a failure (which has `fail`), a TTL of
+        // nothing, an answer that names no time.
         c.put(key("failed"), b"x", Kind::Failed, Some(60), t);
         c.put(key("zero"), b"x", Kind::Found, Some(0), t);
         c.put(key("unsaid"), b"x", Kind::NoName, None, t);
@@ -254,5 +342,70 @@ mod tests {
         assert!(c.get(&key("n0"), t).is_none());
         assert!(c.get(&key("n1"), t).is_some());
         assert!(c.get(&key("new"), t).is_some());
+    }
+
+    #[test]
+    fn a_failure_is_kept_briefly_and_longer_each_time() {
+        let (mut c, t) = (Cache::default(), Instant::now());
+        let after = |seconds: u64| t + Duration::from_secs(seconds);
+        // A resolver said it could not say: five seconds without asking.
+        c.fail(key("broken"), b"failed", false, t);
+        assert!(matches!(c.look(&key("broken"), after(4)), Some(Had::Failed(reply)) if reply == b"failed"));
+        assert!(c.look(&key("broken"), after(5)).is_none());
+        // Again, and again: ten seconds, twenty, and never past five minutes.
+        c.fail(key("broken"), b"failed", false, after(5));
+        assert!(matches!(c.look(&key("broken"), after(14)), Some(Had::Failed(_))));
+        assert!(c.look(&key("broken"), after(15)).is_none());
+        let mut now = after(15);
+        for _ in 0..12 {
+            c.fail(key("broken"), b"failed", false, now);
+            now += Duration::from_secs(300);
+            assert!(c.look(&key("broken"), now).is_none(), "never kept longer than five minutes");
+        }
+        c.fail(key("broken"), b"failed", false, now);
+        assert!(matches!(c.look(&key("broken"), now + Duration::from_secs(299)), Some(Had::Failed(_))));
+        // Nobody answered at all: one second, then two, to thirty.
+        c.fail(key("silent"), b"failed", true, t);
+        assert!(matches!(c.look(&key("silent"), t), Some(Had::Failed(_))));
+        assert!(c.look(&key("silent"), after(1)).is_none());
+        // It is for the question that failed, not for its neighbours.
+        assert!(c.look(&Key { kind: 28, ..key("silent") }, t).is_none());
+        assert!(c.look(&key("other"), t).is_none());
+        // An answer puts an end to it.
+        c.put(key("broken"), b"answer", Kind::Found, Some(60), now);
+        assert!(matches!(c.look(&key("broken"), now), Some(Had::Fresh(..))));
+        assert_eq!(c.failures_served, 4);
+    }
+
+    #[test]
+    fn a_failure_does_not_take_the_place_of_an_answer_past_its_time() {
+        let (mut c, t) = (Cache::default(), Instant::now());
+        let after = |seconds: u64| t + Duration::from_secs(seconds);
+        c.put(key("a"), b"answer", Kind::Found, Some(60), t);
+        c.fail(key("a"), b"failed", true, after(70));
+        // Still the answer, and marked: not to be asked for yet.
+        assert!(matches!(c.look(&key("a"), after(70)), Some(Had::Past { reply, quiet: true, asking: true, .. }) if reply == b"answer"));
+        // When the wait is over, the first to look is the one to ask.
+        assert!(matches!(c.look(&key("a"), after(71)), Some(Had::Past { quiet: false, asking: false, .. })));
+        // The caller says the connection changed: every wait is over.
+        c.fail(key("a"), b"failed", true, after(71));
+        c.fail(key("b"), b"failed", false, after(71));
+        c.forget_failures();
+        c.asked(&key("a"));
+        assert!(matches!(c.look(&key("a"), after(71)), Some(Had::Past { quiet: false, asking: false, .. })));
+        assert!(c.look(&key("b"), after(71)).is_none());
+    }
+
+    #[test]
+    fn failures_cannot_crowd_answers_out() {
+        let (mut c, t) = (Cache::default(), Instant::now());
+        for i in 0..MOST {
+            c.put(key(&format!("n{i}")), b"x", Kind::Found, Some(1000), t);
+        }
+        for i in 0..1000 {
+            c.fail(key(&format!("bad{i}")), b"failed", false, t);
+        }
+        assert_eq!((c.len(), c.crowded_out), (MOST, 0));
+        assert!(c.get(&key("n0"), t).is_some());
     }
 }

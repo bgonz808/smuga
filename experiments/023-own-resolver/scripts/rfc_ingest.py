@@ -16,8 +16,8 @@ is replaced by, what it updates and is updated by, and whether errata
 have been reported: https://www.rfc-editor.org/rfc-index.xml. That file
 is the canonical list; nothing here is from memory or from a third
 party's page. The text of an RFC is at
-https://www.rfc-editor.org/rfc/rfcN.txt and its errata, as JSON, at
-https://www.rfc-editor.org/errata/rfcN.json.
+https://www.rfc-editor.org/rfc/rfcN.txt, and every reported erratum of
+every RFC is in one file, https://www.rfc-editor.org/errata.json.
 
 **What it writes.**
 
@@ -226,24 +226,23 @@ def text(args: argparse.Namespace) -> None:
 
 
 def errata(args: argparse.Namespace) -> None:
-    with client() as http:
-        for number in args.numbers:
-            reply = http.get(f"{EDITOR}/errata/rfc{int(number)}.json")
-            if reply.status_code != 200:
-                print(f"RFC {number}: the server said {reply.status_code}")
-                continue
-            try:
-                found = reply.json()
-            except json.JSONDecodeError:
-                print(f"RFC {number}: what came back is not JSON")
-                continue
-            entries = found if isinstance(found, list) else found.get("errata", [])
-            print(f"RFC {number}: {len(entries)} errata reported")
-            for e in entries:
-                where = e.get("section", "?")
-                print(f"  {e.get('errata_status_code', '?')}, {e.get('errata_type_code', '?')}, section {where}:")
-                for line in (e.get("notes") or e.get("correct_text") or "").strip().splitlines()[:6]:
-                    print(f"      {line.strip()}")
+    # One file holds every erratum of every RFC (12 MB). Kept in the
+    # cache for a day.
+    path = cache_dir() / "errata.json"
+    fresh = path.exists() and datetime.datetime.now().timestamp() - path.stat().st_mtime < 86_400
+    if not fresh or args.again:
+        with client() as http:
+            reply = http.get(f"{EDITOR}/errata.json")
+            reply.raise_for_status()
+            path.write_bytes(reply.content)
+    everything = json.loads(path.read_bytes())
+    for number in args.numbers:
+        entries = [e for e in everything if e.get("doc-id") == f"RFC{int(number):04d}"]
+        print(f"RFC {number}: {len(entries)} errata reported")
+        for e in entries:
+            print(f"  {e.get('errata_status_code', '?')}, {e.get('errata_type_code', '?')}, section {e.get('section', '?')}:")
+            for line in (e.get("notes") or e.get("correct_text") or "").strip().splitlines()[:6]:
+                print(f"      {line.strip()}")
 
 
 def main() -> None:
@@ -259,6 +258,7 @@ def main() -> None:
     two.set_defaults(run=text)
     three = actions.add_parser("errata", help="print the reported errata of RFCs")
     three.add_argument("numbers", nargs="+")
+    three.add_argument("--again", action="store_true", help="fetch the list even if today's is there")
     three.set_defaults(run=errata)
     args = parser.parse_args()
     args.run(args)

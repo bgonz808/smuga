@@ -124,7 +124,7 @@ fn answer_one(core: &Arc<Core>, asked: &[u8], q: &wire::Question, check: bool, b
         if let Some((wrong, words)) = checked(core, &q.name, q.kind) {
             note = format!(" checked here: {words}");
             if wrong {
-                reply = wire::failed(asked, q);
+                reply = wire::failed_because(asked, q, wire::WRONGLY_SIGNED);
                 refused = true;
             }
         }
@@ -209,7 +209,7 @@ fn serve(at: &str, seconds: &str, resolvers: &str, check: bool) -> Result<()> {
     }
     let c = core.counts.lock().unwrap();
     println!("\nquestions: {} (TCP connections: {by_tcp_count}; packets that were not a question we pass on: {not_questions})", c.questions);
-    for how in [How::Memory, How::Past, How::Agreed, How::Split, How::Alone, How::Nobody, How::Here] {
+    for how in [How::Memory, How::Past, How::FailedLately, How::Shared, How::Agreed, How::Split, How::Alone, How::Nobody, How::Here] {
         println!("  {how:?}: {}; {}", c.how[how as usize], middle(&c.took[how as usize]));
     }
     println!("  asked for again behind an answer given past its time: {}", c.asked_behind);

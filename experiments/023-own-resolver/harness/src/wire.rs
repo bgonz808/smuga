@@ -13,9 +13,23 @@ pub(crate) const OPT: u16 = 41;
 const PADDING: u16 = 12;
 /// A question is padded to a whole number of these (RFC 8467, 4.1).
 const QUESTION_BLOCK: usize = 128;
-/// What we say we can take back, when the asker said nothing: what
+/// What we say we can take by UDP, in answers we write ourselves: what
 /// fits one packet on nearly every path (the DNS flag day 2020 figure).
 const OUR_SIZE: u16 = 1232;
+/// What we tell a resolver we can take. The answer comes over HTTPS,
+/// where there is no packet to fit: a small figure here would only
+/// have a resolver cut a long answer (a zone's keys with their
+/// signatures) to "ask again by TCP", which over HTTPS we cannot do.
+const FROM_A_RESOLVER: u16 = 4096;
+/// The EDNS option that says why (RFC 8914), and the reasons we give.
+const REASON: u16 = 15;
+pub(crate) const STALE: u16 = 3;
+pub(crate) const WRONGLY_SIGNED: u16 = 6;
+pub(crate) const STALE_NO_NAME: u16 = 19;
+pub(crate) const NOBODY_ANSWERED: u16 = 23;
+/// Answer codes (RFC 1035, 4.1.1; RFC 6891, 9).
+pub(crate) const FORMAT_ERROR: u8 = 1;
+pub(crate) const NOT_IMPLEMENTED: u8 = 4;
 
 fn u16_at(m: &[u8], at: usize) -> Option<u16> {
     Some(u16::from_be_bytes([*m.get(at)?, *m.get(at + 1)?]))
@@ -50,10 +64,22 @@ pub(crate) struct Question {
     pub(crate) class: u16,
     /// Where the question ends in the message.
     pub(crate) end: usize,
-    /// The asker's own EDNS record, if it sent one and it is the last
-    /// thing in the message: where it starts, and the size of answer it
+    /// The asker's own EDNS record, if it sent one and nothing else
+    /// follows the question: where it starts, and the size of answer it
     /// says it can take.
     pub(crate) edns: Option<(usize, u16)>,
+    /// The version of EDNS the asker speaks. There is only 0; anything
+    /// else is answered "bad version" (RFC 6891, 6.1.3).
+    pub(crate) version: u8,
+    /// What the asker can take by UDP: what its EDNS record says, and
+    /// 512 bytes without one.
+    pub(crate) size: u16,
+    /// Something follows the question that is not one EDNS record: a
+    /// signature over the whole message (TSIG), for one. Such a message
+    /// is passed on exactly as it came but for its number, and so is
+    /// its answer: whoever signed it will check every other byte
+    /// (RFC 5625, 4.5). Nothing of it is kept.
+    pub(crate) verbatim: bool,
     /// The asker wants DNSSEC's records too.
     pub(crate) wants_signatures: bool,
     /// The asker wants the answer whether or not its signatures hold
@@ -74,7 +100,7 @@ pub(crate) struct Question {
 
 /// The one question of an ordinary query; `None` for anything else
 /// (an answer, an update, two questions, a name written with
-/// compression).
+/// compression, something after the last record it counts).
 pub(crate) fn question(m: &[u8]) -> Option<Question> {
     if m.len() < 12 || m[2] & 0xF8 != 0 || u16_at(m, 4)? != 1 || u16_at(m, 6)? != 0 || u16_at(m, 8)? != 0 {
         return None;
@@ -98,19 +124,55 @@ pub(crate) fn question(m: &[u8]) -> Option<Question> {
         }
         at += 1 + length;
     }
-    let (kind, class, end) = (u16_at(m, at)?, u16_at(m, at + 2)?, at + 4);
-    let extra = u16_at(m, 10)?;
-    let mut edns = None;
-    let mut wants_signatures = false;
-    if extra == 1 && m.get(end) == Some(&0) && u16_at(m, end + 1) == Some(OPT) {
-        let length = u16_at(m, end + 9)? as usize;
-        if end + 11 + length == m.len() {
-            edns = Some((end, u16_at(m, end + 3)?.max(512)));
-            wants_signatures = m[end + 7] & 0x80 != 0;
-        }
+    // A name is at most 255 bytes as it is written in a message.
+    if at - 12 > 255 {
+        return None;
     }
-    let plain = extra == 0 && end == m.len();
-    Some(Question { name, kind, class, end, edns, wants_signatures, unchecked: m[3] & 0x10 != 0, plain, roomy: false, ours: false })
+    let (kind, class, end) = (u16_at(m, at)?, u16_at(m, at + 2)?, at + 4);
+    // What follows the question: by the header's count, record by record.
+    let extra = u16_at(m, 10)?;
+    let (mut edns, mut others) = (None, false);
+    let (mut wants_signatures, mut version, mut size) = (false, 0u8, 512u16);
+    let mut at = end;
+    for _ in 0..extra {
+        let start = at;
+        at = skip_name(m, at)?;
+        let (record, length) = (u16_at(m, at)?, u16_at(m, at + 8)? as usize);
+        m.get(at + 10..at + 10 + length)?;
+        if record == OPT && m[start] == 0 && edns.is_none() {
+            // Its class is a size, its TTL a higher part of the answer
+            // code, a version and flags.
+            size = u16_at(m, at + 2)?.max(512);
+            version = m[at + 5];
+            wants_signatures = m[at + 6] & 0x80 != 0;
+            edns = Some((start, size));
+        } else {
+            others = true;
+        }
+        at += 10 + length;
+    }
+    if at != m.len() {
+        return None;
+    }
+    let verbatim = others;
+    if verbatim {
+        edns = None;
+    }
+    Some(Question {
+        name,
+        kind,
+        class,
+        end,
+        edns,
+        version,
+        size,
+        verbatim,
+        wants_signatures,
+        unchecked: m[3] & 0x10 != 0,
+        plain: extra == 0,
+        roomy: false,
+        ours: false,
+    })
 }
 
 /// A question made here (for `ask`, and the tests).
@@ -130,42 +192,44 @@ pub(crate) fn make_question(name: &str, kind: u16, signatures: bool) -> Vec<u8> 
     m
 }
 
-/// The question as it goes to a resolver: its number set to nothing
-/// (RFC 8484, 4.1: so that the same question is the same bytes), the
-/// "tell me whether you checked" flag set (RFC 6840, 5.7), and padded
-/// to a whole number of 128 bytes so that its length says less about
-/// the name. A message with things in it we do not know is sent as it
-/// came, but for the number.
+/// The question as it goes to a resolver. Written afresh, not passed
+/// on, so that the same question from any asker is the same bytes and
+/// carries nothing of the asker's own:
+///
+/// - its number is nothing (RFC 8484, 4.1);
+/// - the name is in lower case (an asker may mix the case as a guard
+///   against forged UDP answers; over HTTPS that guards nothing, and
+///   the pattern would be the asker's mark);
+/// - "tell me whether you checked" is set (RFC 6840, 5.7); "do not
+///   check" and "look it up for me" are as the asker set them;
+/// - the EDNS record is ours: room for a long answer, signatures
+///   wanted if the asker wants them, and no option but padding. The
+///   asker's own options stay here: a cookie is between it and us, and
+///   its network's address (RFC 7871) is nobody's business upstream;
+/// - padded to a whole number of 128 bytes (RFC 8467, 4.1), so that its
+///   length says less about the name.
+///
+/// A message with a signature over it is the exception: passed on as
+/// it came but for the number (`Question::verbatim`).
 pub(crate) fn outgoing(m: &[u8], q: &Question) -> Vec<u8> {
-    let mut out = m.to_vec();
-    out[0] = 0;
-    out[1] = 0;
-    if !(q.plain || q.edns.is_some()) {
+    if q.verbatim {
+        let mut out = m.to_vec();
+        out[0] = 0;
+        out[1] = 0;
         return out;
     }
-    out[3] |= 0x20;
-    let record = match q.edns {
-        Some((at, _)) => at,
-        None => {
-            // No EDNS record of the asker's: one of ours, taken off the
-            // answer again before it goes back (`incoming`).
-            let at = out.len();
-            out.push(0);
-            out.extend_from_slice(&OPT.to_be_bytes());
-            out.extend_from_slice(&OUR_SIZE.to_be_bytes());
-            out.extend_from_slice(&[0; 6]);
-            out[11] = 1;
-            at
-        }
-    };
-    // Padded already (by the asker)? Then it is left alone.
-    let mut option = record + 11;
-    while option + 4 <= out.len() {
-        if u16_at(&out, option) == Some(PADDING) {
-            return out;
-        }
-        option += 4 + u16_at(&out, option + 2).unwrap_or(0) as usize;
-    }
+    let mut out = Vec::with_capacity(QUESTION_BLOCK);
+    out.extend_from_slice(&[0, 0, m[2] & 0x01, 0x20 | (m[3] & 0x10), 0, 1, 0, 0, 0, 0, 0, 1]);
+    // The name in lower case. Not the four bytes after it: they are the
+    // kind and the class, and some of those are letters too (kind 65,
+    // HTTPS, is a capital A).
+    out.extend(m[12..q.end - 4].iter().map(u8::to_ascii_lowercase));
+    out.extend_from_slice(&m[q.end - 4..q.end]);
+    let record = out.len();
+    out.push(0);
+    out.extend_from_slice(&OPT.to_be_bytes());
+    out.extend_from_slice(&FROM_A_RESOLVER.to_be_bytes());
+    out.extend_from_slice(&[0, 0, if q.wants_signatures { 0x80 } else { 0 }, 0, 0, 0]);
     let padding = (QUESTION_BLOCK - (out.len() + 4) % QUESTION_BLOCK) % QUESTION_BLOCK;
     out.extend_from_slice(&PADDING.to_be_bytes());
     out.extend_from_slice(&(padding as u16).to_be_bytes());
@@ -193,6 +257,10 @@ pub(crate) enum Kind {
 
 pub(crate) struct Answer {
     pub(crate) kind: Kind,
+    /// The answer's code in full: the four bits in the header and the
+    /// eight more in the EDNS record (RFC 6891, 6.1.3). "Bad version"
+    /// is 16: nothing in the header, one in the record.
+    pub(crate) code: u16,
     /// The resolver says it checked DNSSEC and the answer held (AD).
     pub(crate) checked: bool,
     /// The addresses in it, in order.
@@ -216,7 +284,7 @@ pub(crate) fn answer(m: &[u8]) -> Option<Answer> {
         return None;
     }
     let truncated = m[2] & 0x02 != 0;
-    let code = m[3] & 0x0F;
+    let mut code = (m[3] & 0x0F) as u16;
     let counts = [u16_at(m, 6)?, u16_at(m, 8)?, u16_at(m, 10)?];
     let mut at = 12;
     for _ in 0..u16_at(m, 4)? {
@@ -232,7 +300,9 @@ pub(crate) fn answer(m: &[u8]) -> Option<Answer> {
             let (kind, ttl, length) = (u16_at(m, at)?, u32_at(m, at + 4)?, u16_at(m, at + 8)? as usize);
             let data = m.get(at + 10..at + 10 + length)?;
             if kind == OPT {
-                // Its "TTL" is flags, not a time.
+                // Its "TTL" is not a time: the higher part of the
+                // answer's code, a version and flags.
+                code |= (ttl >> 24) as u16 * 16;
                 if at + 10 + length == m.len() {
                     edns = Some(start);
                 }
@@ -270,7 +340,7 @@ pub(crate) fn answer(m: &[u8]) -> Option<Answer> {
         Kind::Nothing | Kind::NoName => negative,
         Kind::Failed => None,
     };
-    Some(Answer { kind, checked: m[3] & 0x20 != 0, addresses, keep, ttls, edns, question_end })
+    Some(Answer { kind, code, checked: m[3] & 0x20 != 0, addresses, keep, ttls, edns, question_end })
 }
 
 /// Is this an answer to the question that was sent? TLS says who
@@ -289,30 +359,54 @@ pub(crate) fn incoming(reply: &[u8], read: &Answer, asked: &[u8], q: &Question, 
     let mut out = reply.to_vec();
     out[0] = asked[0];
     out[1] = asked[1];
-    // The asker's own "recursion desired" and "checking disabled".
+    if q.verbatim {
+        // Signed by somebody: nothing but the number is ours to touch,
+        // short of cutting it to "ask again by TCP".
+        if !q.roomy && out.len() > q.size as usize {
+            out.truncate(read.question_end.min(out.len()));
+            out[2] |= 0x02;
+            out[6..12].fill(0);
+        }
+        return out;
+    }
+    // The asker's own "recursion desired".
     out[2] = (out[2] & !0x01) | (asked[2] & 0x01);
-    // And the asker's own kind of record in the question it gets back:
-    // "no such name" is kept for the name whatever was asked of it, so
-    // the answer in hand may have been to a question for another kind.
-    if q.end <= out.len() && q.end <= asked.len() && q.end >= 16 {
-        out[q.end - 4..q.end].copy_from_slice(&asked[q.end - 4..q.end]);
+    // And the asker's own question in the answer it gets back, byte for
+    // byte: the name as the asker spelt it (ours went out in lower
+    // case, and an asker may check that its capitals come back), and
+    // the kind it asked for ("no such name" is kept for the name
+    // whatever was asked of it, so the answer in hand may have been to
+    // a question for another kind).
+    if read.question_end == q.end && q.end <= out.len() && q.end <= asked.len() {
+        out[12..q.end].copy_from_slice(&asked[12..q.end]);
     }
     for &at in &read.ttls {
         let ttl = u32_at(&out, at).unwrap_or(0).saturating_sub(kept_for);
         out[at..at + 4].copy_from_slice(&ttl.to_be_bytes());
     }
-    let most = match q.edns {
-        Some((_, size)) => size as usize,
-        None => {
-            if let Some(at) = read.edns {
-                out.truncate(at);
-                let extra = u16_at(&out, 10).unwrap_or(1).saturating_sub(1);
-                out[10..12].copy_from_slice(&extra.to_be_bytes());
-            }
-            512
+    if q.edns.is_none() {
+        // An asker that sent no EDNS record gets none back.
+        if let Some(at) = read.edns {
+            out.truncate(at);
+            let extra = u16_at(&out, 10).unwrap_or(1).saturating_sub(1);
+            out[10..12].copy_from_slice(&extra.to_be_bytes());
         }
-    };
-    if !q.roomy && out.len() > most {
+    } else if let Some(at) = read.edns {
+        // The size in the record is the sender's: here, ours.
+        if let Some(size) = out.get_mut(at + 3..at + 5) {
+            size.copy_from_slice(&OUR_SIZE.to_be_bytes());
+        }
+    } else if let Some(extra) = u16_at(&out, 10).and_then(|n| n.checked_add(1)) {
+        // The asker sent an EDNS record and the answer in hand has
+        // none: it gets ours (RFC 6891, 6.1.1: a question with one is
+        // answered with one).
+        out[10..12].copy_from_slice(&extra.to_be_bytes());
+        out.push(0);
+        out.extend_from_slice(&OPT.to_be_bytes());
+        out.extend_from_slice(&OUR_SIZE.to_be_bytes());
+        out.extend_from_slice(&[0, 0, if q.wants_signatures { 0x80 } else { 0 }, 0, 0, 0]);
+    }
+    if !q.roomy && out.len() > q.size as usize {
         out.truncate(q.end.min(out.len()));
         out[2] |= 0x02;
         out[6..12].fill(0);
@@ -421,21 +515,111 @@ pub(crate) fn kept_here(name: &str, kind: u16) -> bool {
     ["c.f.ip6.arpa", "d.f.ip6.arpa", "8.e.f.ip6.arpa", "9.e.f.ip6.arpa", "a.e.f.ip6.arpa", "b.e.f.ip6.arpa"].iter().any(|s| ends(s))
 }
 
-/// "There is no such name", made here, to the asker's question.
-pub(crate) fn no_name(asked: &[u8], q: &Question) -> Vec<u8> {
-    let mut out = failed(asked, q);
-    out[3] = 0x80 | 3;
+/// An answer written here to the asker's question: the question back,
+/// an answer code, and (to an asker that sent an EDNS record, which
+/// must then get one back: RFC 6891, 6.1.1) our own record, with the
+/// reason if there is one to give (RFC 8914).
+fn made_here(asked: &[u8], q: &Question, code: u8, reason: Option<u16>, with_record: bool) -> Vec<u8> {
+    let mut out = asked[..q.end.min(asked.len())].to_vec();
+    out[2] = 0x80 | (asked[2] & 0x01);
+    out[3] = 0x80 | (code & 0x0F);
+    out[4..6].copy_from_slice(&[0, 1]);
+    out[6..12].fill(0);
+    if with_record {
+        out[11] = 1;
+        out.push(0);
+        out.extend_from_slice(&OPT.to_be_bytes());
+        out.extend_from_slice(&OUR_SIZE.to_be_bytes());
+        out.extend_from_slice(&[0, 0, if q.wants_signatures { 0x80 } else { 0 }, 0]);
+        match reason {
+            Some(reason) => {
+                out.extend_from_slice(&[0, 6]);
+                out.extend_from_slice(&REASON.to_be_bytes());
+                out.extend_from_slice(&[0, 2]);
+                out.extend_from_slice(&reason.to_be_bytes());
+            }
+            None => out.extend_from_slice(&[0, 0]),
+        }
+    }
     out
 }
 
-/// "Could not say", to the asker's question: what is sent when no
-/// resolver answered, or when they did not agree.
+/// "There is no such name", made here, to the asker's question.
+pub(crate) fn no_name(asked: &[u8], q: &Question) -> Vec<u8> {
+    made_here(asked, q, 3, None, q.edns.is_some())
+}
+
+/// "Could not say", to the asker's question.
 pub(crate) fn failed(asked: &[u8], q: &Question) -> Vec<u8> {
-    let mut out = asked[..q.end.min(asked.len())].to_vec();
-    out[2] = 0x80 | (asked[2] & 0x01);
-    out[3] = 0x80 | 2;
-    out[6..12].fill(0);
+    made_here(asked, q, 2, None, q.edns.is_some())
+}
+
+/// "Could not say", and why: nobody answered, or the answer was signed
+/// and the signatures do not hold. The reason goes only to an asker
+/// that can read one.
+pub(crate) fn failed_because(asked: &[u8], q: &Question, reason: u16) -> Vec<u8> {
+    made_here(asked, q, 2, Some(reason), q.edns.is_some())
+}
+
+/// The same, to be kept (cache.rs keeps failures for a while): with
+/// the record always, since whoever is given it later may be able to
+/// read one. `incoming` takes it off for an asker who cannot.
+pub(crate) fn failed_to_keep(asked: &[u8], q: &Question, reason: u16) -> Vec<u8> {
+    made_here(asked, q, 2, Some(reason), true)
+}
+
+/// To a question in a version of EDNS that does not exist: "bad
+/// version" (16: nothing in the header's four bits, one in the
+/// record's eight), in the version that does (RFC 6891, 6.1.3).
+pub(crate) fn bad_version(asked: &[u8], q: &Question) -> Vec<u8> {
+    let mut out = made_here(asked, q, 0, None, true);
+    let record = out.len() - 11;
+    out[record + 5] = 1;
     out
+}
+
+/// To a packet that is no question we can read: its number back with
+/// an answer code and nothing else. `None` for what must never be
+/// answered: a packet too short to have a number, and anything that
+/// says it is itself an answer (two programs answering each other's
+/// answers would never stop).
+pub(crate) fn refusal(packet: &[u8], code: u8) -> Option<Vec<u8>> {
+    if packet.len() < 12 || packet[2] & 0x80 != 0 {
+        return None;
+    }
+    // The operation and "recursion desired" as they came.
+    Some(vec![packet[0], packet[1], 0x80 | (packet[2] & 0x79), 0x80 | (code & 0x0F), 0, 0, 0, 0, 0, 0, 0, 0])
+}
+
+/// The answer with a reason added to its EDNS record (RFC 8914): for
+/// one given past its time. Unchanged if it has no such record at its
+/// end, or the asker sent none to read it by.
+pub(crate) fn with_reason(mut reply: Vec<u8>, q: &Question, reason: u16) -> Vec<u8> {
+    let Some(read) = answer(&reply) else { return reply };
+    let (Some(record), true) = (read.edns, q.edns.is_some()) else { return reply };
+    let Some(length) = u16_at(&reply, record + 9) else { return reply };
+    if !q.roomy && reply.len() + 6 > q.size as usize {
+        return reply;
+    }
+    reply.extend_from_slice(&REASON.to_be_bytes());
+    reply.extend_from_slice(&[0, 2]);
+    reply.extend_from_slice(&reason.to_be_bytes());
+    reply[record + 9..record + 11].copy_from_slice(&(length + 6).to_be_bytes());
+    reply
+}
+
+/// The reasons an answer gives (RFC 8914), for the tests and the log.
+pub(crate) fn reasons(reply: &[u8]) -> Vec<u16> {
+    let Some(record) = answer(reply).and_then(|read| read.edns) else { return Vec::new() };
+    let (mut at, mut found) = (record + 11, Vec::new());
+    while at + 4 <= reply.len() {
+        let length = u16_at(reply, at + 2).unwrap_or(0) as usize;
+        if u16_at(reply, at) == Some(REASON) {
+            found.extend(u16_at(reply, at + 4));
+        }
+        at += 4 + length;
+    }
+    found
 }
 
 #[cfg(test)]
@@ -636,16 +820,38 @@ mod tests {
                     m.push(0);
                 }
             }
+            // Whatever the packet is, it is refused in twelve bytes or
+            // not answered at all, and never if it says it is an answer.
+            match refusal(&m, FORMAT_ERROR) {
+                Some(no) => assert!(no.len() == 12 && no[2] & 0x80 != 0 && m.len() >= 12 && m[2] & 0x80 == 0),
+                None => assert!(m.len() < 12 || m[2] & 0x80 != 0),
+            }
             if let Some(q2) = question(&m) {
                 let out = outgoing(&m, &q2);
-                assert!(out.len() >= m.len());
-                let _ = failed(&m, &q2);
+                // What goes out is a question we can read ourselves,
+                // for the same name; written afresh it is whole blocks.
+                let again = question(&out).expect("what we send is a question");
+                assert_eq!((again.name.as_str(), again.kind, again.class), (q2.name.as_str(), q2.kind, q2.class));
+                assert!(q2.verbatim || out.len() % 128 == 0);
+                // Every answer we write ourselves is one we can read.
+                for made in [failed(&m, &q2), no_name(&m, &q2), failed_because(&m, &q2, WRONGLY_SIGNED), failed_to_keep(&m, &q2, NOBODY_ANSWERED), bad_version(&m, &q2)] {
+                    let made_read = answer(&made).expect("an answer of our own making");
+                    assert!(answers(&made, &made_read, &m, &q2));
+                    let _ = reasons(&made);
+                }
                 read += 1;
             }
             if let Some(a) = answer(&m) {
+                // At most our own EDNS record longer than it came.
                 let back = incoming(&m, &a, &asked, &q, 7);
-                assert!(back.len() <= m.len());
+                assert!(back.len() <= m.len() + 11);
                 let _ = answers(&m, &a, &asked, &q);
+                let bare = without_padding(m.clone(), &a);
+                assert!(bare.len() <= m.len());
+                let _ = with_reason(back, &q, STALE);
+                let _ = reasons(&m);
+                let mut late = m.clone();
+                ttls_to(&mut late, &a, 30);
                 read += 1;
             }
         }

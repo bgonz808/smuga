@@ -3,8 +3,9 @@
 //! session each), and deciding what to answer from what they say.
 
 use std::net::Ipv4Addr;
+use std::collections::HashMap;
 use std::sync::mpsc;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::{bail, Result};
@@ -93,7 +94,16 @@ pub(crate) enum How {
     /// From memory, past its time (RFC 8767): either while it is being
     /// asked for again behind this answer, or because nobody answered.
     Past,
+    /// The same question was already being asked for somebody else:
+    /// this one waited for that answer and asked nobody.
+    Shared,
+    /// Asking for this failed lately and is not tried again yet
+    /// (RFC 9520): the failure, from memory.
+    FailedLately,
 }
+
+/// How many ways there are of deciding (`How`).
+pub(crate) const WAYS: usize = 9;
 
 pub(crate) struct Outcome {
     pub(crate) how: How,
@@ -104,12 +114,45 @@ pub(crate) struct Outcome {
     pub(crate) said: Vec<Said>,
     /// From the question to the decision, in nanoseconds.
     pub(crate) ns: u64,
+    /// The resolver's answer that was chosen, as it came (less its
+    /// padding): what anybody else waiting for the same question makes
+    /// an answer of their own from. `None`: nobody answered.
+    pub(crate) raw: Option<Vec<u8>>,
+}
+
+/// An asking under way, and those waiting for it.
+#[derive(Default)]
+struct Flight {
+    landed: Mutex<Option<Landed>>,
+    bell: Condvar,
+}
+
+#[derive(Clone)]
+struct Landed {
+    raw: Option<Vec<u8>>,
+}
+
+/// Held by whoever is doing the asking: when it goes (the asking is
+/// over, or the thread died in it), the flight is taken off the list
+/// and everybody waiting is woken, with an answer or without.
+struct Flying<'a> {
+    core: &'a Core,
+    key: Key,
+    flight: Arc<Flight>,
+}
+
+impl Drop for Flying<'_> {
+    fn drop(&mut self) {
+        self.core.flights.lock().unwrap().remove(&self.key);
+        self.flight.landed.lock().unwrap().get_or_insert(Landed { raw: None });
+        self.flight.bell.notify_all();
+    }
 }
 
 #[derive(Default)]
 pub(crate) struct Counts {
     pub(crate) questions: u64,
-    pub(crate) how: [u64; 7],
+    pub(crate) how: [u64; WAYS],
     /// Askings begun behind an answer given past its time.
     pub(crate) asked_behind: u64,
     /// Questions for names in their international form (`xn--`).
@@ -126,7 +169,7 @@ pub(crate) struct Counts {
     /// agreed: what waiting for a second opinion cost.
     pub(crate) waited: Hist,
     /// From the question to the decision, for each way of deciding.
-    pub(crate) took: [Hist; 7],
+    pub(crate) took: [Hist; WAYS],
     pub(crate) each: Vec<Each>,
 }
 
@@ -156,6 +199,12 @@ pub(crate) struct Core {
     /// knows nothing about: the one it keeps for as long as this
     /// resolver lives, with what it has already checked.
     pub(crate) kept: std::sync::OnceLock<Box<dyn std::any::Any + Send + Sync>>,
+    /// The questions being asked of the resolvers at this moment. A
+    /// second question for the same thing waits for the first one's
+    /// answer and does not ask again. (Measured without this,
+    /// 2026-12-01: forty questions at once made 424 askings for 208
+    /// different things.)
+    flights: Mutex<HashMap<Key, Arc<Flight>>>,
 }
 
 impl Core {
@@ -191,7 +240,7 @@ impl Core {
     /// With resolvers given as they are.
     pub(crate) fn of(asked: Vec<(&'static str, Asker)>) -> Arc<Self> {
         let counts = Counts { each: asked.iter().map(|_| Default::default()).collect(), ..Default::default() };
-        Arc::new(Self { asked, cache: Mutex::new(Cache::default()), counts: Mutex::new(counts), ahead: Mutex::new(Duration::ZERO), kept: Default::default() })
+        Arc::new(Self { asked, cache: Mutex::new(Cache::default()), counts: Mutex::new(counts), ahead: Mutex::new(Duration::ZERO), kept: Default::default(), flights: Default::default() })
     }
 
     pub(crate) fn words(&self) -> Vec<&'static str> {
@@ -202,6 +251,12 @@ impl Core {
     pub(crate) fn memory(&self) -> (usize, u64, u64, u64) {
         let c = self.cache.lock().unwrap();
         (c.len(), c.served, c.missed, c.crowded_out)
+    }
+
+    /// The connection has changed: what failed may not fail now.
+    #[allow(dead_code)]
+    pub(crate) fn forget_failures(&self) {
+        self.cache.lock().unwrap().forget_failures();
     }
 
     fn one(&self, who: usize, question: &[u8]) -> Result<Vec<u8>> {
@@ -219,7 +274,7 @@ impl Core {
             let mut c = self.counts.lock().unwrap();
             c.questions += 1;
             c.how[How::Here as usize] += 1;
-            return Outcome { how: How::Here, reply: wire::no_name(asked, q), kind: Kind::NoName, said: Vec::new(), ns: started.elapsed().as_nanos() as u64 };
+            return Outcome { how: How::Here, reply: wire::no_name(asked, q), kind: Kind::NoName, said: Vec::new(), ns: started.elapsed().as_nanos() as u64, raw: None };
         }
         if q.name.split('.').any(|label| label.starts_with("xn--")) {
             self.counts.lock().unwrap().international += 1;
@@ -236,39 +291,99 @@ impl Core {
                         return self.from_memory(How::Memory, wire::incoming(&reply, &read, asked, q, kept_for), read.kind, started);
                     }
                 }
-                Some(Had::Past { reply, by, asking }) if by <= WHILE_ASKING => {
+                // Asking for it failed lately: what was said then,
+                // and nobody asked.
+                Some(Had::Failed(reply)) => {
+                    let out = match wire::answer(&reply) {
+                        Some(read) => wire::incoming(&reply, &read, asked, q, 0),
+                        None => wire::failed(asked, q),
+                    };
+                    return self.from_memory(How::FailedLately, out, Kind::Failed, started);
+                }
+                Some(Had::Past { reply, by, asking, quiet }) if by <= WHILE_ASKING || quiet => {
                     if !asking {
                         let (core, asked, q, key) = (self.clone(), asked.to_vec(), q.clone(), key.clone());
                         self.counts.lock().unwrap().asked_behind += 1;
                         std::thread::spawn(move || {
-                            core.ask(&asked, &q, key.clone(), true, now);
+                            core.ask_once_for_all(&asked, &q, key.clone(), true, now);
                             core.cache.lock().unwrap().asked(&key);
                         });
                     }
                     if let Some(read) = wire::answer(&reply) {
-                        let mut out = wire::incoming(&reply, &read, asked, q, 0);
-                        wire::ttls_to(&mut out, &read, PAST_TTL);
-                        return self.from_memory(How::Past, out, read.kind, started);
+                        return self.from_memory(How::Past, self.past_its_time(&reply, &read, asked, q), read.kind, started);
                     }
                 }
                 Some(Had::Past { reply, .. }) => past = Some(reply),
                 None => {}
             }
         }
-        let outcome = self.ask(asked, q, key.clone(), ordinary, now);
+        let outcome = self.ask_once_for_all(asked, q, key.clone(), ordinary, now);
         if past.is_some() {
             self.cache.lock().unwrap().asked(&key);
         }
         match (outcome.how, past.and_then(|reply| wire::answer(&reply).map(|read| (reply, read)))) {
             // Nobody could be asked, and there is an old answer: better
             // that than none.
-            (How::Nobody, Some((reply, read))) => {
-                let mut out = wire::incoming(&reply, &read, asked, q, 0);
-                wire::ttls_to(&mut out, &read, PAST_TTL);
-                self.from_memory(How::Past, out, read.kind, started)
-            }
+            (How::Nobody, Some((reply, read))) => self.from_memory(How::Past, self.past_its_time(&reply, &read, asked, q), read.kind, started),
             _ => outcome,
         }
+    }
+
+    /// An answer given past its time: thirty seconds to keep it, and
+    /// (to an asker that can read it) the word that it is stale.
+    fn past_its_time(&self, reply: &[u8], read: &Answer, asked: &[u8], q: &Question) -> Vec<u8> {
+        let mut out = wire::incoming(reply, read, asked, q, 0);
+        wire::ttls_to(&mut out, read, PAST_TTL);
+        wire::with_reason(out, q, if read.kind == Kind::NoName { wire::STALE_NO_NAME } else { wire::STALE })
+    }
+
+    /// Ask, unless the same question is already being asked for
+    /// somebody else: then wait for that answer and make ours from it.
+    fn ask_once_for_all(self: &Arc<Self>, asked: &[u8], q: &Question, key: Key, ordinary: bool, now: Instant) -> Outcome {
+        if !ordinary {
+            // Passed on as it came: not the same bytes as anybody's.
+            return self.ask(asked, q, key, ordinary, now);
+        }
+        let started = Instant::now();
+        let (flight, ours) = {
+            let mut flights = self.flights.lock().unwrap();
+            match flights.get(&key) {
+                Some(flight) => (flight.clone(), false),
+                None => {
+                    let flight = Arc::new(Flight::default());
+                    flights.insert(key.clone(), flight.clone());
+                    (flight, true)
+                }
+            }
+        };
+        if ours {
+            let flying = Flying { core: self, key: key.clone(), flight };
+            let outcome = self.ask(asked, q, key, ordinary, now);
+            *flying.flight.landed.lock().unwrap() = Some(Landed { raw: outcome.raw.clone() });
+            return outcome;
+        }
+        // Somebody else's asking: wait for it, a little longer than it
+        // can take. If it never lands, ask on our own account.
+        let landed = {
+            let waiting = flight.landed.lock().unwrap();
+            let (landed, _) = flight.bell.wait_timeout_while(waiting, WAIT + Duration::from_millis(500), |landed| landed.is_none()).unwrap();
+            landed.clone()
+        };
+        let Some(landed) = landed else {
+            return self.ask(asked, q, key, ordinary, now);
+        };
+        let ns = started.elapsed().as_nanos() as u64;
+        let read = landed.raw.as_deref().and_then(|raw| wire::answer(raw).map(|read| (raw, read)));
+        let (how, reply, kind) = match read {
+            Some((raw, read)) => (How::Shared, wire::incoming(raw, &read, asked, q, 0), read.kind),
+            // Nobody answered the one who asked: nobody answered us.
+            None => (How::Nobody, wire::failed_because(asked, q, wire::NOBODY_ANSWERED), Kind::Failed),
+        };
+        let mut c = self.counts.lock().unwrap();
+        c.questions += 1;
+        c.how[how as usize] += 1;
+        c.took[how as usize].note(ns);
+        Outcome { how, reply, kind, said: Vec::new(), ns, raw: landed.raw }
     }
 
     fn now(&self) -> Instant {
@@ -281,7 +396,7 @@ impl Core {
         c.questions += 1;
         c.how[how as usize] += 1;
         c.took[how as usize].note(ns);
-        Outcome { how, reply, kind, said: Vec::new(), ns }
+        Outcome { how, reply, kind, said: Vec::new(), ns, raw: None }
     }
 
     /// Put the question to every resolver at once and decide. What is
@@ -346,15 +461,26 @@ impl Core {
             }
         };
         let ns = started.elapsed().as_nanos() as u64;
+        let raw = chosen.map(|i| said[i].reply.clone());
         let (reply, kind) = match chosen {
             Some(i) => {
                 let s = &said[i];
-                if ordinary && how == How::Agreed {
+                if ordinary && s.read.kind == Kind::Failed {
+                    // A failure is remembered however it was come by
+                    // (RFC 9520): what the resolver said, to be said
+                    // again without asking, for a while.
+                    self.cache.lock().unwrap().fail(key, &s.reply, false, now);
+                } else if ordinary && how == How::Agreed {
                     self.cache.lock().unwrap().put(key, &s.reply, s.read.kind, s.read.keep, now);
                 }
                 (wire::incoming(&s.reply, &s.read, asked, q, 0), s.read.kind)
             }
-            None => (wire::failed(asked, q), Kind::Failed),
+            None => {
+                if ordinary {
+                    self.cache.lock().unwrap().fail(key, &wire::failed_to_keep(asked, q, wire::NOBODY_ANSWERED), true, now);
+                }
+                (wire::failed_because(asked, q, wire::NOBODY_ANSWERED), Kind::Failed)
+            }
         };
         let mut c = self.counts.lock().unwrap();
         c.questions += 1;
@@ -393,7 +519,7 @@ impl Core {
             c.each[who].unusable += 1;
         }
         drop(c);
-        Outcome { how, reply, kind, said, ns }
+        Outcome { how, reply, kind, said, ns, raw }
     }
 }
 
@@ -627,4 +753,266 @@ mod tests {
         let c = core.counts.lock().unwrap();
         assert_eq!((c.private_answers, c.international), (0, 1));
     }
+
+    // ---- Added 2026-12-01: askings shared, failures remembered, and
+    // what does and does not travel with a question. ----
+
+    type Seen = Arc<Mutex<Vec<Vec<u8>>>>;
+
+    /// A resolver that writes down what it is sent, takes its time, and
+    /// answers as told.
+    fn watching(seen: &Seen, slow: Duration, reply: fn(&[u8]) -> Result<Vec<u8>>) -> Asker {
+        let seen = seen.clone();
+        Box::new(move |sent: &[u8]| {
+            seen.lock().unwrap().push(sent.to_vec());
+            std::thread::sleep(slow);
+            reply(sent)
+        })
+    }
+
+    fn cannot_say(sent: &[u8]) -> Result<Vec<u8>> {
+        let q = wire::question(sent).unwrap();
+        Ok(wire::failed(sent, &q))
+    }
+
+    /// A question as an asker might write it: its own number, its own
+    /// capitals, EDNS options of its own, and records after that.
+    fn written(number: u16, name: &str, kind: u16, size: u16, options: &[(u16, &[u8])], after: &[u8], extra: u16) -> Vec<u8> {
+        let mut m = number.to_be_bytes().to_vec();
+        m.extend_from_slice(&[0x01, 0x00, 0, 1, 0, 0, 0, 0]);
+        m.extend_from_slice(&(1 + extra).to_be_bytes());
+        for label in name.split('.') {
+            m.push(label.len() as u8);
+            m.extend_from_slice(label.as_bytes());
+        }
+        m.push(0);
+        m.extend_from_slice(&kind.to_be_bytes());
+        m.extend_from_slice(&[0, 1]);
+        let mut data = Vec::new();
+        for (code, value) in options {
+            data.extend_from_slice(&code.to_be_bytes());
+            data.extend_from_slice(&(value.len() as u16).to_be_bytes());
+            data.extend_from_slice(value);
+        }
+        m.push(0);
+        m.extend_from_slice(&41u16.to_be_bytes());
+        m.extend_from_slice(&size.to_be_bytes());
+        m.extend_from_slice(&[0, 0, 0, 0]);
+        m.extend_from_slice(&(data.len() as u16).to_be_bytes());
+        m.extend_from_slice(&data);
+        m.extend_from_slice(after);
+        m
+    }
+
+    fn put(core: &Arc<Core>, asked: &[u8]) -> Outcome {
+        core.resolve(asked, &wire::question(asked).expect("a question"))
+    }
+
+    #[test]
+    fn forty_at_once_for_one_thing_are_one_asking() {
+        let seen: Seen = Default::default();
+        let slow = Duration::from_millis(150);
+        let core = Core::of(vec![("a", watching(&seen, slow, honest)), ("b", watching(&seen, slow, honest))]);
+        let start = Arc::new(std::sync::Barrier::new(40));
+        let asking: Vec<_> = (0..40u16)
+            .map(|i| {
+                let (core, start) = (core.clone(), start.clone());
+                std::thread::spawn(move || {
+                    // Each with its own number and its own capitals.
+                    let name = if i % 2 == 0 { "WWW.Example.COM" } else { "www.eXaMpLe.com" };
+                    let asked = written(0x4000 + i, name, wire::A, 1232, &[], &[], 0);
+                    start.wait();
+                    (asked.clone(), put(&core, &asked))
+                })
+            })
+            .collect();
+        let mut ways = [0usize; WAYS];
+        for thread in asking {
+            let (asked, outcome) = thread.join().unwrap();
+            assert_eq!(outcome.kind, Kind::Found);
+            ways[outcome.how as usize] += 1;
+            // Its own number back, and its own question, byte for byte.
+            let q = wire::question(&asked).unwrap();
+            assert_eq!(&outcome.reply[..2], &asked[..2]);
+            assert_eq!(&outcome.reply[12..q.end], &asked[12..q.end]);
+            assert_eq!(address_in(&outcome), Some(std::net::IpAddr::from([192, 0, 2, 7])));
+        }
+        // One asked (each resolver once); thirty-nine waited for it.
+        assert_eq!(seen.lock().unwrap().len(), 2, "each resolver asked once");
+        assert_eq!((ways[How::Agreed as usize], ways[How::Shared as usize]), (1, 39));
+        // And everybody after is served from memory.
+        assert_eq!(ask(&core, "www.example.com").how, How::Memory);
+        assert!(core.flights.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn when_nobody_answers_nobody_is_asked_again_for_a_while() {
+        let seen: Seen = Default::default();
+        let slow = Duration::from_millis(60);
+        let core = Core::of(vec![("a", watching(&seen, slow, silent)), ("b", watching(&seen, slow, silent))]);
+        let start = Arc::new(std::sync::Barrier::new(10));
+        let asking: Vec<_> = (0..10)
+            .map(|_| {
+                let (core, start) = (core.clone(), start.clone());
+                std::thread::spawn(move || {
+                    start.wait();
+                    ask(&core, "unreachable.example")
+                })
+            })
+            .collect();
+        for thread in asking {
+            let outcome = thread.join().unwrap();
+            assert_eq!((outcome.how, outcome.kind), (How::Nobody, Kind::Failed));
+            // Said why, to an asker that can read it.
+            assert_eq!(wire::reasons(&outcome.reply), vec![wire::NOBODY_ANSWERED]);
+        }
+        let asked = |seen: &Seen| seen.lock().unwrap().len();
+        assert_eq!(asked(&seen), 2, "ten at once, each resolver asked once");
+        // At once again: the failure from memory, nobody asked.
+        let again = ask(&core, "unreachable.example");
+        assert_eq!((again.how, again.kind), (How::FailedLately, Kind::Failed));
+        assert_eq!(wire::reasons(&again.reply), vec![wire::NOBODY_ANSWERED]);
+        assert_eq!(asked(&seen), 2);
+        // A second later it is tried again; failing again, the wait is two.
+        core.later(Duration::from_secs(1));
+        assert_eq!(ask(&core, "unreachable.example").how, How::Nobody);
+        assert_eq!(asked(&seen), 4);
+        core.later(Duration::from_secs(1));
+        assert_eq!(ask(&core, "unreachable.example").how, How::FailedLately);
+        core.later(Duration::from_secs(1));
+        assert_eq!(ask(&core, "unreachable.example").how, How::Nobody);
+        assert_eq!(asked(&seen), 6);
+        // Another name, another kind of record: not held back by this one.
+        assert_eq!(ask(&core, "other.example").how, How::Nobody);
+        // The caller says the connection changed: tried at once.
+        core.forget_failures();
+        assert_eq!(ask(&core, "unreachable.example").how, How::Nobody);
+    }
+
+    #[test]
+    fn a_resolver_saying_it_cannot_say_is_not_asked_again_for_five_seconds() {
+        let seen: Seen = Default::default();
+        let none = Duration::ZERO;
+        let core = Core::of(vec![("a", watching(&seen, none, cannot_say)), ("b", watching(&seen, none, cannot_say))]);
+        let first = ask(&core, "broken.example");
+        assert_eq!((first.how, first.kind), (How::Agreed, Kind::Failed));
+        for _ in 0..50 {
+            assert_eq!(ask(&core, "broken.example").how, How::FailedLately);
+        }
+        assert_eq!(seen.lock().unwrap().len(), 2, "fifty-one questions, each resolver asked once");
+        core.later(Duration::from_secs(4));
+        assert_eq!(ask(&core, "broken.example").how, How::FailedLately);
+        core.later(Duration::from_secs(1));
+        assert_eq!(ask(&core, "broken.example").how, How::Agreed);
+        // Failing again: ten seconds now.
+        core.later(Duration::from_secs(9));
+        assert_eq!(ask(&core, "broken.example").how, How::FailedLately);
+        core.later(Duration::from_secs(1));
+        assert_eq!(ask(&core, "broken.example").how, How::Agreed);
+    }
+
+    #[test]
+    fn past_its_time_and_nobody_answering_the_old_answer_is_given_without_waiting_again() {
+        use std::sync::atomic::AtomicBool;
+        static DOWN: AtomicBool = AtomicBool::new(false);
+        static ASKED: AtomicUsize = AtomicUsize::new(0);
+        fn sometimes(sent: &[u8]) -> Result<Vec<u8>> {
+            ASKED.fetch_add(1, Ordering::SeqCst);
+            if DOWN.load(Ordering::SeqCst) { silent(sent) } else { honest(sent) }
+        }
+        let core = Core::of(vec![("a", says(sometimes)), ("b", says(sometimes))]);
+        assert_eq!(ask(&core, "example.com").how, How::Agreed);
+        // Two hours on (too old to be given while asking), nobody there.
+        core.later(Duration::from_secs(7200));
+        DOWN.store(true, Ordering::SeqCst);
+        let old = ask(&core, "example.com");
+        assert_eq!((old.how, old.kind), (How::Past, Kind::Found));
+        // Marked as stale, for an asker that can read the mark.
+        assert_eq!(wire::reasons(&old.reply), vec![wire::STALE]);
+        let asked = ASKED.load(Ordering::SeqCst);
+        // Asked for again at once: the old answer, and nobody is asked
+        // (before this, every such question waited out both resolvers).
+        let again = ask(&core, "example.com");
+        assert_eq!((again.how, ASKED.load(Ordering::SeqCst)), (How::Past, asked));
+        DOWN.store(false, Ordering::SeqCst);
+    }
+
+    #[test]
+    fn what_goes_to_a_resolver_carries_nothing_of_the_askers_own() {
+        let seen: Seen = Default::default();
+        let none = Duration::ZERO;
+        let core = Core::of(vec![("a", watching(&seen, none, honest)), ("b", watching(&seen, none, honest))]);
+        // A cookie, the asker's network (client subnet) and "which of
+        // your machines are you": options an asker may send.
+        let cookie = [1u8, 2, 3, 4, 5, 6, 7, 8];
+        let subnet = [0u8, 1, 24, 0, 198, 51, 100];
+        let options: [(u16, &[u8]); 3] = [(10, &cookie), (8, &subnet), (3, &[])];
+        // Kind 65 (HTTPS): its number is the letter A, which lowering
+        // the name's case must not touch.
+        let asked = written(0xBEEF, "WwW.ExAmPlE.CoM", 65, 512, &options, &[], 0);
+        let outcome = put(&core, &asked);
+        assert_eq!(outcome.kind, Kind::Found);
+        let sent = seen.lock().unwrap().clone();
+        assert_eq!(sent.len(), 2);
+        for m in &sent {
+            let q = wire::question(m).expect("what we send is a question");
+            assert_eq!((&m[..2], q.name.as_str(), q.kind, q.class), (&[0u8, 0][..], "www.example.com", 65, 1));
+            assert_eq!(&m[12..29], &b"\x03www\x07example\x03com\x00"[..], "the name in lower case, as written");
+            assert_eq!(m.len() % 128, 0);
+            // One record after the question: ours. Room for a long
+            // answer, and no option but padding.
+            assert_eq!((m[11], q.size, q.version), (1, 4096, 0));
+            let (record, _) = q.edns.unwrap();
+            let mut at = record + 11;
+            while at < m.len() {
+                assert_eq!(u16::from_be_bytes([m[at], m[at + 1]]), 12, "an option that is not padding went out");
+                at += 4 + u16::from_be_bytes([m[at + 2], m[at + 3]]) as usize;
+            }
+            for needle in [&cookie[..], &subnet[2..]] {
+                assert!(!m.windows(needle.len()).any(|w| w == needle), "something of the asker's went out");
+            }
+        }
+        // To both the same bytes; and the same again for another asker
+        // with another number, other capitals and no options at all.
+        assert_eq!(sent[0], sent[1]);
+        let other = written(0x0001, "www.example.com", 65, 4096, &[], &[], 0);
+        assert_eq!(wire::outgoing(&other, &wire::question(&other).unwrap()), sent[0]);
+        // The asker gets its own number and its own spelling back.
+        let q = wire::question(&asked).unwrap();
+        assert_eq!((&outcome.reply[..2], &outcome.reply[12..q.end]), (&asked[..2], &asked[12..q.end]));
+    }
+
+    #[test]
+    fn a_message_with_a_signature_over_it_is_passed_on_as_it_came() {
+        fn echo_signed(sent: &[u8]) -> Result<Vec<u8>> {
+            // An answer that keeps every record after the question.
+            let q = wire::question(sent).unwrap();
+            let mut m = sent.to_vec();
+            m[2] |= 0x80;
+            m[3] |= 0x80;
+            let _ = q;
+            Ok(m)
+        }
+        let seen: Seen = Default::default();
+        let none = Duration::ZERO;
+        let core = Core::of(vec![("a", watching(&seen, none, echo_signed)), ("b", watching(&seen, none, echo_signed))]);
+        // After the EDNS record, a record of kind 250 (TSIG): a
+        // signature over the whole message, here made-up bytes.
+        let mut signature = vec![3, b'k', b'e', b'y', 0, 0, 250, 0, 255, 0, 0, 0, 0, 0, 6];
+        signature.extend_from_slice(&[9, 8, 7, 6, 5, 4]);
+        let asked = written(0x7777, "Signed.Example", wire::A, 1232, &[(10, &[1, 2, 3, 4, 5, 6, 7, 8])], &signature, 1);
+        let q = wire::question(&asked).unwrap();
+        assert!(q.verbatim && q.edns.is_none());
+        let outcome = put(&core, &asked);
+        let sent = seen.lock().unwrap().clone();
+        // As it came, but for the number.
+        assert_eq!((&sent[0][..2], &sent[0][2..]), (&[0u8, 0][..], &asked[2..]));
+        // And the answer as it came, under the asker's number.
+        assert_eq!(&outcome.reply[..2], &asked[..2]);
+        assert_eq!(&outcome.reply[4..], &asked[4..]);
+        // Nothing of it is kept: asked again, it goes out again.
+        put(&core, &asked);
+        assert_eq!(seen.lock().unwrap().len(), 4);
+    }
 }
+
