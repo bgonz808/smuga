@@ -4265,3 +4265,10 @@ the strings check named the five new names (the three resolvers'
 addresses, `dnssec-failed.org`), which are recorded. **Built, not
 installed. The menu has not been seen: it was not drawn in a test as
 the map was.**
+
+**Installed as `a909f0d`**, 2026-11-30, by `smuga-setup.exe install`
+(its own prompt). Checked after: the programs in the install folder are
+the built ones, service and tray running, and `smuga status` now ends
+"DNS: Nord's own (not encrypted) [nord]; Not connected: no names are
+asked through the VPN", which is the new command-line program reading
+the new service's new field. Nothing else was run.
