@@ -14,7 +14,7 @@ is in exactly one place below. The script stops if one is not.
 - **92 bind a resolver of our kind** (it takes questions from this
   computer, asks public resolvers over HTTPS, keeps answers, and can
   check signatures). Each has a standing and how it is known:
-  30 kept, 25 partly, 3 not kept, 1 otherwise, 12 not examined, 21 not used.
+  30 kept, 28 partly, 3 not kept, 1 otherwise, 8 not examined, 22 not used.
 - **277 do not**, sorted by why not.
 - **22 more** are about what the DNS is carried by.
 
@@ -72,10 +72,10 @@ of what a library does for us, and it is the list of work.
 | 7830 | The EDNS(0) Padding Option (proposed standard, 2016) | kept | Padding of questions (`wire.rs`, `outgoing`). |
 | 8467 | Padding Policies for Extension Mechanisms for DNS (EDNS(0)) (experimental, 2018) | partly | How much to pad: questions to 128 bytes as it recommends. Its advice for answers is the resolvers' to follow; theirs arrive padded to 468 and the padding is taken off. |
 | 9715 | IP Fragmentation Avoidance in DNS over UDP (informational, 2025) | partly | Keeping answers out of fragmented packets: answers by UDP are cut to what the asker said it takes, with 'ask again by TCP' (`serve.rs`, `rfc5625_4_4...`). No ceiling of our own (1,232 bytes is the usual advice); on this computer's own address nothing is fragmented. |
-| 10001 | Operational Guidelines for DNS Transport in Mixed IPv4/IPv6 Environments (best practice, 2026) | not examined | Guidance on DNS transport where IPv4 and IPv6 are mixed. New; not read. |
+| 10001 | Operational Guidelines for DNS Transport in Mixed IPv4/IPv6 Environments (best practice, 2026) | partly | Read 2026-12-01: for those who run resolvers where IPv4 and IPv6 are mixed. Its one rule with MUST NOT, not forwarding in a circle, cannot arise here. The point that touches us: ours reaches its resolvers by IPv4 addresses written into the program, so on a network with IPv6 alone it reaches nobody. Not handled. |
 | 7858 | Specification for DNS over Transport Layer Security (TLS) (proposed standard, 2016; errata reported) | not used | DNS over TLS. |
 | 9250 | DNS over Dedicated QUIC Connections (proposed standard, 2022; errata reported) | not used | DNS over QUIC. |
-| 8310 | Usage Profiles for DNS over TLS and DNS over DTLS (proposed standard, 2018) | not examined | How strictly an encrypted resolver must be authenticated. Ours are named in the program and checked by Windows' certificate checking. |
+| 8310 | Usage Profiles for DNS over TLS and DNS over DTLS (proposed standard, 2018) | partly | How strictly an encrypted resolver must be known to be the right one. Read 2026-12-01: ours is its 'strict' way: each resolver's name is written into the program, its certificate must be for that name (Windows checks), and there is no falling back to asking unencrypted. That a wrong certificate is in fact refused is Windows' doing and is not tested here. |
 | 9230 | Oblivious DNS over HTTPS (experimental, 2022) | not used | Oblivious DoH: a relay between us and the resolver, so that no one party sees both who asks and what. Would answer 'the resolver knows what we ask'. |
 | 7871 | Client Subnet in DNS Queries (informational, 2016; errata reported) | kept | Client subnet: none is added, and one sent by the asker does not go up: the question for a resolver is written afresh with no option but padding (`ask.rs`, `what_goes_to_a_resolver...`; `serve.rs`, `rfc5625_4_4_2...`). |
 | 9156 | DNS Query Name Minimisation to Improve Privacy (proposed standard, 2021) | not used | Asking each server only for as much of the name as it needs: for resolvers that walk the tree themselves. Ours hands the whole name to a resolver that does. |
@@ -124,7 +124,7 @@ of what a library does for us, and it is the list of work.
 | 6840 | Clarifications and Implementation Notes for DNS Security (DNSSEC) (proposed standard, 2013; errata reported) | partly | Clarifications to DNSSEC. Read 2026-12-01 for what a validating resolver must do. Kept: failures are remembered (the 'BAD cache'); any one signature that holds is enough; 'authentic data' only to an asker that set that flag or asked for signatures (5.8); our own questions carry 'checking disabled' (5.9) and an asker's own is honoured. Not gone through: the rest of it, which is hickory's. |
 | 9364 | DNS Security Extensions (DNSSEC) (best practice, 2023) | partly | DNSSEC as current best practice: in substance a list of the RFCs that make it up. Each one it names that binds a validator is in this ledger (the two lists compared on 2026-12-01), and stands as its own entry says. |
 | 9276 | Guidance for NSEC3 Parameter Settings (best practice, 2022; errata reported) | kept | Proofs made with too many rounds of hashing are not trusted: above 100 the answer is unsigned, above 500 refused (hickory's limits; 200 rounds seen as unsigned). |
-| 9904 | DNSSEC Cryptographic Algorithm Recommendation Update Process (proposed standard, 2025) | not examined | How the list of algorithms to support and to avoid is kept from now on. |
+| 9904 | DNSSEC Cryptographic Algorithm Recommendation Update Process (proposed standard, 2025) | partly | Read 2026-12-01: which algorithms to use and to implement is from now on said in IANA's registry and to be followed from there. Ours are whatever hickory's code lists; that list has not been held against the registry (and differs at least for SHA-1: see 9905). |
 | 9905 | Deprecating the Use of SHA-1 in DNSSEC Signature Algorithms (proposed standard, 2025) | not kept | **SHA-1 is retired from DNSSEC.** Read 2026-12-01. Its words for us: a validator's code must still be able to check algorithms 5 and 7, and whoever runs it 'MUST treat DNSSEC signing algorithms RSASHA1 and RSASHA1-NSEC3-SHA1 as unsupported, rendering responses insecure if they cannot be validated by other supported signing algorithms'. Here such zones are called signed when the signatures hold (seen) and refused when they do not, where the RFC would have them unsigned either way. hickory decides which algorithms are supported in one function; changing it means carrying a changed hickory, which is not done. |
 | 9906 | Deprecate Usage of ECC-GOST within DNSSEC (proposed standard, 2025) | kept | GOST signatures retired: never supported, such zones are unsigned. |
 | 5011 | Automated Updates of DNS Security (DNSSEC) Trust Anchors (standard, 2007) | not kept | **The root's key changes from time to time, and a validator is meant to learn the new one by itself.** Ours are the two compiled into hickory (20326 and 38696). When the root moves to a third, this program calls everything forged until it is rebuilt. |
@@ -148,7 +148,7 @@ of what a library does for us, and it is the list of work.
 |---|---|---|---|
 | 9460 | Service Binding and Parameter Specification via the DNS (SVCB and HTTPS Resource Records) (proposed standard, 2023) | partly | SVCB and HTTPS records: passed through as bytes. They can carry addresses ('hints'), which our look for private addresses in answers does not read. |
 | 9848 | Bootstrapping TLS Encrypted ClientHello with DNS Service Bindings (proposed standard, 2026) | kept | Keys for Encrypted Client Hello travel in those records: passed through untouched. |
-| 10029 | DNS Multiple QTYPEs (proposed standard, 2026) | not examined | Several kinds asked for in one question. New; a question carrying it is passed on as it is. |
+| 10029 | DNS Multiple QTYPEs (proposed standard, 2026) | not used | Several kinds asked for in one question, by an EDNS option. The asker's options stay here (RFC 6891: a hop of its own), so such a question is answered for its one kind as if the option were not there, which is how anything that does not know an option is to treat it (RFC 8906, 3.2.3). |
 
 ## To be looked at again: they update an RFC that binds us
 

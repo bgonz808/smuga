@@ -890,3 +890,9 @@ builds. From memory a question is answered, signatures checked, in
 Sizes now: 322,048 bytes without checking (306,688 this morning),
 888,832 with `ring`, 612,864 with Windows' cryptography.
 
+`RFCS.md` at the end of the day: of the 92 RFCs that bind a resolver
+like this one, 30 kept, 28 partly, 3 not kept (SHA-1 still trusted;
+the root's key cannot be learnt anew, twice over), 1 done otherwise on
+purpose (`alt`), 8 not examined, 22 not used. In the morning: 26, 17,
+6, none, 24, 18.
+

@@ -69,7 +69,7 @@ OURS = {
     8467: ("partly", "How much to pad: questions to 128 bytes as it recommends. Its advice for answers is the resolvers' to follow; theirs arrive padded to 468 and the padding is taken off."),
     7858: ("not used", "DNS over TLS."),
     9250: ("not used", "DNS over QUIC."),
-    8310: ("not examined", "How strictly an encrypted resolver must be authenticated. Ours are named in the program and checked by Windows' certificate checking."),
+    8310: ("partly", "How strictly an encrypted resolver must be known to be the right one. Read 2026-12-01: ours is its 'strict' way: each resolver's name is written into the program, its certificate must be for that name (Windows checks), and there is no falling back to asking unencrypted. That a wrong certificate is in fact refused is Windows' doing and is not tested here."),
     9230: ("not used", "Oblivious DoH: a relay between us and the resolver, so that no one party sees both who asks and what. Would answer 'the resolver knows what we ask'."),
     7871: ("kept", "Client subnet: none is added, and one sent by the asker does not go up: the question for a resolver is written afresh with no option but padding (`ask.rs`, `what_goes_to_a_resolver...`; `serve.rs`, `rfc5625_4_4_2...`)."),
     9156: ("not used", "Asking each server only for as much of the name as it needs: for resolvers that walk the tree themselves. Ours hands the whole name to a resolver that does."),
@@ -108,7 +108,7 @@ OURS = {
     6840: ("partly", "Clarifications to DNSSEC. Read 2026-12-01 for what a validating resolver must do. Kept: failures are remembered (the 'BAD cache'); any one signature that holds is enough; 'authentic data' only to an asker that set that flag or asked for signatures (5.8); our own questions carry 'checking disabled' (5.9) and an asker's own is honoured. Not gone through: the rest of it, which is hickory's."),
     9364: ("partly", "DNSSEC as current best practice: in substance a list of the RFCs that make it up. Each one it names that binds a validator is in this ledger (the two lists compared on 2026-12-01), and stands as its own entry says."),
     9276: ("kept", "Proofs made with too many rounds of hashing are not trusted: above 100 the answer is unsigned, above 500 refused (hickory's limits; 200 rounds seen as unsigned)."),
-    9904: ("not examined", "How the list of algorithms to support and to avoid is kept from now on."),
+    9904: ("partly", "Read 2026-12-01: which algorithms to use and to implement is from now on said in IANA's registry and to be followed from there. Ours are whatever hickory's code lists; that list has not been held against the registry (and differs at least for SHA-1: see 9905)."),
     9905: ("not kept", "**SHA-1 is retired from DNSSEC.** Read 2026-12-01. Its words for us: a validator's code must still be able to check algorithms 5 and 7, and whoever runs it 'MUST treat DNSSEC signing algorithms RSASHA1 and RSASHA1-NSEC3-SHA1 as unsupported, rendering responses insecure if they cannot be validated by other supported signing algorithms'. Here such zones are called signed when the signatures hold (seen) and refused when they do not, where the RFC would have them unsigned either way. hickory decides which algorithms are supported in one function; changing it means carrying a changed hickory, which is not done."),
     9906: ("kept", "GOST signatures retired: never supported, such zones are unsigned."),
     3110: ("kept", "RSA/SHA-1: still checked (see 9905)."),
@@ -130,8 +130,8 @@ OURS = {
     # --- carried, with a consequence worth a line ---
     9460: ("partly", "SVCB and HTTPS records: passed through as bytes. They can carry addresses ('hints'), which our look for private addresses in answers does not read."),
     9848: ("kept", "Keys for Encrypted Client Hello travel in those records: passed through untouched."),
-    10029: ("not examined", "Several kinds asked for in one question. New; a question carrying it is passed on as it is."),
-    10001: ("not examined", "Guidance on DNS transport where IPv4 and IPv6 are mixed. New; not read."),
+    10029: ("not used", "Several kinds asked for in one question, by an EDNS option. The asker's options stay here (RFC 6891: a hop of its own), so such a question is answered for its one kind as if the option were not there, which is how anything that does not know an option is to treat it (RFC 8906, 3.2.3)."),
+    10001: ("partly", "Read 2026-12-01: for those who run resolvers where IPv4 and IPv6 are mixed. Its one rule with MUST NOT, not forwarding in a circle, cannot arise here. The point that touches us: ours reaches its resolvers by IPv4 addresses written into the program, so on a network with IPv6 alone it reaches nobody. Not handled."),
     9715: ("partly", "Keeping answers out of fragmented packets: answers by UDP are cut to what the asker said it takes, with 'ask again by TCP' (`serve.rs`, `rfc5625_4_4...`). No ceiling of our own (1,232 bytes is the usual advice); on this computer's own address nothing is fragmented."),
 }
 
