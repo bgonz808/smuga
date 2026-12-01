@@ -4466,3 +4466,53 @@ Nord's exit, where our traffic leaves.
 Tests: service 58, set-up 4, command line 9, tray 10. Service
 1,159,680 bytes, tray 515,584, command line 326,656. **Built, not
 installed.**
+
+**Installed as `c30cc05`**, 2026-11-30 19:25, by `smuga-setup.exe
+install`; checked after as before.
+
+## Who can say what address we are seen by; and Windows' own guard took it for an attack (2026-11-30)
+
+For the owner's "WAN address signal", `scripts/wan_address.py` asked
+fifteen STUN servers and three HTTPS pages of Cloudflare's, five times
+each, for the address this computer is seen by. The address is never
+printed; sources are compared.
+
+| Source | Answered | Quickest |
+|---|---|---|
+| stun.cloudflare.com:3478 | 5 of 5 | 5 ms |
+| stun.l.google.com:19302 (and stun1, stun2) | 5 of 5 | 12-13 ms |
+| global.stun.twilio.com:3478 | 5 of 5 | 23 ms |
+| stun.voip.blackberry.com:3478 | 5 of 5 | 42 ms |
+| six in Europe (Nextcloud, sipgate, Framasoft, 1und1, T-Online) | 5 of 5 | 144-176 ms |
+| `https://1.1.1.1/cdn-cgi/trace`, and at 1.0.0.1 | 5 of 5 | 36-39 ms (a new connection each) |
+| stun.ekiga.net; three whose names no longer exist | none | |
+
+- **All fourteen that answered said the same address.**
+- STUN is one packet each way and is not vouched for: whoever carries
+  the packets can write the answer. The HTTPS page is vouched for as
+  any page is, comes from addresses the service already asks its DNS
+  questions of, and needs no name looked up. It also says which of
+  Cloudflare's sites answered, which is a rough "where".
+- No STUN server answers at an address we already hold: each needs
+  its name looked up first (Cloudflare's gave one address, Google's
+  one, Twilio's one).
+
+**Then Windows Defender stopped the shell.** At 19:31:18 it reported
+`Behavior:Win32/PFAppMultiStepRem.A`, severe, "executes commands from
+an attacker", on Git's `bash.exe`, and removed the process. That shell
+was this session's own: the assistant's commands run in it. What it
+had just run, in the two commands before: a Python script sending STUN
+packets to fifteen servers, then to port 3478 of three resolvers'
+addresses, and `curl` fetching "what is my address" pages by bare IP
+address. Nothing was fetched and run; no attacker was involved. But
+the pattern is one malware has too: a shell starts a script, the
+script finds out the computer's public address from several places.
+The guard judged the behaviour, and the behaviour was as it saw it.
+
+**What it means for the signal**, which is not built: the service
+would do the same thing, as SYSTEM, from a program nobody has signed.
+Which step set the guard off is not known (it names a chain, not a
+step). Before the service asks anyone for its address, that should be
+known: tried in the virtual machine, with Defender on, in the form the
+service would do it (one request, from a service, not a script
+spraying fifteen servers).
