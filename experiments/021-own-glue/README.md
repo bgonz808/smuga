@@ -4308,3 +4308,161 @@ looking it up before connecting says nothing. What a site sees is only
 known once connected, by asking through the tunnel; a check would have
 to be made then, on that address. Not built; whether the two addresses
 differ has not been looked at on a live connection.
+
+## A search grows old; two operators for DNS; the resolvers looked at; and what a resolver of our own would be for (2026-11-30)
+
+### A search grows old (owner: "good UX please")
+
+- **Good for thirty days** (`locate_days` in `data\options`; 0 for
+  ever). After that a kept search is still shown, marked old: its
+  circles dotted and thin, and the bar says "Timed 41 days ago and may
+  be out of date: nearest San Francisco, 3.5 ms. F5: time again".
+- **Its age is always said**: "Nearest, timed 3 days ago: ...".
+- **Acted on, an old search counts as none.** `smuga locate` makes a
+  new one. Where the city is found by timing (`find_city=timing`), the
+  next Quick connect times again before using anything kept for the
+  old city, and opening the map times again. Elsewhere nothing
+  changes: there Nord says the city, at least weekly.
+- **The delay that says "moved" now takes the picture with it**: the
+  search is forgotten for that network and the map stops showing it.
+- The pictures were drawn by the test and looked at, old and new.
+
+### Two operators (owner: "multiple concurrent trusted resolvers whether parallel or failover is fine by me")
+
+Two more choices under DNS: "Quad9, and Cloudflare if it is silent",
+and the other way about. The adapter gets the first address of each,
+each asked over HTTPS at its own operator's address
+(`set_dns_https` now takes one for each server).
+
+What Windows does with two (Microsoft's pages, and a Microsoft answer
+on its forum that is not documentation): it asks the first, and the
+next only when the first does not respond; it does not spread
+questions or ask both; "no such name" is an answer and ends it. So
+this is a spare for an outage. It is not a second opinion, the second
+operator sees nothing while the first answers, and a name Quad9
+refuses as harmful stays refused.
+<https://learn.microsoft.com/en-us/troubleshoot/windows-server/networking/dns-client-resolution-timeouts>
+
+Not tried: an adapter given two servers with two different HTTPS
+addresses. Experiment 022 tried one server; the call takes a list.
+
+### The resolvers, looked at from outside (`scripts/resolvers.py`)
+
+Each asked the same questions over HTTPS (HTTP/2; by PowerShell's
+client, since neither curl here speaks it and several resolvers take
+nothing older), 2026-11-30, from this network:
+
+| Resolver | Checks DNSSEC | Passes no network on | Asks each server only what it needs | Pads answers |
+|---|---|---|---|---|
+| Cloudflare | yes | yes | yes | yes |
+| Quad9 (and its unfiltered address) | yes | yes | yes | no |
+| DNS.SB | yes (one run gave no reading) | yes | yes | no |
+| Mullvad | yes | yes | yes | yes |
+| AdGuard, unfiltered | yes | no | yes | no |
+| ControlD, unfiltered | yes | yes | yes | no |
+| DNS4EU, unfiltered | yes | yes | yes | yes |
+| Digitale Gesellschaft | yes | yes | yes | no |
+| Applied Privacy | yes | yes | yes | yes |
+| Google | yes | no | yes | yes |
+| OpenDNS | yes | no | yes | yes |
+
+"Passes no network on": a name of Google's answers with what the
+resolver told it. "No" means some network was passed on, ours or a
+stand-in (AdGuard says it sends a stand-in; this does not tell them
+apart). "Pads": the answer to a padded question came back a whole
+number of 468 bytes (RFC 8467).
+
+**What each says of itself** (its own pages, read the same day by a
+research pass that quoted through a summarising tool: to be checked
+before any of it is repeated as fact):
+
+- Cloudflare: a company. Logs deleted within 25 hours, the address
+  not written to disk; examined by an accounting firm once, for 2019.
+- Quad9: a Swiss foundation. "Does not collect or record user IP
+  addresses." No outside audit found. 9.9.9.9 refuses harmful names;
+  9.9.9.10 does not.
+- DNS.SB: a German company. Says logging is off. No audit stated.
+- Mullvad: said its public resolver would end on 2026-11-02 and
+  pointed its users to Quad9. It answered today all the same. Not to
+  be offered.
+- dns0.eu: gone (late 2025, by press reports).
+- DNS4EU: a Czech company, with European funding. Court-ordered
+  blocks apply to every variant, the unfiltered one too.
+- Digitale Gesellschaft, Applied Privacy: small associations (Swiss,
+  Austrian) that say they keep no questions; the second calls its
+  service best effort.
+- Google keeps the address a day or two and passes the network on;
+  OpenDNS's own statement for its resolver was not found.
+
+So of the three in the menu: Cloudflare is the only one that pads and
+the only one examined from outside; Quad9 and DNS.SB do not pad.
+Applied Privacy and DNS4EU measure as well as Cloudflare and are not
+offered: one is best effort by its own word, the other blocks by court
+order on every variant. Not changed here; the owner to say.
+
+### Asked by the owner, answered, not built
+
+**Key the kept search on the address the internet sees us by (found
+by STUN)?** It would tell a carried hotspot before connecting, which
+the router's address cannot, and only the delay tells after. Against
+it: that address changes on many home lines every few days, so
+searches would be thrown away for nothing; and finding it is one more
+packet to a third party before every connection. As a second sign
+beside the router's address (a changed address makes a search old, no
+more) it would be cheap: a question of twenty bytes, an answer of
+thirty-two. Cloudflare says its STUN server is "free and unlimited";
+no statement of Google's was found.
+
+**How good is Windows' resolver?** It costs nothing: it is already
+running. It keeps answers for as long as they say, asks over HTTPS,
+and is what every program on the computer already uses. It does not
+check DNSSEC ("nonvalidating"), does not ask two servers at once or
+compare, counts nothing for us, and speaks neither QUIC nor HTTP/3.
+
+**Can we race two resolvers through it?** Not for the computer's
+lookups: it chooses, and it takes them in turn. A program can ask
+Windows to put one question to a server of the program's choosing,
+over HTTPS (`DnsQueryEx` with `DNS_CUSTOM_SERVER`, Windows 11), and so
+could race its own questions; but the rest of the computer's lookups
+go to whatever the adapter names. To race those, the adapter must name
+us: a resolver of our own.
+
+**Should we ship one, and in which program?** Not in the service: it
+would read every program's questions as SYSTEM. A fifth program,
+running as an account with no rights, that only the DNS Client can
+send to (experiment 022 showed how) and that can itself send only to
+the resolvers. It need not understand DNS beyond a question's name and
+an answer's lifetimes: DNS over HTTPS carries the message as it is, so
+it passes the bytes along. That is the reader we already have and
+have thrown 200,000 damaged messages at, the HTTPS we already have,
+and a table to remember answers in: my estimate, a few hundred lines
+and a program the size of the command line's (0.3 MB), not measured.
+
+**What is there to build it from?** Nothing both small and proven
+(the earlier research stands): hickory is proven and brings an async
+runtime, and for QUIC a TLS library; NLnet's `domain` likewise; the C
+ones (unbound, getdns) are whole resolvers. None is needed for passing
+messages along. One would be needed to check DNSSEC ourselves, and
+that is the heavy part of any of them.
+
+**When is it worth it?** When something is wanted that Windows'
+client cannot do: asking two at once, sending each name always to the
+same one of several so that none sees all, padding, HTTP/3, deciding
+by name what goes inside the tunnel and what outside, counting. With
+"a spare is fine" and three resolvers that check DNSSEC, none of that
+is needed yet.
+
+**Inside the tunnel or outside?** Inside, always, for the computer's
+lookups: the network outside then sees neither the names nor that
+anything was asked, and the resolver sees Nord's address. Outside only
+what cannot be inside: our own search for Nord's API before there is a
+tunnel (done, over HTTPS, pinned); the names of things on the local
+network, a hotel's sign-in page among them (a named exception that
+needs an administrator, decision 0009; not built); Tailscale's own.
+Speed is not a reason to go outside: a resolver places us by where the
+question enters its network, which through the tunnel is beside
+Nord's exit, where our traffic leaves.
+
+Tests: service 58, set-up 4, command line 9, tray 10. Service
+1,159,680 bytes, tray 515,584, command line 326,656. **Built, not
+installed.**

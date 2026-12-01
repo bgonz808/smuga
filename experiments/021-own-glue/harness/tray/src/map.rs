@@ -359,14 +359,20 @@ fn ms(tenths: u32) -> String {
     format!("{}.{}", tenths / 10, tenths % 10)
 }
 
-/// What the bar says of a search: the soonest city, how near that puts
-/// us, and how much was timed.
-fn located_text(located: &crate::proto::Located, cities: &[City]) -> String {
+/// What the bar says of a search: when it was made, the soonest city,
+/// how near that puts us, and how much was timed. `now` in seconds
+/// since 1970.
+fn located_text(located: &crate::proto::Located, cities: &[City], now: i64) -> String {
     let soonest = &located.timed[usize::from(located.soonest).min(located.timed.len() - 1)];
     // The city alone: the bar is one line, and this must fit it.
     let name = cities.iter().find(|c| c.target == Target::City(soonest.city)).map_or_else(|| format!("city {}", soonest.city), |c| c.name.clone());
+    let ago = crate::proto::ago(now - located.when);
+    if located.stale {
+        // Old: say so first, and less of the rest.
+        return format!("Timed {ago} and may be out of date: nearest {name}, {} ms.  F5: time again", ms(soonest.tenths));
+    }
     format!(
-        "Nearest by timing: {name}, {} ms (within {} km).  {} of {} timed{}.  F5: again",
+        "Nearest, timed {ago}: {name}, {} ms (within {} km).  {} of {} timed{}.  F5: again",
         ms(soonest.tenths),
         reach_km(soonest.tenths).round(),
         located.timed.len(),
@@ -517,8 +523,14 @@ unsafe fn draw(hdc: HDC, here: Option<(f64, f64)>, located: Option<&crate::proto
         let place = |t: &crate::proto::TimedCity| (f64::from(t.lat) / 100.0, f64::from(t.lon) / 100.0);
         SelectObject(hdc, GetStockObject(NULL_BRUSH));
         for (i, timed) in located.timed.iter().enumerate().filter(|(_, t)| reach_km(t.tenths) <= WIDEST_CIRCLE_KM) {
+            // An old search's circles are dotted: where the computer
+            // was taken to be, some while ago. (Windows dots only a
+            // line one pixel wide, so the soonest is not thick then.)
             let width = if i == usize::from(located.soonest) { 2.0 } else { 1.0 };
-            let pen = CreatePen(PS_SOLID, view.pixels(width).max(1), delay_colour(timed.tenths));
+            let pen = match located.stale {
+                true => CreatePen(PS_DOT, 1, delay_colour(timed.tenths)),
+                false => CreatePen(PS_SOLID, view.pixels(width).max(1), delay_colour(timed.tenths)),
+            };
             SelectObject(hdc, pen);
             let (lat, lon) = place(timed);
             circle(hdc, &view, lat, lon, reach_km(timed.tenths));
@@ -626,7 +638,7 @@ unsafe fn draw(hdc: HDC, here: Option<(f64, f64)>, located: Option<&crate::proto
         },
         None if state.cities.is_empty() => "No server list yet".to_owned(),
         None => match located {
-            Some(located) => located_text(located, &state.cities),
+            Some(located) => located_text(located, &state.cities, std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)),
             None => "Click: nearby.  Scroll: zoom.  Drag: move.  Type: find.  F5: time cities.  Esc closes.".to_owned(),
         },
     };
@@ -1064,7 +1076,7 @@ mod tests {
             Some(crate::proto::TimedCity { city: id, lat: (city.lat * 100.0) as i16, lon: (city.lon * 100.0) as i16, tenths: *tenths, tries: *tries, round: if i < 8 { 1 } else { 2 } })
         })
         .collect();
-        crate::proto::Located { when: 1_800_000_000, timed, soonest: 0, proven: true, of: 96 }
+        crate::proto::Located { when: 1_800_000_000, timed, soonest: 0, proven: true, of: 96, stale: false }
     }
 
     fn all_cities() -> Vec<City> {
@@ -1091,15 +1103,17 @@ mod tests {
         let cities = all_cities();
         let located = a_search(&cities);
         assert_eq!(located.timed.len(), 14, "the built-in list has these cities");
-        let text = located_text(&located, &cities);
-        assert_eq!(text, "Nearest by timing: San Francisco, 3.5 ms (within 350 km).  14 of 96 timed.  F5: again");
+        let text = located_text(&located, &cities, 1_800_000_000 + 3 * 86_400 + 5);
+        assert_eq!(text, "Nearest, timed 3 days ago: San Francisco, 3.5 ms (within 350 km).  14 of 96 timed.  F5: again");
+        let old = crate::proto::Located { stale: true, ..located.clone() };
+        assert_eq!(located_text(&old, &cities, 1_800_000_000 + 41 * 86_400), "Timed 41 days ago and may be out of date: nearest San Francisco, 3.5 ms.  F5: time again");
         // By tens: the colour of a delay, and how far it reaches.
         assert_eq!([0, 99, 100, 299, 300, 999, 1000, 50_000].map(delay_colour), [DELAYS[0].1, DELAYS[0].1, DELAYS[1].1, DELAYS[1].1, DELAYS[2].1, DELAYS[2].1, DELAYS[3].1, DELAYS[3].1]);
         assert_eq!((reach_km(35), reach_km(1092), ms(35), ms(1092), ms(0)), (350.0, 10_920.0, "3.5".into(), "109.2".into(), "0.0".into()));
         // A city the program does not know is still named somehow.
         let mut unknown = located.clone();
         unknown.timed[0].city = 1;
-        assert!(located_text(&unknown, &cities).starts_with("Nearest by timing: city 1, 3.5 ms"));
+        assert!(located_text(&unknown, &cities, 1_800_000_000).starts_with("Nearest, timed just now: city 1, 3.5 ms"));
     }
 
     /// The map with a search on it, drawn as the window draws it. With
@@ -1111,7 +1125,8 @@ mod tests {
         let cities = all_cities();
         let located = a_search(&cities);
         let soonest = (f64::from(located.timed[0].lat) / 100.0, f64::from(located.timed[0].lon) / 100.0);
-        for (name, zoom) in [("world", 1.0), ("near", 4.0)] {
+        for (name, zoom, stale) in [("world", 1.0, false), ("near", 4.0, false), ("old", 4.0, true)] {
+            let located = crate::proto::Located { stale, ..located.clone() };
             let mut view = View::new(2.0);
             (view.zoom, view.cy, view.cx) = (zoom, if zoom > 1.0 { soonest.0 } else { view.cy }, if zoom > 1.0 { soonest.1 } else { -60.0 });
             view.settle();

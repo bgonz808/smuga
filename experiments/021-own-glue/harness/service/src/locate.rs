@@ -467,7 +467,7 @@ fn record(cities: &[City], found: &Found, when: i64) -> Located {
         })
         .collect();
     let soonest = found.seen.iter().position(|(c, _, _)| *c == found.city).unwrap_or(0) as u16;
-    Located { when, timed, soonest, proven: found.proven, of: cities.len().min(u16::MAX as usize) as u16 }
+    Located { when, timed, soonest, proven: found.proven, of: cities.len().min(u16::MAX as usize) as u16, stale: false }
 }
 
 // ---- The last search on each network, kept ----
@@ -498,9 +498,33 @@ fn with_kept(text: &str, network: &str, record: &Located) -> String {
     lines.join("\n") + "\n"
 }
 
-/// The last search made on this network, if one is kept.
+/// A search is good for this many days, unless `locate_days` in
+/// `data\options` says otherwise (0: for ever). A computer that stays
+/// on one network can still find itself nearer another city: Nord adds
+/// cities, and the networks between change their paths.
+const GOOD_FOR_DAYS: i64 = 30;
+
+fn is_stale(when: i64, now: i64, days: i64) -> bool {
+    days != 0 && now - when > days * 86_400
+}
+
+/// The last search made on this network, if one is kept; marked if it
+/// has grown old.
 pub(crate) fn kept(network: &str) -> Option<Located> {
-    kept_in(&std::fs::read_to_string(kept_path()).unwrap_or_default(), network)
+    let mut record = kept_in(&std::fs::read_to_string(kept_path()).unwrap_or_default(), network)?;
+    let days = crate::net::setting("locate_days").and_then(|d| d.parse::<i64>().ok()).unwrap_or(GOOD_FOR_DAYS).clamp(0, 3650);
+    record.stale = is_stale(record.when, crate::log::unix_now(), days);
+    Some(record)
+}
+
+/// The network's search is no longer true (the delay through the
+/// tunnel has said the computer moved): do not go on showing it.
+pub(crate) fn forget(network: &str) {
+    let text = std::fs::read_to_string(kept_path()).unwrap_or_default();
+    let rest: String = text.lines().filter(|line| line.split_once('\t').is_some_and(|(name, _)| name != network)).map(|line| format!("{line}\n")).collect();
+    if rest != text {
+        let _ = std::fs::write(kept_path(), rest);
+    }
 }
 
 pub(crate) fn keep(network: &str, record: &Located) {
@@ -677,6 +701,9 @@ mod tests {
             text = with_kept(&text, &format!("net{n}"), &made);
         }
         assert_eq!(text.lines().count(), NETWORKS);
+        // Good for so many days, and for ever if the owner says 0.
+        assert!(!is_stale(1000, 1000 + 30 * 86_400, 30) && is_stale(1000, 1001 + 30 * 86_400, 30));
+        assert!(!is_stale(1000, i64::MAX / 2, 0) && is_stale(0, 86_401, 1));
         // Damaged on disk: nothing, or what can be shown safely.
         assert_eq!(kept_in("aaaa\tnot json\n", "aaaa"), None);
         assert_eq!(kept_in("aaaa\t{\"when\":1,\"timed\":[],\"soonest\":0,\"proven\":true,\"of\":3}\n", "aaaa"), None);

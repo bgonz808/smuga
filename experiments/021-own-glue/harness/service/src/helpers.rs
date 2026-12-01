@@ -385,10 +385,11 @@ pub(crate) fn adapter_guid(luid: u64) -> Result<windows_sys::core::GUID> {
     }
 }
 
-/// Set the adapter's DNS servers, each to be asked over HTTPS at
-/// `template` and never in the clear (experiments 014 and 022). Windows
-/// keeps this after the adapter is gone: see `shared/dns_https.rs`.
-pub(crate) fn set_dns_https(luid: u64, servers: &[Ipv4Addr], template: &str) -> Result<()> {
+/// Set the adapter's DNS servers, each to be asked over HTTPS at its
+/// own template (one for each server, in order) and never in the clear
+/// (experiments 014 and 022). Windows keeps this after the adapter is
+/// gone: see `shared/dns_https.rs`.
+pub(crate) fn set_dns_https(luid: u64, servers: &[Ipv4Addr], templates: &[String]) -> Result<()> {
     use windows_sys::Win32::NetworkManagement::IpHelper::{
         DnsServerDohProperty, SetInterfaceDnsSettings, DNS_DOH_SERVER_SETTINGS, DNS_DOH_SERVER_SETTINGS_ENABLE, DNS_INTERFACE_SETTINGS3,
         DNS_INTERFACE_SETTINGS_VERSION3, DNS_SERVER_PROPERTY, DNS_SERVER_PROPERTY_VERSION1, DNS_SETTING_DOH, DNS_SETTING_NAMESERVER,
@@ -396,19 +397,24 @@ pub(crate) fn set_dns_https(luid: u64, servers: &[Ipv4Addr], template: &str) -> 
     let guid = adapter_guid(luid)?;
     let list = servers.iter().map(|s| s.to_string()).collect::<Vec<_>>().join(",");
     let mut list: Vec<u16> = list.encode_utf16().chain(std::iter::once(0)).collect();
-    let mut template: Vec<u16> = template.encode_utf16().chain(std::iter::once(0)).collect();
+    if templates.len() != servers.len() {
+        bail!("{} DNS servers and {} addresses to ask them at", servers.len(), templates.len());
+    }
+    let mut templates: Vec<Vec<u16>> = templates.iter().map(|t| t.encode_utf16().chain(std::iter::once(0)).collect()).collect();
     // On, and nothing else: not "may fall back to plain DNS".
-    let mut over_https = DNS_DOH_SERVER_SETTINGS { Template: template.as_mut_ptr(), Flags: DNS_DOH_SERVER_SETTINGS_ENABLE as u64 };
-    // SAFETY: plain-data structs; the strings, the one setting every
+    let mut over_https: Vec<DNS_DOH_SERVER_SETTINGS> = templates.iter_mut().map(|t| DNS_DOH_SERVER_SETTINGS { Template: t.as_mut_ptr(), Flags: DNS_DOH_SERVER_SETTINGS_ENABLE as u64 }).collect();
+    // SAFETY: plain-data structs; the strings, the settings each
     // property points at and the properties outlive the call.
     unsafe {
-        let mut properties: Vec<DNS_SERVER_PROPERTY> = (0..servers.len() as u32)
-            .map(|index| {
+        let mut properties: Vec<DNS_SERVER_PROPERTY> = over_https
+            .iter_mut()
+            .enumerate()
+            .map(|(index, settings)| {
                 let mut property: DNS_SERVER_PROPERTY = std::mem::zeroed();
                 property.Version = DNS_SERVER_PROPERTY_VERSION1;
-                property.ServerIndex = index;
+                property.ServerIndex = index as u32;
                 property.Type = DnsServerDohProperty;
-                property.Property.DohSettings = &mut over_https;
+                property.Property.DohSettings = settings;
                 property
             })
             .collect();

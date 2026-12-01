@@ -82,11 +82,13 @@ pub(crate) enum Request {
 /// (`service/src/dns.rs`): a client can name a choice, never a
 /// resolver. The first is Nord's own two, asked in the clear through
 /// the VPN; the others are asked over HTTPS and no other way.
-pub(crate) const DNS_CHOICES: [(&str, &str); 4] = [
+pub(crate) const DNS_CHOICES: [(&str, &str); 6] = [
     ("nord", "Nord's own (not encrypted)"),
     ("cloudflare", "Cloudflare, over HTTPS"),
     ("quad9", "Quad9, over HTTPS (blocks known-bad names)"),
     ("dnssb", "DNS.SB, over HTTPS"),
+    ("quad9+cloudflare", "Quad9, and Cloudflare if it is silent"),
+    ("cloudflare+quad9", "Cloudflare, and Quad9 if it is silent"),
 ];
 /// What the status says the choice is when an administrator has
 /// written a resolver into `data\options`: nothing a request can name.
@@ -168,6 +170,23 @@ pub(crate) struct Located {
     pub(crate) proven: bool,
     /// How many cities there were to time.
     pub(crate) of: u16,
+    /// Older than a search is kept good for (thirty days, unless the
+    /// owner says otherwise): shown, and marked as old; where the
+    /// near city is found by timing, it is found again when next
+    /// needed. Said by the service, which knows the owner's setting.
+    #[serde(default)]
+    pub(crate) stale: bool,
+}
+
+/// "3 days ago", for so many seconds: to the minute, the hour, the day.
+pub(crate) fn ago(seconds: i64) -> String {
+    let unit = |n: i64, name: &str| format!("{n} {name}{} ago", if n == 1 { "" } else { "s" });
+    match seconds.max(0) {
+        s if s < 120 => "just now".to_owned(),
+        s if s < 7200 => unit(s / 60, "minute"),
+        s if s < 172_800 => unit(s / 3600, "hour"),
+        s => unit(s / 86_400, "day"),
+    }
 }
 
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]

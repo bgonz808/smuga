@@ -393,6 +393,7 @@ fn sample(conn: u32, s: &mut Session, target: Option<&net::Target>) -> Option<(u
             }
             if let Some(crate::position::Delay::Moved(usual)) = crate::position::judge(&network, s.city_id, ms) {
                 log::event("position", &format!("conn={conn} the delay to {} is {ms} ms, and {usual} ms is usual on this network: taken as a sign the computer has moved, so the next connection to the fastest server asks Nord where that is", s.host));
+                crate::locate::forget(&network);
                 moved = Some((ms, usual));
             }
         }
@@ -977,7 +978,7 @@ impl Worker {
                 // Unless the adapter has been given something else meanwhile.
                 if s.dns.asked.as_deref() == Some(asked.as_str()) {
                     (s.dns.names_found, s.dns.validates) = (Some(found.is_ok()), validates);
-                    if found.is_err() && dns.template.is_some() {
+                    if found.is_err() && dns.over_https() {
                         s.notice = Some(format!("Names are not being found: {} does not answer through this server. Choose another under DNS in the menu.", dns.as_text().join(" and ")));
                     }
                 }
@@ -1393,13 +1394,22 @@ impl Worker {
         // and kept while it lasts.
         let network = if switching { crate::position::network() } else { crate::position::note_network() };
         let home = crate::position::of(&network);
+        let search = crate::locate::kept(&network);
         if !switching {
             // What the map shows is this network's.
-            let kept = crate::locate::kept(&network);
-            update(&self.shared, &|s| s.located = kept.clone());
+            update(&self.shared, &|s| s.located = search.clone());
         }
         let fastest = matches!(target, net::Target::Fastest);
         let placed = !fastest || home.is_some();
+        // Where the near city is found by timing, it is a search's
+        // finding, and a search grows old (`locate.rs`): with none, or
+        // an old one, the city is found again before anything kept for
+        // it is used.
+        let timing = fastest && !switching && net::setting("find_city").as_deref() == Some("timing");
+        let search_old = timing && search.as_ref().is_none_or(|kept| kept.stale);
+        if search_old && home.is_some() {
+            log::event("attempt", &format!("conn={conn} the search that found this network's city is {}: timing the cities again", if search.is_some() { "older than a search is kept good for" } else { "not kept" }));
+        }
         let kept: Vec<(net::Pick, i64)> = match switching {
             true => Vec::new(),
             false => net::kept_servers(target).into_iter().filter(|(p, _)| !self.kept_tried.contains(&p.station) && helpers::best_route(p.station).is_ok()).collect(),
@@ -1411,12 +1421,12 @@ impl Worker {
         if fastest && !switching && !placed && !again {
             log::event("attempt", &format!("conn={conn} Nord has not been asked for the fastest server from this network{}, or the delay has since said the computer moved: asking now", if network.is_empty() { " (one with no router to tell it by)" } else { "" }));
         }
-        if let Some((pick, age)) = kept.first().filter(|(_, age)| !again && placed && self.kept_tried.len() < KEPT_TRIES && *age <= net::KEPT_FRESH_S && !net::flag("ask_nord_first")) {
+        if let Some((pick, age)) = kept.first().filter(|(_, age)| !again && placed && !search_old && self.kept_tried.len() < KEPT_TRIES && *age <= net::KEPT_FRESH_S && !net::flag("ask_nord_first")) {
             log::event("attempt", &format!("conn={conn} {}, kept for this place {} h ago: trying it without asking Nord's API{}", pick.hostname, age / 3600, if self.kept_tried.is_empty() { "" } else { " (the one before it did not answer)" }));
             return Ok((pick.clone(), REMEMBERED_HANDSHAKE));
         }
-        if fastest && !switching && self.kept_tried.len() < KEPT_TRIES && net::setting("find_city").as_deref() == Some("timing") {
-            if let Some(pick) = self.by_timing(conn, &network, home.filter(|_| !again).map(|p| p.city)) {
+        if timing && self.kept_tried.len() < KEPT_TRIES {
+            if let Some(pick) = self.by_timing(conn, &network, home.filter(|_| !again && !search_old).map(|p| p.city)) {
                 return Ok((pick, REMEMBERED_HANDSHAKE));
             }
         }
@@ -1531,9 +1541,12 @@ impl Worker {
         let network = if tunnel { crate::position::network() } else { crate::position::note_network() };
         let kept = crate::locate::kept(&network);
         update(&self.shared, &|s| s.located = kept.clone());
+        // An old search is as good as none to whoever would act on it;
+        // it is still shown, marked old, to whoever only looks.
+        let good = kept.as_ref().is_some_and(|kept| !kept.stale);
         let wanted = match how {
-            Seek::Kept => kept.is_none() && net::setting("find_city").as_deref() == Some("timing"),
-            Seek::IfNone => kept.is_none(),
+            Seek::Kept => !good && net::setting("find_city").as_deref() == Some("timing"),
+            Seek::IfNone => !good,
             Seek::Anew => true,
         };
         // Only the one who asked outright is told why not.
@@ -1790,7 +1803,11 @@ impl Worker {
         if due && s.down_since.is_none() {
             if let Some((ms, usual)) = sample(conn, s, target.as_ref()) {
                 let place = s.place.clone();
-                update(&self.shared, &|sh| sh.notice = Some(format!("The delay to {place} is {ms} ms; {usual} ms is usual on this network. If this computer has moved, Disconnect and then Quick connect to find a nearer server.")));
+                // The search that found this city is refuted with it.
+                update(&self.shared, &|sh| {
+                    sh.located = None;
+                    sh.notice = Some(format!("The delay to {place} is {ms} ms; {usual} ms is usual on this network. If this computer has moved, Disconnect and then Quick connect to find a nearer server."));
+                });
             }
             let Some(s) = self.session.as_mut() else { return };
             // Nord's whole list, when it has grown old, on a thread of

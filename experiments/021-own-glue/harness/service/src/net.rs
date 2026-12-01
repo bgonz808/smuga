@@ -664,7 +664,7 @@ impl Tunnel {
         if self.dns_https_key.take().is_some() {
             let _ = std::fs::remove_file(crate::data_dir().join(crate::dns_https::NOTE));
         }
-        if self.dns.template.is_some() {
+        if self.dns.over_https() {
             crate::dns_https::note(&crate::data_dir(), &key)?;
             self.dns_https_key = Some(key);
         }

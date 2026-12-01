@@ -126,7 +126,7 @@ fn the_longest_status_fits_the_line_a_client_reads() {
         service_version: long.clone(),
         step: Some(long.clone()),
         stats: Some(Stats { host: long, ping_ms: Some(u32::MAX), load: Some(u32::MAX) }),
-        located: Some(Located { when: i64::MIN, timed, soonest: u16::MAX, proven: false, of: u16::MAX }),
+        located: Some(Located { when: i64::MIN, timed, soonest: u16::MAX, proven: false, of: u16::MAX, stale: true }),
         locates: u64::MAX,
         dns: Some(DnsStatus { choice: "x".repeat(40), asked: Some("x".repeat(120)), plain_to: 255, resolver_ms: Some(u32::MAX), names_found: Some(false), validates: Some(false) }),
     };

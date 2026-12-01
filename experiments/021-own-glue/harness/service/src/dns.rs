@@ -38,8 +38,9 @@ use anyhow::{bail, Result};
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Choice {
     pub(crate) servers: Vec<Ipv4Addr>,
-    /// Asked over HTTPS, at this address; None: in the clear.
-    pub(crate) template: Option<String>,
+    /// Asked over HTTPS: the address each server is asked at, one for
+    /// each server. Empty: asked in the clear.
+    pub(crate) templates: Vec<String>,
 }
 
 // ---- The resolvers that can be chosen from the menu ----
@@ -81,12 +82,30 @@ pub(crate) fn saved() -> String {
     if named(word).is_some() { word } else { "nord" }.to_owned()
 }
 
-/// What a word of `proto::DNS_CHOICES` means.
+/// What a word of `proto::DNS_CHOICES` means: Nord's own; one
+/// resolver, at both its addresses; or "one+another", the first
+/// address of each, the second asked when the first does not answer.
+///
+/// Two operators (owner, 2026-11-30: "multiple concurrent trusted
+/// resolvers whether parallel or failover is fine by me"). It is
+/// Windows' client that asks, and it asks the first server, turning to
+/// the next only when the first is silent: never both, and an answer of
+/// "no such name" is an answer. So this is a spare for an outage, not
+/// a second opinion; and while the first answers, the second operator
+/// sees nothing.
 pub(crate) fn named(word: &str) -> Option<Choice> {
     if word == "nord" {
         return Some(Choice::nords());
     }
-    OFFERED.iter().find(|(name, _, _)| *name == word).map(|(_, servers, template)| Choice { servers: servers.to_vec(), template: Some((*template).to_owned()) })
+    let offered = |name: &str| OFFERED.iter().find(|(known, _, _)| *known == name);
+    match word.split_once('+') {
+        None => offered(word).map(|(_, servers, template)| Choice { servers: servers.to_vec(), templates: vec![(*template).to_owned(); servers.len()] }),
+        Some((first, then)) if first != then => {
+            let ((_, a, at_a), (_, b, at_b)) = (offered(first)?, offered(then)?);
+            Some(Choice { servers: vec![a[0], b[0]], templates: vec![(*at_a).to_owned(), (*at_b).to_owned()] })
+        }
+        Some(_) => None,
+    }
 }
 
 /// The choice in force, as the status names it: the word saved, unless
@@ -106,7 +125,7 @@ fn decide(line: Option<&str>, saved: &str) -> Result<Choice> {
 
 impl Choice {
     pub(crate) fn nords() -> Self {
-        Self { servers: crate::net::NORD_DNS.to_vec(), template: None }
+        Self { servers: crate::net::NORD_DNS.to_vec(), templates: Vec::new() }
     }
 
     /// What is asked for: by `data\options`, or by the menu.
@@ -118,17 +137,22 @@ impl Choice {
     /// 149.112.112.112".
     pub(crate) fn brief(&self) -> String {
         let servers = self.as_text().join(", ");
-        match &self.template {
-            Some(_) => format!("over HTTPS only: {servers}"),
-            None if *self == Self::nords() => "not encrypted: Nord's own two".to_owned(),
-            None => format!("not encrypted: {servers}"),
+        match self.over_https() {
+            true => format!("over HTTPS only: {servers}"),
+            false if *self == Self::nords() => "not encrypted: Nord's own two".to_owned(),
+            false => format!("not encrypted: {servers}"),
         }
+    }
+
+    /// Whether the servers are asked over HTTPS, and no other way.
+    pub(crate) fn over_https(&self) -> bool {
+        !self.templates.is_empty()
     }
 
     /// The servers that are asked on port 53, which the kill switch
     /// must let through. None of them when they are asked over HTTPS.
     pub(crate) fn plain(&self) -> &[Ipv4Addr] {
-        if self.template.is_some() {
+        if self.over_https() {
             &[]
         } else {
             &self.servers
@@ -142,16 +166,18 @@ impl Choice {
 
     /// Where a connection to the first server shows it answers.
     pub(crate) fn reached_at(&self) -> Option<SocketAddr> {
-        Some(SocketAddr::new((*self.servers.first()?).into(), if self.template.is_some() { 443 } else { 53 }))
+        Some(SocketAddr::new((*self.servers.first()?).into(), if self.over_https() { 443 } else { 53 }))
     }
 
     /// For the log and the tray.
     pub(crate) fn told(&self) -> String {
         let servers = self.as_text().join(" and ");
-        match &self.template {
-            Some(template) => format!("DNS over HTTPS to {servers} by {template}, and no other way"),
-            None if *self == Self::nords() => "Nord's DNS servers".to_owned(),
-            None => format!("DNS servers {servers}"),
+        match self.templates.as_slice() {
+            [] if *self == Self::nords() => "Nord's DNS servers".to_owned(),
+            [] => format!("DNS servers {servers}"),
+            // One operator, at each of its addresses.
+            [first, rest @ ..] if rest.iter().all(|t| t == first) => format!("DNS over HTTPS to {servers} by {first}, and no other way"),
+            each => format!("DNS over HTTPS to {}, and no other way", self.servers.iter().zip(each).map(|(s, t)| format!("{s} by {t}")).collect::<Vec<_>>().join(", then ")),
         }
     }
 }
@@ -177,14 +203,14 @@ fn parse(text: &str) -> Result<Choice, String> {
     if !name_ok || template.len() > 200 || !template.bytes().all(|b| b.is_ascii_graphic()) || !template["https://".len() + name.len()..].starts_with('/') {
         return Err(format!("{template} is not an address of the form https://name/path"));
     }
-    Ok(Choice { servers, template: Some(template.to_owned()) })
+    Ok(Choice { templates: vec![template.to_owned(); servers.len()], servers })
 }
 
 /// The adapter's servers, as chosen.
 pub(crate) fn apply(luid: u64, choice: &Choice) -> Result<()> {
-    match &choice.template {
-        Some(template) => crate::helpers::set_dns_https(luid, &choice.servers, template),
-        None => crate::helpers::set_dns(luid, &choice.servers),
+    match choice.over_https() {
+        true => crate::helpers::set_dns_https(luid, &choice.servers, &choice.templates),
+        false => crate::helpers::set_dns(luid, &choice.servers),
     }
 }
 
@@ -214,7 +240,7 @@ mod tests {
     #[test]
     fn the_line_in_options_is_read_strictly() {
         let quad9 = parse("9.9.9.9,149.112.112.112 https://dns.quad9.net/dns-query").unwrap();
-        assert_eq!(quad9, Choice { servers: vec![Ipv4Addr::new(9, 9, 9, 9), Ipv4Addr::new(149, 112, 112, 112)], template: Some("https://dns.quad9.net/dns-query".into()) });
+        assert_eq!(quad9, Choice { servers: vec![Ipv4Addr::new(9, 9, 9, 9), Ipv4Addr::new(149, 112, 112, 112)], templates: vec!["https://dns.quad9.net/dns-query".into(); 2] });
         assert_eq!(quad9.told(), "DNS over HTTPS to 9.9.9.9 and 149.112.112.112 by https://dns.quad9.net/dns-query, and no other way");
         // Nothing of it is let through on port 53; it is reached on 443.
         assert!(quad9.plain().is_empty());
@@ -251,15 +277,24 @@ mod tests {
         // Every word a request may name means something here, and nothing else does.
         for (word, _) in crate::proto::DNS_CHOICES {
             let choice = named(word).unwrap_or_else(|| panic!("{word}"));
-            assert_eq!(choice.template.is_none(), word == "nord", "{word}");
+            assert_eq!(choice.over_https(), word != "nord", "{word}");
             assert!(choice.servers.len() == 2 && choice.servers.iter().all(|s| crate::net::public_address(*s)), "{word}");
+            assert!(choice.templates.is_empty() || choice.templates.len() == 2, "{word}");
             // What is offered would pass the reading an administrator's own line gets.
-            if let Some(template) = &choice.template {
-                assert_eq!(parse(&format!("{},{} {template}", choice.servers[0], choice.servers[1])).unwrap(), choice);
+            for (server, template) in choice.servers.iter().zip(&choice.templates) {
+                assert_eq!(parse(&format!("{server} {template}")).unwrap().templates, [template.clone()], "{word}");
             }
         }
-        assert_eq!(crate::proto::DNS_CHOICES.len(), OFFERED.len() + 1);
         assert!(named("custom").is_none() && named("").is_none() && named("google").is_none());
+        // Two operators: the first address of each, each asked at its own; never one twice, never three.
+        let both = named("quad9+cloudflare").unwrap();
+        assert_eq!(both.servers, [Ipv4Addr::new(9, 9, 9, 9), Ipv4Addr::new(1, 1, 1, 1)]);
+        assert_eq!(both.templates, ["https://dns.quad9.net/dns-query", "https://cloudflare-dns.com/dns-query"]);
+        assert_eq!(both.told(), "DNS over HTTPS to 9.9.9.9 by https://dns.quad9.net/dns-query, then 1.1.1.1 by https://cloudflare-dns.com/dns-query, and no other way");
+        assert!(both.plain().is_empty() && both.brief() == "over HTTPS only: 9.9.9.9, 1.1.1.1");
+        for wrong in ["quad9+quad9", "quad9+", "+quad9", "quad9+google", "quad9+cloudflare+dnssb", "nord+quad9"] {
+            assert!(named(wrong).is_none(), "{wrong}");
+        }
         assert_eq!(named("quad9").unwrap().brief(), "over HTTPS only: 9.9.9.9, 149.112.112.112");
         assert_eq!(Choice::nords().brief(), "not encrypted: Nord's own two");
         // The administrator's line wins over the menu; a bad line stops, and is not passed over for the menu's word.

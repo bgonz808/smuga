@@ -11,7 +11,7 @@
 //!   smuga disconnect
 //!   smuga countries [TEXT]
 //!   smuga locate [--again] [--fetch-list]
-//!   smuga dns [nord | cloudflare | quad9 | dnssb]
+//!   smuga dns [nord | cloudflare | quad9 | dnssb | quad9+cloudflare | cloudflare+quad9]
 //!
 //! `dns` says who is asked for names and how that is going; with a
 //! word, it changes who (from an elevated prompt: it is every lookup
@@ -50,7 +50,7 @@ use std::time::{Duration, Instant};
 
 use proto::{Located, Phase, Request, Response, Seek, Status, Target};
 
-const USAGE: &str = "usage: smuga status | connect [fastest | COUNTRY [CITY]] [--refresh] [--no-wait] | disconnect | countries [TEXT] | locate [--again] [--fetch-list] | dns [nord | cloudflare | quad9 | dnssb]";
+const USAGE: &str = "usage: smuga status | connect [fastest | COUNTRY [CITY]] [--refresh] [--no-wait] | disconnect | countries [TEXT] | locate [--again] [--fetch-list] | dns [CHOICE]";
 /// How long `locate` waits for the service to have dealt with it; the
 /// longer when the list is to be fetched first.
 const LOCATE_WAIT: Duration = Duration::from_secs(25);
@@ -135,12 +135,7 @@ fn told(located: &Located, countries: &[net::Country], now: i64) -> Vec<String> 
             .unwrap_or_else(|| format!("city {id}"))
     };
     let ms = |tenths: u32| format!("{}.{}", tenths / 10, tenths % 10);
-    let ago = match (now - located.when).max(0) {
-        s if s < 120 => "just now".to_owned(),
-        s if s < 7200 => format!("{} minutes ago", s / 60),
-        s if s < 172_800 => format!("{} hours ago", s / 3600),
-        s => format!("{} days ago", s / 86_400),
-    };
+    let ago = proto::ago(now - located.when);
     let soonest = &located.timed[usize::from(located.soonest)];
     let mut lines = vec![format!(
         "Nearest by timing, from this network, {ago}: {}, {} ms. {} of {} cities timed{}.",
@@ -150,6 +145,9 @@ fn told(located: &Located, countries: &[net::Country], now: i64) -> Vec<String> 
         located.of,
         if located.proven { "; none of the rest could be nearer" } else { "; not all that could be nearer were timed" }
     )];
+    if located.stale {
+        lines.push("This search is old: `smuga locate --again` makes a new one, and where the city is found by timing it is found again at the next Quick connect.".to_owned());
+    }
     let mut timed: Vec<&proto::TimedCity> = located.timed.iter().collect();
     timed.sort_by_key(|t| t.tenths);
     lines.push("      ms  tries  within km  round".to_owned());
@@ -337,7 +335,7 @@ mod tests {
         let us = list.iter().find(|c| c.code == "US").unwrap();
         let city = |name: &str| us.cities.iter().find(|c| c.name == name).unwrap().id;
         let timed = |city, tenths, tries, round| proto::TimedCity { city, lat: 0, lon: 0, tenths, tries, round };
-        let located = Located { when: 1000, timed: vec![timed(city("Dallas"), 463, 1, 1), timed(city("San Francisco"), 35, 8, 2), timed(7, 130, 8, 2)], soonest: 1, proven: true, of: 96 };
+        let located = Located { when: 1000, timed: vec![timed(city("Dallas"), 463, 1, 1), timed(city("San Francisco"), 35, 8, 2), timed(7, 130, 8, 2)], soonest: 1, proven: true, of: 96, stale: false };
         let lines = told(&located, &list, 1000 + 600);
         assert_eq!(lines[0], "Nearest by timing, from this network, 10 minutes ago: United States, San Francisco, CA, 3.5 ms. 3 of 96 cities timed; none of the rest could be nearer.");
         assert_eq!(lines.len(), 5);
@@ -345,7 +343,10 @@ mod tests {
         assert!(lines[3].ends_with("city 7") && lines[4].contains("46.3") && lines[4].contains("4630"), "{lines:?}");
         // As it comes off the pipe: `soonest` must be one of them.
         assert!(Located { soonest: 3, ..located.clone() }.checked().is_none());
-        assert_eq!(told(&Located { when: 0, proven: false, ..located }, &list, 400_000)[0].split(": ").next().unwrap(), "Nearest by timing, from this network, 4 days ago");
+        let old = told(&Located { when: 0, proven: false, stale: true, ..located }, &list, 400_000);
+        assert_eq!(old[0].split(": ").next().unwrap(), "Nearest by timing, from this network, 4 days ago");
+        assert!(old[1].starts_with("This search is old") && old.len() == 6);
+        assert_eq!([0, 119, 120, 7199, 7200, 172_799, 172_800, -5].map(proto::ago), ["just now", "just now", "2 minutes ago", "119 minutes ago", "2 hours ago", "47 hours ago", "2 days ago", "just now"]);
     }
 
     /// Against the list compiled into the program.
