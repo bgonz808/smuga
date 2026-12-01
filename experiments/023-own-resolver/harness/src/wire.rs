@@ -24,6 +24,7 @@ const FROM_A_RESOLVER: u16 = 4096;
 /// The EDNS option that says why (RFC 8914), and the reasons we give.
 const REASON: u16 = 15;
 pub(crate) const STALE: u16 = 3;
+pub(crate) const NOT_SETTLED: u16 = 5;
 pub(crate) const WRONGLY_SIGNED: u16 = 6;
 pub(crate) const STALE_NO_NAME: u16 = 19;
 pub(crate) const NOBODY_ANSWERED: u16 = 23;

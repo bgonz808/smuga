@@ -67,6 +67,32 @@ impl Kept {
     }
 }
 
+/// One of the resolvers on offer, asked over HTTPS: its word, and the
+/// asking.
+pub(crate) fn over_https(word: &str) -> Result<(&'static str, Asker)> {
+    let Some(resolver) = OFFERED.iter().find(|r| r.word == word) else {
+        bail!("no resolver called {word}: one of cloudflare, quad9, dnssb");
+    };
+    // HTTP/2 offered (1); HTTP/3 is left for a measurement of its own.
+    let session = Kept(http::Session::open(false, WAIT.as_millis() as i32, 1, false)?);
+    Ok((
+        resolver.word,
+        Box::new(move |question: &[u8]| {
+            let reply = session.get(&http::Ask {
+                host: resolver.host,
+                path: resolver.path,
+                address: Some(resolver.address),
+                timeout_ms: 0,
+                user_proxy: false,
+                authorities: &[],
+                accept: Some(KIND),
+                body: Some((KIND, question)),
+            })?;
+            Ok(reply.body)
+        }),
+    ))
+}
+
 /// What one resolver said to one question.
 pub(crate) struct Said {
     pub(crate) who: usize,
@@ -210,31 +236,7 @@ pub(crate) struct Core {
 impl Core {
     /// `words`: resolvers by their words, with commas between.
     pub(crate) fn new(words: &str) -> Result<Arc<Self>> {
-        let mut asked: Vec<(&'static str, Asker)> = Vec::new();
-        for word in words.split(',') {
-            let Some(resolver) = OFFERED.iter().find(|r| r.word == word) else {
-                bail!("no resolver called {word}: one of cloudflare, quad9, dnssb");
-            };
-            // HTTP/2 offered (1); HTTP/3 is left for a measurement of its own.
-            let session = Kept(http::Session::open(false, WAIT.as_millis() as i32, 1, false)?);
-            asked.push((
-                resolver.word,
-                Box::new(move |question: &[u8]| {
-                    let reply = session.get(&http::Ask {
-                        host: resolver.host,
-                        path: resolver.path,
-                        address: Some(resolver.address),
-                        timeout_ms: 0,
-                        user_proxy: false,
-                        authorities: &[],
-                        accept: Some(KIND),
-                        body: Some((KIND, question)),
-                    })?;
-                    Ok(reply.body)
-                }),
-            ));
-        }
-        Ok(Self::of(asked))
+        Ok(Self::of(words.split(',').map(over_https).collect::<Result<_>>()?))
     }
 
     /// With resolvers given as they are.

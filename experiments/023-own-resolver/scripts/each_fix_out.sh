@@ -95,5 +95,9 @@ out wire.rs 's/            ours\[3..\].copy_from_slice(\&\[0, if q.wants_signatu
 out wire.rs 's/            let time = if ttl > i32::MAX as u32 { 0 } else { ttl };/            let time = ttl;/' a_time_with_its_highest_bit_set "a time with its highest bit set is no time"
 out ask.rs 's/s.read.keep, now, s.read.through_an_alias);/s.read.keep, now, false);/' an_alias_to_a_name_that_is_not_there "no such name through an alias is kept for the question asked"
 
+# Checking signatures (validate.rs).
+out validate.rs 's/            Checked::Unsettled => Some(wire::NOT_SETTLED),/            Checked::Unsettled => None,/' only_what_is_signed "what cannot be settled is refused like what is wrong"
+out validate.rs 's/            Checked::Wrong => Some(wire::WRONGLY_SIGNED),/            Checked::Wrong => None,/' only_what_is_signed "what is wrongly signed is refused"
+
 echo "caught: $caught; not caught or not made: $missed"
 [ "$missed" -eq 0 ]

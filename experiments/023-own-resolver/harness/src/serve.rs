@@ -97,6 +97,28 @@ pub(crate) struct Tally {
     pub(crate) wrongly_signed: AtomicU64,
 }
 
+/// A question answered, and with `check` its signatures checked: what
+/// the resolvers made of it, what goes back to the asker, a word for
+/// the log, and whether the answer was refused here on account of its
+/// signatures. Refused: "could not say", with the reason, in place of
+/// the answer, whenever the checking does not end in "signed and
+/// holds" or "proved unsigned".
+pub(crate) fn answered(core: &Arc<Core>, check: bool, asked: &[u8], q: &Question) -> (Outcome, Vec<u8>, String, bool) {
+    let outcome = core.resolve(asked, q);
+    let mut reply = outcome.reply.clone();
+    let (mut note, mut refused) = (String::new(), false);
+    if check && outcome.kind != Kind::Failed {
+        if let Some((refuse, words)) = crate::checked(core, &q.name, q.kind) {
+            note = format!(" checked here: {words}");
+            if let Some(reason) = refuse {
+                reply = wire::failed_because(asked, q, reason);
+                refused = true;
+            }
+        }
+    }
+    (outcome, reply, note, refused)
+}
+
 /// Counted while it lives: a question in hand, or a connection open.
 struct Held(Arc<AtomicUsize>);
 
@@ -134,17 +156,9 @@ struct Serving {
 impl Serving {
     /// One question answered: what goes back.
     fn answer(&self, asked: &[u8], q: &Question, by: &str) -> Vec<u8> {
-        let outcome: Outcome = self.core.resolve(asked, q);
-        let mut reply = outcome.reply.clone();
-        let mut note = String::new();
-        if self.check && outcome.kind != Kind::Failed {
-            if let Some((wrong, words)) = crate::checked(&self.core, &q.name, q.kind) {
-                note = format!(" checked here: {words}");
-                if wrong {
-                    reply = wire::failed_because(asked, q, wire::WRONGLY_SIGNED);
-                    self.tally.wrongly_signed.fetch_add(1, Ordering::SeqCst);
-                }
-            }
+        let (outcome, reply, note, refused) = answered(&self.core, self.check, asked, q);
+        if refused {
+            self.tally.wrongly_signed.fetch_add(1, Ordering::SeqCst);
         }
         if self.say {
             println!("{by} {} {}: {:?}, {:?}, {}, {} bytes back. {}{note}", q.name, q.kind, outcome.how, outcome.kind, crate::ms(outcome.ns), reply.len(), crate::said(&self.core, &outcome));

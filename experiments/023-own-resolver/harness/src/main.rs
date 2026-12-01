@@ -9,6 +9,11 @@
 //!       Answer DNS questions arriving by UDP and TCP at that address
 //!       (this computer's own, or it refuses), by asking the resolvers
 //!       over HTTPS. Counts at the end. See serve.rs.
+//!   resolvelab record <resolver> <file> <name> <A|AAAA|number>
+//!       (Built with `validate`.) Check the name's signatures, and
+//!       write every answer the checking used to the file: what
+//!       `src/recorded/` holds, for the tests to check again and to
+//!       tamper with.
 //!   resolvelab signals [walks] [file]
 //!       What the router says its outer address is, and the first
 //!       routers on the way out. No address is written.
@@ -45,6 +50,8 @@ fn main() {
         ["ask", resolvers, name, rest @ ..] => ask_once(resolvers, name, rest),
         ["serve", at, seconds, resolvers, rest @ ..] => serve(at, seconds, resolvers, rest.contains(&"check")),
         ["signals", rest @ ..] => signals(rest),
+        #[cfg(feature = "validate")]
+        ["record", resolver, file, name, kind] => kind_number(kind).and_then(|kind| validate::record(resolver, file, name, kind)),
         ["agent"] => agent(),
         _ => Err(anyhow::anyhow!("usage: resolvelab ask|serve|signals ... (see the top of src/main.rs)")),
     };
@@ -73,15 +80,18 @@ fn said(core: &Core, outcome: &Outcome) -> String {
         .join("; ")
 }
 
+/// The signatures checked, if this program was built to: the reason to
+/// refuse the answer (RFC 8914's number), if it is to be refused, and
+/// words for the log.
 #[cfg(feature = "validate")]
-fn checked(core: &Arc<Core>, name: &str, kind: u16) -> Option<(bool, String)> {
+fn checked(core: &Arc<Core>, name: &str, kind: u16) -> Option<(Option<u16>, String)> {
     let began = Instant::now();
     let (verdict, why) = validate::check(core, name, kind);
-    Some((verdict == validate::Checked::Wrong, format!("{verdict:?} in {} ({why})", ms(began.elapsed().as_nanos() as u64))))
+    Some((verdict.refused_for(), format!("{verdict:?} in {} ({why})", ms(began.elapsed().as_nanos() as u64))))
 }
 
 #[cfg(not(feature = "validate"))]
-fn checked(_: &Arc<Core>, _: &str, _: u16) -> Option<(bool, String)> {
+fn checked(_: &Arc<Core>, _: &str, _: u16) -> Option<(Option<u16>, String)> {
     None
 }
 

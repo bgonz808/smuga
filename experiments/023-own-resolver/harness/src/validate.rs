@@ -102,6 +102,24 @@ pub(crate) enum Checked {
     Unsettled,
 }
 
+impl Checked {
+    /// Whether an answer so judged goes to the asker, and if not, the
+    /// reason it is given (RFC 8914). Only what is signed and holds, or
+    /// is proved not to be signed at all, goes on. "Could not be
+    /// settled" is refused like "wrong": of 182,943 answers each with
+    /// one signed bit changed (the test `every_bit_of_everything_signed`),
+    /// 731 ended there and not at "wrong", and until 2026-12-01 those
+    /// were passed on. It also means a name is refused when the keys
+    /// to check it by cannot be fetched: that is what a validator is.
+    pub(crate) fn refused_for(self) -> Option<u16> {
+        match self {
+            Checked::Signed | Checked::Unsigned => None,
+            Checked::Wrong => Some(wire::WRONGLY_SIGNED),
+            Checked::Unsettled => Some(wire::NOT_SETTLED),
+        }
+    }
+}
+
 /// Ask for `name` and check what comes back. The words say why, for
 /// the log.
 pub(crate) fn check(core: &Arc<Core>, name: &str, kind: u16) -> (Checked, String) {
@@ -216,6 +234,17 @@ impl Time for Clock {
         std::thread::sleep(duration);
     }
 
+    /// The time, for judging whether a signature is in date. In a test
+    /// it can be stopped (`tests::at`), so that signatures recorded
+    /// once can be checked for ever; the program has no such thing.
+    #[cfg(test)]
+    fn current_time() -> u64 {
+        match tests::STOPPED_AT.get() {
+            0 => std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()),
+            stopped => stopped,
+        }
+    }
+
     async fn timeout<F: 'static + Future + Send>(_: Duration, future: F) -> io::Result<F::Output> {
         Ok(future.await)
     }
@@ -257,9 +286,54 @@ impl DnsTcpStream for Never {
     type Time = Clock;
 }
 
+/// Ask for `name` with a resolver's every answer written down, and
+/// write them to `file`: a chain of signatures as it really was, for
+/// the tests to check again and to tamper with (`tests::recorded`).
+/// One resolver, so that there is one answer to each question.
+pub(crate) fn record(resolver: &str, file: &str, name: &str, kind: u16) -> anyhow::Result<()> {
+    use std::fmt::Write as _;
+    let written: Arc<std::sync::Mutex<Vec<(Vec<u8>, Vec<u8>)>>> = Default::default();
+    let (word, real) = crate::ask::over_https(resolver)?;
+    let writing = written.clone();
+    let watched: crate::ask::Asker = Box::new(move |sent: &[u8]| {
+        let reply = real(sent)?;
+        // Without its padding: noughts that say nothing.
+        let bare = match wire::answer(&reply) {
+            Some(read) => wire::without_padding(reply.clone(), &read),
+            None => reply.clone(),
+        };
+        writing.lock().unwrap().push((sent.to_vec(), bare));
+        Ok(reply)
+    });
+    let core = Core::of(vec![(word, watched)]);
+    let (verdict, why) = check(&core, name, kind);
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_secs();
+    let mut out = format!("# {name} kind {kind}, as {word} answered. Written by `resolvelab record`.\ntime {now}\nasked {name} {kind}\nverdict {verdict:?}\n");
+    let mut had = std::collections::HashSet::new();
+    for (sent, reply) in written.lock().unwrap().iter() {
+        let Some(q) = wire::question(sent) else { continue };
+        let key = format!("{} {} {} {}", if q.name.is_empty() { "." } else { &q.name }, q.kind, q.wants_signatures as u8, q.unchecked as u8);
+        if had.insert(key.clone()) {
+            let hex: String = reply.iter().fold(String::new(), |mut s, b| {
+                let _ = write!(s, "{b:02x}");
+                s
+            });
+            let _ = writeln!(out, "{key} {hex}");
+        }
+    }
+    std::fs::write(file, out)?;
+    println!("{name}: {verdict:?} ({why}); {} answers written to {file}", had.len());
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    thread_local! {
+        /// The time the validator is told, on this thread; nothing: the real one.
+        pub(super) static STOPPED_AT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    }
 
     /// Over the real network, to real resolvers: `./build.sh test live_ --ignored`.
     /// Run after any change to what is asked or kept. (A rule that kept
@@ -349,5 +423,365 @@ mod tests {
         for (name, kind) in &left {
             assert!(["www.example.com", "example.com", "com", ""].contains(&name.as_str()), "asked about {name} (kind {kind}) while checking www.example.com");
         }
+    }
+
+    // ---- Chains of signatures as they really were, checked again and
+    // tampered with (2026-12-01). ----
+
+    /// Recorded by `resolvelab record quad9 <file> <name> <kind>`: every
+    /// answer the checking of one name used, from the root's keys down.
+    /// Between them: RSA/SHA-256 (the root), ECDSA P-256 (com, net,
+    /// cloudflare.com, nl), RSA/SHA-512, ECDSA P-384, Ed25519. Names
+    /// that are there; names that are not, proved in three ways (the
+    /// old way, NSEC; the hashed way, NSEC3; and the short way large
+    /// operators now use, where "not there" is said as "there, with
+    /// nothing": RFC 9824); and names with nothing of the kind asked
+    /// for, proved in the first two.
+    const RECORDED: [(&str, &str); 11] = [
+        ("cloudflare-a", include_str!("recorded/cloudflare-a.txt")),
+        ("cloudflare-txt", include_str!("recorded/cloudflare-txt.txt")),
+        ("ietf-a", include_str!("recorded/ietf-a.txt")),
+        ("ietf-no-name", include_str!("recorded/ietf-no-name.txt")),
+        ("ed25519-a", include_str!("recorded/ed25519-a.txt")),
+        ("p384-a", include_str!("recorded/p384-a.txt")),
+        ("rsasha512-a", include_str!("recorded/rsasha512-a.txt")),
+        ("nsec-no-name", include_str!("recorded/nsec-no-name.txt")),
+        ("nsec3-no-name", include_str!("recorded/nsec3-no-name.txt")),
+        ("nsec-nothing", include_str!("recorded/nsec-nothing.txt")),
+        ("nsec3-nothing", include_str!("recorded/nsec3-nothing.txt")),
+    ];
+
+    type Answers = std::collections::BTreeMap<(String, u16, bool, bool), Vec<u8>>;
+
+    struct Recorded {
+        /// When it was recorded: the time the signatures were in date.
+        time: u64,
+        name: String,
+        kind: u16,
+        answers: Answers,
+    }
+
+    fn recorded(text: &str) -> Recorded {
+        let mut r = Recorded { time: 0, name: String::new(), kind: 0, answers: Answers::new() };
+        for line in text.lines().filter(|l| !l.starts_with('#') && !l.is_empty()) {
+            let words: Vec<&str> = line.split(' ').collect();
+            match words.as_slice() {
+                ["time", time] => r.time = time.parse().unwrap(),
+                ["asked", name, kind] => (r.name, r.kind) = (name.to_string(), kind.parse().unwrap()),
+                ["verdict", verdict] => assert_eq!(*verdict, "Signed", "recorded when it did not check"),
+                [name, kind, signatures, unchecked, hex] => {
+                    let bytes = (0..hex.len() / 2).map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap()).collect();
+                    let name = if *name == "." { String::new() } else { name.to_string() };
+                    r.answers.insert((name, kind.parse().unwrap(), *signatures == "1", *unchecked == "1"), bytes);
+                }
+                _ => panic!("a line that is not understood: {line}"),
+            }
+        }
+        r
+    }
+
+    /// A resolver that says what was recorded, and counts the questions
+    /// it has no answer to.
+    fn replaying(answers: &Arc<Answers>, unanswered: &Arc<std::sync::atomic::AtomicUsize>) -> crate::ask::Asker {
+        let (answers, unanswered) = (answers.clone(), unanswered.clone());
+        Box::new(move |sent: &[u8]| {
+            let q = wire::question(sent).expect("what we send is a question");
+            match answers.get(&(q.name.clone(), q.kind, q.wants_signatures, q.unchecked)) {
+                Some(reply) => Ok(reply.clone()),
+                None => {
+                    unanswered.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    anyhow::bail!("nothing recorded for {} kind {}", q.name, q.kind)
+                }
+            }
+        })
+    }
+
+    /// Check the recorded name against these answers, with the clock
+    /// stopped at the time of recording. The verdict, and how many
+    /// questions had no recorded answer.
+    fn checked_from(r: &Recorded, answers: Answers) -> (Checked, usize) {
+        let (answers, unanswered) = (Arc::new(answers), Arc::new(std::sync::atomic::AtomicUsize::new(0)));
+        let core = Core::of(vec![("one", replaying(&answers, &unanswered)), ("two", replaying(&answers, &unanswered))]);
+        STOPPED_AT.set(r.time);
+        let (verdict, _) = check(&core, &r.name, r.kind);
+        STOPPED_AT.set(0);
+        (verdict, unanswered.load(std::sync::atomic::Ordering::SeqCst))
+    }
+
+    /// A name in a message, pointers followed, in lower case.
+    fn name_at(m: &[u8], mut at: usize) -> Option<String> {
+        let (mut name, mut hops) = (String::new(), 0);
+        loop {
+            let length = *m.get(at)? as usize;
+            if length == 0 {
+                return Some(name);
+            }
+            if length & 0xC0 == 0xC0 {
+                at = (length & 0x3F) << 8 | *m.get(at + 1)? as usize;
+                hops += 1;
+                if hops > 20 {
+                    return None;
+                }
+                continue;
+            }
+            name.push_str(&String::from_utf8_lossy(m.get(at + 1..at + 1 + length)?).to_ascii_lowercase());
+            name.push('.');
+            at += 1 + length;
+        }
+    }
+
+    /// The records among an answer's answers and its authority's
+    /// records: owner, kind, and where the data is.
+    fn records_of(m: &[u8]) -> Vec<(String, usize, std::ops::Range<usize>)> {
+        let count = |at: usize| u16::from_be_bytes([m[at], m[at + 1]]) as usize;
+        let past_name = |mut at: usize| {
+            while m[at] != 0 && m[at] & 0xC0 != 0xC0 {
+                at += 1 + m[at] as usize;
+            }
+            at + if m[at] == 0 { 1 } else { 2 }
+        };
+        let mut at = 12;
+        for _ in 0..count(4) {
+            at = past_name(at) + 4;
+        }
+        let mut records = Vec::new();
+        for _ in 0..count(6) + count(8) {
+            let owner = name_at(m, at).unwrap();
+            at = past_name(at);
+            let data = at + 10..at + 10 + count(at + 8);
+            records.push((owner, count(at), data.clone()));
+            at = data.end;
+        }
+        records
+    }
+
+    /// A key's tag (RFC 4034, appendix B): the number by which a
+    /// signature and a parent's DS record name the key they mean.
+    fn tag_of(key: &[u8]) -> u16 {
+        let mut sum: u32 = key.iter().enumerate().map(|(i, &b)| if i % 2 == 0 { (b as u32) << 8 } else { b as u32 }).sum();
+        sum += (sum >> 16) & 0xFFFF;
+        sum as u16
+    }
+
+    /// Is every key of this zone vouched for from above, by a DS record
+    /// of its parent's? Then nothing rests on the signature the keys
+    /// carry over themselves, and spoiling it rightly changes nothing:
+    /// hickory judges each key against the DS records first
+    /// (`verify_dnskey_rrset`), and needs that signature only to take
+    /// on keys the parent does not name. (Found by this test: a zone
+    /// with one key, the key in its parent's DS record, a bit changed
+    /// in the keys' own signature, and the name still called signed.
+    /// Read in hickory's source before it was believed.)
+    fn every_key_vouched_for(answers: &Answers, zone: &str) -> bool {
+        let of = |kind: u16| answers.iter().find(|(key, _)| key.0 == zone && key.1 == kind).map(|(_, m)| m);
+        let (Some(keys), Some(vouchers)) = (of(48), of(43)) else { return false };
+        let vouched: Vec<u16> = records_of(vouchers).iter().filter(|(_, kind, _)| *kind == 43).map(|(_, _, data)| u16::from_be_bytes([vouchers[data.start], vouchers[data.start + 1]])).collect();
+        let tags: Vec<u16> = records_of(keys).iter().filter(|(_, kind, _)| *kind == 48).map(|(_, _, data)| tag_of(&keys[data.clone()])).collect();
+        !tags.is_empty() && tags.iter().all(|tag| vouched.contains(tag))
+    }
+
+    /// Where the signed things are in an answer: for each record among
+    /// the answers and the authority's records, the bytes of its data.
+    /// A signature's own data is left out where the same records carry
+    /// another signature too (either alone is enough, so spoiling one
+    /// rightly changes nothing), and, with `but_the_keys_own`, where it
+    /// is the signature of a zone's keys over themselves.
+    fn signed_bytes(m: &[u8], but_the_keys_own: bool) -> Vec<std::ops::Range<usize>> {
+        let covers = |data: &std::ops::Range<usize>| u16::from_be_bytes([m[data.start], m[data.start + 1]]) as usize;
+        let records = records_of(m);
+        let signatures = |owner: &str, covered: usize| records.iter().filter(|(o, kind, data)| *kind == 46 && o == owner && covers(data) == covered).count();
+        records
+            .iter()
+            .filter(|(owner, kind, data)| *kind != 46 || (signatures(owner, covers(data)) == 1 && !(but_the_keys_own && covers(data) == 48)))
+            .map(|(_, _, data)| data.clone())
+            .collect()
+    }
+
+    /// The recordings check now as they did when they were made, from
+    /// nothing but what is in the files: no question goes unanswered,
+    /// and nothing outside is asked.
+    #[test]
+    fn recorded_chains_check_as_they_did() {
+        for (which, text) in RECORDED {
+            let r = recorded(text);
+            assert_eq!(checked_from(&r, r.answers.clone()), (Checked::Signed, 0), "{which}");
+            // A day before they were signed, and a year after: not in date.
+            for (when, what) in [(r.time - 40 * 86_400, "long before"), (r.time + 365 * 86_400, "a year after")] {
+                let moved = Recorded { time: when, name: r.name.clone(), kind: r.kind, answers: Answers::new() };
+                assert_eq!(checked_from(&moved, r.answers.clone()).0, Checked::Wrong, "{which}, {what}");
+            }
+        }
+    }
+
+    /// The letters of names inside a record's data, where the name is
+    /// one that is signed in lower case whatever its spelling: the
+    /// signer's name in a signature, and the two names at the head of
+    /// a zone's SOA record (RFC 4034, 6.2). Changing the case of one of
+    /// those letters changes nothing that was signed. (Found by the
+    /// test of every bit: `com` spelt `Com` as the signer of
+    /// cloudflare.com's DS record, and the name still called signed.
+    /// Rightly: it is the same name.)
+    fn letters_of_names(m: &[u8]) -> Vec<usize> {
+        let mut letters = Vec::new();
+        for (_, kind, data) in records_of(m) {
+            let (mut at, names) = match kind {
+                46 => (data.start + 18, 1),
+                6 => (data.start, 2),
+                _ => continue,
+            };
+            for _ in 0..names {
+                while at < data.end && m[at] != 0 && m[at] & 0xC0 != 0xC0 {
+                    let label = at + 1..at + 1 + m[at] as usize;
+                    letters.extend(label.clone().filter(|&i| i < data.end && m[i].is_ascii_alphabetic()));
+                    at = label.end;
+                }
+                at += if at < data.end && m[at] == 0 { 1 } else { 2 };
+            }
+        }
+        letters
+    }
+
+    #[derive(Default)]
+    struct Tampering {
+        tried: usize,
+        /// By verdict (`Checked as usize`).
+        verdicts: [usize; 4],
+        /// Left alone: only the case of a letter in a name.
+        only_case: usize,
+        /// Changes after which the name was not refused: each a hole,
+        /// or a kind of change that rightly makes no difference and is
+        /// not yet known to this test.
+        let_through: Vec<String>,
+        /// The first change that ended in each verdict: which
+        /// recording, which answer, which byte and bit.
+        first: [Option<(&'static str, (String, u16, bool, bool), usize, u8)>; 4],
+    }
+
+    /// One bit changed, anywhere in anything that is signed, in any
+    /// answer of the chain: the name must not be called signed, and
+    /// must not be called unsigned either (which would let whatever was
+    /// put in its place through). `every`: every bit there is; if not,
+    /// so many to each answer, spread by a generator with a fixed seed.
+    fn tampered(every: bool, to_each: usize) -> Tampering {
+        let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+        let mut next = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        let mut t = Tampering::default();
+        for (which, text) in RECORDED {
+            let r = recorded(text);
+            for (key, answer) in &r.answers {
+                let places: Vec<usize> = signed_bytes(answer, key.1 == 48 && every_key_vouched_for(&r.answers, &key.0)).into_iter().flatten().collect();
+                assert!(!places.is_empty() || answer.len() < 60, "{which}: nothing signed found in the answer for {key:?}");
+                let letters = letters_of_names(answer);
+                let bits: Vec<(usize, u8)> = if every {
+                    places.iter().flat_map(|&at| (0..8).map(move |bit| (at, bit))).collect()
+                } else {
+                    (0..to_each.min(places.len() * 8)).map(|_| (places[next() as usize % places.len()], (next() % 8) as u8)).collect()
+                };
+                for (at, bit) in bits {
+                    if bit == 5 && letters.contains(&at) {
+                        t.only_case += 1;
+                        continue;
+                    }
+                    let mut answers = r.answers.clone();
+                    answers.get_mut(key).unwrap()[at] ^= 1 << bit;
+                    let (verdict, _) = checked_from(&r, answers);
+                    t.tried += 1;
+                    t.verdicts[verdict as usize] += 1;
+                    t.first[verdict as usize].get_or_insert((which, key.clone(), at, bit));
+                    if !matches!(verdict, Checked::Wrong | Checked::Unsettled) {
+                        let record = records_of(answer).into_iter().find(|(_, _, data)| data.contains(&at)).map(|(owner, kind, data)| format!("a record of kind {kind} of {owner}, byte {} of its data ({:#04x})", at - data.start, answer[at]));
+                        t.let_through.push(format!("{which}: the answer for {} kind {}: {}, bit {bit}: called {verdict:?}", if key.0.is_empty() { "the root" } else { &key.0 }, key.1, record.unwrap_or_default()));
+                    }
+                }
+            }
+        }
+        t
+    }
+
+    fn said_of(t: &Tampering, began: std::time::Instant) -> String {
+        format!(
+            "{} changes of one bit: {} called wrong, {} could not be settled, {} let through; {} more left alone as only the case of a letter in a name; {:?}",
+            t.tried,
+            t.verdicts[Checked::Wrong as usize],
+            t.verdicts[Checked::Unsettled as usize],
+            t.let_through.len(),
+            t.only_case,
+            began.elapsed()
+        )
+    }
+
+    #[test]
+    fn nothing_tampered_with_is_called_signed_or_unsigned() {
+        let began = std::time::Instant::now();
+        let t = tampered(false, 12);
+        println!("{}", said_of(&t, began));
+        assert!(t.let_through.is_empty(), "{:#?}", t.let_through);
+        assert!(t.tried > 500, "{}", t.tried);
+    }
+
+    /// The whole way to the asker: an answer whose signatures hold goes
+    /// to it; one that is wrong, and one that could not be settled, do
+    /// not. It gets "could not say", and the reason.
+    #[test]
+    fn only_what_is_signed_and_holds_reaches_the_asker() {
+        let t = tampered(false, 12);
+        let through = |which: &str, change: Option<&((String, u16, bool, bool), usize, u8)>| {
+            let r = recorded(RECORDED.iter().find(|(name, _)| *name == which).unwrap().1);
+            let mut answers = r.answers.clone();
+            if let Some((key, at, bit)) = change {
+                answers.get_mut(key).unwrap()[*at] ^= 1 << bit;
+            }
+            // The asker's own question goes to the resolvers too, as
+            // well as the validator's ("with signatures, and whether or
+            // not they hold"), and was not recorded: answered here with
+            // the same records.
+            let asked_for = answers.get(&(r.name.clone(), r.kind, true, true)).expect("the answer to the question itself").clone();
+            answers.insert((r.name.clone(), r.kind, false, false), asked_for);
+            let (answers, unanswered) = (Arc::new(answers), Arc::new(std::sync::atomic::AtomicUsize::new(0)));
+            let core = Core::of(vec![("one", replaying(&answers, &unanswered)), ("two", replaying(&answers, &unanswered))]);
+            // As Windows asks: with an EDNS record, signatures not asked for.
+            let asked = wire::make_question(&r.name, r.kind, false);
+            let q = wire::question(&asked).unwrap();
+            STOPPED_AT.set(r.time);
+            let (_, reply, _, refused) = crate::serve::answered(&core, true, &asked, &q);
+            STOPPED_AT.set(0);
+            let read = wire::answer(&reply).expect("an answer we can read");
+            (read.kind, wire::reasons(&reply), refused)
+        };
+        // As recorded: the answer itself.
+        assert_eq!(through("cloudflare-a", None), (wire::Kind::Found, vec![], false));
+        assert_eq!(through("ed25519-a", None), (wire::Kind::Found, vec![], false));
+        // And "not there", proved: that too is an answer that holds.
+        assert_eq!(through("nsec-no-name", None), (wire::Kind::NoName, vec![], false));
+        assert_eq!(through("nsec3-no-name", None), (wire::Kind::NoName, vec![], false));
+        assert_eq!(through("nsec-nothing", None), (wire::Kind::Nothing, vec![], false));
+        assert_eq!(through("nsec3-nothing", None), (wire::Kind::Nothing, vec![], false));
+        // (This one's resolver gave a reason of its own with its
+        // answer, number 29, which is passed on as it came.)
+        let (kind, reasons, refused) = through("ietf-no-name", None);
+        assert_eq!((kind, refused), (wire::Kind::Nothing, false), "{reasons:?}");
+        // One bit changed, and the checking says "wrong": refused.
+        let (which, key, at, bit) = t.first[Checked::Wrong as usize].clone().expect("a change that was called wrong");
+        assert_eq!(through(which, Some(&(key, at, bit))), (wire::Kind::Failed, vec![wire::WRONGLY_SIGNED], true));
+        // One bit changed, and the checking cannot settle it: refused
+        // all the same, with its own reason.
+        let (which, key, at, bit) = t.first[Checked::Unsettled as usize].clone().expect("a change that could not be settled");
+        assert_eq!(through(which, Some(&(key, at, bit))), (wire::Kind::Failed, vec![wire::NOT_SETTLED], true));
+    }
+
+    /// Every bit of everything signed, in every answer of every chain.
+    /// Minutes: `./build.sh test every_bit --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn every_bit_of_everything_signed() {
+        let began = std::time::Instant::now();
+        let t = tampered(true, 0);
+        println!("{}", said_of(&t, began));
+        assert!(t.let_through.is_empty(), "{} let through; the first: {:#?}", t.let_through.len(), &t.let_through[..t.let_through.len().min(40)]);
     }
 }
