@@ -49,7 +49,13 @@ out() {
         held=""
         return
     fi
-    result="$(./build.sh test "$test" 2>&1 | grep -E '^test result|^error' | head -1)"
+    # Five minutes at most: a change that leaves a test waiting for
+    # ever has been noticed too, and must not hold up the rest. (One
+    # did: with the check of the listening address out, the listener
+    # could not be woken to stop.)
+    result="$(timeout 300 ./build.sh test "$test" 2>&1 | grep -E '^test result|^error' | head -1)"
+    [ -n "$result" ] || result="error: the test did not finish in five minutes"
+    taskkill //F //IM 'resolvelab-*' >/dev/null 2>&1 || true
     cp "$keep" "$file"
     held=""
     case "$result" in
@@ -98,6 +104,15 @@ out ask.rs 's/s.read.keep, now, s.read.through_an_alias);/s.read.keep, now, fals
 # Checking signatures (validate.rs).
 out validate.rs 's/            Checked::Unsettled => Some(wire::NOT_SETTLED),/            Checked::Unsettled => None,/' only_what_is_signed "what cannot be settled is refused like what is wrong"
 out validate.rs 's/            Checked::Wrong => Some(wire::WRONGLY_SIGNED),/            Checked::Wrong => None,/' only_what_is_signed "what is wrongly signed is refused"
+
+# What is served is what was judged; the two flags; names answered here.
+out validate.rs 's/            if let Some(mut answer) = in_hand {/            if let Some(mut answer) = in_hand.filter(|_| false) {/' the_answer_in_hand "the validator judges the answer in hand"
+out serve.rs 's/    let judged = if to_check { crate::judged(core, asked, q) } else { None };/    let judged: Option<crate::validate::Judgement> = None;/' what_is_served "the asker is given the judged answer, not another"
+out validate.rs 's/    if !q.wants_signatures {$/    if false {/' what_is_served "signatures and proofs are not sent to an asker that did not ask for them"
+out serve.rs 's/        let told = if holds \&\& asked_to_be_told { 0x20 } else { 0 };/        let told = if asked_to_be_told { 0x20 } else { 0 };/' the_two_flags "checked is said only when it was checked and holds"
+out serve.rs 's/    let to_check = check \&\& !q.unchecked \&\&/    let to_check = check \&\&/' the_two_flags "an asker that will check for itself is given the records unjudged"
+out wire.rs 's/    if under("localhost") \&\& q.class == 1 {/    if false \&\& under("localhost") \&\& q.class == 1 {/' names_that_stay_here "localhost is the loopback address"
+out wire.rs 's/    if under("resolver.arpa") || under("localhost") {/    if false {/' names_that_stay_here "resolver.arpa is there, with nothing"
 
 echo "caught: $caught; not caught or not made: $missed"
 [ "$missed" -eq 0 ]

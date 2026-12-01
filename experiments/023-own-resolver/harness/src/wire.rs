@@ -506,13 +506,20 @@ pub(crate) fn ttls_to(out: &mut [u8], read: &Answer, seconds: u32) {
 ///   `internal` (set aside by ICANN in 2024); `lan`, `home`, `corp`,
 ///   `mail` (never to be given out, because so many networks use
 ///   them); `mshome.net` (Windows' own name for a shared connection);
-///   `alt` (9476: names that are not the DNS's at all);
+///   `alt`: names that are not the DNS's at all (RFC 9476). That RFC
+///   says a caching resolver should treat them like any other name,
+///   which is to ask the root and hear "no such name". Ours says that
+///   itself: the same answer, and a name typed into some other naming
+///   system does not go to three resolvers. Our choice, against the
+///   RFC's advice;
 /// - `resolver.arpa` (RFC 9462): what a computer asks the resolver it
 ///   was given, to learn whether that resolver also speaks an encrypted
 ///   way. The question is about *us*. Passed on, it was answered by
 ///   whichever resolver came first with a description of *itself*
 ///   (seen 2026-12-01: 529 bytes naming that resolver's own HTTPS
-///   address), which is an answer to a question nobody asked it;
+///   address), which is an answer to a question nobody asked it. The
+///   RFC: a forwarder "SHOULD NOT forward queries for 'resolver.arpa'
+///   (or any subdomains) upstream";
 /// - `wpad`, wherever it is asked for: the name programs try in order
 ///   to be told a proxy, which whoever answers gets to be;
 /// - the names by which private addresses are looked up backwards
@@ -582,6 +589,47 @@ fn made_here(asked: &[u8], q: &Question, code: u8, reason: Option<u16>, with_rec
 /// "There is no such name", made here, to the asker's question.
 pub(crate) fn no_name(asked: &[u8], q: &Question) -> Vec<u8> {
     made_here(asked, q, 3, None, q.edns.is_some())
+}
+
+/// The answer to a question for a name that never leaves
+/// (`kept_here`), in the words of the RFC that sets the name aside:
+///
+/// - `localhost` and names under it: "an immediate positive response
+///   giving the IP loopback address" to a question for an address, and
+///   "an immediate negative response" to any other (RFC 6761, 6.3);
+/// - `resolver.arpa` and names under it: "NODATA", the name is there
+///   and has nothing of that kind, which tells the asker that this
+///   resolver offers no encrypted way of its own (RFC 9462, 4.1);
+/// - every other: there is no such name.
+pub(crate) fn here(asked: &[u8], q: &Question) -> (Vec<u8>, Kind) {
+    let under = |zone: &str| q.name == zone || q.name.ends_with(&format!(".{zone}"));
+    if under("localhost") && q.class == 1 {
+        let address: &[u8] = match q.kind {
+            A => &[127, 0, 0, 1],
+            AAAA => &[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1],
+            _ => &[],
+        };
+        if !address.is_empty() {
+            // The question, then one record: the same name (a pointer
+            // to it), the kind and class asked for, a day, the address.
+            let mut out = made_here(asked, q, 0, None, false);
+            out[7] = 1;
+            out.extend_from_slice(&[0xC0, 12]);
+            out.extend_from_slice(&q.kind.to_be_bytes());
+            out.extend_from_slice(&[0, 1, 0, 1, 0x51, 0x80]);
+            out.extend_from_slice(&(address.len() as u16).to_be_bytes());
+            out.extend_from_slice(address);
+            if q.edns.is_some() {
+                out[11] = 1;
+                out.extend_from_slice(&our_record(q));
+            }
+            return (out, Kind::Found);
+        }
+    }
+    if under("resolver.arpa") || under("localhost") {
+        return (made_here(asked, q, 0, None, q.edns.is_some()), Kind::Nothing);
+    }
+    (no_name(asked, q), Kind::NoName)
 }
 
 /// "Could not say", to the asker's question.
@@ -830,6 +878,30 @@ mod tests {
         let reply = no_name(&asked, &q);
         assert_eq!(answer(&reply).unwrap().kind, Kind::NoName);
         assert!(answers(&reply, &answer(&reply).unwrap(), &asked, &q));
+        // What each is answered with, in its RFC's words.
+        let said = |name: &str, kind: u16| {
+            let asked = make_question(name, kind, false);
+            let q = question(&asked).unwrap();
+            let (reply, told) = here(&asked, &q);
+            let read = answer(&reply).expect("an answer we can read");
+            assert!(answers(&reply, &read, &asked, &q));
+            assert_eq!(read.kind, told);
+            (read.kind, read.addresses, read.keep)
+        };
+        let loopback4 = vec![IpAddr::V4(Ipv4Addr::LOCALHOST)];
+        let loopback6 = vec![IpAddr::V6(Ipv6Addr::LOCALHOST)];
+        for name in ["localhost", "foo.localhost", "a.b.LOCALHOST"] {
+            assert_eq!(said(name, A), (Kind::Found, loopback4.clone(), Some(86_400)), "{name}");
+            assert_eq!(said(name, AAAA), (Kind::Found, loopback6.clone(), Some(86_400)), "{name}");
+            assert_eq!(said(name, 16).0, Kind::Nothing, "{name}: nothing but addresses");
+        }
+        for name in ["resolver.arpa", "_dns.resolver.arpa"] {
+            assert_eq!(said(name, 64).0, Kind::Nothing, "{name}");
+            assert_eq!(said(name, A).0, Kind::Nothing, "{name}");
+        }
+        for name in ["nas.local", "x.invalid", "a.test", "abc.onion", "tv.home.arpa", "example.alt", "printer", "1.0.0.10.in-addr.arpa", "notlocalhost.lan"] {
+            assert_eq!(said(name, A).0, Kind::NoName, "{name}");
+        }
     }
 
     #[test]

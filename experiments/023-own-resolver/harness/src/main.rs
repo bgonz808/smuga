@@ -80,18 +80,39 @@ fn said(core: &Core, outcome: &Outcome) -> String {
         .join("; ")
 }
 
-/// The signatures checked, if this program was built to: the reason to
-/// refuse the answer (RFC 8914's number), if it is to be refused, and
-/// words for the log.
+/// The name's signatures checked, if this program was built to: words
+/// for the list.
 #[cfg(feature = "validate")]
-fn checked(core: &Arc<Core>, name: &str, kind: u16) -> Option<(Option<u16>, String)> {
+fn checked(core: &Arc<Core>, name: &str, kind: u16) -> Option<String> {
     let began = Instant::now();
     let (verdict, why) = validate::check(core, name, kind);
-    Some((verdict.refused_for(), format!("{verdict:?} in {} ({why})", ms(began.elapsed().as_nanos() as u64))))
+    Some(format!("{verdict:?} in {} ({why})", ms(began.elapsed().as_nanos() as u64)))
 }
 
 #[cfg(not(feature = "validate"))]
-fn checked(_: &Arc<Core>, _: &str, _: u16) -> Option<(Option<u16>, String)> {
+fn checked(_: &Arc<Core>, _: &str, _: u16) -> Option<String> {
+    None
+}
+
+/// A question answered with its signatures checked, if this program
+/// was built to (validate.rs, `judged`).
+#[cfg(feature = "validate")]
+pub(crate) fn judged(core: &Arc<Core>, asked: &[u8], q: &wire::Question) -> Option<validate::Judgement> {
+    Some(validate::judged(core, asked, q))
+}
+
+/// Built without the validator: nobody to judge.
+#[cfg(not(feature = "validate"))]
+pub(crate) struct Judgement {
+    pub(crate) outcome: Outcome,
+    pub(crate) reply: Vec<u8>,
+    pub(crate) refused: bool,
+    pub(crate) holds: bool,
+    pub(crate) words: String,
+}
+
+#[cfg(not(feature = "validate"))]
+pub(crate) fn judged(_: &Arc<Core>, _: &[u8], _: &wire::Question) -> Option<Judgement> {
     None
 }
 
@@ -107,7 +128,7 @@ fn ask_once(resolvers: &str, name: &str, rest: &[&str]) -> Result<()> {
         println!("{round}: {:?}, {:?}, {}, {} bytes back. {}", outcome.how, outcome.kind, ms(outcome.ns), outcome.reply.len(), said(&core, &outcome));
         if check {
             match checked(&core, name, kind) {
-                Some((_, words)) => println!("{round}: checked here: {words}"),
+                Some(words) => println!("{round}: checked here: {words}"),
                 None => bail!("this program was built without the validator (feature `validate`)"),
             }
         }
@@ -129,7 +150,7 @@ fn middle(times: &hist::Hist) -> String {
 
 fn serve(at: &str, seconds: &str, resolvers: &str, check: bool) -> Result<()> {
     let core = Core::new(resolvers)?;
-    if check && checked(&core, "invalid", wire::A).is_none() {
+    if check && !cfg!(feature = "validate") {
         bail!("this program was built without the validator (feature `validate`)");
     }
     let udp = UdpSocket::bind(at).with_context(|| format!("listening at {at} (UDP)"))?;

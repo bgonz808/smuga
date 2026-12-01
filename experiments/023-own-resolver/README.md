@@ -718,3 +718,175 @@ Three that bind us and are not done: SHA-1 signatures still trusted
 rebuild (5011, 9718). Twenty-two not examined, most of them what
 hickory does for us.
 
+## 2026-12-01, last: real chains of signatures, kept and tampered with
+
+Until now "a forged answer is refused" rested on test zones somebody
+else keeps broken on the internet (49 names, experiment 024), which
+can be asked only while they are there and only in the ways they are
+broken. Now:
+
+**Eleven chains recorded** (`resolvelab record`, files in
+`harness/src/recorded/`, 82 KB): every answer the checking of one name
+used, from the root's keys down, as one resolver gave them. Between
+them every algorithm in use (RSA/SHA-256, RSA/SHA-512, ECDSA P-256 and
+P-384, Ed25519); names that are there; names that are not, proved the
+old way (NSEC), the hashed way (NSEC3) and the short way large
+operators use (RFC 9824, as ietf.org answers); and names with nothing
+of the kind asked for. Public records of public names.
+
+**Checked again offline**, by made-up resolvers that say what was
+recorded, with the validator's clock stopped at the time of recording
+(the signatures were in date for about two weeks; the tests are to
+pass for good). Forty days earlier and a year later every chain is
+refused.
+
+**Tampered with.** One bit changed in anything that is signed, in any
+answer of a chain; then the name must be called neither signed nor
+unsigned. In the ordinary tests 984 such changes (three seconds); as
+`every_bit_of_everything_signed`, every bit there is:
+
+| | Changes | Called wrong | Could not be settled | Let through | Took |
+|---|---|---|---|---|---|
+| With `ring` | 249,283 | 248,040 | 1,243 | 0 | 614 s |
+| With Windows' cryptography (experiment 024) | 249,283 | 248,040 | 1,243 | 0 | 686 s |
+
+The same numbers to the last one: on a quarter of a million spoiled
+answers the two libraries did not once judge differently.
+
+What that found, in the order it found it:
+
+1. **A changed signature that changed nothing**: a zone with one key,
+   that key named by its parent's DS record, and a bit changed in the
+   signature the key carries over itself. Still "signed". Read in
+   hickory's source before it was believed: each key is first held
+   against the parent's DS records, and the keys' own signature is
+   needed only to take on keys the parent does not name. Nothing rests
+   on that signature when the parent vouches for every key, so the
+   test leaves exactly that case out, and says why.
+2. **`com` spelt `Com`** as the signer's name in a signature: the same
+   name, signed in lower case whatever its spelling (RFC 4034, 6.2).
+   Left out likewise, for the letters of such names only.
+3. **A hole of ours.** Of the changes, about one in 250 ends not in
+   "wrong" but in "could not be settled" (a changed byte that makes a
+   record unreadable, mostly). The listener refused only "wrong". An
+   answer goes to the asker now only when the checking ends in "signed
+   and holds" or "proved unsigned" (`Checked::refused_for`); what
+   cannot be settled is refused with its own reason (RFC 8914, 5).
+   The cost: when the keys to check a name by cannot be fetched, the
+   name is refused. That is what a validator is.
+
+The whole way to the asker is tested with the same recordings
+(`only_what_is_signed_and_holds_reaches_the_asker`): the answer as
+recorded goes through; with one bit changed, "could not say" and the
+reason.
+
+### What is served is what was judged
+
+Thinking through that last hole showed a larger one. With checking
+on, the asker's question went to the resolvers as it came, and that
+answer went back to the asker; then the name was asked for *again*,
+with signatures, and that second answer was the one judged. A
+resolver could give the true, signed records to the second and
+anything at all to the first. (The two that must agree agree on the
+kind of answer, not on the addresses in it.)
+
+Now there is one answer (`validate.rs`, `judged`). The name is asked
+for once, with its signatures. That answer is put in the validator's
+hand, which judges it and asks only for the keys above it. If it
+holds, the same bytes are made into the asker's answer: under its own
+number, cut to its size, and without the signatures and proofs if it
+did not ask for them (RFC 4035, 3.2.1: read and written again by
+hickory, since taking records out of a message means rewriting every
+pointer after them).
+
+Tested with resolvers made two-faced for the purpose
+(`what_is_served_is_what_was_judged`): the forged address does not
+reach the asker and the question that would fetch it is never put;
+and with one that says one thing the first time and another the
+second (`the_answer_in_hand_is_the_one_that_is_judged`). One question
+fewer goes to the resolvers for every name, besides.
+
+The two flags of checking now mean what RFC 4035 says (3.2.2, 3.2.3)
+and RFC 6840 (5.8, 5.9): "checking disabled" from an asker means it
+gets the records unjudged, to check itself, and its flag back;
+"authentic data" in an answer is set only when we checked, it holds,
+and the asker asked to be told. A resolver's own claim to have
+checked is no longer passed on as ours.
+
+### An answer lost, one run in ten
+
+Running the tests over and over while something else kept the
+processors busy, one of them failed about one time in ten: a question
+got no answer at all. It was never the same question twice.
+
+The listener waited for packets with a time limit (to look up and see
+whether it had been told to stop). Microsoft's documentation of that
+limit says: "If a send or receive operation times out on a socket,
+the socket state is indeterminate, and should not be used". A packet
+arriving just as the wait gives up can be lost, and with a wait of
+ten milliseconds that moment comes often. The listener now waits
+without limit, a thread to each socket, and is woken to stop by a
+packet from this program itself (`serve.rs`, `run`). 140 runs since,
+none lost.
+
+Worth remembering wherever else a socket is given a time limit and
+then used again: experiment 021's own code has not been looked
+through for it.
+
+### What the RFCs' own text corrected
+
+`scripts/rfc_ingest.py text N` puts the RFC in front of whoever is
+writing about it. Four things written here from memory were wrong or
+incomplete, found by reading:
+
+- **RFC 9476 (`alt`)** says a caching resolver should treat such names
+  like any other. I had written that it asks for them to be kept
+  here. They are still kept here (a name typed into some other naming
+  system is not sent to three resolvers, and the answer is "no such
+  name" either way), but as our choice against the RFC's advice, and
+  `RFCS.md` now says so (a standing of its own: "otherwise").
+- **RFC 6761 (`localhost`)** asks a caching resolver for the loopback
+  address, not "no such name". Mended.
+- **RFC 9462 (`resolver.arpa`)** asks for "nothing of that kind", not
+  "no such name", from a resolver with no encrypted way to offer.
+  Mended.
+- **RFC 8767 (stale answers)**: its example waits 1.8 seconds for a
+  fresh answer before giving an old one. Ours gives the old one at
+  once and asks behind, by the owner's choice; said so now.
+
+### Where the tests stand tonight
+
+64 tests in the ordinary run (33 yesterday), one more of every bit
+(ten minutes), and ten that ask real resolvers.
+
+`scripts/each_fix_out.sh` now takes out 29 things in turn. Twice
+tonight it showed a test that could not notice its own subject:
+
+- the test that the validator judges the answer in hand passed with
+  that taken out, because the second asking was answered from memory
+  with the first answer. The resolver in the test now says its answers
+  may not be kept;
+- the test that what cannot be settled is refused passed with that
+  taken out, because every such change found so far also leaves the
+  answer unreadable, and that stops it a second time. The rule is now
+  tested directly as well, and with an answer that has had everything
+  taken out of it (refused).
+
+And once it did not finish: with the check of the listening address
+taken out, the listener was asked to listen everywhere, could not then
+be woken to stop, and the test waited for ever. Each run now has five
+minutes.
+
+The lesson of all three is the one the owner drew before any of them:
+a test that passes says little until it has been seen to fail.
+
+Asked for real after all of it (2026-12-01, with checking on, through
+the listener, Windows' cryptography underneath): forty questions, all
+answered; dnssec-failed.org refused four times of four; the six names
+with known verdicts and the 49 test zones judged as before by both
+builds. From memory a question is answered, signatures checked, in
+255 us in the middle.
+
+Sizes now: 322,048 bytes without checking (306,688 this morning),
+888,832 with `ring`, 612,864 with Windows' cryptography.
+

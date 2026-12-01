@@ -301,6 +301,21 @@ for one another. And experiment 023 now keeps its validator between
 names, after which a name already checked costs 20 us with either
 library: see its README, "One validator, kept".
 
+**Real chains, every signed bit changed** (experiment 023's recordings
+and its test `every_bit_of_everything_signed`, run here over the
+stand-in): eleven chains of signatures as they really were, covering
+every algorithm, and each bit of everything signed in them changed in
+turn.
+
+| | Changes | Called wrong | Could not be settled | Let through |
+|---|---|---|---|---|
+| With `ring` | 249,283 | 248,040 | 1,243 | 0 |
+| With Windows' cryptography | 249,283 | 248,040 | 1,243 | 0 |
+
+The same to the last number: on a quarter of a million spoiled
+answers the two did not once judge differently. (686 seconds against
+614, in a build made for testing.)
+
 ## What else changes
 
 - **No C is compiled.** `ring` is built from C and assembly by a build

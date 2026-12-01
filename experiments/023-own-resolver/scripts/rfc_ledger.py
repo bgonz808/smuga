@@ -22,6 +22,7 @@ Standing is one of:
   kept          done, and a test or a run named that shows it
   partly        some of it; the note says which part is missing
   not kept      it binds us and we do not do it
+  otherwise     it binds us and we do otherwise, on purpose; the note says why
   not examined  it may bind us; nobody has read it against the code
   not used      a choice it offers that we have not taken
 """
@@ -43,25 +44,25 @@ OURS = {
     4343: ("kept", "Names are compared without regard to case: lowered for the memory's key, and an answer's question compared ignoring case. The asker's own spelling comes back in its answer, byte for byte (`ask.rs`, `forty_at_once...`)."),
     5625: ("partly", "**The one written for us.** Gone through point by point on 2026-12-01, a test for each in `serve.rs` (`rfc5625_...`): 4.1 flags, 4.2 compression, 4.3 any kind and class, 4.4 truncation and the mark for it, 4.4.1 TCP, 4.4.2 EDNS, 4.4.3 4,096 bytes by UDP, 4.5 signed messages passed on as they came (`ask.rs`), 6.1 each asker its own answer, 6.2 this computer's own address only, 6.3 an error answer in place of silence. Not done, on purpose: section 3 asks a proxy to be transparent, and this one keeps answers, asks several resolvers, answers local names itself and writes the question afresh; 4.4.1 asks that a question by TCP go on by TCP, and ours go on by HTTPS; section 5 is about DHCP, which this does not serve."),
     6891: ("kept", "EDNS, as a hop of its own: a version other than 0 is answered 'bad version'; two records are a format error; a question with a record is answered with one, and one without, without; the asker's options stay here and ours go up; the size each side says it takes is honoured; an answer's code is read in full (`serve.rs`, `rfc5625_4_4_2...`; `wire.rs`, `an_answers_code_is_read_in_full`)."),
-    7766: ("kept", "TCP as well as UDP: several questions down one connection, each answered (`serve.rs`, `rfc7766_and_rfc9210...`). Answered in the order asked, one at a time; the RFC would rather they were answered as each is ready."),
+    7766: ("partly", "TCP as well as UDP: several questions down one connection, each answered (`serve.rs`, `rfc7766_and_rfc9210...`). One at a time, in the order asked: the RFC's words are that a server 'SHOULD process TCP queries concurrently'."),
     9210: ("partly", "TCP in operation: at most so many connections, an idle one closed after a time, one past the limit closed at once (`serve.rs`, `rfc7766_and_rfc9210...`). The limits are fixed in the program, not settings; the idle time is not told to the asker (RFC 7828)."),
-    8482: ("not examined", "Questions for 'any' kind: passed on like any other, and the resolvers answer as they see fit."),
+    8482: ("kept", "Questions for 'any' kind. Read 2026-12-01: it is about how the one who holds the records may answer (with some, or with a made-up record that says 'ask for what you want'). Ours passes the question on and the answer back, and keeps that answer for that question alone, never to answer a question for one kind from it (`serve.rs`, kind 255 among those in `rfc5625_4_2_and_4_3...`)."),
     9619: ("kept", "One question to a message: none, two or 65,535 are a format error (`serve.rs`, `rfc5625_6_3...`)."),
     6604: ("kept", "The result code of an answer reached through an alias is about the last name in the chain: 'no such name' with an alias in it is kept for the question asked, not for the name whatever is asked of it (`ask.rs`, `an_alias_to_a_name_that_is_not_there...`)."),
     8945: ("kept", "Signatures over whole messages (TSIG). We neither sign nor check; what RFC 5625 asks of a proxy is that such a message go on as it came, and its answer back likewise, and nothing of it be kept (`ask.rs`, `a_message_with_a_signature_over_it...`)."),
     9267: ("partly", "Known ways of getting record parsing wrong (pointers that loop, lengths that lie). Ours reads little and survives 200,000 damaged messages in every function that reads or writes one. hickory reads everything: it has been fed every recorded answer with each signed bit changed in turn (`validate.rs`) and never came to harm, which is damage of one kind only, in the records' data and not in their framing."),
     1536: ("not examined", "Old list of common errors: retrying without end, answers believed from anywhere."),
-    4697: ("not examined", "Misbehaviour seen in resolvers: asking again and again for what failed (see 9520), not learning."),
+    4697: ("not used", "Misbehaviour seen in resolvers. Read 2026-12-01: its recommendations are for resolvers that walk the tree of names themselves (which servers to stop asking, and when). The one that reaches us, not asking again and again for what failed, is RFC 9520's, and is kept."),
     8906: ("kept", "How a server must answer what it does not understand. Sections 3 and 4 read on 2026-12-01 and each point that applies to something answering questions tested (`serve.rs`, `rfc8906_...`, `rfc5625_...`): unknown kinds, classes, flags and operations are answered; a flag not understood is not copied to the answer; 'bad version' is an answer; EDNS options and flags not understood are ignored and not sent back; an answer cut short still carries an EDNS record and is no longer than the asker takes; an EDNS question always gets an EDNS answer, 'signatures wanted' as the asker set it; TCP is not held to the UDP size."),
     5452: ("partly", "Forged answers: towards the resolvers we speak HTTPS, where this does not arise. Towards the asker we listen on this computer alone, and each asker gets the answer to its own question under its own number (`serve.rs`, `rfc5625_6_1...`). Not examined beyond that."),
     5358: ("kept", "Not to be usable for attacking others: it refuses to listen anywhere but on a loopback address (`serve.rs`, `rfc5625_6_2...`), and never answers an answer."),
     # --- what is remembered ---
     2308: ("kept", "'No such name' and 'nothing of that kind' are kept, for the zone's own time and at most five minutes; 'no such name' for the whole name (`cache.rs` tests)."),
-    8767: ("kept", "An answer past its time is given at once and asked for again behind (within an hour), or given when nobody answers (within a day), marked as stale for an asker that can read the mark (`ask.rs` tests)."),
+    8767: ("partly", "Answers past their time. Kept: one given past its time says thirty seconds (the RFC's MUST is 'more than nothing', thirty its recommendation), and is marked stale for an asker that can read the mark (`ask.rs` tests). Otherwise than the RFC's own example: that waits for a fresh answer first (1.8 seconds) and falls back to the old one; ours, within an hour past the time, gives the old one at once and asks behind, as the owner chose on 2026-11-30 ('serve stale while re-asking i like'). Beyond an hour it is as the RFC's example, to a day. The times are fixed in the program; the RFC would have the longest of them a setting."),
     9520: ("kept", "Failures are remembered: five seconds, doubling to five minutes, when a resolver says it cannot say; one second, doubling to thirty, when nobody answers; never in place of an answer that can still be given; forgotten when the caller says the connection changed (`cache.rs`, `a_failure_is_kept_briefly...`; `ask.rs`, `when_nobody_answers...`, `a_resolver_saying_it_cannot_say...`). The times are fixed in the program, where the RFC would have the least of them a setting. A signature that fails is remembered by the validator for a minute (hickory's)."),
     8020: ("not used", "'No such name' means nothing beneath it either. We keep it for the name asked, not for names under it."),
     8198: ("not used", "Answering 'no such name' from proofs already held. Needs the proofs understood; the validator has them and the memory does not."),
-    9077: ("not examined", "How long those proofs may be kept."),
+    9077: ("not used", "How long a proof of 'not there' lives. Read 2026-12-01: for those who sign zones, and for resolvers that answer new questions out of proofs they hold (RFC 8198), which ours does not."),
     # --- transport, and what it gives away ---
     8484: ("partly", "DNS over HTTPS: POST of `application/dns-message`, question number 0 as it asks, and the same question from any asker the same bytes. What it says about HTTP's own caching is not examined."),
     7830: ("kept", "Padding of questions (`wire.rs`, `outgoing`)."),
@@ -78,37 +79,37 @@ OURS = {
     7828: ("not used", "Keeping a TCP connection open by agreement."),
     5001: ("not used", "Asking a server which of its machines answered."),
     # --- names that are not asked for like other names ---
-    6761: ("kept", "`localhost`, `invalid`, `test` are answered here and never leave (`wire.rs`, `names_that_stay_here`)."),
-    6762: ("kept", "`local` never leaves; it has its own way of being asked, which is Windows' to do."),
-    7686: ("kept", "`onion` never leaves."),
-    8375: ("kept", "`home.arpa` never leaves."),
-    6303: ("kept", "The names by which private addresses are looked up backwards never leave."),
+    6761: ("kept", "`localhost` is answered with the loopback address, and with nothing for any other kind; `invalid` and `test` with 'no such name'; none of them leaves (`wire.rs`, `names_that_stay_here`; `validate.rs`, `what_is_local...`). In the RFC's words, read 2026-12-01. It also asks for a setting to let `test` names and the private reverse names go upstream on networks that serve them: there is none. `example` names are asked for like any name, as it says."),
+    6762: ("kept", "`local` never leaves, answered 'no such name' at once, as the RFC asks of a caching resolver; such names have their own way of being asked, which is Windows' to do."),
+    7686: ("kept", "`onion` never leaves: 'no such name' (the RFC's word for a caching resolver is MUST)."),
+    8375: ("partly", "`home.arpa` never leaves, answered 'no such name' here, as the RFC asks of a proxy by default (it points to RFC 6303). It also asks that this can be set to go to a server on the home network instead: there is no such setting."),
+    6303: ("partly", "The names by which private addresses are looked up backwards never leave (`validate.rs`, `what_is_local...`). The RFC asks for an empty zone of each, which is 'no such name' with the zone's SOA record so that the asker knows how long to remember it: ours carries no such record. And it asks for a way to switch this off, zone by zone, for networks that do serve these names: there is none."),
     7793: ("kept", "The same for a carrier's shared range."),
-    9476: ("kept", "`alt` never leaves (added 2026-12-01)."),
-    9462: ("kept", "`resolver.arpa` never leaves (added 2026-12-01). Before, the question 'does my resolver speak an encrypted way' was passed on and answered by a public resolver describing itself."),
+    9476: ("otherwise", "`alt` is for names that are not the DNS's at all. **The RFC says a caching resolver should treat them like any other name** (3.2, point 4), which is to ask the root and be told there is no such name. Ours answers that itself and asks nobody: the answer is the same, and a name somebody typed into another naming system is not sent to three resolvers. (First written here as what the RFC asks. It is not; read on 2026-12-01.)"),
+    9462: ("kept", "`resolver.arpa` never leaves, and is answered 'there, with nothing of that kind', which is what the RFC asks of a resolver that has no encrypted way of its own to offer; its words for a forwarder are that it 'SHOULD NOT forward queries for resolver.arpa (or any subdomains) upstream' (`wire.rs`, `names_that_stay_here`). Before 2026-12-01 the question was passed on and a public resolver answered with a description of itself."),
     9606: ("not used", "A record by which a resolver tells its askers what it does (encrypts, minimises, explains errors). Asked for under `resolver.arpa`, which stays here: we say nothing."),
     9461: ("not used", "How a resolver describes its encrypted ways. We describe none: the asker is this computer."),
     9463: ("not examined", "Resolvers named by the network (DHCP, router advertisements). Windows' to act on; whether it then goes round us is not examined."),
-    8880: ("not examined", "`ipv4only.arpa`, by which a computer finds out whether its network translates IPv6 to IPv4. Passed on today, so the answer describes the resolver's network and not ours."),
+    8880: ("not used", "`ipv4only.arpa`, by which a computer finds out whether its network translates IPv6 to IPv4. Read 2026-12-01: it binds the asker's side (the question must go to the resolver the network itself named, round any other) and resolvers that do DNS64, which ours does not. Passed on like any name; the answer then describes the resolver's network, which through a tunnel is the right one."),
     6147: ("not examined", "DNS64. Not done here; on a network that depends on it, names with no IPv6 address of their own would not resolve to one."),
     2606: ("partly", "Reserved names: `test`, `invalid`, `localhost` stay here; `example` is asked for like any name."),
     4795: ("not used", "LLMNR, Windows' older way of asking the local network. Not ours to answer."),
     # --- checking signatures (hickory's validator, over our asking) ---
-    4033: ("partly", "DNSSEC, as hickory 0.26.4 does it. 49 real zones judged as expected (experiment 024, `scripts/algorithms.sh`). Not read against the RFC."),
-    4034: ("partly", "As 4033."),
-    4035: ("partly", "As 4033. Signatures out of date and not yet in date are refused (seen)."),
-    3225: ("kept", "The bit by which signatures are asked for: set on every question of the validator's, and kept apart in the memory."),
+    4033: ("partly", "DNSSEC, as hickory 0.26.4 does it, over our asking. 49 real zones judged as expected (experiment 024, `scripts/algorithms.sh`); eleven real chains recorded and checked again offline; and 249,283 changes of one signed bit, none of which was let through, with ring and with Windows' cryptography alike (`validate.rs`, `every_bit_of_everything_signed`). Not read against the RFC."),
+    4034: ("partly", "As 4033. A signer's name is the same name in any capitals (6.2), which the tampering test had to learn."),
+    4035: ("partly", "As 4033, and for what is ours: an answer goes to the asker only if its signatures hold or it is proved unsigned, and it is the very message that was judged (`validate.rs`, `what_is_served_is_what_was_judged`, `the_answer_in_hand_is_the_one_that_is_judged`); signatures and proofs are taken out for an asker that did not ask for them (3.2.1); 'checking disabled' is copied back and such an asker's answer is not judged (3.2.2); 'authentic data' is set only when we checked and it holds (3.2.3) (`the_two_flags_of_checking_mean_what_they_say`). Signatures out of date and not yet in date are refused."),
+    3225: ("kept", "The bit by which signatures are asked for: set on every question of our own, kept apart in the memory, and copied to the answer for an asker that set it (`serve.rs`, `rfc8906...`)."),
     3226: ("kept", "Room for signed answers: the validator's answers are not cut to a packet."),
     4509: ("kept", "SHA-256 in the parent's record of a child's key (seen)."),
     5155: ("partly", "Hashed proof that a name is not there. Checked and held for a name that is not there and for a name with nothing of the kind asked (recorded chains, replayed and tampered with in `validate.rs`); broken hash, broken chain, broken signature, wrong salt all refused (seen on the real test zones)."),
     5702: ("kept", "RSA with SHA-256 and SHA-512 (seen)."),
     6605: ("kept", "ECDSA P-256 and P-384 (seen)."),
     8080: ("partly", "Ed25519 kept (seen). Ed448 not checked by either library: such zones are taken as unsigned."),
-    6840: ("not examined", "Clarifications to DNSSEC."),
-    9364: ("not examined", "DNSSEC as current best practice: the list of what a validator should do."),
+    6840: ("partly", "Clarifications to DNSSEC. Read 2026-12-01 for what a validating resolver must do. Kept: failures are remembered (the 'BAD cache'); any one signature that holds is enough; 'authentic data' only to an asker that set that flag or asked for signatures (5.8); our own questions carry 'checking disabled' (5.9) and an asker's own is honoured. Not gone through: the rest of it, which is hickory's."),
+    9364: ("partly", "DNSSEC as current best practice: in substance a list of the RFCs that make it up. Each one it names that binds a validator is in this ledger (the two lists compared on 2026-12-01), and stands as its own entry says."),
     9276: ("kept", "Proofs made with too many rounds of hashing are not trusted: above 100 the answer is unsigned, above 500 refused (hickory's limits; 200 rounds seen as unsigned)."),
     9904: ("not examined", "How the list of algorithms to support and to avoid is kept from now on."),
-    9905: ("not kept", "**SHA-1 is to be retired from DNSSEC.** Zones signed with RSA/SHA-1 (algorithms 5 and 7) still count as signed here (seen). What exactly it asks of a validator has not been read."),
+    9905: ("not kept", "**SHA-1 is retired from DNSSEC.** Read 2026-12-01. Its words for us: a validator's code must still be able to check algorithms 5 and 7, and whoever runs it 'MUST treat DNSSEC signing algorithms RSASHA1 and RSASHA1-NSEC3-SHA1 as unsupported, rendering responses insecure if they cannot be validated by other supported signing algorithms'. Here such zones are called signed when the signatures hold (seen) and refused when they do not, where the RFC would have them unsigned either way. hickory decides which algorithms are supported in one function; changing it means carrying a changed hickory, which is not done."),
     9906: ("kept", "GOST signatures retired: never supported, such zones are unsigned."),
     3110: ("kept", "RSA/SHA-1: still checked (see 9905)."),
     2536: ("kept", "DSA: not supported; such a zone is taken as unsigned (seen)."),
@@ -247,7 +248,7 @@ def ledger() -> str:
     counts: dict[str, int] = {}
     for standing, _ in OURS.values():
         counts[standing] = counts.get(standing, 0) + 1
-    order = ["kept", "partly", "not kept", "not examined", "not used"]
+    order = ["kept", "partly", "not kept", "otherwise", "not examined", "not used"]
     out = [
         "# Every RFC about the DNS, and where this resolver stands",
         "",

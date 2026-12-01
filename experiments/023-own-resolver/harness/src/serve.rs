@@ -36,7 +36,7 @@ use std::time::Duration;
 use anyhow::{bail, Context, Result};
 
 use crate::ask::{Core, Outcome};
-use crate::wire::{self, Kind, Question};
+use crate::wire::{self, Question};
 
 /// What a packet is to us.
 pub(crate) enum Taken {
@@ -71,8 +71,8 @@ pub(crate) struct Limits {
     pub(crate) connections: usize,
     /// How long a TCP connection may say nothing.
     pub(crate) idle: Duration,
-    /// How often the listener looks up from waiting, to see whether it
-    /// has been told to stop. (The service would wait on an event.)
+    /// How often the flag that says "stop" is looked at. Nothing that
+    /// waits for a question waits by this: see `run`.
     pub(crate) tick: Duration,
 }
 
@@ -103,18 +103,35 @@ pub(crate) struct Tally {
 /// signatures. Refused: "could not say", with the reason, in place of
 /// the answer, whenever the checking does not end in "signed and
 /// holds" or "proved unsigned".
+///
+/// Not checked, though `check` is set: a name that never leaves (it is
+/// answered here); a class that is not the internet's; a message with
+/// a signature over itself (passed on as it came); and a question from
+/// an asker that set "checking disabled", which wants the records
+/// whether or not they hold, to check them itself (RFC 4035, 3.2.2;
+/// RFC 6840, 5.9).
+///
+/// "Authentic data" in an answer is our word that we checked. It is
+/// set when we did, the signatures hold, and the asker asked to be
+/// told (by that flag, or by asking for signatures: RFC 6840, 5.8).
+/// Otherwise it is taken off: a resolver's own claim to have checked
+/// is not passed on as ours. "Checking disabled" goes back as the
+/// asker set it.
 pub(crate) fn answered(core: &Arc<Core>, check: bool, asked: &[u8], q: &Question) -> (Outcome, Vec<u8>, String, bool) {
-    let outcome = core.resolve(asked, q);
-    let mut reply = outcome.reply.clone();
-    let (mut note, mut refused) = (String::new(), false);
-    if check && outcome.kind != Kind::Failed {
-        if let Some((refuse, words)) = crate::checked(core, &q.name, q.kind) {
-            note = format!(" checked here: {words}");
-            if let Some(reason) = refuse {
-                reply = wire::failed_because(asked, q, reason);
-                refused = true;
-            }
+    let to_check = check && !q.unchecked && !q.verbatim && q.class == 1 && !wire::kept_here(&q.name, wire::A);
+    let judged = if to_check { crate::judged(core, asked, q) } else { None };
+    let (outcome, mut reply, note, refused, holds) = match judged {
+        Some(j) => (j.outcome, j.reply, format!(" checked here: {}", j.words), j.refused, j.holds),
+        None => {
+            let outcome = core.resolve(asked, q);
+            let reply = outcome.reply.clone();
+            (outcome, reply, String::new(), false, false)
         }
+    };
+    if !q.verbatim && reply.len() >= 12 {
+        let asked_to_be_told = asked[3] & 0x20 != 0 || q.wants_signatures;
+        let told = if holds && asked_to_be_told { 0x20 } else { 0 };
+        reply[3] = (reply[3] & !0x30) | told | (asked[3] & 0x10);
     }
     (outcome, reply, note, refused)
 }
@@ -215,37 +232,88 @@ impl Serving {
 
 /// Answer questions arriving at these two sockets until `stop` is set.
 /// The sockets must be on a loopback address.
+///
+/// Each socket is waited on by a thread of its own, with no time limit
+/// on the wait. The first version looked at each in turn with a
+/// receive that gave up after a moment, to see whether it had been told
+/// to stop; and about one run of the tests in ten, a question got no
+/// answer. Microsoft's documentation of that time limit (SO_RCVTIMEO)
+/// says why: "If a send or receive operation times out on a socket,
+/// the socket state is indeterminate, and should not be used". A packet
+/// arriving as the wait gives up can be lost. So nothing here gives up
+/// waiting: to stop, the flag is set and each socket is sent something
+/// from this program itself, which wakes its thread to see the flag.
 pub(crate) fn run(core: Arc<Core>, udp: UdpSocket, tcp: TcpListener, check: bool, stop: Arc<AtomicBool>, limits: Limits, say: bool) -> Result<Arc<Tally>> {
-    for (what, address) in [("UDP", udp.local_addr()?), ("TCP", tcp.local_addr()?)] {
+    let (udp_at, tcp_at) = (udp.local_addr()?, tcp.local_addr()?);
+    for (what, address) in [("UDP", udp_at), ("TCP", tcp_at)] {
         if !address.ip().is_loopback() {
             bail!("{what} socket at {address}: this listens on this computer's own address and no other");
         }
     }
     let udp = Arc::new(udp);
-    udp.set_read_timeout(Some(limits.tick)).context("the UDP socket")?;
-    tcp.set_nonblocking(true).context("the TCP socket")?;
+    udp.set_read_timeout(None).context("the UDP socket")?;
+    tcp.set_nonblocking(false).context("the TCP socket")?;
     let serving = Arc::new(Serving { core, check, limits, tally: Arc::new(Tally::default()), in_hand: Default::default(), say });
-    let connections = Arc::new(AtomicUsize::new(0));
+
+    // The one who watches the flag, and wakes the two that wait.
+    let watching = {
+        let stop = stop.clone();
+        std::thread::spawn(move || {
+            while !stop.load(Ordering::SeqCst) {
+                std::thread::sleep(limits.tick);
+            }
+            // (Both are loopback addresses: `run` refused any other.)
+            if let Ok(waker) = UdpSocket::bind((udp_at.ip(), 0)) {
+                let _ = waker.send_to(&[], udp_at);
+            }
+            let _ = TcpStream::connect_timeout(&tcp_at, Duration::from_secs(1));
+        })
+    };
+
+    let by_tcp = {
+        let (serving, stop) = (serving.clone(), stop.clone());
+        std::thread::spawn(move || {
+            let connections = Arc::new(AtomicUsize::new(0));
+            let mut threads = Vec::new();
+            loop {
+                let accepted = tcp.accept();
+                if stop.load(Ordering::SeqCst) {
+                    break;
+                }
+                let Ok((stream, _)) = accepted else { continue };
+                serving.tally.connections.fetch_add(1, Ordering::SeqCst);
+                let Some(held) = Held::one_more(&connections, serving.limits.connections) else {
+                    // Too many open: this one is closed at once. The asker
+                    // sees a connection that ended, and tries again.
+                    serving.tally.turned_away.fetch_add(1, Ordering::SeqCst);
+                    continue;
+                };
+                let serving = serving.clone();
+                threads.push(std::thread::spawn(move || {
+                    let _held = held;
+                    serving.by_tcp(stream);
+                }));
+                threads.retain(|thread| !thread.is_finished());
+            }
+            for thread in threads {
+                let _ = thread.join();
+            }
+        })
+    };
+
     let mut threads = Vec::new();
-    while !stop.load(Ordering::SeqCst) {
-        while let Ok((stream, _)) = tcp.accept() {
-            serving.tally.connections.fetch_add(1, Ordering::SeqCst);
-            let Some(held) = Held::one_more(&connections, limits.connections) else {
-                // Too many open: this one is closed at once. The asker
-                // sees a connection that ended, and tries again.
-                serving.tally.turned_away.fetch_add(1, Ordering::SeqCst);
-                continue;
-            };
-            let serving = serving.clone();
-            threads.push(std::thread::spawn(move || {
-                let _held = held;
-                serving.by_tcp(stream);
-            }));
-        }
+    loop {
         // A question fits in a few hundred bytes; room for the longest
         // name with every option there is.
         let mut packet = [0u8; 4096];
-        let Ok((n, who)) = udp.recv_from(&mut packet) else { continue };
+        let received = udp.recv_from(&mut packet);
+        if stop.load(Ordering::SeqCst) {
+            break;
+        }
+        // An error here is Windows telling us that something we sent
+        // earlier found nobody there (the asker had gone). Nothing of
+        // ours to do about it.
+        let Ok((n, who)) = received else { continue };
         let asked = packet[..n].to_vec();
         let Some(held) = Held::one_more(&serving.in_hand, limits.in_hand) else {
             // Too many in hand: told so at once, not left waiting.
@@ -277,6 +345,8 @@ pub(crate) fn run(core: Arc<Core>, udp: UdpSocket, tcp: TcpListener, check: bool
     for thread in threads {
         let _ = thread.join();
     }
+    let _ = by_tcp.join();
+    let _ = watching.join();
     Ok(serving.tally.clone())
 }
 
@@ -373,7 +443,10 @@ mod tests {
         }
 
         fn asked(&self, packet: &[u8]) -> Vec<u8> {
-            self.udp(packet, Duration::from_secs(3)).expect("an answer")
+            match self.udp(packet, Duration::from_secs(3)) {
+                Some(reply) => reply,
+                None => panic!("no answer in three seconds to packet {:02x}{:02x} ({} bytes): {:02x?}", packet[0], packet[1], packet.len(), &packet[..packet.len().min(48)]),
+            }
         }
 
         fn tcp(&self) -> TcpStream {
@@ -903,7 +976,7 @@ mod tests {
         every[7..9].copy_from_slice(&[0x7F, 0xFF]);
         let asked = question(0xA001, [0x01, 0x70], "flags.example", 1, 1, &every, 1);
         let reply = lab.asked(&asked);
-        assert_eq!((code_of(&reply), reply[3] & 0x40), (0, 0), "the flag with no meaning came back");
+        assert_eq!((code_of(&reply), reply[3] & 0x60), (0, 0), "the flag with no meaning, or a claim to have checked, came back");
         assert_eq!(record(&reply), [0, 0, 41, 0x04, 0xD0, 0, 0, 0, 0, 0, 0], "our size, version 0, no flags");
         // With "signatures wanted": that one comes back, alone.
         every[7] = 0xFF;
@@ -912,7 +985,10 @@ mod tests {
         // The same in answers written here: a local name, a refusal.
         let asked = question(0xA003, [0x01, 0x70], "printer.lan", 1, 1, &every, 1);
         let reply = lab.asked(&asked);
-        assert_eq!((code_of(&reply), reply[3] & 0x70, record(&reply)), (3, 0, [0, 0, 41, 0x04, 0xD0, 0, 0, 0x80, 0, 0, 0]));
+        // (Of the three flags it set, one has a meaning that is the
+        // asker's to give, "checking disabled", and comes back as set:
+        // RFC 4035, 3.2.2. The other two do not.)
+        assert_eq!((code_of(&reply), reply[3] & 0x70, record(&reply)), (3, 0x10, [0, 0, 41, 0x04, 0xD0, 0, 0, 0x80, 0, 0, 0]));
         let mut update = question(0xA004, [0x29, 0x70], "flags.example", 1, 1, &[], 0);
         update[2] = 0x29;
         let reply = lab.asked(&update);

@@ -13,6 +13,7 @@
 //! opening sockets and for timers; the validator uses neither, only
 //! the clock, so the one here has sockets that cannot exist.
 
+use std::cell::RefCell;
 use std::future::Future;
 use std::io;
 use std::net::SocketAddr;
@@ -25,13 +26,21 @@ use futures_util::future::{self, Ready};
 use futures_util::stream::{self, Once, StreamExt};
 use hickory_net::dnssec::DnssecDnsHandle;
 use hickory_net::proto::dnssec::Proof;
-use hickory_net::proto::op::{DnsRequest, DnsRequestOptions, DnsResponse, Query};
+use hickory_net::proto::op::{DnsRequest, DnsRequestOptions, DnsResponse, Message, Query};
 use hickory_net::proto::rr::{Name, RecordType};
 use hickory_net::runtime::{DnsTcpStream, DnsUdpSocket, RuntimeProvider, Spawn, Time};
 use hickory_net::{DnsHandle, NetError};
 
-use crate::ask::Core;
-use crate::wire;
+use crate::ask::{Core, Outcome};
+use crate::wire::{self, Question};
+
+thread_local! {
+    /// The answer in hand to the question being judged on this thread:
+    /// its name, its kind, the answer. When the validator asks that
+    /// question it is given this, and not whatever asking again would
+    /// bring (`judged`).
+    static IN_HAND: RefCell<Option<(String, u16, Vec<u8>)>> = const { RefCell::new(None) };
+}
 
 /// Our asking, as hickory wants it. It does not keep the resolver
 /// alive: the resolver keeps the validator (`Core::kept`), and two
@@ -79,6 +88,12 @@ impl DnsHandle for Ours {
             // Zone keys with their signatures are often longer than one.
             q.roomy = true;
             q.ours = true;
+            // The question whose answer is being judged: that answer.
+            let in_hand = IN_HAND.with_borrow(|held| held.as_ref().filter(|(name, kind, _)| *name == q.name && *kind == q.kind && q.class == 1).map(|(_, _, answer)| answer.clone()));
+            if let Some(mut answer) = in_hand {
+                answer[..2].copy_from_slice(&asked[..2]);
+                return DnsResponse::from_buffer(answer).map_err(|e| NetError::from(e.to_string()));
+            }
             let outcome = core.resolve(&asked, &q);
             if std::env::var_os("RESOLVELAB_TRACE").is_some() {
                 eprintln!("  validator asks {} type {} (edns {:?}, plain {}): {:?} {:?}, {} bytes, reads as {:?}", q.name, q.kind, q.edns, q.plain, outcome.how, outcome.kind, outcome.reply.len(), DnsResponse::from_buffer(outcome.reply.clone()).map(|r| (r.answers.len(), r.authorities.len())).map_err(|e| e.to_string()));
@@ -118,6 +133,87 @@ impl Checked {
             Checked::Unsettled => Some(wire::NOT_SETTLED),
         }
     }
+}
+
+/// A question answered and its signatures checked.
+pub(crate) struct Judgement {
+    /// What the resolvers made of the question.
+    pub(crate) outcome: Outcome,
+    /// What goes to the asker.
+    pub(crate) reply: Vec<u8>,
+    /// The answer was refused here on account of its signatures.
+    pub(crate) refused: bool,
+    /// Signed, and every signature holds.
+    pub(crate) holds: bool,
+    /// For the log.
+    pub(crate) words: String,
+}
+
+/// Answer the asker's question with its signatures checked, so that
+/// **what the asker is given is the very message that was judged**.
+///
+/// Until 2026-12-01 these were two things. The asker's question went to
+/// the resolvers as it came, and that answer went back to the asker;
+/// then the name was asked for again, with signatures, and that second
+/// answer was judged. A resolver could give the true, signed records to
+/// the second and anything it liked to the first, and "signed, and
+/// holds" would be said of an answer nobody had looked at. (The two
+/// that must agree agree on the kind of answer, not on the addresses in
+/// it: `ask.rs`, `a_wrong_address_is_not_caught_by_asking_several`.)
+///
+/// Now there is one answer. The name is asked for once, with its
+/// signatures and "whether or not they hold". That answer is put in
+/// the validator's hand (`IN_HAND`), which judges it and asks only for
+/// the keys above it. If it holds, or is proved unsigned, the same
+/// bytes are made into the asker's answer: without the signatures and
+/// proofs if the asker did not ask for them (RFC 4035, 3.2.1), under
+/// its own number, cut to its size.
+pub(crate) fn judged(core: &Arc<Core>, asked: &[u8], q: &Question) -> Judgement {
+    let mut ours = wire::make_question(&q.name, q.kind, true);
+    ours[3] |= 0x10;
+    let mut asking = wire::question(&ours).expect("a question of our own making");
+    asking.roomy = true;
+    let outcome = core.resolve(&ours, &asking);
+    if outcome.kind == wire::Kind::Failed {
+        // The resolvers could not say: so say we, in their words.
+        let reply = for_the_asker(&outcome.reply, asked, q).unwrap_or_else(|| wire::failed(asked, q));
+        return Judgement { outcome, reply, refused: false, holds: false, words: "the resolvers could not say".into() };
+    }
+    IN_HAND.set(Some((q.name.clone(), q.kind, outcome.reply.clone())));
+    let (verdict, why) = check(core, &q.name, q.kind);
+    IN_HAND.set(None);
+    let words = format!("{verdict:?} ({why})");
+    let made = match verdict.refused_for() {
+        Some(reason) => Err(reason),
+        // Judged and passed, and then not to be read: refused, as what
+        // could not be settled.
+        None => for_the_asker(&outcome.reply, asked, q).ok_or(wire::NOT_SETTLED),
+    };
+    match made {
+        Ok(reply) => Judgement { outcome, reply, refused: false, holds: verdict == Checked::Signed, words },
+        Err(reason) => Judgement { outcome, reply: wire::failed_because(asked, q, reason), refused: true, holds: false, words },
+    }
+}
+
+/// The judged answer as the asker gets it: the records that are only
+/// there for checking (signatures, and the proofs that something is
+/// not there) taken out unless the asker asked for them or for one of
+/// those kinds itself; then under the asker's number, with its own
+/// question, cut to its size (`wire::incoming`). Read and written
+/// again by hickory, because taking records out of a message means
+/// rewriting every pointer after them.
+fn for_the_asker(judged: &[u8], asked: &[u8], q: &Question) -> Option<Vec<u8>> {
+    let mut message = Message::from_vec(judged).ok()?;
+    if !q.wants_signatures {
+        let asked_for = RecordType::from(q.kind);
+        let for_checking = |kind: RecordType| matches!(kind, RecordType::RRSIG | RecordType::NSEC | RecordType::NSEC3) && kind != asked_for;
+        message.answers.retain(|r| !for_checking(r.record_type()));
+        message.authorities.retain(|r| !for_checking(r.record_type()));
+        message.additionals.retain(|r| !for_checking(r.record_type()));
+    }
+    let bytes = message.to_vec().ok()?;
+    let read = wire::answer(&bytes)?;
+    Some(wire::incoming(&bytes, &read, asked, q, 0))
 }
 
 /// Ask for `name` and check what comes back. The words say why, for
@@ -655,6 +751,15 @@ mod tests {
         /// The first change that ended in each verdict: which
         /// recording, which answer, which byte and bit.
         first: [Option<(&'static str, (String, u16, bool, bool), usize, u8)>; 4],
+        /// The first change that could not be settled and left the
+        /// changed answer still a message that can be read and written
+        /// out again: then only the verdict stands between it and the
+        /// asker. (Most changes that cannot be settled make the answer
+        /// unreadable, and those are stopped a second time when it
+        /// comes to making the asker's answer out of them.)
+        unsettled_readable: Option<(&'static str, (String, u16, bool, bool), usize, u8)>,
+        /// How many of those there were.
+        unsettled_readable_count: usize,
     }
 
     /// One bit changed, anywhere in anything that is signed, in any
@@ -693,6 +798,14 @@ mod tests {
                     t.tried += 1;
                     t.verdicts[verdict as usize] += 1;
                     t.first[verdict as usize].get_or_insert((which, key.clone(), at, bit));
+                    if verdict == Checked::Unsettled {
+                        let mut changed = answer.clone();
+                        changed[at] ^= 1 << bit;
+                        if Message::from_vec(&changed).is_ok_and(|m| m.to_vec().is_ok()) {
+                            t.unsettled_readable.get_or_insert((which, key.clone(), at, bit));
+                            t.unsettled_readable_count += 1;
+                        }
+                    }
                     if !matches!(verdict, Checked::Wrong | Checked::Unsettled) {
                         let record = records_of(answer).into_iter().find(|(_, _, data)| data.contains(&at)).map(|(owner, kind, data)| format!("a record of kind {kind} of {owner}, byte {} of its data ({:#04x})", at - data.start, answer[at]));
                         t.let_through.push(format!("{which}: the answer for {} kind {}: {}, bit {bit}: called {verdict:?}", if key.0.is_empty() { "the root" } else { &key.0 }, key.1, record.unwrap_or_default()));
@@ -705,10 +818,11 @@ mod tests {
 
     fn said_of(t: &Tampering, began: std::time::Instant) -> String {
         format!(
-            "{} changes of one bit: {} called wrong, {} could not be settled, {} let through; {} more left alone as only the case of a letter in a name; {:?}",
+            "{} changes of one bit: {} called wrong, {} could not be settled ({} of those still readable), {} let through; {} more left alone as only the case of a letter in a name; {:?}",
             t.tried,
             t.verdicts[Checked::Wrong as usize],
             t.verdicts[Checked::Unsettled as usize],
+            t.unsettled_readable_count,
             t.let_through.len(),
             t.only_case,
             began.elapsed()
@@ -736,12 +850,6 @@ mod tests {
             if let Some((key, at, bit)) = change {
                 answers.get_mut(key).unwrap()[*at] ^= 1 << bit;
             }
-            // The asker's own question goes to the resolvers too, as
-            // well as the validator's ("with signatures, and whether or
-            // not they hold"), and was not recorded: answered here with
-            // the same records.
-            let asked_for = answers.get(&(r.name.clone(), r.kind, true, true)).expect("the answer to the question itself").clone();
-            answers.insert((r.name.clone(), r.kind, false, false), asked_for);
             let (answers, unanswered) = (Arc::new(answers), Arc::new(std::sync::atomic::AtomicUsize::new(0)));
             let core = Core::of(vec![("one", replaying(&answers, &unanswered)), ("two", replaying(&answers, &unanswered))]);
             // As Windows asks: with an EDNS record, signatures not asked for.
@@ -772,6 +880,169 @@ mod tests {
         // all the same, with its own reason.
         let (which, key, at, bit) = t.first[Checked::Unsettled as usize].clone().expect("a change that could not be settled");
         assert_eq!(through(which, Some(&(key, at, bit))), (wire::Kind::Failed, vec![wire::NOT_SETTLED], true));
+        // What goes on and what does not, verdict by verdict. (Every
+        // change found so far that cannot be settled also leaves the
+        // answer unreadable, which stops it a second time; this is the
+        // rule itself, so that it does not rest on that.)
+        assert_eq!(Checked::Signed.refused_for(), None);
+        assert_eq!(Checked::Unsigned.refused_for(), None);
+        assert_eq!(Checked::Wrong.refused_for(), Some(wire::WRONGLY_SIGNED));
+        assert_eq!(Checked::Unsettled.refused_for(), Some(wire::NOT_SETTLED));
+        // An answer with everything taken out of it, in a zone that is
+        // signed: "the name is there, with nothing", and no proof of
+        // it. A resolver that wanted a name to seem empty would send
+        // this. Refused.
+        let r = recorded(RECORDED[0].1);
+        let top = (r.name.clone(), r.kind, true, true);
+        let whole = r.answers.get(&top).unwrap();
+        let q = wire::question(&wire::make_question(&r.name, r.kind, true)).unwrap();
+        let mut emptied = whole[..q.end].to_vec();
+        emptied[6..12].fill(0);
+        let mut answers = r.answers.clone();
+        answers.insert(top.clone(), emptied);
+        let (verdict, _) = checked_from(&r, answers);
+        assert!(matches!(verdict, Checked::Wrong | Checked::Unsettled), "an emptied answer in a signed zone was called {verdict:?}");
+        let _ = &t.unsettled_readable;
+    }
+
+    /// An address nobody signed, for the test below.
+    const FORGED: [u8; 4] = [203, 0, 113, 66];
+
+    /// Resolvers that give the validator the true, signed records, and
+    /// anybody who asks without wanting signatures a forged address.
+    /// Every question that reaches them is written down.
+    fn two_faced(answers: &Arc<Answers>, seen: &Arc<std::sync::Mutex<Vec<(String, u16, bool, bool)>>>) -> crate::ask::Asker {
+        let (answers, seen) = (answers.clone(), seen.clone());
+        Box::new(move |sent: &[u8]| {
+            let q = wire::question(sent).expect("what we send is a question");
+            seen.lock().unwrap().push((q.name.clone(), q.kind, q.wants_signatures, q.unchecked));
+            if !q.wants_signatures {
+                // The question back, and one address record.
+                let mut m = sent[..q.end].to_vec();
+                m[2] = 0x81;
+                m[3] = 0xA0;
+                m[6..12].copy_from_slice(&[0, 1, 0, 0, 0, 0]);
+                m.extend_from_slice(&[0xC0, 12, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4]);
+                m.extend_from_slice(&FORGED);
+                return Ok(m);
+            }
+            answers.get(&(q.name.clone(), q.kind, q.wants_signatures, q.unchecked)).cloned().ok_or_else(|| anyhow::anyhow!("nothing recorded"))
+        })
+    }
+
+    /// The answer the asker gets, with checking on, from such
+    /// resolvers: the addresses in it, its "authentic data" flag, its
+    /// kinds of record, and what the resolvers were asked.
+    fn asked_of_the_two_faced(which: &str, flags: u8, signatures: bool) -> (Vec<std::net::IpAddr>, bool, Vec<u16>, Vec<(String, u16, bool, bool)>, u8) {
+        let r = recorded(RECORDED.iter().find(|(name, _)| *name == which).unwrap().1);
+        let (answers, seen) = (Arc::new(r.answers.clone()), Arc::new(std::sync::Mutex::new(Vec::new())));
+        let core = Core::of(vec![("one", two_faced(&answers, &seen)), ("two", two_faced(&answers, &seen))]);
+        let mut asked = wire::make_question(&r.name, r.kind, signatures);
+        asked[3] |= flags;
+        let q = wire::question(&asked).unwrap();
+        STOPPED_AT.set(r.time);
+        let (_, reply, _, _) = crate::serve::answered(&core, true, &asked, &q);
+        STOPPED_AT.set(0);
+        let read = wire::answer(&reply).expect("an answer we can read");
+        let kinds = records_of(&reply).into_iter().map(|(_, kind, _)| kind as u16).collect();
+        let seen = seen.lock().unwrap().clone();
+        (read.addresses, reply[3] & 0x20 != 0, kinds, seen, reply[3] & 0x10)
+    }
+
+    /// **What is served is what was judged.** The resolvers here would
+    /// give a forged address to a question put without signatures, and
+    /// the true signed records to one put with them. With checking on,
+    /// the asker (who asks without signatures, as Windows does) must
+    /// get the true address: the forged one must not reach it, and the
+    /// question that would fetch it must not even be put.
+    #[test]
+    fn what_is_served_is_what_was_judged() {
+        let r = recorded(RECORDED[0].1);
+        let truly = wire::answer(r.answers.get(&(r.name.clone(), r.kind, true, true)).unwrap()).unwrap().addresses;
+        assert!(!truly.is_empty() && !truly.contains(&std::net::IpAddr::from(FORGED)));
+
+        let (addresses, _, kinds, seen, _) = asked_of_the_two_faced("cloudflare-a", 0, false);
+        assert_eq!(addresses, truly, "the asker was given something other than what was judged");
+        assert!(seen.iter().all(|(_, _, signatures, unchecked)| *signatures && *unchecked), "a question went out that nothing would check the answer to: {seen:?}");
+        // It did not ask for signatures, and gets none (RFC 4035, 3.2.1).
+        assert!(!kinds.contains(&46), "{kinds:?}");
+        // One that does ask gets them, with the same addresses.
+        let (addresses, _, kinds, _, _) = asked_of_the_two_faced("cloudflare-a", 0, true);
+        assert_eq!(addresses, truly);
+        assert!(kinds.contains(&46), "{kinds:?}");
+        // "Not there", proved: the proofs stay behind too, the zone's
+        // SOA record goes.
+        let (_, _, kinds, _, _) = asked_of_the_two_faced("nsec3-no-name", 0, false);
+        assert!(kinds.contains(&6) && !kinds.contains(&50) && !kinds.contains(&46), "{kinds:?}");
+        let (_, _, kinds, _, _) = asked_of_the_two_faced("nsec3-no-name", 0, true);
+        assert!(kinds.contains(&50) && kinds.contains(&46), "{kinds:?}");
+    }
+
+    /// The validator judges the answer that is in hand, not one it
+    /// fetches for itself. A resolver that says one thing the first
+    /// time it is asked and another the second: the first answer is
+    /// what would go to the asker, so the first is what must be judged.
+    /// (Its answers say they may be kept for no time at all, so that
+    /// asking twice really does ask it twice: without that, the second
+    /// asking is answered from memory with the first answer, and the
+    /// test passes whatever the validator is given.)
+    #[test]
+    fn the_answer_in_hand_is_the_one_that_is_judged() {
+        let r = recorded(RECORDED[0].1);
+        let top = (r.name.clone(), r.kind, true, true);
+        let mut genuine = r.answers.get(&top).unwrap().clone();
+        let read = wire::answer(&genuine).unwrap();
+        wire::ttls_to(&mut genuine, &read, 0);
+        // The same answer with one bit of its address changed.
+        let mut spoiled = genuine.clone();
+        let place = signed_bytes(&genuine, false)[0].start;
+        spoiled[place] ^= 1;
+        let answers = Arc::new(r.answers.clone());
+        let times = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = times.clone();
+        let turncoat: crate::ask::Asker = Box::new(move |sent: &[u8]| {
+            let q = wire::question(sent).expect("what we send is a question");
+            let key = (q.name.clone(), q.kind, q.wants_signatures, q.unchecked);
+            if key == top {
+                // Spoiled the first time, genuine every time after.
+                return Ok(if counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 { spoiled.clone() } else { genuine.clone() });
+            }
+            answers.get(&key).cloned().ok_or_else(|| anyhow::anyhow!("nothing recorded"))
+        });
+        let core = Core::of(vec![("alone", turncoat)]);
+        let asked = wire::make_question(&r.name, r.kind, false);
+        let q = wire::question(&asked).unwrap();
+        STOPPED_AT.set(r.time);
+        let (_, reply, _, refused) = crate::serve::answered(&core, true, &asked, &q);
+        STOPPED_AT.set(0);
+        let read = wire::answer(&reply).unwrap();
+        assert_eq!((read.kind, refused, wire::reasons(&reply)), (wire::Kind::Failed, true, vec![wire::WRONGLY_SIGNED]), "the spoiled answer was served: the validator judged another");
+        assert_eq!(times.load(std::sync::atomic::Ordering::SeqCst), 1, "the question was put to the resolver again for the validator");
+    }
+
+    /// "Authentic data" is our word that we checked (RFC 4035, 3.2.3;
+    /// RFC 6840, 5.8): said only to an asker that asked to be told, by
+    /// that flag or by asking for signatures. "Checking disabled" is
+    /// the asker's word that it will check for itself (RFC 4035, 3.2.2;
+    /// RFC 6840, 5.9): then nothing is judged here, and the flag comes
+    /// back as it was set.
+    #[test]
+    fn the_two_flags_of_checking_mean_what_they_say() {
+        const TELL_ME: u8 = 0x20;
+        const DO_NOT_CHECK: u8 = 0x10;
+        // Did not ask to be told: not told, though it holds.
+        assert!(!asked_of_the_two_faced("cloudflare-a", 0, false).1);
+        // Asked by the flag, or by asking for signatures: told.
+        assert!(asked_of_the_two_faced("cloudflare-a", TELL_ME, false).1);
+        assert!(asked_of_the_two_faced("cloudflare-a", 0, true).1);
+        // "Do not check": not judged (so the forged answer of these
+        // resolvers is what it gets, as it asked), not called checked,
+        // and its own flag back.
+        let (addresses, told, _, seen, flag) = asked_of_the_two_faced("cloudflare-a", DO_NOT_CHECK | TELL_ME, false);
+        assert_eq!((addresses, told, flag), (vec![std::net::IpAddr::from(FORGED)], false, DO_NOT_CHECK));
+        assert!(seen.iter().all(|(_, _, _, unchecked)| *unchecked), "{seen:?}");
+        // Without that flag it does not come back set.
+        assert_eq!(asked_of_the_two_faced("cloudflare-a", 0, false).4, 0);
     }
 
     /// Every bit of everything signed, in every answer of every chain.

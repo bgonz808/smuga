@@ -276,7 +276,8 @@ impl Core {
             let mut c = self.counts.lock().unwrap();
             c.questions += 1;
             c.how[How::Here as usize] += 1;
-            return Outcome { how: How::Here, reply: wire::no_name(asked, q), kind: Kind::NoName, said: Vec::new(), ns: started.elapsed().as_nanos() as u64, raw: None };
+            let (reply, kind) = wire::here(asked, q);
+            return Outcome { how: How::Here, reply, kind, said: Vec::new(), ns: started.elapsed().as_nanos() as u64, raw: None };
         }
         if q.name.split('.').any(|label| label.starts_with("xn--")) {
             self.counts.lock().unwrap().international += 1;
