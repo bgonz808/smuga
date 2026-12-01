@@ -1,0 +1,10 @@
+# One folder of cargo's working files for the whole repository.
+[build]
+target-dir = "../../../target"
+
+# As experiment 023's (the C runtime linked in, for a clean Windows),
+# and as the product's for the curve arithmetic: the plain version
+# only, not also an AVX2 one picked at run time (experiment 021,
+# harness/.cargo/config.toml, says why).
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static", "--cfg", "curve25519_dalek_backend=\"serial\""]

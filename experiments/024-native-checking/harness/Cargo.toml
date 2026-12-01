@@ -1,0 +1,53 @@
+# Experiment 023's resolver, source and all, built with Windows' own
+# cryptography under hickory's validator: the one difference from
+# 023's manifest is the [patch] at the end, which puts
+# ../ring-by-windows where hickory asks for `ring`. hickory itself is
+# the crate as published, unchanged.
+#
+# A build for anything but Windows leaves the [patch] out (that is,
+# uses 023's manifest), and gets the real ring.
+[workspace]
+
+[package]
+name = "smuga-resolver-lab"
+version = "0.0.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[[bin]]
+name = "resolvelab"
+path = "../../023-own-resolver/harness/src/main.rs"
+
+[features]
+default = ["validate"]
+validate = ["dep:hickory-net", "dep:futures-util", "dep:futures-io", "dep:async-trait", "dep:tracing"]
+
+# As experiment 023's, line for line.
+[dependencies]
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+hickory-net = { version = "0.26", default-features = false, features = ["dnssec-ring"], optional = true }
+futures-util = { version = "0.3", default-features = false, features = ["std"], optional = true }
+futures-io = { version = "0.3", default-features = false, features = ["std"], optional = true }
+async-trait = { version = "0.1", optional = true }
+tracing = { version = "0.1", default-features = false, features = ["release_max_level_off"], optional = true }
+windows-sys = { version = "0.61", features = [
+  "Win32_Foundation",
+  "Win32_Networking_WinHttp",
+  "Win32_Security_Cryptography",
+  "Win32_NetworkManagement_IpHelper",
+  "Win32_NetworkManagement_Ndis",
+  "Win32_Networking_WinSock",
+  "Win32_System_IO",
+] }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+
+[patch.crates-io]
+ring = { path = "../ring-by-windows" }

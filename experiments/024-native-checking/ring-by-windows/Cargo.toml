@@ -1,0 +1,54 @@
+# A stand-in for the crate `ring`, for hickory's DNSSEC validator on
+# Windows: the same names hickory uses, answered by Windows' own
+# cryptography (bcrypt.dll) for hashing, ECDSA and RSA, and by
+# curve25519-dalek for Ed25519, which Windows does not offer. Put in
+# ring's place by a `[patch.crates-io]` line in the program that wants
+# it (see ../harness/Cargo.toml). hickory's own source is not changed.
+#
+# The name and the version are ring's because that is how cargo's patch
+# finds it. It is not ring and is not published.
+[workspace]
+
+[package]
+name = "ring"
+version = "0.17.14"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[lib]
+name = "ring"
+# There are none, and the tool that would run them is not given the
+# setting src/lib.rs insists on.
+doctest = false
+
+[features]
+# The features hickory asks ring for. Nothing here depends on them.
+default = ["alloc"]
+alloc = []
+std = ["alloc"]
+
+# A setting the compiler is told on its command line (.cargo/config.toml)
+# and that src/lib.rs insists on.
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(curve25519_dalek_backend, values("serial"))'] }
+
+[dependencies]
+# Ed25519's curve. The product already carries this crate, for
+# WireGuard's key exchange. Without its tables of multiples of the base
+# point: a check then builds a small one each time, which costs time
+# and saves the table's bytes.
+curve25519-dalek = { version = "4.1.3", default-features = false }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Cryptography"] }
+
+[dev-dependencies]
+# The real one, to compare against (tests/against_ring.rs).
+real = { package = "ring", version = "=0.17.14" }
+
+# As the product's, so that the timings in tests/against_ring.rs
+# (`cargo test --release -- --ignored`) are of code built the same way.
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"

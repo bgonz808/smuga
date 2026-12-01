@@ -4852,3 +4852,34 @@ connection, and so still owed: the first public router as the sign
 that a network has moved, our name at Nord's API and at nobody else's,
 and the owner's look at the DNS menu (the tick on the choice in force,
 the shield on the others).
+
+### An advisory against the curve library, and what it does not touch (2026-12-01)
+
+`./check.sh` began to fail today, with nothing of ours changed:
+RUSTSEC-2026-0620, published since the last run. `curve25519-dalek`
+up to 5.0.0 can multiply wrongly in its AVX-512 code; in our 4.1.3
+that code is built in by a nightly compiler (ours is one) and picked
+at run time on a processor that has it.
+
+Not affected, twice over, and neither by luck of the day:
+
+- `harness/.cargo/config.toml` has set
+  `curve25519_dalek_backend="serial"` since 2026-11-28 (commit
+  152b8e7; so that the code that runs does not depend on the processor
+  or the compiler's channel). That is the advisory's own workaround for
+  4.0.0 to 4.1.3. The AVX-512 code is not in the programs.
+- The one use here is WireGuard's key agreement (x25519), which the
+  advisory says is not affected on any setting.
+
+Written into `harness/deny.toml` with its reason, to come out when the
+lock file has 5.1.0 or later (x25519-dalek 2.0.1 asks for 4.x, so
+that is not a one-line update). `check.sh programs` now passes
+`cargo audit` the advisories `deny.toml` lists as decided, so that the
+decision is in one place: the one advisory decided before today is in
+the own-TLS build only, not in the programs that are audited, so the
+audit of the programs had never needed telling. Both checks pass again; the programs
+are byte for byte the installed ones (nothing was rebuilt).
+
+Experiment 024 (Windows' own cryptography under a DNSSEC validator)
+would use the multiplication the advisory is about, for Ed25519, and
+so refuses to compile without the setting.

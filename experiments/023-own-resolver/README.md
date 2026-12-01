@@ -447,6 +447,13 @@ way:
 
 What it would save: `ring`, about 230 KB of the 557.
 
+**Built since, as experiment 024**, and more simply than read here:
+hickory is not patched at all. A crate of ours named `ring` gives the
+names hickory uses and is put in by a `[patch]` line. 275 KB saved,
+not 230. Windows has no Ed25519 (asked), so that check is over the
+curve library the product already carries. See
+`../024-native-checking/README.md`.
+
 ## The three runs in the virtual machine
 
 `scripts/vm-resolver-lab.ps1`; the log is `third_party/vm/resolver-lab.log`

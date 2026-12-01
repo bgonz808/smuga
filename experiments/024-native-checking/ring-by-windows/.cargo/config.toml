@@ -1,0 +1,9 @@
+# One folder of cargo's working files for the whole repository.
+[build]
+target-dir = "../../../target"
+
+# The curve arithmetic as the product builds it: the plain version
+# only (experiment 021, harness/.cargo/config.toml, says why). So the
+# tests here are of the code that would run there.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["--cfg", "curve25519_dalek_backend=\"serial\""]

@@ -36,11 +36,18 @@ deps() {
     cargo vet --locked
 }
 programs() {
-    cargo audit bin "$here"/built/winhttp/*.exe
-    # What each program can ask Windows for, against the recorded list
-    # (scripts/imports.py says what this does and does not show).
     local python
     python="$(command -v python || command -v python3)"
+    # The advisories harness/deny.toml lists as looked at and decided
+    # about are passed over here too, so that the decision and its
+    # reason are written in that one place.
+    local decided=()
+    while read -r id; do
+        decided+=(--ignore "$id")
+    done < <("$python" -I -c 'import sys, tomllib; [print(entry["id"]) for entry in tomllib.load(open(sys.argv[1], "rb"))["advisories"]["ignore"]]' "$here/harness/deny.toml" | tr -d '\r')
+    cargo audit "${decided[@]}" bin "$here"/built/winhttp/*.exe
+    # What each program can ask Windows for, against the recorded list
+    # (scripts/imports.py says what this does and does not show).
     "$python" -I "$here/scripts/imports.py" check "$here/built/winhttp/smuga-service.exe" "$here/harness/imports-service.txt"
     "$python" -I "$here/scripts/imports.py" check "$here/built/winhttp/smuga-tray.exe" "$here/harness/imports-tray.txt"
     "$python" -I "$here/scripts/imports.py" check "$here/built/winhttp/smuga-setup.exe" "$here/harness/imports-setup.txt"

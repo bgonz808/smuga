@@ -15,6 +15,17 @@ ignore = [
     # only (through reqwest); our code never calls it. Take this line out
     # when the lock file has url 2.5.9 or later.
     { id = "RUSTSEC-2026-0592", reason = "own-TLS build only, function not called; update owed" },
+    # `curve25519-dalek` 4.1.3 (first seen here 2026-12-01): its AVX-512
+    # code can multiply wrongly. In 4.0.0 to 4.1.3 a nightly compiler
+    # (ours is one) builds that code in and it is picked at run time on
+    # a processor that has it. Not built here: .cargo/config.toml sets
+    # curve25519_dalek_backend="serial", which is the advisory's own
+    # workaround for these versions and was set before the advisory
+    # (so that the code that runs does not depend on the processor).
+    # And the one use is WireGuard's key agreement (x25519), which the
+    # advisory says is not affected on any backend. Take this line out
+    # when the lock file has 5.1.0 or later.
+    { id = "RUSTSEC-2026-0620", reason = "AVX-512 code not built (serial backend forced in .cargo/config.toml); used for x25519 only, which is not affected" },
 ]
 
 [sources]
