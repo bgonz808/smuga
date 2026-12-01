@@ -4842,3 +4842,13 @@ What was answered beside, for the record:
   nobody at this computer wanted it: the first only for a name in
   use, the last for habits, on a schedule, with nobody there. For
   this program: the second only, when nobody answers; the rest not.
+
+### Installed as 7240df2
+
+2026-12-01 early, by `smuga-setup.exe install` (its own elevation; it
+waited some while at its prompt). The four installed files match the
+build by SHA-256; the service runs; not connected. Not yet tried on a
+connection, and so still owed: the first public router as the sign
+that a network has moved, our name at Nord's API and at nobody else's,
+and the owner's look at the DNS menu (the tick on the choice in force,
+the shield on the others).
