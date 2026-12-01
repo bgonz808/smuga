@@ -42,6 +42,9 @@ pub(crate) enum Command {
     Recover(bool),
     /// The menu is open: have the service measure the round trip now.
     Probe,
+    /// The map is open, or someone pressed F5 in it: show, or find by
+    /// timing, which of Nord's cities answers soonest from here.
+    Locate(proto::Seek),
     /// Close the icon. The service, and any connection, stay as they are.
     Quit,
 }
@@ -58,6 +61,9 @@ pub(crate) struct Shared {
     pub(crate) recover: bool,
     pub(crate) step: Option<String>,
     pub(crate) stats: Option<proto::Stats>,
+    /// The search for the near city the service last made or showed,
+    /// already checked (`Located::checked`).
+    pub(crate) located: Option<proto::Located>,
     pub(crate) countries: Vec<net::Country>,
     /// Most recent first, at most five. The user's own list, kept in the
     /// user's own folder.
@@ -160,6 +166,7 @@ fn link(commands: mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>) {
             Ok(Command::Probe) => {
                 let _ = link::request(&Request::Probe);
             }
+            Ok(Command::Locate(how)) => ask(Request::Locate { how }),
             Ok(Command::Quit) | Err(_) => {
                 update(&|s| s.quit = true);
                 return;
@@ -190,6 +197,7 @@ fn follow(shared: Arc<Mutex<Shared>>) {
             s.recover = status.recover;
             s.step = status.step;
             s.stats = status.stats;
+            s.located = status.located.and_then(proto::Located::checked);
             if fresh {
                 s.notice = status.notice.map(|(_, text)| text);
             }
@@ -366,6 +374,7 @@ fn main() {
         recover: true,
         step: None,
         stats: None,
+        located: None,
         countries: stored_list,
         recent: load_recent(),
         notice: None,

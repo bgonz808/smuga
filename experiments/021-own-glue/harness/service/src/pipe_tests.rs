@@ -18,7 +18,7 @@ use crate::fuzz::{mutate, setting, Rng};
 use crate::proto::{hidden, tidy, Target, GROUPS};
 
 /// One valid line for every kind of request.
-const VALID: [&str; 10] = [
+const VALID: [&str; 13] = [
     r#""Status""#,
     r#"{"Connect":{"target":"Fastest","label":"Fastest"}}"#,
     r#"{"Connect":{"target":{"Country":228},"label":"United States"}}"#,
@@ -29,6 +29,9 @@ const VALID: [&str; 10] = [
     r#"{"KillSwitch":{"on":false}}"#,
     r#""Watch""#,
     r#""Probe""#,
+    r#"{"Locate":{"how":"Kept"}}"#,
+    r#"{"Locate":{"how":"IfNone"}}"#,
+    r#"{"Locate":{"how":"Anew"}}"#,
 ];
 
 fn case(rng: &mut Rng) -> Vec<u8> {
@@ -45,6 +48,40 @@ fn every_kind_of_request_is_understood() {
     for line in VALID {
         assert!(parse(line).is_ok(), "{line}");
     }
+    // A search is asked for in one of three ways and no other, and
+    // the asker names nothing to time.
+    for wrong in [r#""Locate""#, r#"{"Locate":{}}"#, r#"{"Locate":{"how":"Everything"}}"#, r#"{"Locate":{"how":"Anew","server":"203.0.113.5"}}"#] {
+        assert!(parse(wrong).is_err(), "{wrong}");
+    }
+}
+
+/// The longest status there can be still fits the line a client will
+/// read: the longest search (as many cities as one can time, every
+/// number as long as it can be) on top of the longest of everything
+/// else.
+#[test]
+fn the_longest_status_fits_the_line_a_client_reads() {
+    use crate::proto::{Current, Located, Phase, Response, Stats, Status, TimedCity, MAX_REPLY, MOST_TIMED};
+    let long = "x".repeat(200);
+    let timed = vec![TimedCity { city: u64::MAX, lat: -9000, lon: -18000, tenths: u32::MAX, tries: 255, round: 255 }; MOST_TIMED];
+    let status = Status {
+        phase: Phase::Reconnecting(long.clone()),
+        session: true,
+        at: Some((-89.123_456_789, -179.123_456_789)),
+        current: Some(Current { country: u64::MAX, city: u64::MAX, group: Some(long.clone()) }),
+        kill_switch: false,
+        kill_switch_engaged: false,
+        recover: false,
+        notice: Some((u64::MAX, "y".repeat(600))),
+        service_version: long.clone(),
+        step: Some(long.clone()),
+        stats: Some(Stats { host: long, ping_ms: Some(u32::MAX), load: Some(u32::MAX) }),
+        located: Some(Located { when: i64::MIN, timed, soonest: u16::MAX, proven: false, of: u16::MAX }),
+        locates: u64::MAX,
+    };
+    let line = serde_json::to_string(&Response::Status(status)).unwrap();
+    println!("the longest status is {} bytes of {MAX_REPLY}", line.len());
+    assert!(line.len() + 1 < MAX_REPLY, "{} bytes", line.len());
 }
 
 /// Whatever the line, `parse` returns. What it accepts can be written out

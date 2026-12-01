@@ -108,6 +108,7 @@ use std::net::{Ipv4Addr, SocketAddr};
 use std::time::{Duration, Instant};
 
 use crate::net::Pick;
+use crate::proto::{Located, TimedCity};
 
 /// There and back, in glass, for each millisecond.
 const KM_PER_MS: f64 = 100.0;
@@ -117,7 +118,10 @@ const FIRST: usize = 8;
 const PER_ROUND: usize = 6;
 /// Cities timed at most. Past this the soonest so far is taken, and
 /// said not to be proven.
-const MOST: usize = 40;
+const MOST: usize = crate::proto::MOST_TIMED;
+/// Tries a city must have had before its own answers, and not only its
+/// distance, may count it out.
+const ENOUGH: u32 = 4;
 /// Connections opened to a city's servers, turn about, while it could
 /// still be the soonest; the quickest counts.
 const TRIES: u32 = 8;
@@ -246,31 +250,45 @@ pub(crate) struct Found {
     pub(crate) timed: usize,
     /// No city left untimed could have answered sooner.
     pub(crate) proven: bool,
+    /// Every city that answered, in the order they did: which, what
+    /// its tries came to, and the round it first answered in.
+    pub(crate) seen: Vec<(usize, Timed, u8)>,
 }
 
 /// The search. `start` is the city the first round spreads out from,
 /// and `before` are cities to time in that round too (where this
-/// computer was before). `time` is given cities' indexes and returns
-/// each one's delay in ms, or None for no answer; `say` is told each
-/// round, for the log. None if no city answered at all, or if the
-/// answers cannot be true.
-pub(crate) fn search(cities: &[City], start: usize, before: &[usize], time: &mut dyn FnMut(&[usize]) -> Vec<Option<Timed>>, say: &mut dyn FnMut(String)) -> Option<Found> {
+/// computer was before). `time` is given cities' indexes, and whether
+/// each is to be tried `ENOUGH` times whatever its first answer; it
+/// returns what each one's tries came to, or None for no answer. `say`
+/// is told each round, for the log. None if no city answered at all, or
+/// if the answers cannot be true.
+pub(crate) fn search(cities: &[City], start: usize, before: &[usize], time: &mut dyn FnMut(&[usize], bool) -> Vec<Option<Timed>>, say: &mut dyn FnMut(String)) -> Option<Found> {
     if cities.is_empty() {
         return None;
     }
-    let (mut asked, mut timed): (Vec<usize>, Vec<(usize, f64)>) = (Vec::new(), Vec::new());
+    let (mut asked, mut seen): (Vec<usize>, Vec<(usize, Timed, u8)>) = (Vec::new(), Vec::new());
+    let mut looked_again: Vec<usize> = Vec::new();
     let mut round = spread(cities, start, FIRST);
     for city in before.iter().take(FROM_BEFORE) {
         if *city < cities.len() && !round.contains(city) {
             round.push(*city);
         }
     }
-    let mut proven = false;
-    for number in 1.. {
-        let delays = time(&round);
-        let line: Vec<String> = round.iter().zip(&delays).map(|(c, t)| format!("{} {}", cities[*c].name, t.map_or("-".into(), |t| t.told()))).collect();
-        asked.extend(&round);
-        timed.extend(round.iter().zip(delays).filter_map(|(c, t)| Some((*c, t?.floor))));
+    let (mut proven, mut thorough) = (false, false);
+    for number in 1..=200u8 {
+        let answers = time(&round, thorough);
+        let line: Vec<String> = round.iter().zip(&answers).map(|(c, t)| format!("{} {}", cities[*c].name, t.map_or("-".into(), |t| t.told()))).collect();
+        for (c, answer) in round.iter().zip(answers) {
+            if !asked.contains(c) {
+                asked.push(*c);
+            }
+            let Some(answer) = answer else { continue };
+            match seen.iter_mut().find(|(s, _, _)| s == c) {
+                Some((_, so_far, _)) => *so_far = so_far.with(answer),
+                None => seen.push((*c, answer, number)),
+            }
+        }
+        let timed: Vec<(usize, f64)> = seen.iter().map(|(c, t, _)| (*c, t.floor)).collect();
         let Some(&(best, best_ms)) = timed.iter().min_by(|a, b| a.1.total_cmp(&b.1)) else {
             say(format!("round {number}: {}; nothing answered", line.join(", ")));
             return None;
@@ -291,18 +309,35 @@ pub(crate) fn search(cities: &[City], start: usize, before: &[usize], time: &mut
         // being where we are come first.
         let mut open: Vec<(f64, usize)> = (0..cities.len()).filter(|c| !asked.contains(c) && least_ms(cities, &timed, *c) < best_ms).map(|c| (misfit(cities, &timed, c), c)).collect();
         open.sort_by(|a, b| a.0.total_cmp(&b.0));
-        say(format!("round {number}: {}; soonest {} at {} ms; {} untimed could be sooner", line.join(", "), cities[best].name, tenths(best_ms), open.len()));
-        if open.is_empty() {
+        // A city that answered slowly on one try or two is not thereby
+        // out: one try in ten is far above what the path allows (the
+        // table at the top). Unless its distance rules it out, it is
+        // tried again, properly, once.
+        let again: Vec<usize> = seen.iter().filter(|(c, t, _)| *c != best && t.tries < ENOUGH && !looked_again.contains(c) && least_ms(cities, &timed, *c) < best_ms).map(|(c, _, _)| *c).collect();
+        say(format!(
+            "round {number}: {}; soonest {} at {} ms; {} untimed could be sooner{}",
+            line.join(", "),
+            cities[best].name,
+            tenths(best_ms),
+            open.len(),
+            if again.is_empty() { String::new() } else { format!(", and {} tried too few times to rule out are tried again", again.len()) }
+        ));
+        if open.is_empty() && again.is_empty() {
             proven = true;
             break;
+        }
+        if !again.is_empty() {
+            looked_again.extend(&again);
+            (round, thorough) = (again, true);
+            continue;
         }
         if asked.len() >= MOST {
             break;
         }
-        round = open.iter().take(PER_ROUND.min(MOST - asked.len())).map(|(_, c)| *c).collect();
+        (round, thorough) = (open.iter().take(PER_ROUND.min(MOST - asked.len())).map(|(_, c)| *c).collect(), false);
     }
-    let (city, ms) = *timed.iter().min_by(|a, b| a.1.total_cmp(&b.1))?;
-    Some(Found { city, ms, timed: asked.len(), proven })
+    let (city, ms) = seen.iter().map(|(c, t, _)| (*c, t.floor)).min_by(|a, b| a.1.total_cmp(&b.1))?;
+    Some(Found { city, ms, timed: asked.len(), proven, seen })
 }
 
 /// What a city's tries came to, in ms.
@@ -322,6 +357,12 @@ impl Timed {
         Some(Self { floor: *tries.first()?, middle: tries[tries.len() / 2], worst: *tries.last()?, tries: tries.len() as u32 })
     }
 
+    /// These tries and some more of the same city.
+    fn with(self, more: Self) -> Self {
+        let fuller = if more.tries > self.tries { more } else { self };
+        Self { floor: self.floor.min(more.floor), middle: fuller.middle, worst: self.worst.max(more.worst), tries: self.tries.saturating_add(more.tries) }
+    }
+
     /// For the log: "5.3 (8 tries, middle 7.0, worst 69.3)".
     fn told(&self) -> String {
         match self.tries {
@@ -333,8 +374,9 @@ impl Timed {
 
 /// Time one city: connections to its servers, turn about, for as long
 /// as it could still be the soonest (`soonest_us` is the quickest any
-/// city has answered, kept up to date by all of them).
-fn time_city(servers: &[Ipv4Addr], soonest_us: &std::sync::atomic::AtomicU32) -> Option<Timed> {
+/// city has answered, kept up to date by all of them), and `at_least`
+/// so many times whatever it answers.
+fn time_city(servers: &[Ipv4Addr], soonest_us: &std::sync::atomic::AtomicU32, at_least: u32) -> Option<Timed> {
     use std::sync::atomic::Ordering::Relaxed;
     let (mut tries, mut failed) = (Vec::new(), 0);
     for turn in 0..TRIES as usize {
@@ -352,7 +394,7 @@ fn time_city(servers: &[Ipv4Addr], soonest_us: &std::sync::atomic::AtomicU32) ->
         }
         let floor_us = (tries.iter().copied().fold(f64::MAX, f64::min) * 1000.0) as u32;
         let soonest = soonest_us.fetch_min(floor_us, Relaxed).min(floor_us);
-        if floor_us > soonest.saturating_mul(2).saturating_add(NEAR_ENOUGH_US) {
+        if tries.len() as u32 >= at_least && floor_us > soonest.saturating_mul(2).saturating_add(NEAR_ENOUGH_US) {
             break;
         }
     }
@@ -368,25 +410,36 @@ fn connect_once(address: Ipv4Addr) -> Option<f64> {
 }
 
 /// Time these cities, all at once.
-fn time(cities: &[City], which: &[usize], soonest_us: &std::sync::atomic::AtomicU32) -> Vec<Option<Timed>> {
+fn time(cities: &[City], which: &[usize], thorough: bool, soonest_us: &std::sync::atomic::AtomicU32) -> Vec<Option<Timed>> {
+    let at_least = if thorough { ENOUGH } else { 1 };
     std::thread::scope(|scope| {
-        let waiting: Vec<_> = which.iter().map(|c| scope.spawn(|| time_city(&cities[*c].servers, soonest_us))).collect();
+        let waiting: Vec<_> = which.iter().map(|c| scope.spawn(move || time_city(&cities[*c].servers, soonest_us, at_least))).collect();
         waiting.into_iter().map(|w| w.join().ok().flatten()).collect()
     })
 }
 
-/// Nord's number for the city that answers soonest from here, found
-/// from a list of its servers. `before`: Nord's numbers for cities this
-/// computer has been near. None if the list has no city that can be
-/// timed, none answered, or the answers cannot be true.
-pub(crate) fn find(servers: &[Pick], before: &[u64], say: &mut dyn FnMut(String)) -> Option<u64> {
+/// What a search found.
+pub(crate) struct Search {
+    /// Nord's number for the city that answered soonest, and in how
+    /// many ms.
+    pub(crate) city: u64,
+    pub(crate) ms: f64,
+    /// The whole of it, for the map and `smuga locate`.
+    pub(crate) record: Located,
+}
+
+/// The city that answers soonest from here, found from a list of Nord's
+/// servers. `before`: Nord's numbers for cities this computer has been
+/// near. None if the list has no city that can be timed, none
+/// answered, or the answers cannot be true.
+pub(crate) fn find(servers: &[Pick], before: &[u64], say: &mut dyn FnMut(String)) -> Option<Search> {
     let cities = cities(servers);
     let started = Instant::now();
     // Not a secret, only a different opening each time.
     let start = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos() as usize / 1000);
     let before: Vec<usize> = before.iter().filter_map(|id| cities.iter().position(|c| c.id == *id)).collect();
     let soonest_us = std::sync::atomic::AtomicU32::new(u32::MAX);
-    let found = search(&cities, start, &before, &mut |which| time(&cities, which, &soonest_us), say)?;
+    let found = search(&cities, start, &before, &mut |which, thorough| time(&cities, which, thorough, &soonest_us), say)?;
     say(format!(
         "{} at {} ms is the soonest of {} cities timed, out of {}, in {} ms{}",
         cities[found.city].name,
@@ -396,7 +449,63 @@ pub(crate) fn find(servers: &[Pick], before: &[u64], say: &mut dyn FnMut(String)
         started.elapsed().as_millis(),
         if found.proven { "; none of the rest could be sooner" } else { "; not all that could be sooner were timed" }
     ));
-    Some(cities[found.city].id)
+    Some(Search { city: cities[found.city].id, ms: found.ms, record: record(&cities, &found, crate::log::unix_now()) })
+}
+
+/// A search as it is kept and shown.
+fn record(cities: &[City], found: &Found, when: i64) -> Located {
+    let timed: Vec<TimedCity> = found
+        .seen
+        .iter()
+        .map(|(c, t, round)| TimedCity {
+            city: cities[*c].id,
+            lat: (cities[*c].at.0 * 100.0).round() as i16,
+            lon: (cities[*c].at.1 * 100.0).round() as i16,
+            tenths: (t.floor * 10.0).round() as u32,
+            tries: t.tries.min(255) as u8,
+            round: *round,
+        })
+        .collect();
+    let soonest = found.seen.iter().position(|(c, _, _)| *c == found.city).unwrap_or(0) as u16;
+    Located { when, timed, soonest, proven: found.proven, of: cities.len().min(u16::MAX as usize) as u16 }
+}
+
+// ---- The last search on each network, kept ----
+//
+// `data\secret\located`, a line a network, the most lately searched
+// first: the network's name (`position.rs`), a tab, the search as JSON.
+// Kept so that the map can show where this computer is taken to be
+// without timing anything again (owner, 2026-11-30: "we should persist
+// the assumed fast region"). Where it is: with the keys, for SYSTEM
+// alone. Delays to a dozen cities say where a computer is to within a
+// city; the tray is told only on asking, over the pipe.
+
+/// Networks whose last search is kept.
+const NETWORKS: usize = 12;
+
+fn kept_path() -> std::path::PathBuf {
+    crate::data_dir().join("secret").join("located")
+}
+
+fn kept_in(text: &str, network: &str) -> Option<Located> {
+    let json = text.lines().find_map(|line| line.split_once('\t').filter(|(name, _)| *name == network).map(|(_, json)| json))?;
+    serde_json::from_str::<Located>(json).ok()?.checked()
+}
+
+fn with_kept(text: &str, network: &str, record: &Located) -> String {
+    let mut lines = vec![format!("{network}\t{}", serde_json::to_string(record).unwrap_or_default())];
+    lines.extend(text.lines().filter(|line| line.split_once('\t').is_some_and(|(name, _)| name != network)).take(NETWORKS - 1).map(str::to_owned));
+    lines.join("\n") + "\n"
+}
+
+/// The last search made on this network, if one is kept.
+pub(crate) fn kept(network: &str) -> Option<Located> {
+    kept_in(&std::fs::read_to_string(kept_path()).unwrap_or_default(), network)
+}
+
+pub(crate) fn keep(network: &str, record: &Located) {
+    let text = std::fs::read_to_string(kept_path()).unwrap_or_default();
+    let _ = std::fs::write(kept_path(), with_kept(&text, network, record));
 }
 
 #[cfg(test)]
@@ -436,11 +545,16 @@ mod tests {
     /// Delays from `here` as a real network gives them: never less than
     /// light allows, usually nearly twice that and a little besides,
     /// and `slow` times worse to every seventh city.
-    fn delays<'a>(cities: &'a [City], here: (f64, f64), slow: f64, timed: &'a std::cell::Cell<usize>) -> impl FnMut(&[usize]) -> Vec<Option<Timed>> + 'a {
-        move |which| {
+    fn delays<'a>(cities: &'a [City], here: (f64, f64), slow: f64, timed: &'a std::cell::Cell<usize>) -> impl FnMut(&[usize], bool) -> Vec<Option<Timed>> + 'a {
+        move |which, _| {
             timed.set(timed.get() + which.len());
-            which.iter().map(|c| once((km(here, cities[*c].at) / KM_PER_MS * 1.8 + 2.0) * if c % 7 == 3 { slow } else { 1.0 })).collect()
+            which.iter().map(|c| well((km(here, cities[*c].at) / KM_PER_MS * 1.8 + 2.0) * if c % 7 == 3 { slow } else { 1.0 })).collect()
         }
+    }
+
+    /// A city that answered in so many ms, every one of eight tries.
+    fn well(ms: f64) -> Option<Timed> {
+        Timed::of(vec![ms; 8])
     }
 
     /// A city that answered once, in so many ms.
@@ -456,7 +570,7 @@ mod tests {
         assert_eq!(once(251.84).unwrap().told(), "251.8 (1 try)");
         assert!(Timed::of(Vec::new()).is_none());
         // No servers: nothing to time, and no waiting.
-        assert!(time_city(&[], &std::sync::atomic::AtomicU32::new(u32::MAX)).is_none());
+        assert!(time_city(&[], &std::sync::atomic::AtomicU32::new(u32::MAX), 1).is_none());
     }
 
     #[test]
@@ -470,7 +584,7 @@ mod tests {
                 let found = search(&cities, start, &[], &mut delays(&cities, here, slow, &timed), &mut |_| {}).unwrap();
                 // What timing every city would have found.
                 let all: Vec<usize> = (0..cities.len()).collect();
-                let every = delays(&cities, here, slow, &std::cell::Cell::new(0))(&all);
+                let every = delays(&cities, here, slow, &std::cell::Cell::new(0))(&all, false);
                 let soonest = (0..cities.len()).min_by(|a, b| every[*a].unwrap().floor.total_cmp(&every[*b].unwrap().floor)).unwrap();
                 assert_eq!(found.city, soonest, "from {here:?}, slow x{slow}");
                 assert!(found.proven && found.timed == timed.get() && found.timed < cities.len(), "from {here:?}: {} timed", found.timed);
@@ -502,15 +616,74 @@ mod tests {
     fn a_search_that_runs_out_says_it_is_not_proven() {
         // Every path so slow that the bounds rule nothing out.
         let cities = world(96);
-        let found = search(&cities, 0, &[], &mut |which| which.iter().map(|c| once(900.0 - *c as f64)).collect(), &mut |_| {}).unwrap();
+        let found = search(&cities, 0, &[], &mut |which, _| which.iter().map(|c| well(900.0 - *c as f64)).collect(), &mut |_| {}).unwrap();
         assert!(!found.proven && found.timed == MOST);
         // Nothing answers; no cities.
-        assert!(search(&cities, 0, &[], &mut |which| vec![None; which.len()], &mut |_| {}).is_none());
-        assert!(search(&[], 0, &[], &mut |_| Vec::new(), &mut |_| {}).is_none());
+        assert!(search(&cities, 0, &[], &mut |which, _| vec![None; which.len()], &mut |_| {}).is_none());
+        assert!(search(&[], 0, &[], &mut |_, _| Vec::new(), &mut |_| {}).is_none());
         // One city, and it answers.
         let one = world(1);
-        let found = search(&one, 5, &[9], &mut |_| vec![once(7.0)], &mut |_| {}).unwrap();
+        let found = search(&one, 5, &[9], &mut |_, _| vec![once(7.0)], &mut |_| {}).unwrap();
         assert!(found.proven && found.timed == 1 && found.city == 0);
+    }
+
+    #[test]
+    fn one_slow_answer_does_not_count_the_nearest_city_out() {
+        // The nearest city's first try is one of the bad ones: 60 ms
+        // where the path allows 5. Tried once and left at that, it
+        // would lose to its neighbour.
+        let cities = world(96);
+        let here = (51.5, -0.1);
+        let all: Vec<usize> = (0..cities.len()).collect();
+        let real: Vec<f64> = all.iter().map(|c| km(here, cities[*c].at) / KM_PER_MS * 1.8 + 2.0).collect();
+        let nearest = (0..cities.len()).min_by(|a, b| real[*a].total_cmp(&real[*b])).unwrap();
+        let mut said = Vec::new();
+        let found = search(
+            &cities,
+            0,
+            &[],
+            &mut |which, thorough| which.iter().map(|c| if *c == nearest && !thorough { once(real[*c] + 55.0) } else { well(real[*c]) }).collect(),
+            &mut |line| said.push(line),
+        )
+        .unwrap();
+        assert_eq!(found.city, nearest, "{said:#?}");
+        assert!(found.proven && said.iter().any(|line| line.contains("tried again")));
+        // What is kept of it: its floor after both looks, and all its tries.
+        let (_, timed, _) = found.seen.iter().find(|(c, _, _)| *c == nearest).unwrap();
+        assert_eq!((timed.floor, timed.tries), (real[nearest], 9));
+        // A city that never answers a second look is not asked for ever.
+        let found = search(&cities, 0, &[], &mut |which, thorough| which.iter().map(|c| if thorough { None } else { once(real[*c]) }).collect(), &mut |_| {}).unwrap();
+        assert_eq!(found.city, nearest);
+    }
+
+    #[test]
+    fn a_search_is_kept_for_its_network_and_read_back_checked() {
+        let cities = world(30);
+        let found = search(&cities, 0, &[], &mut delays(&cities, (10.0, 20.0), 1.0, &std::cell::Cell::new(0)), &mut |_| {}).unwrap();
+        let made = record(&cities, &found, 1_800_000_000);
+        assert_eq!(made.timed.len(), found.seen.len());
+        assert_eq!(made.timed[made.soonest as usize].city, cities[found.city].id);
+        assert!(made.proven && made.of == 30 && made.timed.iter().all(|t| t.round >= 1 && t.tries == 8));
+        let text = with_kept("", "aaaa", &made);
+        assert_eq!(kept_in(&text, "aaaa"), Some(made.clone()));
+        assert_eq!(kept_in(&text, "bbbb"), None);
+        // Another network's goes first; the same network's takes its own place.
+        let text = with_kept(&text, "", &made);
+        let text = with_kept(&text, "aaaa", &made);
+        assert_eq!(text.lines().count(), 2);
+        assert!(text.starts_with("aaaa\t") && kept_in(&text, "").is_some());
+        let mut text = text;
+        for n in 0..20 {
+            text = with_kept(&text, &format!("net{n}"), &made);
+        }
+        assert_eq!(text.lines().count(), NETWORKS);
+        // Damaged on disk: nothing, or what can be shown safely.
+        assert_eq!(kept_in("aaaa\tnot json\n", "aaaa"), None);
+        assert_eq!(kept_in("aaaa\t{\"when\":1,\"timed\":[],\"soonest\":0,\"proven\":true,\"of\":3}\n", "aaaa"), None);
+        let wild = "aaaa\t{\"when\":1,\"timed\":[{\"city\":5,\"lat\":32000,\"lon\":-32000,\"tenths\":4000000000,\"tries\":1,\"round\":1}],\"soonest\":0,\"proven\":false,\"of\":3}\n";
+        let read = kept_in(wild, "aaaa").unwrap();
+        assert_eq!((read.timed[0].lat, read.timed[0].lon, read.timed[0].tenths), (9000, -18000, 100_000));
+        assert_eq!(kept_in(&wild.replace("\"soonest\":0", "\"soonest\":1"), "aaaa"), None);
     }
 
     #[test]
@@ -518,7 +691,7 @@ mod tests {
         // Something on the network answers for every server, at once.
         let cities = world(96);
         let mut said = Vec::new();
-        assert!(search(&cities, 0, &[], &mut |which| vec![once(1.5); which.len()], &mut |line| said.push(line)).is_none());
+        assert!(search(&cities, 0, &[], &mut |which, _| vec![once(1.5); which.len()], &mut |line| said.push(line)).is_none());
         assert!(said.len() == 1 && said[0].contains("cannot both be true"), "{said:?}");
         // The real thing, from anywhere, is never taken for that.
         for here in [(37.8, -122.4), (-54.8, -68.3), (0.0, -30.0), (89.0, 0.0)] {
@@ -533,7 +706,7 @@ mod tests {
         let cities = world(96);
         let here = (51.5, -0.1);
         let all: Vec<usize> = (0..cities.len()).collect();
-        let every = delays(&cities, here, 1.0, &std::cell::Cell::new(0))(&all);
+        let every = delays(&cities, here, 1.0, &std::cell::Cell::new(0))(&all, false);
         let soonest = (0..cities.len()).min_by(|a, b| every[*a].unwrap().floor.total_cmp(&every[*b].unwrap().floor)).unwrap();
         let (cold, warm) = (std::cell::Cell::new(0), std::cell::Cell::new(0));
         let without = search(&cities, 0, &[], &mut delays(&cities, here, 1.0, &cold), &mut |_| {}).unwrap();
@@ -617,7 +790,7 @@ mod tests {
     fn live_how_many_tries_find_the_floor() {
         let servers = nords_list();
         let cities = cities(&servers);
-        let near = find(&servers, &[], &mut |_| {}).unwrap();
+        let near = find(&servers, &[], &mut |_| {}).unwrap().city;
         let near = cities.iter().position(|c| c.id == near).unwrap();
         let mut chosen: Vec<usize> = (0..cities.len()).collect();
         chosen.sort_by(|a, b| km(cities[near].at, cities[*a].at).total_cmp(&km(cities[near].at, cities[*b].at)));
@@ -679,7 +852,7 @@ mod tests {
     fn live_the_near_city_is_found_by_timing() {
         let servers = nords_list();
         println!("{} servers, {} cities that can be timed", servers.len(), cities(&servers).len());
-        let found = find(&servers, &[], &mut |line| println!("{line}")).unwrap();
+        let found = find(&servers, &[], &mut |line| println!("{line}")).unwrap().city;
         let nord = crate::net::fetch_server(&crate::net::Target::Fastest).unwrap();
         println!("Nord recommends {} (city {}); timing found city {found}: {}", nord.place, nord.city_id, if nord.city_id == found { "the same" } else { "another" });
     }

@@ -164,6 +164,20 @@ pub(crate) fn far_above(usual: u32, now: u32) -> bool {
     now > usual.saturating_mul(2).saturating_add(40)
 }
 
+/// Timing found this city for the network, answering in `floor_ms`
+/// (`locate.rs`). That becomes the network's usual delay, and so the
+/// first delay measured through the tunnel is held against it: the
+/// tunnel cannot be lied to as a bare connection can, and a delay
+/// through it far above what timing claimed drops the line again
+/// (`judge`), as a move would.
+pub(crate) fn found(network: &str, city: u64, floor_ms: u32) {
+    if city == 0 {
+        return;
+    }
+    let text = std::fs::read_to_string(path()).unwrap_or_default();
+    let _ = std::fs::write(path(), with(&text, network, Place { city, usual_ms: Some(floor_ms.max(1)) }, crate::log::unix_now()));
+}
+
 /// What a delay to the network's own city led to.
 #[derive(Debug, PartialEq)]
 pub(crate) enum Delay {

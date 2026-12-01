@@ -182,6 +182,8 @@ fn new_shared() -> Arc<Mutex<Shared>> {
         // that saw the earlier service's messages.
         step: None,
         stats: None,
+        located: None,
+        locates: 0,
         version: 1,
         notices: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0),
         last_notice: None,
@@ -216,6 +218,7 @@ fn answer(request: Request, who: pipe::Caller, shared: &Mutex<Shared>, commands:
         }
         Request::Disconnect => send(Command::Disconnect),
         Request::Probe => send(Command::Probe),
+        Request::Locate { how } => send(Command::Locate(how)),
         Request::Recover { on } => send(Command::Recover(on)),
         Request::KillSwitch { on } => {
             if who.elevated {
@@ -280,6 +283,8 @@ fn status_of(s: &Shared) -> Status {
         service_version: option_env!("SMUGA_COMMIT").unwrap_or("unknown").to_owned(),
         step: s.step.clone(),
         stats: s.stats.clone(),
+        located: s.located.clone(),
+        locates: s.locates,
     }
 }
 

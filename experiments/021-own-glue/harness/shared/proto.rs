@@ -57,6 +57,76 @@ pub(crate) enum Request {
     /// Someone is looking at the figures: measure the tunnel's round trip
     /// now. The service does so at most every two seconds, whoever asks.
     Probe,
+    /// Say which of Nord's cities answers soonest from this network, as
+    /// found by timing them (`service/src/locate.rs`). What comes of it
+    /// shows in later statuses, as `located`. The caller names no
+    /// address: the service times servers from its own copy of Nord's
+    /// list, and at most every twenty seconds, whoever asks.
+    Locate { how: Seek },
+}
+
+/// How far a `Locate` goes.
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+pub(crate) enum Seek {
+    /// Show what is kept for this network. Nothing is timed unless
+    /// there is nothing kept and the owner has set `find_city=timing`:
+    /// for a window that is merely opened.
+    Kept,
+    /// Time the cities if nothing is kept for this network: for
+    /// someone who asked.
+    IfNone,
+    /// Time them now, whatever is kept.
+    Anew,
+}
+
+/// One search for the near city: what the map and `smuga locate` show.
+/// Numbers only. A place is Nord's number for a city and where the
+/// list puts it; what crosses the pipe names no server.
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub(crate) struct Located {
+    /// When, in seconds since 1970.
+    pub(crate) when: i64,
+    /// The cities timed, in the order they were.
+    pub(crate) timed: Vec<TimedCity>,
+    /// Which of them answered soonest: its place in `timed`.
+    pub(crate) soonest: u16,
+    /// No city left untimed could have answered sooner.
+    pub(crate) proven: bool,
+    /// How many cities there were to time.
+    pub(crate) of: u16,
+}
+
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub(crate) struct TimedCity {
+    /// Nord's number for the city.
+    pub(crate) city: u64,
+    /// Latitude and longitude, in hundredths of a degree.
+    pub(crate) lat: i16,
+    pub(crate) lon: i16,
+    /// Its quickest answer, in tenths of a millisecond.
+    pub(crate) tenths: u32,
+    /// How many times it was tried.
+    pub(crate) tries: u8,
+    /// The round of the search it was first timed in, from 1.
+    pub(crate) round: u8,
+}
+
+/// The most cities one search times, and so the most a `Located` holds.
+pub(crate) const MOST_TIMED: usize = 40;
+
+impl Located {
+    /// As it came off the pipe or the disk, made safe to draw and to
+    /// print: no more cities than a search can time, places on the
+    /// globe, and `soonest` one of them. None if nothing is left.
+    pub(crate) fn checked(mut self) -> Option<Self> {
+        self.timed.truncate(MOST_TIMED);
+        for t in &mut self.timed {
+            t.lat = t.lat.clamp(-9000, 9000);
+            t.lon = t.lon.clamp(-18000, 18000);
+            t.tenths = t.tenths.min(100_000);
+        }
+        (usize::from(self.soonest) < self.timed.len()).then_some(self)
+    }
 }
 
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
@@ -130,6 +200,13 @@ pub(crate) struct Status {
     /// While a tunnel is up.
     #[serde(default)]
     pub(crate) stats: Option<Stats>,
+    /// The search for the near city last made or shown, if any.
+    #[serde(default)]
+    pub(crate) located: Option<Located>,
+    /// Goes up each time a `Locate` has been dealt with, whatever came
+    /// of it: how the one who asked knows to look.
+    #[serde(default)]
+    pub(crate) locates: u64,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

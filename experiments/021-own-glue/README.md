@@ -3882,3 +3882,125 @@ network a resolver could pass on is Nord's exit, not ours.
 
 Tests: service 50, set-up 4, command line 7, tray 8. Service
 1,116,672 bytes, set-up 276,992 (one new import, `RegDeleteTreeW`).
+
+## The search on the map, `smuga locate`, and what a search gives away (2026-11-30)
+
+The owner asked for the search to be seen on the map, kept, askable
+from the command line, and asked whether a candidate could be cut too
+soon and what running it on an untrusted network costs.
+
+### A candidate could be cut too soon, and now cannot that way
+
+Yes, in the version before this. A city stopped being tried once its
+quickest answer was far above the soonest city's. One try in ten is
+far above what the path allows (the table two sections up), so the
+nearest city, unlucky on its first try, was left with one bad number
+and lost to its neighbour. Ruling a city out by distance is sound
+whatever the tries do; ruling it out by its own answer needs enough
+tries. So now: a city not ruled out by distance, that has had fewer
+than four tries, is tried again once, properly, before the search
+ends (`ENOUGH`; test
+`one_slow_answer_does_not_count_the_nearest_city_out`).
+
+More cities: how many are timed is not a number chosen. It is every
+city that could still be sooner, up to 40. More tries: eight for a
+city in the running is where the measured curve flattens; twelve
+would take the nine-in-ten miss from 2.3 ms to 1.8.
+
+What still can go wrong, and how:
+
+- **A server that is not where the list says**, and is not marked
+  virtual. Its circle is drawn about the wrong place, and cities could
+  be ruled out by it wrongly. Two delays that cannot both be true end
+  the search; a server misplaced by less than that would not be
+  caught.
+- **Someone on the path slowing the answers of the near cities.**
+  Nothing is forged, so nothing looks wrong: a farther city is found.
+  See the next section.
+- Two cities within a ms or two of each other: either may win, and
+  either is as good.
+
+### What it costs on a network that is not trusted
+
+What the network sees of a search: connections opened and closed, with
+nothing sent, to port 443 of ten to sixteen addresses, all of them in
+ranges known to be Nord's, in under two seconds. That is plainly
+somebody measuring a VPN provider's servers.
+
+| | Seen by the network | Can the network steer it? |
+|---|---|---|
+| A kept server (the usual case on a known network) | WireGuard to one Nord address | No |
+| Asking Nord's API | The name `api.nordvpn.com` in a TLS greeting to an address of Cloudflare's, then WireGuard to one Nord address | No: the reply is signed for by Nord's certificate authority. It can be stopped |
+| Timing | No name. A dozen Nord addresses touched, then WireGuard to one | **Yes** |
+
+- **Neither hides that a VPN is in use.** The tunnel itself is
+  WireGuard to a Nord address, recognisable by its packets' form.
+  Where that must not be seen, nothing here helps: it needs another
+  kind of tunnel (decision on travel mode, `docs/dev/design/travel-mode.md`).
+- Against a watcher of names (a filter, a resolver's log, a TLS
+  inspector), timing is quieter. Against a watcher of addresses, it
+  is louder than the API by a dozen addresses.
+- **Timing can be steered.** Whoever carries the packets can make the
+  near cities answer late and so have a city of their choosing found.
+  They cannot make a city answer sooner than it does without answering
+  in its place, and the tunnel then shows the lie: the delay through
+  it, which cannot be forged, is held against what timing claimed
+  (`position::found`; far above it, the network's city is dropped and
+  the tray says so). Slowing honest answers leaves no such trace. What
+  it gets them is the choice of which Nord city the traffic leaves
+  from, not the traffic: the tunnel comes up only with the holder of
+  that server's key. The tray shows the city.
+- So on a network that may be hostile, the quiet and unsteerable way
+  is a kept server, or asking Nord; timing is for a network that is
+  merely not to be shown Nord's name.
+
+**Inside and outside the tunnel.** A search is made only while
+disconnected. Through the tunnel every city would be timed from
+Nord's server, which says where the server is. Timing from outside
+while a tunnel is up would mean sending past the tunnel on purpose;
+it is not done. While connected, what is kept for the network is
+shown.
+
+### What was built
+
+- **Kept.** The last search on each network, in
+  `data\secret\located` (SYSTEM's alone, a line a network, twelve
+  networks): every city timed, where the list puts it, its quickest
+  answer, its tries. Delays to a dozen cities say where a computer is
+  to within a city.
+- **Asked for over the pipe**: a new request, `Locate`, in three
+  strengths. The asker names nothing to time. What comes back, in the
+  status, is numbers: Nord's number for each city, its place, its
+  delay. The longest status there can be is 6,045 bytes of the 8,192 a
+  client reads (tested). At most one search every twenty seconds,
+  whoever asks. **This is new across the boundary**: a program run by
+  the signed-in user can now learn those delays, where before they
+  were in the administrators' log only.
+- **`smuga locate`**: what is kept for this network, or a search now
+  if nothing is; `--again` for a search whatever is kept. Prints the
+  verdict and every city timed, soonest first, with its tries and how
+  far its delay allows it to be.
+- **The map**: each city timed in the colour of its delay (under 10
+  ms, under 30, under 100, more), and a circle about each near one:
+  this computer is inside every circle. The soonest city's is thick.
+  Circles wider than 6000 km are left out. The bar says the nearest
+  city and how near that puts us; over a timed city, its delay and
+  tries. **F5** has the cities timed.
+- **Opening the map** asks the service what it has for this network.
+  It times nothing for a window merely opened, unless the owner has
+  set `find_city=timing` and nothing is kept. This is the answer to
+  "upon opening the map should we run the locate": only where timing
+  was already chosen. Otherwise opening a window on a hotel's network
+  would touch a dozen of Nord's addresses unasked.
+- Not built: playing the rounds back one by one (a search is over in a
+  second; what is shown is how it ended), and shading the region
+  inside all circles.
+
+The pictures the tests draw (`a_search_is_drawn_on_the_map`, with
+`SMUGA_MAP_PICTURES` naming a folder) were looked at: the first had
+the bar's text running off the edge, and it was shortened.
+
+Tests: service 53, set-up 4, command line 8, tray 10. Service
+1,135,616 bytes, tray 506,880, command line 317,952 (one new import,
+the clock). **Nothing of this has been run against a service**: the
+one installed is older and does not know the request.

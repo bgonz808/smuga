@@ -56,6 +56,7 @@ kernel32.dll!GetStartupInfoW
 kernel32.dll!GetStdHandle
 kernel32.dll!GetStringTypeW
 kernel32.dll!GetSystemTimeAsFileTime
+kernel32.dll!GetSystemTimePreciseAsFileTime
 kernel32.dll!HeapAlloc
 kernel32.dll!HeapFree
 kernel32.dll!HeapReAlloc

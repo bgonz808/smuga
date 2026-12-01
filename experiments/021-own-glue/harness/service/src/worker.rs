@@ -33,6 +33,8 @@ pub(crate) enum Command {
     Recover(bool),
     /// Measure the tunnel's round trip now (someone has the menu open).
     Probe,
+    /// Show, or find by timing, the city nearest this network.
+    Locate(crate::proto::Seek),
     /// Nothing to do in itself: something happened that the worker
     /// should look at now (news from the tunnel, a change of network).
     Wake,
@@ -55,6 +57,10 @@ pub(crate) struct Shared {
     pub(crate) last_notice: Option<(u64, String)>,
     pub(crate) step: Option<String>,
     pub(crate) stats: Option<crate::proto::Stats>,
+    /// The search for the near city last made or shown.
+    pub(crate) located: Option<crate::proto::Located>,
+    /// How many `Locate` requests have been dealt with.
+    pub(crate) locates: u64,
     /// Goes up with every change; watchers wait on `CHANGED` for it.
     pub(crate) version: u64,
 }
@@ -266,6 +272,8 @@ const REMEMBERED_HANDSHAKE: Duration = Duration::from_secs(10);
 /// How many kept servers are tried, one after another, before Nord is
 /// asked (owner, 2026-11-30; it was one).
 const KEPT_TRIES: usize = 3;
+/// The cities are timed on request at most this often, whoever asks.
+const LOCATE_EVERY: Duration = Duration::from_secs(20);
 
 /// How long a server may stay silent before recovery moves on.
 const RECOVER_AFTER: Duration = Duration::from_secs(30);
@@ -772,6 +780,8 @@ struct Worker {
     /// Kept servers tried, and not answering, since a person last asked
     /// or a connection last came up.
     kept_tried: Vec<Ipv4Addr>,
+    /// When the cities were last timed because someone asked.
+    located_at: Option<Instant>,
     driver_go_ahead: bool,
     rules: Guard,
     routes: Guard,
@@ -792,6 +802,7 @@ pub(crate) fn run(commands: mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>)
         driver_question: None,
         silent: Vec::new(),
         kept_tried: Vec::new(),
+        located_at: None,
         driver_go_ahead: false,
         rules: Guard::new("kill-switch"),
         routes: Guard::new("route"),
@@ -1036,6 +1047,10 @@ impl Worker {
                     s.ping = net::tunnel_ping_within(1000);
                 }
                 return After::Skip;
+            }
+            Command::Locate(how) => {
+                self.locate(how);
+                update(&self.shared, &|s| s.locates += 1);
             }
             Command::Wake => {}
             Command::Quit => {
@@ -1284,6 +1299,11 @@ impl Worker {
         // and kept while it lasts.
         let network = if switching { crate::position::network() } else { crate::position::note_network() };
         let home = crate::position::of(&network);
+        if !switching {
+            // What the map shows is this network's.
+            let kept = crate::locate::kept(&network);
+            update(&self.shared, &|s| s.located = kept.clone());
+        }
         let fastest = matches!(target, net::Target::Fastest);
         let placed = !fastest || home.is_some();
         let kept: Vec<(net::Pick, i64)> = match switching {
@@ -1369,10 +1389,9 @@ impl Worker {
             return None;
         };
         let city = city.or_else(|| {
-            let found = crate::locate::find(&servers, &crate::position::cities_known(), &mut |line| log::event("locate", &format!("conn={conn} {line}")));
-            match found {
-                Some(city) => crate::position::set(network, city),
-                None => log::event("locate", &format!("conn={conn} no city could be timed: asking Nord")),
+            let found = self.time_cities(conn, network, &servers);
+            if found.is_none() {
+                log::event("locate", &format!("conn={conn} no city could be timed: asking Nord"));
             }
             found
         })?;
@@ -1382,6 +1401,62 @@ impl Worker {
             None => log::event("locate", &format!("conn={conn} the copy of Nord's list has no untried server in the city found by timing (id {city}): asking Nord")),
         }
         pick
+    }
+
+    /// Time Nord's cities from here, now. What is found becomes the
+    /// network's city, is kept (`locate.rs`), and is what the status
+    /// shows. Nord's number for the city, or None.
+    fn time_cities(&self, conn: u32, network: &str, servers: &[net::Pick]) -> Option<u64> {
+        let found = crate::locate::find(servers, &crate::position::cities_known(), &mut |line| log::event("locate", &format!("conn={conn} {line}")))?;
+        crate::position::found(network, found.city, found.ms.ceil() as u32);
+        crate::locate::keep(network, &found.record);
+        update(&self.shared, &|s| s.located = Some(found.record.clone()));
+        Some(found.city)
+    }
+
+    /// Someone asked which city is near (the map, on opening; `smuga
+    /// locate`). What is kept for this network is shown; the cities are
+    /// timed only as far as `how` allows, and never through a tunnel:
+    /// from inside one, every city is timed from Nord's server and not
+    /// from here.
+    fn locate(&mut self, how: crate::proto::Seek) {
+        use crate::proto::Seek;
+        let tunnel = self.session.is_some();
+        // A connection keeps the network it was started on.
+        let network = if tunnel { crate::position::network() } else { crate::position::note_network() };
+        let kept = crate::locate::kept(&network);
+        update(&self.shared, &|s| s.located = kept.clone());
+        let wanted = match how {
+            Seek::Kept => kept.is_none() && net::setting("find_city").as_deref() == Some("timing"),
+            Seek::IfNone => kept.is_none(),
+            Seek::Anew => true,
+        };
+        // Only the one who asked outright is told why not.
+        let decline = |why: &str| {
+            if how != Seek::Kept {
+                let why = why.to_owned();
+                update(&self.shared, &|s| s.notice = Some(why.clone()));
+            }
+        };
+        if !wanted {
+            return;
+        }
+        if tunnel {
+            return decline("The cities can be timed from here only while disconnected: through the VPN they would be timed from Nord's server.");
+        }
+        if self.located_at.is_some_and(|at| at.elapsed() < LOCATE_EVERY) {
+            return decline("The cities were timed a moment ago; what was found is shown.");
+        }
+        let Some((_, servers)) = crate::store::whole() else {
+            return decline("There is no copy of Nord's server list yet to time cities from. It is fetched after the first connection.");
+        };
+        self.located_at = Some(Instant::now());
+        // Not a connection: no number of its own.
+        let conn = 0;
+        log::event("locate", &format!("conn={conn} asked to time Nord's cities from this network ({how:?})"));
+        if self.time_cities(conn, &network, &servers).is_none() {
+            decline("Timing found no city from this network: either nothing answered, or something on the network answered in the servers' place. The log has the detail.");
+        }
     }
 
     #[allow(clippy::too_many_arguments)]

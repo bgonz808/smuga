@@ -10,7 +10,12 @@
 //!   smuga connect [fastest | COUNTRY [CITY]] [--refresh] [--no-wait]
 //!   smuga disconnect
 //!   smuga countries [TEXT]
+//!   smuga locate [--again]
 //!
+//! `locate` says which of Nord's cities answers soonest from this
+//! network, as the service found by timing them: what is kept for the
+//! network, or, if nothing is, a search made now. `--again` makes one
+//! now whatever is kept. The service times only while disconnected.
 //! COUNTRY is a name, the start of one, or its two-letter code.
 //! `--refresh` asks Nord for a server now instead of using a kept one.
 //! Leaves 0 when what was asked for happened, 1 when it did not, 2 for
@@ -34,9 +39,11 @@ mod proto;
 
 use std::time::{Duration, Instant};
 
-use proto::{Phase, Request, Response, Status, Target};
+use proto::{Located, Phase, Request, Response, Seek, Status, Target};
 
-const USAGE: &str = "usage: smuga status | connect [fastest | COUNTRY [CITY]] [--refresh] [--no-wait] | disconnect | countries [TEXT]";
+const USAGE: &str = "usage: smuga status | connect [fastest | COUNTRY [CITY]] [--refresh] [--no-wait] | disconnect | countries [TEXT] | locate [--again]";
+/// How long `locate` waits for the service to have dealt with it.
+const LOCATE_WAIT: Duration = Duration::from_secs(25);
 /// How long `connect` watches before giving the prompt back.
 const WAIT: Duration = Duration::from_secs(90);
 
@@ -90,6 +97,41 @@ fn show(status: &Status) {
     }
 }
 
+/// A search for the near city, in lines: the verdict, then each city
+/// timed, soonest first. `now` in seconds since 1970.
+fn told(located: &Located, countries: &[net::Country], now: i64) -> Vec<String> {
+    let name = |id: u64| {
+        countries
+            .iter()
+            .find_map(|country| country.cities.iter().find(|city| city.id == id).map(|city| format!("{}, {}", country.name, city.shown())))
+            .unwrap_or_else(|| format!("city {id}"))
+    };
+    let ms = |tenths: u32| format!("{}.{}", tenths / 10, tenths % 10);
+    let ago = match (now - located.when).max(0) {
+        s if s < 120 => "just now".to_owned(),
+        s if s < 7200 => format!("{} minutes ago", s / 60),
+        s if s < 172_800 => format!("{} hours ago", s / 3600),
+        s => format!("{} days ago", s / 86_400),
+    };
+    let soonest = &located.timed[usize::from(located.soonest)];
+    let mut lines = vec![format!(
+        "Nearest by timing, from this network, {ago}: {}, {} ms. {} of {} cities timed{}.",
+        name(soonest.city),
+        ms(soonest.tenths),
+        located.timed.len(),
+        located.of,
+        if located.proven { "; none of the rest could be nearer" } else { "; not all that could be nearer were timed" }
+    )];
+    let mut timed: Vec<&proto::TimedCity> = located.timed.iter().collect();
+    timed.sort_by_key(|t| t.tenths);
+    lines.push("      ms  tries  within km  round".to_owned());
+    for t in timed {
+        // A delay is a hundred km for each ms, at most.
+        lines.push(format!("{:>8}  {:>5}  {:>9}  {:>5}  {}", ms(t.tenths), t.tries, u64::from(t.tenths) * 10, t.round, name(t.city)));
+    }
+    lines
+}
+
 fn ask(request: &Request) -> Result<Response, String> {
     link::request(request).map_err(|e| format!("the service did not answer: {e:#}"))
 }
@@ -128,7 +170,7 @@ fn watch_connect() -> i32 {
 
 fn run(arguments: &[String]) -> Result<i32, String> {
     let (flags, words): (Vec<&String>, Vec<&String>) = arguments.iter().skip(1).partition(|a| a.starts_with("--"));
-    if let Some(unknown) = flags.iter().find(|f| !["--refresh", "--no-wait"].contains(&f.as_str())) {
+    if let Some(unknown) = flags.iter().find(|f| !["--refresh", "--no-wait", "--again"].contains(&f.as_str())) {
         return Err(format!("{unknown} is not an option. {USAGE}"));
     }
     let has = |flag: &str| flags.iter().any(|f| *f == flag);
@@ -151,6 +193,39 @@ fn run(arguments: &[String]) -> Result<i32, String> {
                 println!("{}  {}: {}", country.code, country.name, country.cities.iter().map(|c| c.shown()).collect::<Vec<_>>().join(", "));
             }
             Ok(0)
+        }
+        Some("locate") => {
+            let before = status()?;
+            let how = if has("--again") { Seek::Anew } else { Seek::IfNone };
+            if let Response::Refused(why) = ask(&Request::Locate { how })? {
+                return Err(format!("refused: {why}"));
+            }
+            // The service counts each one it has dealt with.
+            let started = Instant::now();
+            let after = loop {
+                std::thread::sleep(Duration::from_millis(250));
+                match status() {
+                    Ok(now) if now.locates != before.locates => break now,
+                    _ if started.elapsed() > LOCATE_WAIT => return Err("the service has not answered yet; `smuga locate` again shows what it finds".into()),
+                    _ => {}
+                }
+            };
+            if let Some((_, note)) = after.notice.as_ref().filter(|n| Some(n.0) != before.notice.as_ref().map(|b| b.0)) {
+                println!("note: {note}");
+            }
+            match after.located.and_then(Located::checked) {
+                Some(located) => {
+                    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+                    for line in told(&located, &net::stored().0, now) {
+                        println!("{line}");
+                    }
+                    Ok(0)
+                }
+                None => {
+                    println!("nothing is known for this network");
+                    Ok(1)
+                }
+            }
         }
         Some("connect") => {
             let (target, label) = place(&words, &net::stored().0)?;
@@ -185,6 +260,23 @@ mod tests {
 
     fn words(text: &str) -> Vec<String> {
         text.split_whitespace().map(str::to_owned).collect()
+    }
+
+    #[test]
+    fn a_search_is_told_soonest_first() {
+        let list = net::stored().0;
+        let us = list.iter().find(|c| c.code == "US").unwrap();
+        let city = |name: &str| us.cities.iter().find(|c| c.name == name).unwrap().id;
+        let timed = |city, tenths, tries, round| proto::TimedCity { city, lat: 0, lon: 0, tenths, tries, round };
+        let located = Located { when: 1000, timed: vec![timed(city("Dallas"), 463, 1, 1), timed(city("San Francisco"), 35, 8, 2), timed(7, 130, 8, 2)], soonest: 1, proven: true, of: 96 };
+        let lines = told(&located, &list, 1000 + 600);
+        assert_eq!(lines[0], "Nearest by timing, from this network, 10 minutes ago: United States, San Francisco, CA, 3.5 ms. 3 of 96 cities timed; none of the rest could be nearer.");
+        assert_eq!(lines.len(), 5);
+        assert!(lines[2].starts_with("     3.5      8        350      2  United States, San Francisco, CA"), "{:?}", lines[2]);
+        assert!(lines[3].ends_with("city 7") && lines[4].contains("46.3") && lines[4].contains("4630"), "{lines:?}");
+        // As it comes off the pipe: `soonest` must be one of them.
+        assert!(Located { soonest: 3, ..located.clone() }.checked().is_none());
+        assert_eq!(told(&Located { when: 0, proven: false, ..located }, &list, 400_000)[0].split(": ").next().unwrap(), "Nearest by timing, from this network, 4 days ago");
     }
 
     /// Against the list compiled into the program.

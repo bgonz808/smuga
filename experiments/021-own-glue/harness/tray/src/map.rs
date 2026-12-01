@@ -8,6 +8,19 @@
 //!   drag           pan; east and west wrap around
 //!   typing         find: places whose name holds what is typed are
 //!                  ringed; Enter goes to the first; Backspace, Esc
+//!   F5             time Nord's cities from here (the service does it,
+//!                  and only while disconnected)
+//!
+//! **Where this computer is taken to be.** When the service has timed
+//! Nord's cities from this network (`service/src/locate.rs`), each city
+//! timed is drawn in the colour of its delay (under 10 ms, under 30,
+//! under 100, more), and the near ones with a circle: a city that
+//! answered in so many ms is within a hundred km for each of them, so
+//! this computer is inside every circle drawn. The soonest city's
+//! circle is the thick one. Circles wider than 6000 km are left out:
+//! they say only "on this side of the world". Opening the map asks the
+//! service to show what it has for this network; nothing is timed for
+//! a window merely opened unless the owner has set `find_city=timing`.
 //!
 //! A hollow dot is a virtual location: a city of a country whose
 //! servers Nord registers there and runs somewhere else. Below the zoom
@@ -81,6 +94,14 @@ const STATE_LINE: u32 = rgb(54, 66, 80);
 const CITY: u32 = rgb(120, 190, 255);
 const HERE: u32 = rgb(60, 200, 90);
 const RING: u32 = rgb(255, 200, 60);
+/// A timed city's colour, by its delay in tenths of a ms: under each
+/// of these, and then more.
+const DELAYS: [(u32, u32); 4] = [(100, rgb(90, 230, 120)), (300, rgb(200, 225, 90)), (1000, rgb(240, 170, 70)), (u32::MAX, rgb(215, 105, 95))];
+/// Circles wider than this are not drawn.
+const WIDEST_CIRCLE_KM: f64 = 6000.0;
+/// There and back in glass: a hundred km for each ms (`locate.rs`).
+const KM_PER_MS: f64 = 100.0;
+const VK_F5: WPARAM = 0x74;
 const BAR: u32 = rgb(14, 20, 28);
 const TEXT: u32 = rgb(225, 230, 235);
 const LABEL: u32 = rgb(170, 185, 200);
@@ -323,6 +344,52 @@ fn city_at(state: &State, x: i32, y: i32, reach: i32) -> Option<usize> {
         .map(|(i, _)| i)
 }
 
+/// The colour for a delay.
+fn delay_colour(tenths: u32) -> u32 {
+    DELAYS.iter().find(|(under, _)| tenths < *under).map_or(DELAYS[DELAYS.len() - 1].1, |(_, colour)| *colour)
+}
+
+/// How far away, at most, a city that answered in this time can be.
+fn reach_km(tenths: u32) -> f64 {
+    f64::from(tenths) / 10.0 * KM_PER_MS
+}
+
+/// "3.5": a delay in tenths of a ms, written out.
+fn ms(tenths: u32) -> String {
+    format!("{}.{}", tenths / 10, tenths % 10)
+}
+
+/// What the bar says of a search: the soonest city, how near that puts
+/// us, and how much was timed.
+fn located_text(located: &crate::proto::Located, cities: &[City]) -> String {
+    let soonest = &located.timed[usize::from(located.soonest).min(located.timed.len() - 1)];
+    // The city alone: the bar is one line, and this must fit it.
+    let name = cities.iter().find(|c| c.target == Target::City(soonest.city)).map_or_else(|| format!("city {}", soonest.city), |c| c.name.clone());
+    format!(
+        "Nearest by timing: {name}, {} ms (within {} km).  {} of {} timed{}.  F5: again",
+        ms(soonest.tenths),
+        reach_km(soonest.tenths).round(),
+        located.timed.len(),
+        located.of,
+        if located.proven { "" } else { ", not all" }
+    )
+}
+
+/// A circle of `radius` km about a place, as its true outline here.
+unsafe fn circle(hdc: HDC, view: &View, lat: f64, lon: f64, radius: f64) {
+    let half_world = (180.0 * view.per_degree().0) as i32;
+    let mut previous: Option<POINT> = None;
+    for p in outline(view, lat, lon, radius) {
+        // A jump of half the world is the outline crossing to the
+        // other copy: lift the pen instead of drawing across.
+        if let Some(q) = previous.filter(|q| (q.x - p.x).abs() < half_world) {
+            MoveToEx(hdc, q.x, q.y, std::ptr::null_mut());
+            LineTo(hdc, p.x, p.y);
+        }
+        previous = Some(p);
+    }
+}
+
 /// The radius outline as points on the map, for drawing and for keeping
 /// the list off it.
 fn outline(view: &View, lat: f64, lon: f64, radius: f64) -> Vec<POINT> {
@@ -344,12 +411,13 @@ fn found(state: &State) -> Vec<usize> {
     state.cities.iter().enumerate().filter(|(_, c)| c.label.to_lowercase().contains(&wanted) || c.code.to_lowercase() == wanted).map(|(i, _)| i).collect()
 }
 
-/// Draw everything into `hdc`: the map, then the bar under it.
-unsafe fn draw(hdc: HDC) {
+/// Draw everything into `hdc`: the map, then the bar under it. `here`
+/// is where the server in use is; `located`, the service's last search
+/// for the near city.
+unsafe fn draw(hdc: HDC, here: Option<(f64, f64)>, located: Option<&crate::proto::Located>) {
     let Ok(guard) = STATE.lock() else { return };
     let Some(state) = guard.as_ref() else { return };
     let view = state.view;
-    let here = crate::tray::shared().and_then(|s| s.lock().ok()?.at);
 
     let fill = |rect: RECT, colour: u32| {
         let brush = CreateSolidBrush(colour);
@@ -443,6 +511,34 @@ unsafe fn draw(hdc: HDC) {
     for city in state.cities.iter().filter(|c| c.recent) {
         dot(hdc, view.project(city.lat, city.lon), small + view.pixels(3.0));
     }
+    // The cities timed from here: a circle for each near one, then a
+    // dot in the colour of its delay, the soonest last and largest.
+    if let Some(located) = located {
+        let place = |t: &crate::proto::TimedCity| (f64::from(t.lat) / 100.0, f64::from(t.lon) / 100.0);
+        SelectObject(hdc, GetStockObject(NULL_BRUSH));
+        for (i, timed) in located.timed.iter().enumerate().filter(|(_, t)| reach_km(t.tenths) <= WIDEST_CIRCLE_KM) {
+            let width = if i == usize::from(located.soonest) { 2.0 } else { 1.0 };
+            let pen = CreatePen(PS_SOLID, view.pixels(width).max(1), delay_colour(timed.tenths));
+            SelectObject(hdc, pen);
+            let (lat, lon) = place(timed);
+            circle(hdc, &view, lat, lon, reach_km(timed.tenths));
+            SelectObject(hdc, null_pen);
+            DeleteObject(pen);
+        }
+        let edge = CreatePen(PS_SOLID, view.pixels(1.0).max(1), TEXT);
+        for (i, timed) in located.timed.iter().enumerate() {
+            let soonest = i == usize::from(located.soonest);
+            let brush = CreateSolidBrush(delay_colour(timed.tenths));
+            SelectObject(hdc, brush);
+            SelectObject(hdc, if soonest { edge } else { null_pen });
+            let (lat, lon) = place(timed);
+            dot(hdc, view.project(lat, lon), small + view.pixels(if soonest { 3.0 } else { 1.0 }));
+            SelectObject(hdc, GetStockObject(NULL_BRUSH));
+            DeleteObject(brush);
+        }
+        SelectObject(hdc, null_pen);
+        DeleteObject(edge);
+    }
     SelectObject(hdc, null_pen);
     let here_brush = CreateSolidBrush(HERE);
     if let Some((lat, lon)) = here {
@@ -508,17 +604,7 @@ unsafe fn draw(hdc: HDC) {
     if let Some((lat, lon, radius)) = state.click {
         let pen = CreatePen(PS_SOLID, view.pixels(1.0).max(1), RING);
         SelectObject(hdc, pen);
-        let half_world = (180.0 * sx) as i32;
-        let mut previous: Option<POINT> = None;
-        for p in outline(&view, lat, lon, radius) {
-            // A jump of half the world is the outline crossing to the
-            // other copy: lift the pen instead of drawing across.
-            if let Some(q) = previous.filter(|q| (q.x - p.x).abs() < half_world) {
-                MoveToEx(hdc, q.x, q.y, std::ptr::null_mut());
-                LineTo(hdc, p.x, p.y);
-            }
-            previous = Some(p);
-        }
+        circle(hdc, &view, lat, lon, radius);
         SelectObject(hdc, null_pen);
         DeleteObject(pen);
     }
@@ -534,9 +620,15 @@ unsafe fn draw(hdc: HDC) {
             }
         }
         Some(city) if city.virtual_location => format!("{}  (virtual: registered there, running elsewhere; double-click to connect)", city.label),
-        Some(city) => format!("{}  (double-click to connect)", city.label),
+        Some(city) => match located.and_then(|l| l.timed.iter().find(|t| Target::City(t.city) == city.target)) {
+            Some(timed) => format!("{}  {} ms from here, {} tried  (double-click to connect)", city.label, ms(timed.tenths), if timed.tries == 1 { "once".to_owned() } else { format!("{} times", timed.tries) }),
+            None => format!("{}  (double-click to connect)", city.label),
+        },
         None if state.cities.is_empty() => "No server list yet".to_owned(),
-        None => "Click: servers nearby.  Scroll: zoom.  Drag: move.  Type: find.  Esc closes.".to_owned(),
+        None => match located {
+            Some(located) => located_text(located, &state.cities),
+            None => "Click: nearby.  Scroll: zoom.  Drag: move.  Type: find.  F5: time cities.  Esc closes.".to_owned(),
+        },
     };
     let w: Vec<u16> = text.encode_utf16().collect();
     SetTextColor(hdc, TEXT);
@@ -630,7 +722,8 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, wparam: WPARAM, 
                 let memory = CreateCompatibleDC(screen);
                 let bitmap = CreateCompatibleBitmap(screen, width, height);
                 let old = SelectObject(memory, bitmap);
-                draw(memory);
+                let (here, located) = crate::tray::shared().and_then(|s| s.lock().ok().map(|s| (s.at, s.located.clone()))).unwrap_or_default();
+                draw(memory, here, located.as_ref());
                 BitBlt(screen, 0, 0, width, height, memory, 0, 0, SRCCOPY);
                 SelectObject(memory, old);
                 DeleteObject(bitmap);
@@ -752,6 +845,11 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, wparam: WPARAM, 
                 }
             }
             InvalidateRect(hwnd, std::ptr::null(), 0);
+            0
+        }
+        // F5: have the cities timed from here.
+        WM_KEYDOWN if wparam == VK_F5 => {
+            crate::tray::send(Command::Locate(crate::proto::Seek::Anew));
             0
         }
         // Esc: first what was typed goes, then the map.
@@ -930,11 +1028,133 @@ pub(crate) fn show() {
         ShowWindow(hwnd, SW_SHOW);
         SetForegroundWindow(hwnd);
     }
+    // What the service has for this network; it decides whether a
+    // window merely opened is reason to time anything.
+    crate::tray::send(Command::Locate(crate::proto::Seek::Kept));
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A search as the service would report it, over the cities the
+    /// program itself knows: (city, delay in tenths of a ms, tries).
+    fn a_search(cities: &[City]) -> crate::proto::Located {
+        let timed = [
+            ("San Francisco", 35, 8),
+            ("Tokyo", 1092, 1),
+            ("Sydney", 1549, 1),
+            ("London", 1402, 1),
+            ("Johannesburg", 2793, 1),
+            ("Santiago", 1608, 1),
+            ("Dubai", 2518, 1),
+            ("Boston", 743, 1),
+            ("Los Angeles", 130, 8),
+            ("Salt Lake City", 173, 8),
+            ("Seattle", 225, 4),
+            ("Phoenix", 235, 4),
+            ("Denver", 288, 1),
+            ("Vancouver", 306, 1),
+        ]
+        .iter()
+        .enumerate()
+        .filter_map(|(i, (name, tenths, tries))| {
+            let city = cities.iter().find(|c| c.name == *name)?;
+            let Target::City(id) = city.target else { return None };
+            Some(crate::proto::TimedCity { city: id, lat: (city.lat * 100.0) as i16, lon: (city.lon * 100.0) as i16, tenths: *tenths, tries: *tries, round: if i < 8 { 1 } else { 2 } })
+        })
+        .collect();
+        crate::proto::Located { when: 1_800_000_000, timed, soonest: 0, proven: true, of: 96 }
+    }
+
+    fn all_cities() -> Vec<City> {
+        crate::net::stored()
+            .0
+            .iter()
+            .flat_map(|c| {
+                c.cities.iter().map(move |city| City {
+                    target: Target::City(city.id),
+                    label: format!("{}, {}", c.name, city.shown()),
+                    name: city.name.clone(),
+                    lat: city.latitude,
+                    lon: city.longitude,
+                    recent: false,
+                    virtual_location: false,
+                    code: c.code.clone(),
+                })
+            })
+            .collect()
+    }
+
+    #[test]
+    fn what_the_bar_says_of_a_search() {
+        let cities = all_cities();
+        let located = a_search(&cities);
+        assert_eq!(located.timed.len(), 14, "the built-in list has these cities");
+        let text = located_text(&located, &cities);
+        assert_eq!(text, "Nearest by timing: San Francisco, 3.5 ms (within 350 km).  14 of 96 timed.  F5: again");
+        // By tens: the colour of a delay, and how far it reaches.
+        assert_eq!([0, 99, 100, 299, 300, 999, 1000, 50_000].map(delay_colour), [DELAYS[0].1, DELAYS[0].1, DELAYS[1].1, DELAYS[1].1, DELAYS[2].1, DELAYS[2].1, DELAYS[3].1, DELAYS[3].1]);
+        assert_eq!((reach_km(35), reach_km(1092), ms(35), ms(1092), ms(0)), (350.0, 10_920.0, "3.5".into(), "109.2".into(), "0.0".into()));
+        // A city the program does not know is still named somehow.
+        let mut unknown = located.clone();
+        unknown.timed[0].city = 1;
+        assert!(located_text(&unknown, &cities).starts_with("Nearest by timing: city 1, 3.5 ms"));
+    }
+
+    /// The map with a search on it, drawn as the window draws it. With
+    /// SMUGA_MAP_PICTURES naming a folder, the pictures are left there
+    /// to be looked at (`world.bmp`, `near.bmp`); without, this still
+    /// runs every line of the drawing.
+    #[test]
+    fn a_search_is_drawn_on_the_map() {
+        let cities = all_cities();
+        let located = a_search(&cities);
+        let soonest = (f64::from(located.timed[0].lat) / 100.0, f64::from(located.timed[0].lon) / 100.0);
+        for (name, zoom) in [("world", 1.0), ("near", 4.0)] {
+            let mut view = View::new(2.0);
+            (view.zoom, view.cy, view.cx) = (zoom, if zoom > 1.0 { soonest.0 } else { view.cy }, if zoom > 1.0 { soonest.1 } else { -60.0 });
+            view.settle();
+            *STATE.lock().unwrap() = Some(State { cities: all_cities(), codes: Vec::new(), find: String::new(), view, hover: None, click: None, drag: None, waiting: None, skip_up: false });
+            let (width, height) = (view.w, view.h + view.bar);
+            // SAFETY: a memory picture of our own, drawn into and read
+            // within the size it was made with, and released.
+            let pixels: Vec<u8> = unsafe {
+                let memory = CreateCompatibleDC(std::ptr::null_mut());
+                let mut info: BITMAPINFO = std::mem::zeroed();
+                info.bmiHeader = BITMAPINFOHEADER { biSize: 40, biWidth: width, biHeight: -height, biPlanes: 1, biBitCount: 32, ..std::mem::zeroed() };
+                let mut bits: *mut core::ffi::c_void = std::ptr::null_mut();
+                let bitmap = CreateDIBSection(memory, &info, DIB_RGB_COLORS, &mut bits, std::ptr::null_mut(), 0);
+                assert!(!bitmap.is_null() && !bits.is_null());
+                let old = SelectObject(memory, bitmap);
+                draw(memory, Some(soonest), Some(&located));
+                GdiFlush();
+                let pixels = std::slice::from_raw_parts(bits.cast::<u8>(), (width * height * 4) as usize).to_vec();
+                SelectObject(memory, old);
+                DeleteObject(bitmap);
+                DeleteDC(memory);
+                pixels
+            };
+            // Something of each delay's colour is on it (blue, green, red, as stored).
+            for (_, colour) in &DELAYS[..3] {
+                let wanted = [(colour >> 16) as u8, (colour >> 8) as u8, *colour as u8];
+                assert!(zoom > 1.0 || pixels.chunks(4).any(|p| p[..3] == wanted), "{name}: no pixel of colour {colour:06x}");
+            }
+            if let Some(folder) = std::env::var_os("SMUGA_MAP_PICTURES") {
+                let mut file = Vec::with_capacity(54 + pixels.len());
+                file.extend_from_slice(b"BM");
+                file.extend_from_slice(&(54 + pixels.len() as u32).to_le_bytes());
+                file.extend_from_slice(&[0, 0, 0, 0, 54, 0, 0, 0, 40, 0, 0, 0]);
+                file.extend_from_slice(&width.to_le_bytes());
+                file.extend_from_slice(&(-height).to_le_bytes());
+                file.extend_from_slice(&[1, 0, 32, 0]);
+                file.extend_from_slice(&[0; 24]);
+                file.extend_from_slice(&pixels);
+                std::fs::write(std::path::Path::new(&folder).join(format!("{name}.bmp")), file).unwrap();
+            }
+        }
+        *STATE.lock().unwrap() = None;
+    }
 
     #[test]
     fn the_outline_is_read_whole() {
