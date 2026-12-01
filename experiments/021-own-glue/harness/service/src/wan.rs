@@ -52,6 +52,7 @@ fn path() -> std::path::PathBuf {
 }
 
 /// The line of the page that says who is asking.
+#[cfg_attr(not(feature = "winhttp"), allow(dead_code))]
 fn in_page(body: &[u8]) -> Option<Ipv4Addr> {
     if body.len() > 4096 {
         return None;

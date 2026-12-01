@@ -180,46 +180,51 @@ pub(crate) fn judge(keys: &[[u8; 32]], public_root: bool, pinned: &[[u8; 32]]) -
 ///
 /// SAFETY: `request` is a WinHTTP request whose reply has been received.
 unsafe fn trust_of(request: *mut c_void, authorities: &[[u8; 32]]) -> Result<Trust> {
-    let mut chain: *const CERT_CHAIN_CONTEXT = std::ptr::null();
-    let mut size = std::mem::size_of::<*const CERT_CHAIN_CONTEXT>() as u32;
-    check(WinHttpQueryOption(request, WINHTTP_OPTION_SERVER_CERT_CHAIN_CONTEXT, (&mut chain as *mut *const CERT_CHAIN_CONTEXT).cast(), &mut size), "reading the server's certificates")?;
-    if chain.is_null() {
-        bail!("Windows gave no certificate chain for the server");
+    // SAFETY: as the function's own, above; every pointer read below
+    // was handed out by Windows for this request and is checked for
+    // null before it is followed.
+    unsafe {
+        let mut chain: *const CERT_CHAIN_CONTEXT = std::ptr::null();
+        let mut size = std::mem::size_of::<*const CERT_CHAIN_CONTEXT>() as u32;
+        check(WinHttpQueryOption(request, WINHTTP_OPTION_SERVER_CERT_CHAIN_CONTEXT, (&mut chain as *mut *const CERT_CHAIN_CONTEXT).cast(), &mut size), "reading the server's certificates")?;
+        if chain.is_null() {
+            bail!("Windows gave no certificate chain for the server");
+        }
+        // From here every way out frees the chain.
+        let verdict = (|| {
+            let mut keys = Vec::new();
+            // The first of the chains Windows found is the one it judged by.
+            if (*chain).cChain == 0 {
+                bail!("the server's certificate chain is empty");
+            }
+            let simple = *(*chain).rgpChain;
+            for i in 0..(*simple).cElement as usize {
+                let certificate = (**(*simple).rgpElement.add(i)).pCertContext;
+                let key_info = &(*(*certificate).pCertInfo).SubjectPublicKeyInfo;
+                let (mut encoded, mut length) = (std::ptr::null_mut::<u8>(), 0u32);
+                if CryptEncodeObjectEx(X509_ASN_ENCODING, X509_PUBLIC_KEY_INFO, (key_info as *const _ as *const c_void).cast(), CRYPT_ENCODE_ALLOC_FLAG, std::ptr::null(), (&mut encoded as *mut *mut u8).cast(), &mut length) == 0 {
+                    bail!("a certificate's key could not be read: error {}", GetLastError());
+                }
+                let mut digest = [0u8; 32];
+                let status = BCryptHash(BCRYPT_SHA256_ALG_HANDLE, std::ptr::null(), 0, encoded, length, digest.as_mut_ptr(), 32);
+                LocalFree(encoded.cast());
+                if status != 0 {
+                    bail!("Windows could not compute SHA-256 (status {status:#x})");
+                }
+                keys.push(digest);
+            }
+            let mut para: CERT_CHAIN_POLICY_PARA = std::mem::zeroed();
+            para.cbSize = std::mem::size_of::<CERT_CHAIN_POLICY_PARA>() as u32;
+            let mut status: CERT_CHAIN_POLICY_STATUS = std::mem::zeroed();
+            status.cbSize = std::mem::size_of::<CERT_CHAIN_POLICY_STATUS>() as u32;
+            if CertVerifyCertificateChainPolicy(CERT_CHAIN_POLICY_THIRD_PARTY_ROOT, chain, &para, &mut status) == 0 {
+                bail!("Windows could not say whether the root is a public one: error {}", GetLastError());
+            }
+            Ok(judge(&keys, status.dwError == 0, authorities))
+        })();
+        CertFreeCertificateChain(chain);
+        verdict
     }
-    // From here every way out frees the chain.
-    let verdict = (|| {
-        let mut keys = Vec::new();
-        // The first of the chains Windows found is the one it judged by.
-        if (*chain).cChain == 0 {
-            bail!("the server's certificate chain is empty");
-        }
-        let simple = *(*chain).rgpChain;
-        for i in 0..(*simple).cElement as usize {
-            let certificate = (**(*simple).rgpElement.add(i)).pCertContext;
-            let key_info = &(*(*certificate).pCertInfo).SubjectPublicKeyInfo;
-            let (mut encoded, mut length) = (std::ptr::null_mut::<u8>(), 0u32);
-            if CryptEncodeObjectEx(X509_ASN_ENCODING, X509_PUBLIC_KEY_INFO, (key_info as *const _ as *const c_void).cast(), CRYPT_ENCODE_ALLOC_FLAG, std::ptr::null(), (&mut encoded as *mut *mut u8).cast(), &mut length) == 0 {
-                bail!("a certificate's key could not be read: error {}", GetLastError());
-            }
-            let mut digest = [0u8; 32];
-            let status = BCryptHash(BCRYPT_SHA256_ALG_HANDLE, std::ptr::null(), 0, encoded, length, digest.as_mut_ptr(), 32);
-            LocalFree(encoded.cast());
-            if status != 0 {
-                bail!("Windows could not compute SHA-256 (status {status:#x})");
-            }
-            keys.push(digest);
-        }
-        let mut para: CERT_CHAIN_POLICY_PARA = std::mem::zeroed();
-        para.cbSize = std::mem::size_of::<CERT_CHAIN_POLICY_PARA>() as u32;
-        let mut status: CERT_CHAIN_POLICY_STATUS = std::mem::zeroed();
-        status.cbSize = std::mem::size_of::<CERT_CHAIN_POLICY_STATUS>() as u32;
-        if CertVerifyCertificateChainPolicy(CERT_CHAIN_POLICY_THIRD_PARTY_ROOT, chain, &para, &mut status) == 0 {
-            bail!("Windows could not say whether the root is a public one: error {}", GetLastError());
-        }
-        Ok(judge(&keys, status.dwError == 0, authorities))
-    })();
-    CertFreeCertificateChain(chain);
-    verdict
 }
 
 /// "?a=1&b=2" with names and values escaped (Nord's names have brackets).

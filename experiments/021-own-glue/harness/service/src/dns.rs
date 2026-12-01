@@ -328,6 +328,8 @@ mod tests {
     ///     ./build.sh test live_the_resolvers_offered -- --ignored
     /// Each resolver offered, at each of its two addresses, answers a
     /// question over HTTPS under the name its template gives.
+    // By Windows' HTTP client, which only that build has.
+    #[cfg(feature = "winhttp")]
     #[test]
     #[ignore]
     fn live_the_resolvers_offered_answer() {

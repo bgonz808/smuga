@@ -383,16 +383,20 @@ fn located_text(located: &crate::proto::Located, cities: &[City], now: i64) -> S
 
 /// A circle of `radius` km about a place, as its true outline here.
 unsafe fn circle(hdc: HDC, view: &View, lat: f64, lon: f64, radius: f64) {
-    let half_world = (180.0 * view.per_degree().0) as i32;
-    let mut previous: Option<POINT> = None;
-    for p in outline(view, lat, lon, radius) {
-        // A jump of half the world is the outline crossing to the
-        // other copy: lift the pen instead of drawing across.
-        if let Some(q) = previous.filter(|q| (q.x - p.x).abs() < half_world) {
-            MoveToEx(hdc, q.x, q.y, std::ptr::null_mut());
-            LineTo(hdc, p.x, p.y);
+    // SAFETY: the caller's part is in this function's own contract;
+    // everything below is calls to Windows on the handles it was given.
+    unsafe {
+        let half_world = (180.0 * view.per_degree().0) as i32;
+        let mut previous: Option<POINT> = None;
+        for p in outline(view, lat, lon, radius) {
+            // A jump of half the world is the outline crossing to the
+            // other copy: lift the pen instead of drawing across.
+            if let Some(q) = previous.filter(|q| (q.x - p.x).abs() < half_world) {
+                MoveToEx(hdc, q.x, q.y, std::ptr::null_mut());
+                LineTo(hdc, p.x, p.y);
+            }
+            previous = Some(p);
         }
-        previous = Some(p);
     }
 }
 
@@ -403,7 +407,11 @@ fn outline(view: &View, lat: f64, lon: f64, radius: f64) -> Vec<POINT> {
 }
 
 unsafe fn dot(hdc: HDC, at: POINT, radius: i32) {
-    Ellipse(hdc, at.x - radius, at.y - radius, at.x + radius + 1, at.y + radius + 1);
+    // SAFETY: the caller's part is in this function's own contract;
+    // everything below is calls to Windows on the handles it was given.
+    unsafe {
+        Ellipse(hdc, at.x - radius, at.y - radius, at.x + radius + 1, at.y + radius + 1);
+    }
 }
 
 /// The cities that what was typed could mean: the text is in "Country,
@@ -421,241 +429,245 @@ fn found(state: &State) -> Vec<usize> {
 /// is where the server in use is; `located`, the service's last search
 /// for the near city.
 unsafe fn draw(hdc: HDC, here: Option<(f64, f64)>, located: Option<&crate::proto::Located>) {
-    let Ok(guard) = STATE.lock() else { return };
-    let Some(state) = guard.as_ref() else { return };
-    let view = state.view;
+    // SAFETY: the caller's part is in this function's own contract;
+    // everything below is calls to Windows on the handles it was given.
+    unsafe {
+        let Ok(guard) = STATE.lock() else { return };
+        let Some(state) = guard.as_ref() else { return };
+        let view = state.view;
 
-    let fill = |rect: RECT, colour: u32| {
-        let brush = CreateSolidBrush(colour);
-        FillRect(hdc, &rect, brush);
-        DeleteObject(brush);
-    };
-    fill(RECT { left: 0, top: 0, right: view.w, bottom: view.h }, SEA);
-    // Keep the map's drawing out of the bar.
-    IntersectClipRect(hdc, 0, 0, view.w, view.h);
+        let fill = |rect: RECT, colour: u32| {
+            let brush = CreateSolidBrush(colour);
+            FillRect(hdc, &rect, brush);
+            DeleteObject(brush);
+        };
+        fill(RECT { left: 0, top: 0, right: view.w, bottom: view.h }, SEA);
+        // Keep the map's drawing out of the bar.
+        IntersectClipRect(hdc, 0, 0, view.w, view.h);
 
-    let null_pen = GetStockObject(NULL_PEN);
-    let old_pen = SelectObject(hdc, null_pen);
-    let land_brush = CreateSolidBrush(LAND);
-    let old_brush = SelectObject(hdc, land_brush);
-    let (sx, sy) = view.per_degree();
-    let (mid_x, mid_y) = (f64::from(view.w) / 2.0, f64::from(view.h) / 2.0);
-    // The world repeats east and west: draw each shape where it falls
-    // and one turn either side, and let the window clip. A shape is
-    // drawn if a point of it is in the window, or it spans the window.
-    let placed = |shape: &[(f64, f64)], turn: f64| -> Option<Vec<POINT>> {
-        let points: Vec<POINT> = shape
-            .iter()
-            .map(|&(lon, lat)| POINT {
-                x: (mid_x + (lon - view.cx + turn) * sx).round() as i32,
-                y: (mid_y + (view.cy - lat) * sy).round() as i32,
-            })
-            .collect();
-        let seen = points.iter().any(|p| p.x >= 0 && p.x < view.w)
-            || points.iter().any(|p| p.x < 0) && points.iter().any(|p| p.x >= view.w);
-        seen.then_some(points)
-    };
-    let coasts = coasts();
-    let filled = |rings: &[Vec<(f64, f64)>]| {
-        for ring in rings {
-            for turn in [-360.0, 0.0, 360.0] {
-                if let Some(points) = placed(ring, turn) {
-                    Polygon(hdc, points.as_ptr(), points.len() as i32);
+        let null_pen = GetStockObject(NULL_PEN);
+        let old_pen = SelectObject(hdc, null_pen);
+        let land_brush = CreateSolidBrush(LAND);
+        let old_brush = SelectObject(hdc, land_brush);
+        let (sx, sy) = view.per_degree();
+        let (mid_x, mid_y) = (f64::from(view.w) / 2.0, f64::from(view.h) / 2.0);
+        // The world repeats east and west: draw each shape where it falls
+        // and one turn either side, and let the window clip. A shape is
+        // drawn if a point of it is in the window, or it spans the window.
+        let placed = |shape: &[(f64, f64)], turn: f64| -> Option<Vec<POINT>> {
+            let points: Vec<POINT> = shape
+                .iter()
+                .map(|&(lon, lat)| POINT {
+                    x: (mid_x + (lon - view.cx + turn) * sx).round() as i32,
+                    y: (mid_y + (view.cy - lat) * sy).round() as i32,
+                })
+                .collect();
+            let seen = points.iter().any(|p| p.x >= 0 && p.x < view.w)
+                || points.iter().any(|p| p.x < 0) && points.iter().any(|p| p.x >= view.w);
+            seen.then_some(points)
+        };
+        let coasts = coasts();
+        let filled = |rings: &[Vec<(f64, f64)>]| {
+            for ring in rings {
+                for turn in [-360.0, 0.0, 360.0] {
+                    if let Some(points) = placed(ring, turn) {
+                        Polygon(hdc, points.as_ptr(), points.len() as i32);
+                    }
                 }
             }
-        }
-    };
-    let lined = |lines: &[Vec<(f64, f64)>]| {
-        for line in lines {
-            for turn in [-360.0, 0.0, 360.0] {
-                if let Some(points) = placed(line, turn) {
-                    Polyline(hdc, points.as_ptr(), points.len() as i32);
+        };
+        let lined = |lines: &[Vec<(f64, f64)>]| {
+            for line in lines {
+                for turn in [-360.0, 0.0, 360.0] {
+                    if let Some(points) = placed(line, turn) {
+                        Polyline(hdc, points.as_ptr(), points.len() as i32);
+                    }
                 }
             }
+        };
+        // Land; the lines on it, states' only once zoomed in; then water,
+        // which covers the lines that cross a lake.
+        filled(&coasts.land);
+        let state_pen = CreatePen(PS_SOLID, 1, STATE_LINE);
+        if view.zoom >= STATE_ZOOM {
+            SelectObject(hdc, state_pen);
+            lined(&coasts.states);
         }
-    };
-    // Land; the lines on it, states' only once zoomed in; then water,
-    // which covers the lines that cross a lake.
-    filled(&coasts.land);
-    let state_pen = CreatePen(PS_SOLID, 1, STATE_LINE);
-    if view.zoom >= STATE_ZOOM {
-        SelectObject(hdc, state_pen);
-        lined(&coasts.states);
-    }
-    let border_pen = CreatePen(PS_SOLID, 1, BORDER);
-    SelectObject(hdc, border_pen);
-    lined(&coasts.borders);
-    SelectObject(hdc, null_pen);
-    let sea_brush = CreateSolidBrush(SEA);
-    SelectObject(hdc, sea_brush);
-    filled(&coasts.water);
+        let border_pen = CreatePen(PS_SOLID, 1, BORDER);
+        SelectObject(hdc, border_pen);
+        lined(&coasts.borders);
+        SelectObject(hdc, null_pen);
+        let sea_brush = CreateSolidBrush(SEA);
+        SelectObject(hdc, sea_brush);
+        filled(&coasts.water);
 
-    let small = view.pixels(if view.zoom >= 2.0 { 3.0 } else { 2.0 });
-    let city_brush = CreateSolidBrush(CITY);
-    SelectObject(hdc, city_brush);
-    for city in state.cities.iter().filter(|c| !c.virtual_location) {
-        dot(hdc, view.project(city.lat, city.lon), small);
-    }
-    // Hollow: registered there, running elsewhere.
-    let hollow_pen = CreatePen(PS_SOLID, view.pixels(1.0).max(1), CITY);
-    SelectObject(hdc, hollow_pen);
-    SelectObject(hdc, GetStockObject(NULL_BRUSH));
-    for city in state.cities.iter().filter(|c| c.virtual_location) {
-        dot(hdc, view.project(city.lat, city.lon), small);
-    }
-    // What was typed for: ringed.
-    let found = found(state);
-    let found_pen = CreatePen(PS_SOLID, view.pixels(2.0).max(1), RING);
-    SelectObject(hdc, found_pen);
-    for city in found.iter().filter_map(|i| state.cities.get(*i)) {
-        dot(hdc, view.project(city.lat, city.lon), small + view.pixels(4.0));
-    }
-    // A ring round the user's recent places.
-    let ring_pen = CreatePen(PS_SOLID, view.pixels(1.0).max(1), TEXT);
-    SelectObject(hdc, ring_pen);
-    SelectObject(hdc, GetStockObject(NULL_BRUSH));
-    for city in state.cities.iter().filter(|c| c.recent) {
-        dot(hdc, view.project(city.lat, city.lon), small + view.pixels(3.0));
-    }
-    // The cities timed from here: a circle for each near one, then a
-    // dot in the colour of its delay, the soonest last and largest.
-    if let Some(located) = located {
-        let place = |t: &crate::proto::TimedCity| (f64::from(t.lat) / 100.0, f64::from(t.lon) / 100.0);
+        let small = view.pixels(if view.zoom >= 2.0 { 3.0 } else { 2.0 });
+        let city_brush = CreateSolidBrush(CITY);
+        SelectObject(hdc, city_brush);
+        for city in state.cities.iter().filter(|c| !c.virtual_location) {
+            dot(hdc, view.project(city.lat, city.lon), small);
+        }
+        // Hollow: registered there, running elsewhere.
+        let hollow_pen = CreatePen(PS_SOLID, view.pixels(1.0).max(1), CITY);
+        SelectObject(hdc, hollow_pen);
         SelectObject(hdc, GetStockObject(NULL_BRUSH));
-        for (i, timed) in located.timed.iter().enumerate().filter(|(_, t)| reach_km(t.tenths) <= WIDEST_CIRCLE_KM) {
-            // An old search's circles are dotted: where the computer
-            // was taken to be, some while ago. (Windows dots only a
-            // line one pixel wide, so the soonest is not thick then.)
-            let width = if i == usize::from(located.soonest) { 2.0 } else { 1.0 };
-            let pen = match located.stale {
-                true => CreatePen(PS_DOT, 1, delay_colour(timed.tenths)),
-                false => CreatePen(PS_SOLID, view.pixels(width).max(1), delay_colour(timed.tenths)),
-            };
+        for city in state.cities.iter().filter(|c| c.virtual_location) {
+            dot(hdc, view.project(city.lat, city.lon), small);
+        }
+        // What was typed for: ringed.
+        let found = found(state);
+        let found_pen = CreatePen(PS_SOLID, view.pixels(2.0).max(1), RING);
+        SelectObject(hdc, found_pen);
+        for city in found.iter().filter_map(|i| state.cities.get(*i)) {
+            dot(hdc, view.project(city.lat, city.lon), small + view.pixels(4.0));
+        }
+        // A ring round the user's recent places.
+        let ring_pen = CreatePen(PS_SOLID, view.pixels(1.0).max(1), TEXT);
+        SelectObject(hdc, ring_pen);
+        SelectObject(hdc, GetStockObject(NULL_BRUSH));
+        for city in state.cities.iter().filter(|c| c.recent) {
+            dot(hdc, view.project(city.lat, city.lon), small + view.pixels(3.0));
+        }
+        // The cities timed from here: a circle for each near one, then a
+        // dot in the colour of its delay, the soonest last and largest.
+        if let Some(located) = located {
+            let place = |t: &crate::proto::TimedCity| (f64::from(t.lat) / 100.0, f64::from(t.lon) / 100.0);
+            SelectObject(hdc, GetStockObject(NULL_BRUSH));
+            for (i, timed) in located.timed.iter().enumerate().filter(|(_, t)| reach_km(t.tenths) <= WIDEST_CIRCLE_KM) {
+                // An old search's circles are dotted: where the computer
+                // was taken to be, some while ago. (Windows dots only a
+                // line one pixel wide, so the soonest is not thick then.)
+                let width = if i == usize::from(located.soonest) { 2.0 } else { 1.0 };
+                let pen = match located.stale {
+                    true => CreatePen(PS_DOT, 1, delay_colour(timed.tenths)),
+                    false => CreatePen(PS_SOLID, view.pixels(width).max(1), delay_colour(timed.tenths)),
+                };
+                SelectObject(hdc, pen);
+                let (lat, lon) = place(timed);
+                circle(hdc, &view, lat, lon, reach_km(timed.tenths));
+                SelectObject(hdc, null_pen);
+                DeleteObject(pen);
+            }
+            let edge = CreatePen(PS_SOLID, view.pixels(1.0).max(1), TEXT);
+            for (i, timed) in located.timed.iter().enumerate() {
+                let soonest = i == usize::from(located.soonest);
+                let brush = CreateSolidBrush(delay_colour(timed.tenths));
+                SelectObject(hdc, brush);
+                SelectObject(hdc, if soonest { edge } else { null_pen });
+                let (lat, lon) = place(timed);
+                dot(hdc, view.project(lat, lon), small + view.pixels(if soonest { 3.0 } else { 1.0 }));
+                SelectObject(hdc, GetStockObject(NULL_BRUSH));
+                DeleteObject(brush);
+            }
+            SelectObject(hdc, null_pen);
+            DeleteObject(edge);
+        }
+        SelectObject(hdc, null_pen);
+        let here_brush = CreateSolidBrush(HERE);
+        if let Some((lat, lon)) = here {
+            SelectObject(hdc, here_brush);
+            dot(hdc, view.project(lat, lon), view.pixels(5.0));
+        }
+        let hover_brush = CreateSolidBrush(TEXT);
+        if let Some(city) = state.hover.and_then(|i| state.cities.get(i)) {
+            SelectObject(hdc, hover_brush);
+            dot(hdc, view.project(city.lat, city.lon), view.pixels(4.0));
+        }
+
+        let font = CreateFontW(-view.pixels(12.0), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, wide("Segoe UI").as_ptr());
+        let old_font = SelectObject(hdc, font);
+        SetBkMode(hdc, TRANSPARENT as i32);
+
+        // Country codes until the cities' names take over.
+        if view.zoom < LABEL_ZOOM {
+            SetTextColor(hdc, LABEL);
+            let mut taken: Vec<RECT> = Vec::new();
+            for (code, lat, lon) in &state.codes {
+                let p = view.project(*lat, *lon);
+                if p.x < 0 || p.x >= view.w || p.y < 0 || p.y >= view.h {
+                    continue;
+                }
+                let text: Vec<u16> = code.encode_utf16().collect();
+                let mut size = windows_sys::Win32::Foundation::SIZE { cx: 0, cy: 0 };
+                GetTextExtentPoint32W(hdc, text.as_ptr(), text.len() as i32, &mut size);
+                let (left, top) = (p.x + small + view.pixels(2.0), p.y - size.cy / 2);
+                let rect = RECT { left, top, right: left + size.cx, bottom: top + size.cy };
+                if taken.iter().any(|t| rect.left < t.right && t.left < rect.right && rect.top < t.bottom && t.top < rect.bottom) {
+                    continue;
+                }
+                TextOutW(hdc, left, top, text.as_ptr(), text.len() as i32);
+                taken.push(rect);
+            }
+        }
+        // City names once zoomed in; a name that would overlap one already
+        // drawn is left out.
+        if view.zoom >= LABEL_ZOOM {
+            SetTextColor(hdc, LABEL);
+            let mut taken: Vec<RECT> = Vec::new();
+            for city in &state.cities {
+                let p = view.project(city.lat, city.lon);
+                if p.x < 0 || p.x >= view.w || p.y < 0 || p.y >= view.h {
+                    continue;
+                }
+                let text: Vec<u16> = city.name.encode_utf16().collect();
+                let mut size = windows_sys::Win32::Foundation::SIZE { cx: 0, cy: 0 };
+                GetTextExtentPoint32W(hdc, text.as_ptr(), text.len() as i32, &mut size);
+                let left = p.x + small + view.pixels(3.0);
+                let top = p.y - size.cy / 2;
+                let rect = RECT { left, top, right: left + size.cx, bottom: top + size.cy };
+                if taken.iter().any(|t| rect.left < t.right && t.left < rect.right && rect.top < t.bottom && t.top < rect.bottom) {
+                    continue;
+                }
+                TextOutW(hdc, left, top, text.as_ptr(), text.len() as i32);
+                taken.push(rect);
+            }
+        }
+
+        // The search radius, as its true outline on this projection.
+        if let Some((lat, lon, radius)) = state.click {
+            let pen = CreatePen(PS_SOLID, view.pixels(1.0).max(1), RING);
             SelectObject(hdc, pen);
-            let (lat, lon) = place(timed);
-            circle(hdc, &view, lat, lon, reach_km(timed.tenths));
+            circle(hdc, &view, lat, lon, radius);
             SelectObject(hdc, null_pen);
             DeleteObject(pen);
         }
-        let edge = CreatePen(PS_SOLID, view.pixels(1.0).max(1), TEXT);
-        for (i, timed) in located.timed.iter().enumerate() {
-            let soonest = i == usize::from(located.soonest);
-            let brush = CreateSolidBrush(delay_colour(timed.tenths));
-            SelectObject(hdc, brush);
-            SelectObject(hdc, if soonest { edge } else { null_pen });
-            let (lat, lon) = place(timed);
-            dot(hdc, view.project(lat, lon), small + view.pixels(if soonest { 3.0 } else { 1.0 }));
-            SelectObject(hdc, GetStockObject(NULL_BRUSH));
-            DeleteObject(brush);
+
+        SelectClipRgn(hdc, std::ptr::null_mut());
+        fill(RECT { left: 0, top: view.h, right: view.w, bottom: view.h + view.bar }, BAR);
+        let text = match state.hover.and_then(|i| state.cities.get(i)) {
+            _ if !state.find.is_empty() => {
+                let names: Vec<&str> = found.iter().filter_map(|i| state.cities.get(*i)).map(|c| c.label.as_str()).take(3).collect();
+                match found.len() {
+                    0 => format!("Find: {}   nothing by that name", state.find),
+                    n => format!("Find: {}   {}{}   Enter goes there", state.find, names.join("; "), if n > 3 { format!("; and {} more", n - 3) } else { String::new() }),
+                }
+            }
+            Some(city) if city.virtual_location => format!("{}  (virtual: registered there, running elsewhere; double-click to connect)", city.label),
+            Some(city) => match located.and_then(|l| l.timed.iter().find(|t| Target::City(t.city) == city.target)) {
+                Some(timed) => format!("{}  {} ms from here, {} tried  (double-click to connect)", city.label, ms(timed.tenths), if timed.tries == 1 { "once".to_owned() } else { format!("{} times", timed.tries) }),
+                None => format!("{}  (double-click to connect)", city.label),
+            },
+            None if state.cities.is_empty() => "No server list yet".to_owned(),
+            None => match located {
+                Some(located) => located_text(located, &state.cities, std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)),
+                None => "Click: nearby.  Scroll: zoom.  Drag: move.  Type: find.  F5: time cities.  Esc closes.".to_owned(),
+            },
+        };
+        let w: Vec<u16> = text.encode_utf16().collect();
+        SetTextColor(hdc, TEXT);
+        TextOutW(hdc, view.pixels(8.0), view.h + view.pixels(3.0), w.as_ptr(), w.len() as i32);
+
+        SelectObject(hdc, old_font);
+        SelectObject(hdc, old_brush);
+        SelectObject(hdc, old_pen);
+        for object in [land_brush, sea_brush, border_pen, state_pen, city_brush, here_brush, hover_brush] {
+            DeleteObject(object);
         }
-        SelectObject(hdc, null_pen);
-        DeleteObject(edge);
+        DeleteObject(ring_pen);
+        DeleteObject(hollow_pen);
+        DeleteObject(found_pen);
+        DeleteObject(font);
     }
-    SelectObject(hdc, null_pen);
-    let here_brush = CreateSolidBrush(HERE);
-    if let Some((lat, lon)) = here {
-        SelectObject(hdc, here_brush);
-        dot(hdc, view.project(lat, lon), view.pixels(5.0));
-    }
-    let hover_brush = CreateSolidBrush(TEXT);
-    if let Some(city) = state.hover.and_then(|i| state.cities.get(i)) {
-        SelectObject(hdc, hover_brush);
-        dot(hdc, view.project(city.lat, city.lon), view.pixels(4.0));
-    }
-
-    let font = CreateFontW(-view.pixels(12.0), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, wide("Segoe UI").as_ptr());
-    let old_font = SelectObject(hdc, font);
-    SetBkMode(hdc, TRANSPARENT as i32);
-
-    // Country codes until the cities' names take over.
-    if view.zoom < LABEL_ZOOM {
-        SetTextColor(hdc, LABEL);
-        let mut taken: Vec<RECT> = Vec::new();
-        for (code, lat, lon) in &state.codes {
-            let p = view.project(*lat, *lon);
-            if p.x < 0 || p.x >= view.w || p.y < 0 || p.y >= view.h {
-                continue;
-            }
-            let text: Vec<u16> = code.encode_utf16().collect();
-            let mut size = windows_sys::Win32::Foundation::SIZE { cx: 0, cy: 0 };
-            GetTextExtentPoint32W(hdc, text.as_ptr(), text.len() as i32, &mut size);
-            let (left, top) = (p.x + small + view.pixels(2.0), p.y - size.cy / 2);
-            let rect = RECT { left, top, right: left + size.cx, bottom: top + size.cy };
-            if taken.iter().any(|t| rect.left < t.right && t.left < rect.right && rect.top < t.bottom && t.top < rect.bottom) {
-                continue;
-            }
-            TextOutW(hdc, left, top, text.as_ptr(), text.len() as i32);
-            taken.push(rect);
-        }
-    }
-    // City names once zoomed in; a name that would overlap one already
-    // drawn is left out.
-    if view.zoom >= LABEL_ZOOM {
-        SetTextColor(hdc, LABEL);
-        let mut taken: Vec<RECT> = Vec::new();
-        for city in &state.cities {
-            let p = view.project(city.lat, city.lon);
-            if p.x < 0 || p.x >= view.w || p.y < 0 || p.y >= view.h {
-                continue;
-            }
-            let text: Vec<u16> = city.name.encode_utf16().collect();
-            let mut size = windows_sys::Win32::Foundation::SIZE { cx: 0, cy: 0 };
-            GetTextExtentPoint32W(hdc, text.as_ptr(), text.len() as i32, &mut size);
-            let left = p.x + small + view.pixels(3.0);
-            let top = p.y - size.cy / 2;
-            let rect = RECT { left, top, right: left + size.cx, bottom: top + size.cy };
-            if taken.iter().any(|t| rect.left < t.right && t.left < rect.right && rect.top < t.bottom && t.top < rect.bottom) {
-                continue;
-            }
-            TextOutW(hdc, left, top, text.as_ptr(), text.len() as i32);
-            taken.push(rect);
-        }
-    }
-
-    // The search radius, as its true outline on this projection.
-    if let Some((lat, lon, radius)) = state.click {
-        let pen = CreatePen(PS_SOLID, view.pixels(1.0).max(1), RING);
-        SelectObject(hdc, pen);
-        circle(hdc, &view, lat, lon, radius);
-        SelectObject(hdc, null_pen);
-        DeleteObject(pen);
-    }
-
-    SelectClipRgn(hdc, std::ptr::null_mut());
-    fill(RECT { left: 0, top: view.h, right: view.w, bottom: view.h + view.bar }, BAR);
-    let text = match state.hover.and_then(|i| state.cities.get(i)) {
-        _ if !state.find.is_empty() => {
-            let names: Vec<&str> = found.iter().filter_map(|i| state.cities.get(*i)).map(|c| c.label.as_str()).take(3).collect();
-            match found.len() {
-                0 => format!("Find: {}   nothing by that name", state.find),
-                n => format!("Find: {}   {}{}   Enter goes there", state.find, names.join("; "), if n > 3 { format!("; and {} more", n - 3) } else { String::new() }),
-            }
-        }
-        Some(city) if city.virtual_location => format!("{}  (virtual: registered there, running elsewhere; double-click to connect)", city.label),
-        Some(city) => match located.and_then(|l| l.timed.iter().find(|t| Target::City(t.city) == city.target)) {
-            Some(timed) => format!("{}  {} ms from here, {} tried  (double-click to connect)", city.label, ms(timed.tenths), if timed.tries == 1 { "once".to_owned() } else { format!("{} times", timed.tries) }),
-            None => format!("{}  (double-click to connect)", city.label),
-        },
-        None if state.cities.is_empty() => "No server list yet".to_owned(),
-        None => match located {
-            Some(located) => located_text(located, &state.cities, std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)),
-            None => "Click: nearby.  Scroll: zoom.  Drag: move.  Type: find.  F5: time cities.  Esc closes.".to_owned(),
-        },
-    };
-    let w: Vec<u16> = text.encode_utf16().collect();
-    SetTextColor(hdc, TEXT);
-    TextOutW(hdc, view.pixels(8.0), view.h + view.pixels(3.0), w.as_ptr(), w.len() as i32);
-
-    SelectObject(hdc, old_font);
-    SelectObject(hdc, old_brush);
-    SelectObject(hdc, old_pen);
-    for object in [land_brush, sea_brush, border_pen, state_pen, city_brush, here_brush, hover_brush] {
-        DeleteObject(object);
-    }
-    DeleteObject(ring_pen);
-    DeleteObject(hollow_pen);
-    DeleteObject(found_pen);
-    DeleteObject(font);
 }
 
 fn pointer(lparam: LPARAM) -> (i32, i32) {
@@ -665,257 +677,265 @@ fn pointer(lparam: LPARAM) -> (i32, i32) {
 /// A click on the map: draw the radius, then offer what lies inside it
 /// in a list that keeps off the radius.
 unsafe fn clicked(hwnd: HWND, x: i32, y: i32) {
-    let (entries, keep_clear): (Vec<(Target, String, f64)>, RECT) = {
-        let Ok(mut guard) = STATE.lock() else { return };
-        let Some(state) = guard.as_mut() else { return };
-        let view = state.view;
-        let at = view.unproject(x, y);
-        let (found, radius) = nearby(&state.cities, at);
-        state.click = Some((at.0, at.1, radius));
-        // The part of the outline that is on the map, as a box. Points on
-        // the far copy of the world are not near the click and are left
-        // out, so a radius across the 180th meridian does not claim the
-        // whole width.
-        let half_world = (180.0 * view.per_degree().0) as i32;
-        let mut clear = RECT { left: x, top: y, right: x + 1, bottom: y + 1 };
-        for p in outline(&view, at.0, at.1, radius) {
-            if (p.x - x).abs() < half_world {
-                clear.left = clear.left.min(p.x);
-                clear.right = clear.right.max(p.x);
-                clear.top = clear.top.min(p.y);
-                clear.bottom = clear.bottom.max(p.y);
+    // SAFETY: the caller's part is in this function's own contract;
+    // everything below is calls to Windows on the handles it was given.
+    unsafe {
+        let (entries, keep_clear): (Vec<(Target, String, f64)>, RECT) = {
+            let Ok(mut guard) = STATE.lock() else { return };
+            let Some(state) = guard.as_mut() else { return };
+            let view = state.view;
+            let at = view.unproject(x, y);
+            let (found, radius) = nearby(&state.cities, at);
+            state.click = Some((at.0, at.1, radius));
+            // The part of the outline that is on the map, as a box. Points on
+            // the far copy of the world are not near the click and are left
+            // out, so a radius across the 180th meridian does not claim the
+            // whole width.
+            let half_world = (180.0 * view.per_degree().0) as i32;
+            let mut clear = RECT { left: x, top: y, right: x + 1, bottom: y + 1 };
+            for p in outline(&view, at.0, at.1, radius) {
+                if (p.x - x).abs() < half_world {
+                    clear.left = clear.left.min(p.x);
+                    clear.right = clear.right.max(p.x);
+                    clear.top = clear.top.min(p.y);
+                    clear.bottom = clear.bottom.max(p.y);
+                }
             }
-        }
-        clear.left = clear.left.max(0);
-        clear.top = clear.top.max(0);
-        clear.right = clear.right.min(view.w);
-        clear.bottom = clear.bottom.min(view.h);
-        let entries = found.iter().map(|&(i, d)| (state.cities[i].target.clone(), state.cities[i].label.clone(), d)).collect();
-        (entries, clear)
-    };
-    InvalidateRect(hwnd, std::ptr::null(), 0);
-    UpdateWindow(hwnd);
+            clear.left = clear.left.max(0);
+            clear.top = clear.top.max(0);
+            clear.right = clear.right.min(view.w);
+            clear.bottom = clear.bottom.min(view.h);
+            let entries = found.iter().map(|&(i, d)| (state.cities[i].target.clone(), state.cities[i].label.clone(), d)).collect();
+            (entries, clear)
+        };
+        InvalidateRect(hwnd, std::ptr::null(), 0);
+        UpdateWindow(hwnd);
 
-    let menu = CreatePopupMenu();
-    if entries.is_empty() {
-        let text = wide(&format!("No servers within {:.0} km", RADII_KM[RADII_KM.len() - 1]));
-        AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, text.as_ptr());
-    }
-    for (i, (_, label, km)) in entries.iter().enumerate() {
-        AppendMenuW(menu, MF_STRING, i + 1, wide(&format!("{label}\t{km:.0} km")).as_ptr());
-    }
-    // In screen coordinates: where the list must not go, and the corner
-    // it starts from (the right edge of the radius, level with the click).
-    let mut corners = [POINT { x: keep_clear.left, y: keep_clear.top }, POINT { x: keep_clear.right, y: keep_clear.bottom }, POINT { x: keep_clear.right, y }];
-    for corner in &mut corners {
-        ClientToScreen(hwnd, corner);
-    }
-    let mut avoid: TPMPARAMS = std::mem::zeroed();
-    avoid.cbSize = std::mem::size_of::<TPMPARAMS>() as u32;
-    avoid.rcExclude = RECT { left: corners[0].x, top: corners[0].y, right: corners[1].x, bottom: corners[1].y };
-    IN_MENU.store(true, Ordering::Relaxed);
-    let chosen = TrackPopupMenuEx(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_VERTICAL, corners[2].x, corners[2].y, hwnd, &avoid) as usize;
-    IN_MENU.store(false, Ordering::Relaxed);
-    DestroyMenu(menu);
-    if let Some((target, label, _)) = chosen.checked_sub(1).and_then(|i| entries.into_iter().nth(i)) {
-        crate::tray::send(Command::Connect(target, label));
-        DestroyWindow(hwnd);
+        let menu = CreatePopupMenu();
+        if entries.is_empty() {
+            let text = wide(&format!("No servers within {:.0} km", RADII_KM[RADII_KM.len() - 1]));
+            AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, text.as_ptr());
+        }
+        for (i, (_, label, km)) in entries.iter().enumerate() {
+            AppendMenuW(menu, MF_STRING, i + 1, wide(&format!("{label}\t{km:.0} km")).as_ptr());
+        }
+        // In screen coordinates: where the list must not go, and the corner
+        // it starts from (the right edge of the radius, level with the click).
+        let mut corners = [POINT { x: keep_clear.left, y: keep_clear.top }, POINT { x: keep_clear.right, y: keep_clear.bottom }, POINT { x: keep_clear.right, y }];
+        for corner in &mut corners {
+            ClientToScreen(hwnd, corner);
+        }
+        let mut avoid: TPMPARAMS = std::mem::zeroed();
+        avoid.cbSize = std::mem::size_of::<TPMPARAMS>() as u32;
+        avoid.rcExclude = RECT { left: corners[0].x, top: corners[0].y, right: corners[1].x, bottom: corners[1].y };
+        IN_MENU.store(true, Ordering::Relaxed);
+        let chosen = TrackPopupMenuEx(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_VERTICAL, corners[2].x, corners[2].y, hwnd, &avoid) as usize;
+        IN_MENU.store(false, Ordering::Relaxed);
+        DestroyMenu(menu);
+        if let Some((target, label, _)) = chosen.checked_sub(1).and_then(|i| entries.into_iter().nth(i)) {
+            crate::tray::send(Command::Connect(target, label));
+            DestroyWindow(hwnd);
+        }
     }
 }
 
 unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-    match message {
-        WM_PAINT => {
-            let size = STATE.lock().ok().and_then(|g| g.as_ref().map(|s| (s.view.w, s.view.h + s.view.bar)));
-            let mut ps: PAINTSTRUCT = std::mem::zeroed();
-            let screen = BeginPaint(hwnd, &mut ps);
-            if let Some((width, height)) = size {
-                // Draw off-screen and copy, so moving the pointer does not flicker.
-                let memory = CreateCompatibleDC(screen);
-                let bitmap = CreateCompatibleBitmap(screen, width, height);
-                let old = SelectObject(memory, bitmap);
-                let (here, located) = crate::tray::shared().and_then(|s| s.lock().ok().map(|s| (s.at, s.located.clone()))).unwrap_or_default();
-                draw(memory, here, located.as_ref());
-                BitBlt(screen, 0, 0, width, height, memory, 0, 0, SRCCOPY);
-                SelectObject(memory, old);
-                DeleteObject(bitmap);
-                DeleteDC(memory);
-            }
-            EndPaint(hwnd, &ps);
-            0
-        }
-        WM_ERASEBKGND => 1,
-        WM_LBUTTONDOWN => {
-            let (x, y) = pointer(lparam);
-            if let Ok(mut guard) = STATE.lock() {
-                if let Some(state) = guard.as_mut() {
-                    state.drag = Some(Drag { from: (x, y), cx: state.view.cx, cy: state.view.cy, moved: false });
+    // SAFETY: the caller's part is in this function's own contract;
+    // everything below is calls to Windows on the handles it was given.
+    unsafe {
+        match message {
+            WM_PAINT => {
+                let size = STATE.lock().ok().and_then(|g| g.as_ref().map(|s| (s.view.w, s.view.h + s.view.bar)));
+                let mut ps: PAINTSTRUCT = std::mem::zeroed();
+                let screen = BeginPaint(hwnd, &mut ps);
+                if let Some((width, height)) = size {
+                    // Draw off-screen and copy, so moving the pointer does not flicker.
+                    let memory = CreateCompatibleDC(screen);
+                    let bitmap = CreateCompatibleBitmap(screen, width, height);
+                    let old = SelectObject(memory, bitmap);
+                    let (here, located) = crate::tray::shared().and_then(|s| s.lock().ok().map(|s| (s.at, s.located.clone()))).unwrap_or_default();
+                    draw(memory, here, located.as_ref());
+                    BitBlt(screen, 0, 0, width, height, memory, 0, 0, SRCCOPY);
+                    SelectObject(memory, old);
+                    DeleteObject(bitmap);
+                    DeleteDC(memory);
                 }
+                EndPaint(hwnd, &ps);
+                0
             }
-            SetCapture(hwnd);
-            0
-        }
-        WM_MOUSEMOVE => {
-            let (x, y) = pointer(lparam);
-            let changed = STATE.lock().is_ok_and(|mut guard| {
-                let Some(state) = guard.as_mut() else { return false };
-                let (sx, sy) = state.view.per_degree();
-                let slack = state.view.pixels(4.0);
-                if let Some(drag) = state.drag.as_mut() {
-                    let (dx, dy) = (x - drag.from.0, y - drag.from.1);
-                    if drag.moved || dx.abs() > slack || dy.abs() > slack {
-                        drag.moved = true;
-                        state.view.cx = drag.cx - f64::from(dx) / sx;
-                        state.view.cy = drag.cy + f64::from(dy) / sy;
+            WM_ERASEBKGND => 1,
+            WM_LBUTTONDOWN => {
+                let (x, y) = pointer(lparam);
+                if let Ok(mut guard) = STATE.lock() {
+                    if let Some(state) = guard.as_mut() {
+                        state.drag = Some(Drag { from: (x, y), cx: state.view.cx, cy: state.view.cy, moved: false });
+                    }
+                }
+                SetCapture(hwnd);
+                0
+            }
+            WM_MOUSEMOVE => {
+                let (x, y) = pointer(lparam);
+                let changed = STATE.lock().is_ok_and(|mut guard| {
+                    let Some(state) = guard.as_mut() else { return false };
+                    let (sx, sy) = state.view.per_degree();
+                    let slack = state.view.pixels(4.0);
+                    if let Some(drag) = state.drag.as_mut() {
+                        let (dx, dy) = (x - drag.from.0, y - drag.from.1);
+                        if drag.moved || dx.abs() > slack || dy.abs() > slack {
+                            drag.moved = true;
+                            state.view.cx = drag.cx - f64::from(dx) / sx;
+                            state.view.cy = drag.cy + f64::from(dy) / sy;
+                            state.view.settle();
+                            state.click = None;
+                            return true;
+                        }
+                        return false;
+                    }
+                    let nearest = city_at(state, x, y, state.view.pixels(HOVER_PIXELS));
+                    let changed = nearest != state.hover;
+                    state.hover = nearest;
+                    changed
+                });
+                if changed {
+                    InvalidateRect(hwnd, std::ptr::null(), 0);
+                }
+                0
+            }
+            WM_LBUTTONUP => {
+                ReleaseCapture();
+                let (x, y) = pointer(lparam);
+                // What this button-up is: the end of a drag or of a
+                // double-click (nothing to do), or a click, which waits a
+                // moment if a dot is in reach in case a second click follows.
+                let action = STATE.lock().ok().and_then(|mut guard| {
+                    let state = guard.as_mut()?;
+                    let dragged = state.drag.take().is_some_and(|d| d.moved);
+                    if std::mem::take(&mut state.skip_up) || dragged {
+                        return None;
+                    }
+                    if !(0..state.view.w).contains(&x) || !(0..state.view.h).contains(&y) {
+                        return None;
+                    }
+                    let in_reach = city_at(state, x, y, state.view.pixels(REACH_PIXELS)).is_some();
+                    if in_reach {
+                        state.waiting = Some((x, y));
+                    }
+                    Some(in_reach)
+                });
+                match action {
+                    Some(true) => {
+                        SetTimer(hwnd, CLICK_TIMER, GetDoubleClickTime().min(350), None);
+                    }
+                    Some(false) => clicked(hwnd, x, y),
+                    None => {}
+                }
+                0
+            }
+            WM_LBUTTONDBLCLK => {
+                KillTimer(hwnd, CLICK_TIMER);
+                let (x, y) = pointer(lparam);
+                let choice = STATE.lock().ok().and_then(|mut guard| {
+                    let state = guard.as_mut()?;
+                    state.waiting = None;
+                    state.skip_up = true;
+                    state.drag = None;
+                    let city = &state.cities[city_at(state, x, y, state.view.pixels(REACH_PIXELS))?];
+                    Some((city.target.clone(), city.label.clone()))
+                });
+                if let Some((target, label)) = choice {
+                    crate::tray::send(Command::Connect(target, label));
+                    DestroyWindow(hwnd);
+                }
+                0
+            }
+            WM_TIMER if wparam == CLICK_TIMER => {
+                KillTimer(hwnd, CLICK_TIMER);
+                let waiting = STATE.lock().ok().and_then(|mut guard| guard.as_mut()?.waiting.take());
+                if let Some((x, y)) = waiting {
+                    clicked(hwnd, x, y);
+                }
+                0
+            }
+            WM_MOUSEWHEEL => {
+                // The pointer comes in screen coordinates here. A touchpad
+                // pinch arrives as this message with Ctrl held; both zoom.
+                let mut at = POINT { x: i32::from((lparam & 0xFFFF) as i16), y: i32::from(((lparam >> 16) & 0xFFFF) as i16) };
+                ScreenToClient(hwnd, &mut at);
+                let notches = f64::from(((wparam >> 16) & 0xFFFF) as i16) / 120.0;
+                if let Ok(mut guard) = STATE.lock() {
+                    if let Some(state) = guard.as_mut() {
+                        // Keep the place under the pointer under the pointer.
+                        let under = state.view.unproject(at.x, at.y);
+                        state.view.zoom = (state.view.zoom * 1.25f64.powf(notches)).clamp(1.0, MAX_ZOOM);
+                        let (sx, sy) = state.view.per_degree();
+                        state.view.cx = under.1 - (f64::from(at.x) - f64::from(state.view.w) / 2.0) / sx;
+                        state.view.cy = under.0 + (f64::from(at.y) - f64::from(state.view.h) / 2.0) / sy;
                         state.view.settle();
                         state.click = None;
-                        return true;
                     }
-                    return false;
                 }
-                let nearest = city_at(state, x, y, state.view.pixels(HOVER_PIXELS));
-                let changed = nearest != state.hover;
-                state.hover = nearest;
-                changed
-            });
-            if changed {
                 InvalidateRect(hwnd, std::ptr::null(), 0);
+                0
             }
-            0
-        }
-        WM_LBUTTONUP => {
-            ReleaseCapture();
-            let (x, y) = pointer(lparam);
-            // What this button-up is: the end of a drag or of a
-            // double-click (nothing to do), or a click, which waits a
-            // moment if a dot is in reach in case a second click follows.
-            let action = STATE.lock().ok().and_then(|mut guard| {
-                let state = guard.as_mut()?;
-                let dragged = state.drag.take().is_some_and(|d| d.moved);
-                if std::mem::take(&mut state.skip_up) || dragged {
-                    return None;
+            // F5: have the cities timed from here.
+            WM_KEYDOWN if wparam == VK_F5 => {
+                crate::tray::send(Command::Locate(crate::proto::Seek::Anew));
+                0
+            }
+            // Esc: first what was typed goes, then the map.
+            WM_KEYDOWN if wparam == 0x1B => {
+                let typed = STATE.lock().ok().and_then(|mut g| g.as_mut().map(|s| !std::mem::take(&mut s.find).is_empty())).unwrap_or(false);
+                if typed {
+                    InvalidateRect(hwnd, std::ptr::null(), 0);
+                } else {
+                    DestroyWindow(hwnd);
                 }
-                if !(0..state.view.w).contains(&x) || !(0..state.view.h).contains(&y) {
-                    return None;
-                }
-                let in_reach = city_at(state, x, y, state.view.pixels(REACH_PIXELS)).is_some();
-                if in_reach {
-                    state.waiting = Some((x, y));
-                }
-                Some(in_reach)
-            });
-            match action {
-                Some(true) => {
-                    SetTimer(hwnd, CLICK_TIMER, GetDoubleClickTime().min(350), None);
-                }
-                Some(false) => clicked(hwnd, x, y),
-                None => {}
+                0
             }
-            0
-        }
-        WM_LBUTTONDBLCLK => {
-            KillTimer(hwnd, CLICK_TIMER);
-            let (x, y) = pointer(lparam);
-            let choice = STATE.lock().ok().and_then(|mut guard| {
-                let state = guard.as_mut()?;
-                state.waiting = None;
-                state.skip_up = true;
-                state.drag = None;
-                let city = &state.cities[city_at(state, x, y, state.view.pixels(REACH_PIXELS))?];
-                Some((city.target.clone(), city.label.clone()))
-            });
-            if let Some((target, label)) = choice {
-                crate::tray::send(Command::Connect(target, label));
-                DestroyWindow(hwnd);
-            }
-            0
-        }
-        WM_TIMER if wparam == CLICK_TIMER => {
-            KillTimer(hwnd, CLICK_TIMER);
-            let waiting = STATE.lock().ok().and_then(|mut guard| guard.as_mut()?.waiting.take());
-            if let Some((x, y)) = waiting {
-                clicked(hwnd, x, y);
-            }
-            0
-        }
-        WM_MOUSEWHEEL => {
-            // The pointer comes in screen coordinates here. A touchpad
-            // pinch arrives as this message with Ctrl held; both zoom.
-            let mut at = POINT { x: i32::from((lparam & 0xFFFF) as i16), y: i32::from(((lparam >> 16) & 0xFFFF) as i16) };
-            ScreenToClient(hwnd, &mut at);
-            let notches = f64::from(((wparam >> 16) & 0xFFFF) as i16) / 120.0;
-            if let Ok(mut guard) = STATE.lock() {
-                if let Some(state) = guard.as_mut() {
-                    // Keep the place under the pointer under the pointer.
-                    let under = state.view.unproject(at.x, at.y);
-                    state.view.zoom = (state.view.zoom * 1.25f64.powf(notches)).clamp(1.0, MAX_ZOOM);
-                    let (sx, sy) = state.view.per_degree();
-                    state.view.cx = under.1 - (f64::from(at.x) - f64::from(state.view.w) / 2.0) / sx;
-                    state.view.cy = under.0 + (f64::from(at.y) - f64::from(state.view.h) / 2.0) / sy;
-                    state.view.settle();
-                    state.click = None;
-                }
-            }
-            InvalidateRect(hwnd, std::ptr::null(), 0);
-            0
-        }
-        // F5: have the cities timed from here.
-        WM_KEYDOWN if wparam == VK_F5 => {
-            crate::tray::send(Command::Locate(crate::proto::Seek::Anew));
-            0
-        }
-        // Esc: first what was typed goes, then the map.
-        WM_KEYDOWN if wparam == 0x1B => {
-            let typed = STATE.lock().ok().and_then(|mut g| g.as_mut().map(|s| !std::mem::take(&mut s.find).is_empty())).unwrap_or(false);
-            if typed {
-                InvalidateRect(hwnd, std::ptr::null(), 0);
-            } else {
-                DestroyWindow(hwnd);
-            }
-            0
-        }
-        // Typing finds a place. Enter goes to the first found, near
-        // enough for the cities' names to show.
-        WM_CHAR => {
-            if let Ok(mut guard) = STATE.lock() {
-                if let Some(state) = guard.as_mut() {
-                    match char::from_u32(wparam as u32) {
-                        Some('\u{8}') => {
-                            state.find.pop();
-                        }
-                        Some('\r') => {
-                            if let Some(city) = found(state).first().and_then(|i| state.cities.get(*i)) {
-                                state.view.cx = city.lon;
-                                state.view.cy = city.lat;
-                                state.view.zoom = state.view.zoom.max(3.0);
-                                state.view.settle();
+            // Typing finds a place. Enter goes to the first found, near
+            // enough for the cities' names to show.
+            WM_CHAR => {
+                if let Ok(mut guard) = STATE.lock() {
+                    if let Some(state) = guard.as_mut() {
+                        match char::from_u32(wparam as u32) {
+                            Some('\u{8}') => {
+                                state.find.pop();
                             }
+                            Some('\r') => {
+                                if let Some(city) = found(state).first().and_then(|i| state.cities.get(*i)) {
+                                    state.view.cx = city.lon;
+                                    state.view.cy = city.lat;
+                                    state.view.zoom = state.view.zoom.max(3.0);
+                                    state.view.settle();
+                                }
+                            }
+                            Some(c) if (c.is_alphanumeric() || c == ' ' || c == ',' || c == '-') && state.find.chars().count() < 24 => state.find.push(c),
+                            _ => {}
                         }
-                        Some(c) if (c.is_alphanumeric() || c == ' ' || c == ',' || c == '-') && state.find.chars().count() < 24 => state.find.push(c),
-                        _ => {}
                     }
                 }
+                InvalidateRect(hwnd, std::ptr::null(), 0);
+                0
             }
-            InvalidateRect(hwnd, std::ptr::null(), 0);
-            0
-        }
-        // Clicking anywhere else closes the map, as a menu would.
-        WM_ACTIVATE if (wparam & 0xFFFF) == 0 && !IN_MENU.load(Ordering::Relaxed) => {
-            DestroyWindow(hwnd);
-            0
-        }
-        WM_DESTROY => {
-            KillTimer(hwnd, CLICK_TIMER);
-            WINDOW.store(std::ptr::null_mut(), Ordering::Relaxed);
-            // Nothing of the map outlives its window except the coast
-            // outline (about 20 KB, decoded once) and this view state.
-            if let Ok(mut state) = STATE.lock() {
-                *state = None;
+            // Clicking anywhere else closes the map, as a menu would.
+            WM_ACTIVATE if (wparam & 0xFFFF) == 0 && !IN_MENU.load(Ordering::Relaxed) => {
+                DestroyWindow(hwnd);
+                0
             }
-            crate::tray::trim_soon();
-            0
+            WM_DESTROY => {
+                KillTimer(hwnd, CLICK_TIMER);
+                WINDOW.store(std::ptr::null_mut(), Ordering::Relaxed);
+                // Nothing of the map outlives its window except the coast
+                // outline (about 20 KB, decoded once) and this view state.
+                if let Ok(mut state) = STATE.lock() {
+                    *state = None;
+                }
+                crate::tray::trim_soon();
+                0
+            }
+            _ => DefWindowProcW(hwnd, message, wparam, lparam),
         }
-        _ => DefWindowProcW(hwnd, message, wparam, lparam),
     }
 }
 

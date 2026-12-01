@@ -15,11 +15,8 @@
 //! <resolvers>: of cloudflare, quad9, dnssb, with commas between.
 //! Nothing here touches an adapter, a route or the firewall.
 
-// Written for the 2021 edition, where the body of an `unsafe fn` needs
-// no `unsafe` block of its own; this crate is on 2024, which asks for
-// one. The file is the product's, used as it is.
 #[path = "../../../021-own-glue/harness/shared/http.rs"]
-#[allow(dead_code, unsafe_op_in_unsafe_fn)]
+#[allow(dead_code)]
 mod http;
 
 mod ask;

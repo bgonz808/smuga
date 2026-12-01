@@ -110,62 +110,66 @@ fn gutter() -> i32 {
 /// Windows 11 draws in its older style anyway; a single-column menu is
 /// left alone and keeps the new style.
 unsafe fn condense(menu: HMENU, rows: usize) {
-    let count = GetMenuItemCount(menu).max(0) as usize;
-    let dark = DARK.load(Ordering::Relaxed);
-    if count <= rows || !(CONDENSE || dark) {
-        return;
-    }
-    if dark {
-        let mut whole: MENUINFO = std::mem::zeroed();
-        whole.cbSize = std::mem::size_of::<MENUINFO>() as u32;
-        whole.fMask = MIM_BACKGROUND;
-        whole.hbrBack = kept_brush(&BACK_BRUSH, DARK_BACK);
-        SetMenuInfo(menu, &whole);
-    }
-    let mut metrics: NONCLIENTMETRICSW = std::mem::zeroed();
-    metrics.cbSize = std::mem::size_of::<NONCLIENTMETRICSW>() as u32;
-    if SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, metrics.cbSize, (&mut metrics as *mut NONCLIENTMETRICSW).cast(), 0) == 0 {
-        return;
-    }
-    let dc = GetDC(std::ptr::null_mut());
-    let font = CreateFontIndirectW(&metrics.lfMenuFont);
-    let before = SelectObject(dc, font);
-    let mut tm: TEXTMETRICW = std::mem::zeroed();
-    GetTextMetricsW(dc, &mut tm);
-    if let Ok(mut f) = MENU_FONT.lock() {
-        *f = Some((metrics.lfMenuFont, tm.tmHeight, tm.tmAveCharWidth));
-    }
-    let mut texts: Vec<(Vec<u16>, i32)> = Vec::with_capacity(count);
-    for i in 0..count {
-        let mut buffer = [0u16; 96];
-        let n = GetMenuStringW(menu, i as u32, buffer.as_mut_ptr(), buffer.len() as i32, MF_BYPOSITION).max(0) as usize;
-        let text = buffer[..n].to_vec();
-        let width = text_width(dc, &text);
-        texts.push((text, width));
-    }
-    SelectObject(dc, before);
-    DeleteObject(font);
-    ReleaseDC(std::ptr::null_mut(), dc);
+    // SAFETY: the caller's part is in this function's own contract;
+    // everything below is calls to Windows on the handles it was given.
+    unsafe {
+        let count = GetMenuItemCount(menu).max(0) as usize;
+        let dark = DARK.load(Ordering::Relaxed);
+        if count <= rows || !(CONDENSE || dark) {
+            return;
+        }
+        if dark {
+            let mut whole: MENUINFO = std::mem::zeroed();
+            whole.cbSize = std::mem::size_of::<MENUINFO>() as u32;
+            whole.fMask = MIM_BACKGROUND;
+            whole.hbrBack = kept_brush(&BACK_BRUSH, DARK_BACK);
+            SetMenuInfo(menu, &whole);
+        }
+        let mut metrics: NONCLIENTMETRICSW = std::mem::zeroed();
+        metrics.cbSize = std::mem::size_of::<NONCLIENTMETRICSW>() as u32;
+        if SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, metrics.cbSize, (&mut metrics as *mut NONCLIENTMETRICSW).cast(), 0) == 0 {
+            return;
+        }
+        let dc = GetDC(std::ptr::null_mut());
+        let font = CreateFontIndirectW(&metrics.lfMenuFont);
+        let before = SelectObject(dc, font);
+        let mut tm: TEXTMETRICW = std::mem::zeroed();
+        GetTextMetricsW(dc, &mut tm);
+        if let Ok(mut f) = MENU_FONT.lock() {
+            *f = Some((metrics.lfMenuFont, tm.tmHeight, tm.tmAveCharWidth));
+        }
+        let mut texts: Vec<(Vec<u16>, i32)> = Vec::with_capacity(count);
+        for i in 0..count {
+            let mut buffer = [0u16; 96];
+            let n = GetMenuStringW(menu, i as u32, buffer.as_mut_ptr(), buffer.len() as i32, MF_BYPOSITION).max(0) as usize;
+            let text = buffer[..n].to_vec();
+            let width = text_width(dc, &text);
+            texts.push((text, width));
+        }
+        SelectObject(dc, before);
+        DeleteObject(font);
+        ReleaseDC(std::ptr::null_mut(), dc);
 
-    let Ok(mut table) = ROWS.lock() else { return };
-    for (column, chunk) in texts.chunks(rows).enumerate() {
-        let mut widths: Vec<i32> = chunk.iter().map(|t| t.1).collect();
-        widths.sort_unstable_by(|a, b| b.cmp(a));
-        let longest = widths[0];
-        let third = *widths.get(2).unwrap_or(&longest);
-        let limit = if CONDENSE { third.max((longest as f32 * NARROWEST).ceil() as i32) } else { longest };
-        for (row, (text, natural)) in chunk.iter().enumerate() {
-            let position = (column * rows + row) as u32;
-            let mut info: MENUITEMINFOW = std::mem::zeroed();
-            info.cbSize = std::mem::size_of::<MENUITEMINFOW>() as u32;
-            info.fMask = MIIM_FTYPE | MIIM_SUBMENU;
-            GetMenuItemInfoW(menu, position, 1, &mut info);
-            let opens = !info.hSubMenu.is_null();
-            info.fMask = MIIM_FTYPE | MIIM_DATA;
-            info.fType |= MFT_OWNERDRAW;
-            info.dwItemData = table.len();
-            table.push(Row { text: text.clone(), natural: *natural, given: (*natural).min(limit), opens });
-            SetMenuItemInfoW(menu, position, 1, &info);
+        let Ok(mut table) = ROWS.lock() else { return };
+        for (column, chunk) in texts.chunks(rows).enumerate() {
+            let mut widths: Vec<i32> = chunk.iter().map(|t| t.1).collect();
+            widths.sort_unstable_by(|a, b| b.cmp(a));
+            let longest = widths[0];
+            let third = *widths.get(2).unwrap_or(&longest);
+            let limit = if CONDENSE { third.max((longest as f32 * NARROWEST).ceil() as i32) } else { longest };
+            for (row, (text, natural)) in chunk.iter().enumerate() {
+                let position = (column * rows + row) as u32;
+                let mut info: MENUITEMINFOW = std::mem::zeroed();
+                info.cbSize = std::mem::size_of::<MENUITEMINFOW>() as u32;
+                info.fMask = MIIM_FTYPE | MIIM_SUBMENU;
+                GetMenuItemInfoW(menu, position, 1, &mut info);
+                let opens = !info.hSubMenu.is_null();
+                info.fMask = MIIM_FTYPE | MIIM_DATA;
+                info.fType |= MFT_OWNERDRAW;
+                info.dwItemData = table.len();
+                table.push(Row { text: text.clone(), natural: *natural, given: (*natural).min(limit), opens });
+                SetMenuItemInfoW(menu, position, 1, &info);
+            }
         }
     }
 }
@@ -182,77 +186,81 @@ unsafe fn measure_row(item: &mut MEASUREITEMSTRUCT) {
 
 /// Windows asks us to draw one of our rows.
 unsafe fn draw_row(item: &DRAWITEMSTRUCT) {
-    let Some((mut face, _, average)) = MENU_FONT.lock().ok().and_then(|f| *f) else { return };
-    let Ok(table) = ROWS.lock() else { return };
-    let Some(row) = table.get(item.itemData) else { return };
-    let selected = item.itemState & ODS_SELECTED != 0;
-    let grey = item.itemState & ODS_GRAYED != 0;
-    let dark = DARK.load(Ordering::Relaxed);
-    SetBkMode(item.hDC, TRANSPARENT as i32);
-    if dark {
-        FillRect(item.hDC, &item.rcItem, kept_brush(&BACK_BRUSH, DARK_BACK));
-        if selected && !grey {
-            // A rounded bar set in from the edges, as Windows 11 draws.
-            let brush = SelectObject(item.hDC, kept_brush(&HOVER_BRUSH, DARK_HOVER));
-            let pen = SelectObject(item.hDC, GetStockObject(NULL_PEN));
-            let r = item.rcItem;
-            RoundRect(item.hDC, r.left + 4, r.top + 1, r.right - 3, r.bottom, 8, 8);
-            SelectObject(item.hDC, pen);
-            SelectObject(item.hDC, brush);
-        }
-        SetTextColor(item.hDC, if grey { DARK_GREY } else { DARK_TEXT });
-    } else {
-        FillRect(item.hDC, &item.rcItem, GetSysColorBrush(if selected { COLOR_MENUHILIGHT } else { COLOR_MENU }));
-        SetTextColor(
-            item.hDC,
-            GetSysColor(if grey { COLOR_GRAYTEXT } else if selected { COLOR_HIGHLIGHTTEXT } else { COLOR_MENUTEXT }),
-        );
-    }
-    let normal = CreateFontIndirectW(&face);
-    let before = SelectObject(item.hDC, normal);
-    if item.itemState & ODS_CHECKED != 0 {
-        let mut place = item.rcItem;
-        place.right = place.left + gutter();
-        let tick = [0x2713u16];
-        DrawTextW(item.hDC, tick.as_ptr(), 1, &mut place, DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_NOPREFIX);
-    }
-    // A name wider than it was given: the same font with narrower
-    // characters, stepped down until it fits.
-    let mut narrow = std::ptr::null_mut();
-    if row.given < row.natural {
-        let mut width = (average as f32 * row.given as f32 / row.natural as f32).floor() as i32;
-        loop {
-            face.lfWidth = width.max(1);
-            narrow = CreateFontIndirectW(&face);
-            SelectObject(item.hDC, narrow);
-            if text_width(item.hDC, &row.text) <= row.given || width <= 1 {
-                break;
+    // SAFETY: the caller's part is in this function's own contract;
+    // everything below is calls to Windows on the handles it was given.
+    unsafe {
+        let Some((mut face, _, average)) = MENU_FONT.lock().ok().and_then(|f| *f) else { return };
+        let Ok(table) = ROWS.lock() else { return };
+        let Some(row) = table.get(item.itemData) else { return };
+        let selected = item.itemState & ODS_SELECTED != 0;
+        let grey = item.itemState & ODS_GRAYED != 0;
+        let dark = DARK.load(Ordering::Relaxed);
+        SetBkMode(item.hDC, TRANSPARENT as i32);
+        if dark {
+            FillRect(item.hDC, &item.rcItem, kept_brush(&BACK_BRUSH, DARK_BACK));
+            if selected && !grey {
+                // A rounded bar set in from the edges, as Windows 11 draws.
+                let brush = SelectObject(item.hDC, kept_brush(&HOVER_BRUSH, DARK_HOVER));
+                let pen = SelectObject(item.hDC, GetStockObject(NULL_PEN));
+                let r = item.rcItem;
+                RoundRect(item.hDC, r.left + 4, r.top + 1, r.right - 3, r.bottom, 8, 8);
+                SelectObject(item.hDC, pen);
+                SelectObject(item.hDC, brush);
             }
-            SelectObject(item.hDC, normal);
-            DeleteObject(narrow);
-            width -= 1;
+            SetTextColor(item.hDC, if grey { DARK_GREY } else { DARK_TEXT });
+        } else {
+            FillRect(item.hDC, &item.rcItem, GetSysColorBrush(if selected { COLOR_MENUHILIGHT } else { COLOR_MENU }));
+            SetTextColor(
+                item.hDC,
+                GetSysColor(if grey { COLOR_GRAYTEXT } else if selected { COLOR_HIGHLIGHTTEXT } else { COLOR_MENUTEXT }),
+            );
         }
-    }
-    let mut place = item.rcItem;
-    place.left += gutter();
-    DrawTextW(item.hDC, row.text.as_ptr(), row.text.len() as i32, &mut place, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_NOPREFIX);
-    if dark {
-        if row.opens {
-            // Windows would draw its arrow in black after we return.
-            // Draw ours, in the normal font, and fence the row off.
-            SelectObject(item.hDC, normal);
+        let normal = CreateFontIndirectW(&face);
+        let before = SelectObject(item.hDC, normal);
+        if item.itemState & ODS_CHECKED != 0 {
             let mut place = item.rcItem;
-            place.left = place.right - 22;
-            let arrow = [0x203Au16];
-            DrawTextW(item.hDC, arrow.as_ptr(), 1, &mut place, DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_NOPREFIX);
+            place.right = place.left + gutter();
+            let tick = [0x2713u16];
+            DrawTextW(item.hDC, tick.as_ptr(), 1, &mut place, DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_NOPREFIX);
         }
-        let r = item.rcItem;
-        ExcludeClipRect(item.hDC, r.left, r.top, r.right, r.bottom);
-    }
-    SelectObject(item.hDC, before);
-    DeleteObject(normal);
-    if !narrow.is_null() {
-        DeleteObject(narrow);
+        // A name wider than it was given: the same font with narrower
+        // characters, stepped down until it fits.
+        let mut narrow = std::ptr::null_mut();
+        if row.given < row.natural {
+            let mut width = (average as f32 * row.given as f32 / row.natural as f32).floor() as i32;
+            loop {
+                face.lfWidth = width.max(1);
+                narrow = CreateFontIndirectW(&face);
+                SelectObject(item.hDC, narrow);
+                if text_width(item.hDC, &row.text) <= row.given || width <= 1 {
+                    break;
+                }
+                SelectObject(item.hDC, normal);
+                DeleteObject(narrow);
+                width -= 1;
+            }
+        }
+        let mut place = item.rcItem;
+        place.left += gutter();
+        DrawTextW(item.hDC, row.text.as_ptr(), row.text.len() as i32, &mut place, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_NOPREFIX);
+        if dark {
+            if row.opens {
+                // Windows would draw its arrow in black after we return.
+                // Draw ours, in the normal font, and fence the row off.
+                SelectObject(item.hDC, normal);
+                let mut place = item.rcItem;
+                place.left = place.right - 22;
+                let arrow = [0x203Au16];
+                DrawTextW(item.hDC, arrow.as_ptr(), 1, &mut place, DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_NOPREFIX);
+            }
+            let r = item.rcItem;
+            ExcludeClipRect(item.hDC, r.left, r.top, r.right, r.bottom);
+        }
+        SelectObject(item.hDC, before);
+        DeleteObject(normal);
+        if !narrow.is_null() {
+            DeleteObject(narrow);
+        }
     }
 }
 
@@ -329,7 +337,7 @@ const TRIM_TIMER: usize = 2;
 const WM_TRIM_SOON: u32 = WM_APP + 3;
 
 #[link(name = "kernel32")]
-extern "system" {
+unsafe extern "system" {
     fn SetProcessWorkingSetSize(process: *mut core::ffi::c_void, minimum: usize, maximum: usize) -> i32;
     fn GetCurrentProcess() -> *mut core::ffi::c_void;
 }
@@ -434,13 +442,17 @@ fn refresh_open_menu() {
 }
 
 unsafe extern "system" fn repaint_if_menu(window: HWND, _: LPARAM) -> i32 {
-    let mut class = [0u16; 16];
-    let n = GetClassNameW(window, class.as_mut_ptr(), class.len() as i32).max(0) as usize;
-    // "#32768" is the class of every menu window.
-    if String::from_utf16_lossy(&class[..n]) == "#32768" {
-        windows_sys::Win32::Graphics::Gdi::InvalidateRect(window, std::ptr::null(), 1);
+    // SAFETY: the caller's part is in this function's own contract;
+    // everything below is calls to Windows on the handles it was given.
+    unsafe {
+        let mut class = [0u16; 16];
+        let n = GetClassNameW(window, class.as_mut_ptr(), class.len() as i32).max(0) as usize;
+        // "#32768" is the class of every menu window.
+        if String::from_utf16_lossy(&class[..n]) == "#32768" {
+            windows_sys::Win32::Graphics::Gdi::InvalidateRect(window, std::ptr::null(), 1);
+        }
+        1
     }
-    1
 }
 
 /// Mark a row as one that asks for an administrator when clicked.
@@ -449,13 +461,17 @@ unsafe extern "system" fn repaint_if_menu(window: HWND, _: LPARAM) -> i32 {
 /// prompt carries the shield, and no other row does. Today that is the
 /// kill switch alone; a new row that elevates calls this.
 unsafe fn asks_for_admin(menu: HMENU, id: usize) {
-    let shield = shield_bitmap();
-    if !shield.is_null() {
-        let mut info: MENUITEMINFOW = std::mem::zeroed();
-        info.cbSize = std::mem::size_of::<MENUITEMINFOW>() as u32;
-        info.fMask = MIIM_BITMAP;
-        info.hbmpItem = shield;
-        SetMenuItemInfoW(menu, id as u32, 0, &info);
+    // SAFETY: the caller's part is in this function's own contract;
+    // everything below is calls to Windows on the handles it was given.
+    unsafe {
+        let shield = shield_bitmap();
+        if !shield.is_null() {
+            let mut info: MENUITEMINFOW = std::mem::zeroed();
+            info.cbSize = std::mem::size_of::<MENUITEMINFOW>() as u32;
+            info.fMask = MIIM_BITMAP;
+            info.hbmpItem = shield;
+            SetMenuItemInfoW(menu, id as u32, 0, &info);
+        }
     }
 }
 
@@ -697,83 +713,113 @@ fn tick(on: bool) -> u32 {
 // `show_menu`; strings are NUL-terminated and outlive each call.
 impl Building {
     unsafe fn row(menu: HMENU, flags: u32, id: usize, text: &str) {
-        AppendMenuW(menu, flags, id, wide(text).as_ptr());
+        // SAFETY: the caller's part is in this function's own contract;
+        // everything below is calls to Windows on the handles it was given.
+        unsafe {
+            AppendMenuW(menu, flags, id, wide(text).as_ptr());
+
+        }
     }
 
     unsafe fn line(menu: HMENU) {
-        AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
+        // SAFETY: the caller's part is in this function's own contract;
+        // everything below is calls to Windows on the handles it was given.
+        unsafe {
+            AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
+
+        }
     }
 
     /// An entry that connects somewhere when chosen.
     unsafe fn connects(&mut self, menu: HMENU, flags: u32, text: &str, target: Target, label: String) {
-        self.targets.push((target, label));
-        AppendMenuW(menu, MF_STRING | flags | self.offline, ID_TARGET + self.targets.len() - 1, wide(text).as_ptr());
+        // SAFETY: the caller's part is in this function's own contract;
+        // everything below is calls to Windows on the handles it was given.
+        unsafe {
+            self.targets.push((target, label));
+            AppendMenuW(menu, MF_STRING | flags | self.offline, ID_TARGET + self.targets.len() - 1, wide(text).as_ptr());
+
+        }
     }
 
     /// The places connected to lately, with a tick on the one in use.
     unsafe fn recent(&mut self, recent: &[(Target, String)], current: &Option<crate::proto::Current>) -> HMENU {
-        let sub = CreatePopupMenu();
-        for (t, label) in recent {
-            let in_use = match (t, current) {
-                (Target::Country(id), Some(c)) => c.group.is_none() && c.country == *id,
-                (Target::City(id), Some(c)) => c.group.is_none() && c.city == *id,
-                (Target::Group(g), Some(c)) => c.group.as_ref() == Some(g),
-                _ => false,
-            };
-            self.connects(sub, tick(in_use), label, t.clone(), label.clone());
+        // SAFETY: the caller's part is in this function's own contract;
+        // everything below is calls to Windows on the handles it was given.
+        unsafe {
+            let sub = CreatePopupMenu();
+            for (t, label) in recent {
+                let in_use = match (t, current) {
+                    (Target::Country(id), Some(c)) => c.group.is_none() && c.country == *id,
+                    (Target::City(id), Some(c)) => c.group.is_none() && c.city == *id,
+                    (Target::Group(g), Some(c)) => c.group.as_ref() == Some(g),
+                    _ => false,
+                };
+                self.connects(sub, tick(in_use), label, t.clone(), label.clone());
+            }
+            sub
+
         }
-        sub
     }
 
     /// One region's countries, in columns. `here` is the country and
     /// city in use (0: none). Returns the menu and whether the country
     /// in use is in it; nothing for a region with no countries.
     unsafe fn region(&mut self, countries: &[crate::net::Country], index: usize, here: (u64, u64)) -> Option<(HMENU, bool)> {
-        let in_region = || countries.iter().filter(|c| c.region == index);
-        let rows = rows_per_column(in_region().count());
-        let sub = CreatePopupMenu();
-        let mut region_in_use = false;
-        let mut n = 0;
-        let virtual_countries = crate::net::virtual_countries();
-        for c in in_region() {
-            // Said before the choice is made: such a country's servers
-            // are registered there and run somewhere else.
-            let shown = if virtual_countries.get(&c.id) == Some(&true) { format!("{} (virtual)", c.name) } else { c.name.clone() };
-            let column = if n > 0 && n % rows == 0 { self.column_break } else { 0 };
-            n += 1;
-            let in_use = here.0 != 0 && c.id == here.0;
-            region_in_use |= in_use;
-            if c.cities.len() > 1 {
-                // A country with a choice of cities: hovering opens the
-                // cities; clicking the country itself connects to Nord's
-                // recommendation in it (see `menu_filter`).
-                self.country_clicks.push((sub as usize, n as i32 - 1, Target::Country(c.id), c.name.clone()));
-                let cities = self.cities(c, if in_use { here.1 } else { 0 });
-                AppendMenuW(sub, MF_POPUP | column | tick(in_use), cities as usize, wide(&shown).as_ptr());
-            } else {
-                self.connects(sub, column | tick(in_use), &shown, Target::Country(c.id), c.name.clone());
+        // SAFETY: the caller's part is in this function's own contract;
+        // everything below is calls to Windows on the handles it was given.
+        unsafe {
+            let in_region = || countries.iter().filter(|c| c.region == index);
+            let rows = rows_per_column(in_region().count());
+            let sub = CreatePopupMenu();
+            let mut region_in_use = false;
+            let mut n = 0;
+            let virtual_countries = crate::net::virtual_countries();
+            for c in in_region() {
+                // Said before the choice is made: such a country's servers
+                // are registered there and run somewhere else.
+                let shown = if virtual_countries.get(&c.id) == Some(&true) { format!("{} (virtual)", c.name) } else { c.name.clone() };
+                let column = if n > 0 && n % rows == 0 { self.column_break } else { 0 };
+                n += 1;
+                let in_use = here.0 != 0 && c.id == here.0;
+                region_in_use |= in_use;
+                if c.cities.len() > 1 {
+                    // A country with a choice of cities: hovering opens the
+                    // cities; clicking the country itself connects to Nord's
+                    // recommendation in it (see `menu_filter`).
+                    self.country_clicks.push((sub as usize, n as i32 - 1, Target::Country(c.id), c.name.clone()));
+                    let cities = self.cities(c, if in_use { here.1 } else { 0 });
+                    AppendMenuW(sub, MF_POPUP | column | tick(in_use), cities as usize, wide(&shown).as_ptr());
+                } else {
+                    self.connects(sub, column | tick(in_use), &shown, Target::Country(c.id), c.name.clone());
+                }
             }
+            if n == 0 {
+                DestroyMenu(sub);
+                return None;
+            }
+            condense(sub, rows);
+            Some((sub, region_in_use))
+
         }
-        if n == 0 {
-            DestroyMenu(sub);
-            return None;
-        }
-        condense(sub, rows);
-        Some((sub, region_in_use))
     }
 
     /// One country's cities, in columns (the United States has 55).
     /// `here_city` is the city in use if it is in this country, or 0.
     unsafe fn cities(&mut self, country: &crate::net::Country, here_city: u64) -> HMENU {
-        let cities = CreatePopupMenu();
-        let rows = rows_per_column(country.cities.len());
-        for (row, city) in country.cities.iter().enumerate() {
-            let column = if row > 0 && row % rows == 0 { self.column_break } else { 0 };
-            let shown = city.shown();
-            self.connects(cities, column | tick(here_city != 0 && city.id == here_city), &shown, Target::City(city.id), format!("{}, {shown}", country.name));
+        // SAFETY: the caller's part is in this function's own contract;
+        // everything below is calls to Windows on the handles it was given.
+        unsafe {
+            let cities = CreatePopupMenu();
+            let rows = rows_per_column(country.cities.len());
+            for (row, city) in country.cities.iter().enumerate() {
+                let column = if row > 0 && row % rows == 0 { self.column_break } else { 0 };
+                let shown = city.shown();
+                self.connects(cities, column | tick(here_city != 0 && city.id == here_city), &shown, Target::City(city.id), format!("{}, {shown}", country.name));
+            }
+            condense(cities, rows);
+            cities
+
         }
-        condense(cities, rows);
-        cities
     }
 
     /// The rows below the places: the kill switch, what to do when the
@@ -782,38 +828,48 @@ impl Building {
     /// administrator, as changing an adapter's DNS servers does in
     /// Windows itself), and below that what is known of how it goes.
     unsafe fn dns(&self, menu: HMENU, dns: Option<&crate::proto::DnsStatus>, kill_switch_engaged: bool) {
-        let sub = CreatePopupMenu();
-        let choice = dns.map_or("", |d| d.choice.as_str());
-        for (i, (word, label)) in crate::proto::DNS_CHOICES.iter().enumerate() {
-            Self::row(sub, MF_STRING | tick(*word == choice), ID_DNS + i, label);
-            asks_for_admin(sub, ID_DNS + i);
+        // SAFETY: the caller's part is in this function's own contract;
+        // everything below is calls to Windows on the handles it was given.
+        unsafe {
+            let sub = CreatePopupMenu();
+            let choice = dns.map_or("", |d| d.choice.as_str());
+            for (i, (word, label)) in crate::proto::DNS_CHOICES.iter().enumerate() {
+                Self::row(sub, MF_STRING | tick(*word == choice), ID_DNS + i, label);
+                asks_for_admin(sub, ID_DNS + i);
+            }
+            if choice == crate::proto::DNS_CUSTOM {
+                // An administrator wrote a resolver into data\options; the
+                // rows above cannot change it, and the service says so.
+                Self::row(sub, MF_STRING | MF_GRAYED | MF_CHECKED, 0, "Set in data\\options (dns_over_https)");
+            }
+            Self::line(sub);
+            for row in dns.map(|d| d.rows(kill_switch_engaged)).unwrap_or_default() {
+                Self::row(sub, MF_STRING | MF_GRAYED, 0, &row);
+            }
+            Self::row(menu, MF_POPUP | self.offline, sub as usize, "DNS");
+
         }
-        if choice == crate::proto::DNS_CUSTOM {
-            // An administrator wrote a resolver into data\options; the
-            // rows above cannot change it, and the service says so.
-            Self::row(sub, MF_STRING | MF_GRAYED | MF_CHECKED, 0, "Set in data\\options (dns_over_https)");
-        }
-        Self::line(sub);
-        for row in dns.map(|d| d.rows(kill_switch_engaged)).unwrap_or_default() {
-            Self::row(sub, MF_STRING | MF_GRAYED, 0, &row);
-        }
-        Self::row(menu, MF_POPUP | self.offline, sub as usize, "DNS");
     }
 
     unsafe fn settings(&self, menu: HMENU, kill_switch: bool, recover: bool) {
-        // The shield takes the place of the tick, so the state is said
-        // in words.
-        Self::row(menu, MF_STRING | self.offline, ID_KILL_SWITCH, if kill_switch { "Kill switch: on" } else { "Kill switch: off" });
-        asks_for_admin(menu, ID_KILL_SWITCH);
-        let stops = CreatePopupMenu();
-        Self::row(stops, MF_STRING | tick(!recover), ID_STAY, "Keep trying");
-        Self::row(stops, MF_STRING | tick(recover), ID_RECOVER, "Move to similar (30 s)");
-        CheckMenuRadioItem(stops, 0, 1, if recover { 1 } else { 0 }, MF_BYPOSITION);
-        Self::row(menu, MF_POPUP | self.offline, stops as usize, "On server loss");
-        Self::line(menu);
-        Self::row(menu, MF_STRING | tick(crate::starts_at_sign_in()), ID_AUTOSTART, "Start at sign-in");
-        Self::row(menu, MF_STRING, ID_LOG, "Open log");
-        Self::row(menu, MF_STRING, ID_QUIT, "Close icon (VPN stays)");
+        // SAFETY: the caller's part is in this function's own contract;
+        // everything below is calls to Windows on the handles it was given.
+        unsafe {
+            // The shield takes the place of the tick, so the state is said
+            // in words.
+            Self::row(menu, MF_STRING | self.offline, ID_KILL_SWITCH, if kill_switch { "Kill switch: on" } else { "Kill switch: off" });
+            asks_for_admin(menu, ID_KILL_SWITCH);
+            let stops = CreatePopupMenu();
+            Self::row(stops, MF_STRING | tick(!recover), ID_STAY, "Keep trying");
+            Self::row(stops, MF_STRING | tick(recover), ID_RECOVER, "Move to similar (30 s)");
+            CheckMenuRadioItem(stops, 0, 1, if recover { 1 } else { 0 }, MF_BYPOSITION);
+            Self::row(menu, MF_POPUP | self.offline, stops as usize, "On server loss");
+            Self::line(menu);
+            Self::row(menu, MF_STRING | tick(crate::starts_at_sign_in()), ID_AUTOSTART, "Start at sign-in");
+            Self::row(menu, MF_STRING, ID_LOG, "Open log");
+            Self::row(menu, MF_STRING, ID_QUIT, "Close icon (VPN stays)");
+
+        }
     }
 }
 
@@ -821,29 +877,33 @@ impl Building {
 /// chosen, or 0. While it is open the status rows are kept fresh and
 /// clicks on countries are watched for (`menu_filter`).
 unsafe fn track(hwnd: HWND, menu: HMENU, country_clicks: &[(usize, i32, Target, String)]) -> usize {
-    let mut at = POINT { x: 0, y: 0 };
-    GetCursorPos(&mut at);
-    // Without this the menu does not close when the user clicks away.
-    SetForegroundWindow(hwnd);
-    if let Ok(mut spots) = SUBMENU_ENTRIES.lock() {
-        *spots = country_clicks.iter().map(|(menu, position, _, _)| (*menu, *position)).collect();
+    // SAFETY: the caller's part is in this function's own contract;
+    // everything below is calls to Windows on the handles it was given.
+    unsafe {
+        let mut at = POINT { x: 0, y: 0 };
+        GetCursorPos(&mut at);
+        // Without this the menu does not close when the user clicks away.
+        SetForegroundWindow(hwnd);
+        if let Ok(mut spots) = SUBMENU_ENTRIES.lock() {
+            *spots = country_clicks.iter().map(|(menu, position, _, _)| (*menu, *position)).collect();
+        }
+        CLICKED_ENTRY.store(usize::MAX, Ordering::Relaxed);
+        let hook = SetWindowsHookExW(WH_MSGFILTER, Some(menu_filter), std::ptr::null_mut(), GetCurrentThreadId());
+        // While the menu is open: a fresh round trip every second, and the
+        // status rows follow (`WM_TIMER`, `WM_STATE`).
+        OPEN_MENU.store(menu, Ordering::Relaxed);
+        SetTimer(hwnd, LOOKING_TIMER, 1000, None);
+        send(Command::Probe);
+        let chosen = TrackPopupMenu(menu, TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY, at.x, at.y, 0, hwnd, std::ptr::null());
+        KillTimer(hwnd, LOOKING_TIMER);
+        OPEN_MENU.store(std::ptr::null_mut(), Ordering::Relaxed);
+        trim_soon();
+        if !hook.is_null() {
+            UnhookWindowsHookEx(hook);
+        }
+        PostMessageW(hwnd, WM_NULL, 0, 0);
+        chosen as usize
     }
-    CLICKED_ENTRY.store(usize::MAX, Ordering::Relaxed);
-    let hook = SetWindowsHookExW(WH_MSGFILTER, Some(menu_filter), std::ptr::null_mut(), GetCurrentThreadId());
-    // While the menu is open: a fresh round trip every second, and the
-    // status rows follow (`WM_TIMER`, `WM_STATE`).
-    OPEN_MENU.store(menu, Ordering::Relaxed);
-    SetTimer(hwnd, LOOKING_TIMER, 1000, None);
-    send(Command::Probe);
-    let chosen = TrackPopupMenu(menu, TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY, at.x, at.y, 0, hwnd, std::ptr::null());
-    KillTimer(hwnd, LOOKING_TIMER);
-    OPEN_MENU.store(std::ptr::null_mut(), Ordering::Relaxed);
-    trim_soon();
-    if !hook.is_null() {
-        UnhookWindowsHookEx(hook);
-    }
-    PostMessageW(hwnd, WM_NULL, 0, 0);
-    chosen as usize
 }
 
 /// The service's log in Windows' own Notepad, by full path. As the
@@ -957,95 +1017,99 @@ fn show_menu(hwnd: HWND) {
 }
 
 unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-    match message {
-        WM_MEASUREITEM => {
-            let item = &mut *(lparam as *mut MEASUREITEMSTRUCT);
-            if item.CtlType == ODT_MENU {
-                measure_row(item);
-                return 1;
+    // SAFETY: the caller's part is in this function's own contract;
+    // everything below is calls to Windows on the handles it was given.
+    unsafe {
+        match message {
+            WM_MEASUREITEM => {
+                let item = &mut *(lparam as *mut MEASUREITEMSTRUCT);
+                if item.CtlType == ODT_MENU {
+                    measure_row(item);
+                    return 1;
+                }
+                DefWindowProcW(hwnd, message, wparam, lparam)
             }
-            DefWindowProcW(hwnd, message, wparam, lparam)
-        }
-        WM_DRAWITEM => {
-            let item = &*(lparam as *const DRAWITEMSTRUCT);
-            if item.CtlType == ODT_MENU {
-                draw_row(item);
-                return 1;
+            WM_DRAWITEM => {
+                let item = &*(lparam as *const DRAWITEMSTRUCT);
+                if item.CtlType == ODT_MENU {
+                    draw_row(item);
+                    return 1;
+                }
+                DefWindowProcW(hwnd, message, wparam, lparam)
             }
-            DefWindowProcW(hwnd, message, wparam, lparam)
-        }
-        WM_TRAY => {
-            // The status is always current (the service sends changes),
-            // so the pointer passing over the icon costs nothing.
-            let event = (lparam & 0xFFFF) as u32;
-            // One menu at a time. While a menu is open Windows goes on
-            // delivering messages to this function, so a second click on
-            // the icon (or the same message posted by another program)
-            // would start a second menu inside the first and replace the
-            // first one's lists under it. Found in review, 2026-11-27.
-            if (event == WM_RBUTTONUP || event == WM_LBUTTONUP) && !MENU_SHOWING.swap(true, Ordering::SeqCst) {
-                show_menu(hwnd);
-                MENU_SHOWING.store(false, Ordering::SeqCst);
+            WM_TRAY => {
+                // The status is always current (the service sends changes),
+                // so the pointer passing over the icon costs nothing.
+                let event = (lparam & 0xFFFF) as u32;
+                // One menu at a time. While a menu is open Windows goes on
+                // delivering messages to this function, so a second click on
+                // the icon (or the same message posted by another program)
+                // would start a second menu inside the first and replace the
+                // first one's lists under it. Found in review, 2026-11-27.
+                if (event == WM_RBUTTONUP || event == WM_LBUTTONUP) && !MENU_SHOWING.swap(true, Ordering::SeqCst) {
+                    show_menu(hwnd);
+                    MENU_SHOWING.store(false, Ordering::SeqCst);
+                }
+                0
             }
-            0
-        }
-        WM_STATE => {
-            // The worker leaves a message for the user in `notice`.
-            let notice = APP.get().and_then(|a| a.shared.lock().ok()?.notice.take());
-            let quit = APP.get().and_then(|a| Some(a.shared.lock().ok()?.quit)).unwrap_or(false);
-            notify(hwnd, NIM_MODIFY, notice.as_deref());
-            refresh_open_menu();
-            crate::map::refresh();
-            if quit {
-                // SAFETY: our own window.
-                unsafe { DestroyWindow(hwnd) };
+            WM_STATE => {
+                // The worker leaves a message for the user in `notice`.
+                let notice = APP.get().and_then(|a| a.shared.lock().ok()?.notice.take());
+                let quit = APP.get().and_then(|a| Some(a.shared.lock().ok()?.quit)).unwrap_or(false);
+                notify(hwnd, NIM_MODIFY, notice.as_deref());
+                refresh_open_menu();
+                crate::map::refresh();
+                if quit {
+                    // SAFETY: our own window.
+                    DestroyWindow(hwnd);
+                }
+                0
             }
-            0
-        }
-        WM_TIMER if wparam == LOOKING_TIMER => {
-            send(Command::Probe);
-            0
-        }
-        WM_TRIM_SOON => {
-            // Setting it again moves it later: one trim after the last.
-            SetTimer(hwnd, TRIM_TIMER, 3000, None);
-            0
-        }
-        WM_TIMER if wparam == TRIM_TIMER => {
-            KillTimer(hwnd, TRIM_TIMER);
-            // Not with the menu or the map open: they would only fault
-            // everything straight back in.
-            if OPEN_MENU.load(Ordering::Relaxed).is_null() && !crate::map::is_open() {
-                // Both sizes "all ones" is the documented way to say:
-                // remove as many pages as possible.
-                SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
+            WM_TIMER if wparam == LOOKING_TIMER => {
+                send(Command::Probe);
+                0
             }
-            0
+            WM_TRIM_SOON => {
+                // Setting it again moves it later: one trim after the last.
+                SetTimer(hwnd, TRIM_TIMER, 3000, None);
+                0
+            }
+            WM_TIMER if wparam == TRIM_TIMER => {
+                KillTimer(hwnd, TRIM_TIMER);
+                // Not with the menu or the map open: they would only fault
+                // everything straight back in.
+                if OPEN_MENU.load(Ordering::Relaxed).is_null() && !crate::map::is_open() {
+                    // Both sizes "all ones" is the documented way to say:
+                    // remove as many pages as possible.
+                    SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
+                }
+                0
+            }
+            // A setting changed; light or dark may be the one.
+            WM_SETTINGCHANGE => {
+                flush_menu_themes();
+                DefWindowProcW(hwnd, message, wparam, lparam)
+            }
+            // Asked to close from outside (the installer does, before it
+            // replaces this program): the same orderly path as Quit.
+            WM_CLOSE => {
+                send(Command::Quit);
+                0
+            }
+            WM_DESTROY => {
+                notify(hwnd, NIM_DELETE, None);
+                // SAFETY: ends this thread's message loop.
+                PostQuitMessage(0);
+                0
+            }
+            // Explorer restarted: the icon has to be added again.
+            m if m != 0 && m == TASKBAR_CREATED.load(Ordering::Relaxed) => {
+                notify(hwnd, NIM_ADD, None);
+                0
+            }
+            // SAFETY: default handling for everything else.
+            _ => DefWindowProcW(hwnd, message, wparam, lparam),
         }
-        // A setting changed; light or dark may be the one.
-        WM_SETTINGCHANGE => {
-            flush_menu_themes();
-            DefWindowProcW(hwnd, message, wparam, lparam)
-        }
-        // Asked to close from outside (the installer does, before it
-        // replaces this program): the same orderly path as Quit.
-        WM_CLOSE => {
-            send(Command::Quit);
-            0
-        }
-        WM_DESTROY => {
-            notify(hwnd, NIM_DELETE, None);
-            // SAFETY: ends this thread's message loop.
-            unsafe { PostQuitMessage(0) };
-            0
-        }
-        // Explorer restarted: the icon has to be added again.
-        m if m != 0 && m == TASKBAR_CREATED.load(Ordering::Relaxed) => {
-            notify(hwnd, NIM_ADD, None);
-            0
-        }
-        // SAFETY: default handling for everything else.
-        _ => unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },
     }
 }
 
