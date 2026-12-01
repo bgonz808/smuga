@@ -7,7 +7,8 @@
 #   built/validate/resolvelab.exe   with hickory's validator and ring
 #
 #   ./build.sh          both, and their sizes
-#   ./build.sh test     the tests (with the validator compiled in)
+#   ./build.sh test     the tests, with the validator compiled in and without
+#                       (a test named after "test": with it only)
 #   ./build.sh bloat    where the bytes of the second are, by crate
 #   ./build.sh fetch    download the crates in the lock file
 set -euo pipefail
@@ -24,7 +25,16 @@ paths=(--config "target.$triple.rustflags=[$remap]")
 std=(-Z build-std=std,panic_abort -Z build-std-features=optimize_for_size)
 case "${1:-}" in
 fetch) cargo fetch "${std[@]}" --locked --target $triple ;;
-test) cargo test --locked --offline --target $triple --features validate -- "${@:2}" ;;
+test)
+    # With the validator compiled in, which is where most of the tests
+    # are; and, when no test is named, without it too, since that is a
+    # program of its own with code the other does not have.
+    cargo test --locked --offline --target $triple --features validate -- "${@:2}"
+    if [ $# -lt 2 ]; then
+        echo "--- and built without the validator:"
+        cargo test --locked --offline --target $triple
+    fi
+    ;;
 bloat) cargo bloat "${paths[@]}" "${std[@]}" --locked --offline --release --target $triple --features validate --crates -n "${2:-40}" ;;
 "")
     for kind in plain validate; do

@@ -30,14 +30,14 @@ missed=0
 # First, as it stands: every test must pass, or "the test fails with the
 # fix out" would mean nothing. (It did, once: a test that was failing
 # for another reason was counted as catching.)
-standing="$(./build.sh test 2>&1 | grep -E '^test result' | head -1)"
-case "$standing" in
-"test result: ok."*) echo "as it stands: $standing" ;;
-*)
-    echo "the tests do not pass as the code stands: $standing" >&2
+standing="$(./build.sh test 2>&1 | grep -E '^test result|^error')"
+if [ -z "$standing" ] || echo "$standing" | grep -qv '^test result: ok\.'; then
+    echo "the tests do not pass as the code stands:" >&2
+    echo "$standing" >&2
     exit 2
-    ;;
-esac
+fi
+echo "as it stands:"
+echo "$standing"
 out() {
     local file="harness/src/$1" change="$2" test="$3" what="$4" result
     held="$file"

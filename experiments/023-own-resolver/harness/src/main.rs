@@ -37,7 +37,9 @@ mod wire;
 
 use std::net::UdpSocket;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(feature = "validate")]
+use std::time::Instant;
 
 use anyhow::{bail, Context, Result};
 

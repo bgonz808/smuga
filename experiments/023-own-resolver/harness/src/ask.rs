@@ -224,6 +224,7 @@ pub(crate) struct Core {
     /// For the checker of signatures (validate.rs), which this file
     /// knows nothing about: the one it keeps for as long as this
     /// resolver lives, with what it has already checked.
+    #[cfg_attr(not(feature = "validate"), allow(dead_code))]
     pub(crate) kept: std::sync::OnceLock<Box<dyn std::any::Any + Send + Sync>>,
     /// The questions being asked of the resolvers at this moment. A
     /// second question for the same thing waits for the first one's
