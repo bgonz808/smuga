@@ -1,0 +1,219 @@
+# Every RFC about the DNS, and where this resolver stands
+
+Written by `scripts/rfc_ledger.py`; change that file, not this one.
+
+The owner (2026-12-01): "we must ensure we are not a broken proxy nor
+broken resolver, I think we'd need to field ALL RFCs relating to DNS
+and the like? Also any RFCs relating to how DNS is transported or any
+of the other lower layers that can impact it."
+
+The RFC Editor's index, read 2026-12-01, has 453 RFCs about the DNS and
+names; 84 have been replaced by later ones, leaving 369. Each of those
+is in exactly one place below. The script stops if one is not.
+
+- **91 bind a resolver of our kind** (it takes questions from this
+  computer, asks public resolvers over HTTPS, keeps answers, and can
+  check signatures). Each has a standing and how it is known:
+  26 kept, 17 partly, 6 not kept, 24 not examined, 18 not used.
+- **278 do not**, sorted by why not.
+- **22 more** are about what the DNS is carried by.
+
+"Kept" means a test or a run shows it. "Not examined" means nobody
+has read the RFC against the code: it is the honest standing of most
+of what a library does for us, and it is the list of work.
+
+## What binds us and is not done
+
+- **RFC 9210**, DNS Transport over TCP - Operational Requirements. TCP in operation: limits on connections and on idle time. One thread for every connection, none refused, five seconds to read.
+- **RFC 9520**, Negative Caching of DNS Resolution Failures. **Failures must be remembered for a while.** Ours are not: a name that fails is asked for again at every question (measured 2026-12-01: 5.9 ms, resolvers asked each time).
+- **RFC 9905**, Deprecating the Use of SHA-1 in DNSSEC Signature Algorithms. **SHA-1 is to be retired from DNSSEC.** Zones signed with RSA/SHA-1 (algorithms 5 and 7) still count as signed here (seen). What exactly it asks of a validator has not been read.
+- **RFC 5011**, Automated Updates of DNS Security (DNSSEC) Trust Anchors. **The root's key changes from time to time, and a validator is meant to learn the new one by itself.** Ours are the two compiled into hickory (20326 and 38696). When the root moves to a third, this program calls everything forged until it is rebuilt.
+- **RFC 9718**, DNSSEC Trust Anchor Publication for the Root Zone. Where the root's keys are published for programs to fetch. Not fetched.
+- **RFC 8914**, Extended DNS Errors. Saying why an answer was refused (a code and words beside 'failed'). Ours says 'failed' and no more, so nothing downstream can tell 'forged' from 'unreachable'.
+
+## The protocol, and being a proxy for it
+
+| RFC | Title | Standing | What is known |
+|---|---|---|---|
+| 1034 | Domain names - concepts and facilities (standard, 1987) | partly | A forwarder: it reads the header and the question and passes the rest as bytes. Not read against the code line by line. |
+| 1035 | Domain names - implementation and specification (standard, 1987) | partly | As 1034. 200,000 damaged messages do it no harm (`wire.rs`, `damaged_messages_are_harmless`). A packet that is not a plain question is counted and not answered; the RFC's answer for an operation not supported is 'not implemented'. |
+| 2181 | Clarifications to the DNS Specification (proposed standard, 1997) | not examined | Clarifications: how long a set of records lives, which answer to believe over which. Ours are whole messages kept by their least TTL. |
+| 3425 | Obsoleting IQUERY (proposed standard, 2002) | partly | Inverse queries are obsolete; ours are dropped with every other non-question, unanswered (see 1035). |
+| 3597 | Handling of Unknown DNS Resource Record (RR) Types (proposed standard, 2003) | kept | Records of kinds we do not know are passed on as bytes. Thirteen kinds through Windows' DNS Client in the virtual machine (README, run 3). |
+| 4343 | Domain Name System (DNS) Case Insensitivity Clarification (proposed standard, 2006) | kept | Names are compared without regard to case: lowered for the memory's key (`wire.rs`), and an answer's question compared ignoring case. |
+| 5625 | DNS Proxy Implementation Guidelines (best practice, 2009) | not examined | **The one written for us: guidelines for a DNS proxy.** Its points (pass unknown kinds and flags, TCP, EDNS, do not break DNSSEC's bits, truncation) are each done or not somewhere in this list, but the RFC itself has not been gone through point by point. |
+| 6891 | Extension Mechanisms for DNS (EDNS(0)) (standard, 2013) | partly | EDNS: the asker's size is honoured, our own option record is taken off answers, long answers are cut with 'ask again by TCP'. Unknown options from the asker pass through. Version numbers other than 0 are not answered 'bad version'. |
+| 7766 | DNS Transport over TCP - Implementation Requirements (proposed standard, 2016) | kept | TCP as well as UDP. Without it long answers failed in the virtual machine (README, run 1). |
+| 9210 | DNS Transport over TCP - Operational Requirements (best practice, 2022) | not kept | TCP in operation: limits on connections and on idle time. One thread for every connection, none refused, five seconds to read. |
+| 8482 | Providing Minimal-Sized Responses to DNS Queries That Have QTYPE=ANY (proposed standard, 2019) | not examined | Questions for 'any' kind: passed on like any other, and the resolvers answer as they see fit. |
+| 9619 | In the DNS, QDCOUNT Is (Usually) One (proposed standard, 2024) | kept | One question to a message: anything else is not a question we pass on (`wire.rs`, `question`). |
+| 6604 | xNAME RCODE and Status Bits Clarification (proposed standard, 2012) | not examined | The result code of an answer reached through an alias. We sort answers into found, nothing, no such name, failed. |
+| 9267 | Common Implementation Anti-Patterns Related to Domain Name System (DNS) Resource Record (RR) Processing (informational, 2022) | partly | Known ways of getting record parsing wrong (pointers that loop, lengths that lie). Ours reads little and survives 200,000 damaged messages; hickory reads everything, and its reading has not been put to the same test here. |
+| 1536 | Common DNS Implementation Errors and Suggested Fixes (informational, 1993) | not examined | Old list of common errors: retrying without end, answers believed from anywhere. |
+| 4697 | Observed DNS Resolution Misbehavior (best practice, 2006) | not examined | Misbehaviour seen in resolvers: asking again and again for what failed (see 9520), not learning. |
+| 8906 | A Common Operational Problem in DNS Servers: Failure to Communicate (best practice, 2020) | not examined | How a server must answer what it does not understand, so that askers are not left waiting. We are a server to Windows; see 1035 on unanswered packets. |
+| 5452 | Measures for Making DNS More Resilient against Forged Answers (proposed standard, 2009) | partly | Forged answers: towards the resolvers we speak HTTPS, where this does not arise. Towards the asker we listen on this computer alone. Not examined beyond that. |
+| 5358 | Preventing Use of Recursive Nameservers in Reflector Attacks (best practice, 2008) | kept | Not to be usable for attacking others: it listens on a loopback address only (`main.rs`, `serve`). |
+
+## What is remembered
+
+| RFC | Title | Standing | What is known |
+|---|---|---|---|
+| 2308 | Negative Caching of DNS Queries (DNS NCACHE) (proposed standard, 1998) | kept | 'No such name' and 'nothing of that kind' are kept, for the zone's own time and at most five minutes; 'no such name' for the whole name (`cache.rs` tests). |
+| 8767 | Serving Stale Data to Improve DNS Resiliency (proposed standard, 2020) | kept | An answer past its time is given at once and asked for again behind (within an hour), or given when nobody answers (within a day) (`ask.rs` tests). |
+| 9520 | Negative Caching of DNS Resolution Failures (proposed standard, 2023) | not kept | **Failures must be remembered for a while.** Ours are not: a name that fails is asked for again at every question (measured 2026-12-01: 5.9 ms, resolvers asked each time). |
+| 8020 | NXDOMAIN: There Really Is Nothing Underneath (proposed standard, 2016) | not used | 'No such name' means nothing beneath it either. We keep it for the name asked, not for names under it. |
+| 8198 | Aggressive Use of DNSSEC-Validated Cache (proposed standard, 2017) | not used | Answering 'no such name' from proofs already held. Needs the proofs understood; the validator has them and the memory does not. |
+| 9077 | NSEC and NSEC3: TTLs and Aggressive Use (proposed standard, 2021) | not examined | How long those proofs may be kept. |
+
+## Transport, and what it gives away
+
+| RFC | Title | Standing | What is known |
+|---|---|---|---|
+| 8484 | DNS Queries over HTTPS (DoH) (proposed standard, 2018) | partly | DNS over HTTPS: POST of `application/dns-message`, question number 0 as it asks. What it says about HTTP's own caching and about answers longer than a packet is not examined. |
+| 7830 | The EDNS(0) Padding Option (proposed standard, 2016) | kept | Padding of questions (`wire.rs`, `outgoing`). |
+| 8467 | Padding Policies for Extension Mechanisms for DNS (EDNS(0)) (experimental, 2018) | partly | How much to pad: questions to 128 bytes as it recommends. Its advice for answers is the resolvers' to follow; theirs arrive padded to 468 and the padding is taken off. |
+| 9715 | IP Fragmentation Avoidance in DNS over UDP (informational, 2025) | partly | Keeping answers out of fragmented packets: answers by UDP are cut to what the asker said it takes, with 'ask again by TCP'. No ceiling of our own (1,232 bytes is the usual advice). |
+| 10001 | Operational Guidelines for DNS Transport in Mixed IPv4/IPv6 Environments (best practice, 2026) | not examined | Guidance on DNS transport where IPv4 and IPv6 are mixed. New; not read. |
+| 7858 | Specification for DNS over Transport Layer Security (TLS) (proposed standard, 2016) | not used | DNS over TLS. |
+| 9250 | DNS over Dedicated QUIC Connections (proposed standard, 2022) | not used | DNS over QUIC. |
+| 8310 | Usage Profiles for DNS over TLS and DNS over DTLS (proposed standard, 2018) | not examined | How strictly an encrypted resolver must be authenticated. Ours are named in the program and checked by Windows' certificate checking. |
+| 9230 | Oblivious DNS over HTTPS (experimental, 2022) | not used | Oblivious DoH: a relay between us and the resolver, so that no one party sees both who asks and what. Would answer 'the resolver knows what we ask'. |
+| 7871 | Client Subnet in DNS Queries (informational, 2016) | partly | Client subnet: we add none, so resolvers are not told where we are. One sent by the asker would pass through; it is not taken off. |
+| 9156 | DNS Query Name Minimisation to Improve Privacy (proposed standard, 2021) | not used | Asking each server only for as much of the name as it needs: for resolvers that walk the tree themselves. Ours hands the whole name to a resolver that does. |
+| 9076 | DNS Privacy Considerations (informational, 2021) | not examined | What the DNS gives away, and to whom. The README's notes on what each resolver learns are ours, not checked against this. |
+| 7873 | Domain Name System (DNS) Cookies (proposed standard, 2016) | not used | Cookies against forged packets: for UDP. Not offered to the asker. |
+| 9018 | Interoperable Domain Name System (DNS) Server Cookies (proposed standard, 2021) | not used | How servers make those cookies so that several machines agree. |
+| 7828 | The edns-tcp-keepalive EDNS0 Option (proposed standard, 2016) | not used | Keeping a TCP connection open by agreement. |
+| 5001 | DNS Name Server Identifier (NSID) Option (proposed standard, 2007) | not used | Asking a server which of its machines answered. |
+
+## Names that are not asked for like other names
+
+| RFC | Title | Standing | What is known |
+|---|---|---|---|
+| 6761 | Special-Use Domain Names (proposed standard, 2013) | kept | `localhost`, `invalid`, `test` are answered here and never leave (`wire.rs`, `names_that_stay_here`). |
+| 6762 | Multicast DNS (proposed standard, 2013) | kept | `local` never leaves; it has its own way of being asked, which is Windows' to do. |
+| 7686 | The ".onion" Special-Use Domain Name (proposed standard, 2015) | kept | `onion` never leaves. |
+| 8375 | Special-Use Domain 'home.arpa.' (proposed standard, 2018) | kept | `home.arpa` never leaves. |
+| 6303 | Locally Served DNS Zones (best practice, 2011) | kept | The names by which private addresses are looked up backwards never leave. |
+| 7793 | Adding 100.64.0.0/10 Prefixes to the IPv4 Locally-Served DNS Zones Registry (best practice, 2016) | kept | The same for a carrier's shared range. |
+| 9476 | The .alt Special-Use Top-Level Domain (proposed standard, 2023) | kept | `alt` never leaves (added 2026-12-01). |
+| 9462 | Discovery of Designated Resolvers (proposed standard, 2023) | kept | `resolver.arpa` never leaves (added 2026-12-01). Before, the question 'does my resolver speak an encrypted way' was passed on and answered by a public resolver describing itself. |
+| 9606 | DNS Resolver Information (proposed standard, 2024) | not used | A record by which a resolver tells its askers what it does (encrypts, minimises, explains errors). Asked for under `resolver.arpa`, which stays here: we say nothing. |
+| 9461 | Service Binding Mapping for DNS Servers (proposed standard, 2023) | not used | How a resolver describes its encrypted ways. We describe none: the asker is this computer. |
+| 9463 | DHCP and Router Advertisement Options for the Discovery of Network-designated Resolvers (DNR) (proposed standard, 2023) | not examined | Resolvers named by the network (DHCP, router advertisements). Windows' to act on; whether it then goes round us is not examined. |
+| 8880 | Special Use Domain Name 'ipv4only.arpa' (proposed standard, 2020) | not examined | `ipv4only.arpa`, by which a computer finds out whether its network translates IPv6 to IPv4. Passed on today, so the answer describes the resolver's network and not ours. |
+| 6147 | DNS64: DNS Extensions for Network Address Translation from IPv6 Clients to IPv4 Servers (proposed standard, 2011) | not examined | DNS64. Not done here; on a network that depends on it, names with no IPv6 address of their own would not resolve to one. |
+| 2606 | Reserved Top Level DNS Names (best practice, 1999) | partly | Reserved names: `test`, `invalid`, `localhost` stay here; `example` is asked for like any name. |
+| 4795 | Link-local Multicast Name Resolution (LLMNR) (informational, 2007) | not used | LLMNR, Windows' older way of asking the local network. Not ours to answer. |
+
+## Checking signatures
+
+| RFC | Title | Standing | What is known |
+|---|---|---|---|
+| 4033 | DNS Security Introduction and Requirements (proposed standard, 2005) | partly | DNSSEC, as hickory 0.26.4 does it. 49 real zones judged as expected (experiment 024, `scripts/algorithms.sh`). Not read against the RFC. |
+| 4034 | Resource Records for the DNS Security Extensions (proposed standard, 2005) | partly | As 4033. |
+| 4035 | Protocol Modifications for the DNS Security Extensions (proposed standard, 2005) | partly | As 4033. Signatures out of date and not yet in date are refused (seen). |
+| 3225 | Indicating Resolver Support of DNSSEC (proposed standard, 2001) | kept | The bit by which signatures are asked for: set on every question of the validator's, and kept apart in the memory. |
+| 3226 | DNSSEC and IPv6 A6 aware server/resolver message size requirements (proposed standard, 2001) | kept | Room for signed answers: the validator's answers are not cut to a packet. |
+| 4509 | Use of SHA-256 in DNSSEC Delegation Signer (DS) Resource Records (RRs) (proposed standard, 2006) | kept | SHA-256 in the parent's record of a child's key (seen). |
+| 5155 | DNS Security (DNSSEC) Hashed Authenticated Denial of Existence (proposed standard, 2008) | partly | Hashed proof that a name is not there. Broken hash, broken chain, broken signature, wrong salt: all refused (seen). |
+| 5702 | Use of SHA-2 Algorithms with RSA in DNSKEY and RRSIG Resource Records for DNSSEC (proposed standard, 2009) | kept | RSA with SHA-256 and SHA-512 (seen). |
+| 6605 | Elliptic Curve Digital Signature Algorithm (DSA) for DNSSEC (proposed standard, 2012) | kept | ECDSA P-256 and P-384 (seen). |
+| 8080 | Edwards-Curve Digital Security Algorithm (EdDSA) for DNSSEC (proposed standard, 2017) | partly | Ed25519 kept (seen). Ed448 not checked by either library: such zones are taken as unsigned. |
+| 3110 | RSA/SHA-1 SIGs and RSA KEYs in the Domain Name System (DNS) (proposed standard, 2001) | kept | RSA/SHA-1: still checked (see 9905). |
+| 2536 | DSA KEYs and SIGs in the Domain Name System (DNS) (proposed standard, 1999) | kept | DSA: not supported; such a zone is taken as unsigned (seen). |
+| 6840 | Clarifications and Implementation Notes for DNS Security (DNSSEC) (proposed standard, 2013) | not examined | Clarifications to DNSSEC. |
+| 9364 | DNS Security Extensions (DNSSEC) (best practice, 2023) | not examined | DNSSEC as current best practice: the list of what a validator should do. |
+| 9276 | Guidance for NSEC3 Parameter Settings (best practice, 2022) | kept | Proofs made with too many rounds of hashing are not trusted: above 100 the answer is unsigned, above 500 refused (hickory's limits; 200 rounds seen as unsigned). |
+| 9904 | DNSSEC Cryptographic Algorithm Recommendation Update Process (proposed standard, 2025) | not examined | How the list of algorithms to support and to avoid is kept from now on. |
+| 9905 | Deprecating the Use of SHA-1 in DNSSEC Signature Algorithms (proposed standard, 2025) | not kept | **SHA-1 is to be retired from DNSSEC.** Zones signed with RSA/SHA-1 (algorithms 5 and 7) still count as signed here (seen). What exactly it asks of a validator has not been read. |
+| 9906 | Deprecate Usage of ECC-GOST within DNSSEC (proposed standard, 2025) | kept | GOST signatures retired: never supported, such zones are unsigned. |
+| 5011 | Automated Updates of DNS Security (DNSSEC) Trust Anchors (standard, 2007) | not kept | **The root's key changes from time to time, and a validator is meant to learn the new one by itself.** Ours are the two compiled into hickory (20326 and 38696). When the root moves to a third, this program calls everything forged until it is rebuilt. |
+| 9718 | DNSSEC Trust Anchor Publication for the Root Zone (informational, 2025) | not kept | Where the root's keys are published for programs to fetch. Not fetched. |
+| 8145 | Signaling Trust Anchor Knowledge in DNS Security Extensions (DNSSEC) (proposed standard, 2017) | not used | Telling the root which keys we trust. |
+| 8509 | A Root Key Trust Anchor Sentinel for DNSSEC (proposed standard, 2018) | not used | A test name by which a user can see which root key a resolver trusts. |
+| 7646 | Definition and Use of DNSSEC Negative Trust Anchors (informational, 2015) | not used | A list of zones known to be broken, to be let through. No such list: a broken zone does not resolve. |
+| 8027 | DNSSEC Roadblock Avoidance (best practice, 2016) | not examined | What to do when the network in the way breaks DNSSEC (drops signatures, blocks TCP). Ours asks over HTTPS, which avoids most of it. |
+| 8914 | Extended DNS Errors (proposed standard, 2020) | not kept | Saying why an answer was refused (a code and words beside 'failed'). Ours says 'failed' and no more, so nothing downstream can tell 'forged' from 'unreachable'. |
+| 9567 | DNS Error Reporting (proposed standard, 2024) | not used | Reporting a zone's broken signatures to an address the zone names. Not done; it would tell that address what was asked for here. |
+| 1982 | Serial Number Arithmetic (proposed standard, 1996) | not examined | Arithmetic on numbers that wrap round: how a signature's dates are compared. hickory's; out-of-date and not-yet signatures are refused (seen), the wrap itself not tested. |
+| 9824 | Compact Denial of Existence in DNSSEC (proposed standard, 2025) | not examined | A newer, shorter proof that a name is not there, used by large operators. Whether hickory 0.26.4 accepts it has not been looked at. |
+| 4470 | Minimally Covering NSEC Records and DNSSEC On-line Signing (proposed standard, 2006) | not examined | Proofs made on the fly, covering as little as possible. |
+| 6975 | Signaling Cryptographic Algorithm Understanding in DNS Security Extensions (DNSSEC) (proposed standard, 2013) | not used | Telling servers which algorithms we understand. |
+| 4592 | The Role of Wildcards in the Domain Name System (proposed standard, 2006) | not examined | Wildcards. The validator must check that a wildcard answer was allowed; hickory's handling not tested here. |
+| 6672 | DNAME Redirection in the DNS (proposed standard, 2012) | not examined | DNAME: a whole subtree renamed. Passed through; the validator's handling not tested here. |
+
+## Carried through, with a consequence
+
+| RFC | Title | Standing | What is known |
+|---|---|---|---|
+| 9460 | Service Binding and Parameter Specification via the DNS (SVCB and HTTPS Resource Records) (proposed standard, 2023) | partly | SVCB and HTTPS records: passed through as bytes. They can carry addresses ('hints'), which our look for private addresses in answers does not read. |
+| 9848 | Bootstrapping TLS Encrypted ClientHello with DNS Service Bindings (proposed standard, 2026) | kept | Keys for Encrypted Client Hello travel in those records: passed through untouched. |
+| 10029 | DNS Multiple QTYPEs (proposed standard, 2026) | not examined | Several kinds asked for in one question. New; a question carrying it is passed on as it is. |
+
+## What the DNS is carried by
+
+| RFC | Title | Standing | What is known |
+|---|---|---|---|
+| 9110 | HTTP Semantics | not examined | HTTP itself: done by Windows' HTTP client (WinHTTP), not by us. |
+| 9111 | HTTP Caching | not examined | HTTP's caching. A DoH answer may be cached by HTTP for as long as its shortest TTL; whether WinHTTP ever serves ours from a cache of its own has not been looked at. |
+| 9113 | HTTP/2 | not examined | HTTP/2: WinHTTP's. Many questions share one connection; how many at once it allows was not measured. |
+| 9114 | HTTP/3 | not used | HTTP/3. |
+| 9000 | QUIC: A UDP-Based Multiplexed and Secure Transport | not used | QUIC. |
+| 9846 | The Transport Layer Security (TLS) Protocol Version 1.3 | not examined | TLS 1.3 (replaces RFC 8446): Windows' (SChannel). Which version and ciphers are actually agreed with each resolver was not recorded. |
+| 9325 | Recommendations for Secure Use of Transport Layer Security (TLS) and Datagram Transport Layer Security (DTLS) | not examined | Recommendations for using TLS safely: Windows' defaults, not checked against it. |
+| 5280 | Internet X.509 Public Key Infrastructure Certificate and Certificate Revocation List (CRL) Profile | kept | Certificates: checked by Windows, and experiment 021 pins which authorities may vouch for a pinned host. |
+| 9525 | Service Identity in TLS | not examined | That the certificate is for the name asked for: Windows'. |
+| 6960 | X.509 Internet Public Key Infrastructure Online Certificate Status Protocol - OCSP | not examined | Whether a certificate has been revoked: Windows' policy, not looked at. |
+| 7301 | Transport Layer Security (TLS) Application-Layer Protocol Negotiation Extension | not examined | The TLS extension that says HTTP/2 is wanted: WinHTTP's. |
+| 9293 | Transmission Control Protocol (TCP) | not examined | TCP: Windows'. Ours to get right is only what RFC 7766 and 9210 ask. |
+| 768 | User Datagram Protocol | kept | UDP: one question in, one answer out, to the address it came from. |
+| 8085 | UDP Usage Guidelines | not examined | How a program should use UDP (no bursts, no amplification). Ours answers only this computer. |
+| 8900 | IP Fragmentation Considered Fragile | partly | Fragmented packets are fragile: see RFC 9715 in the list above. |
+| 1123 | Requirements for Internet Hosts - Application and Support | not examined | What every host's resolver must do (section 6.1): try TCP after a cut answer, keep answers, time out. Written for the asker's side, which is Windows'. |
+| 8305 | Happy Eyeballs Version 2: Better Connectivity Using Concurrency | not used | Trying IPv6 and IPv4 together and taking the first: the resolvers are reached by whatever WinHTTP picks. |
+| 6724 | Default Address Selection for Internet Protocol Version 6 (IPv6) | not examined | Which of several addresses to use: Windows'. It decides whether an answer's IPv6 or IPv4 address is tried first, whatever order we give them in. |
+| 6890 | Special-Purpose IP Address Registries | partly | The registries of addresses that are not public: our 'private address for a public name' count knows the private IPv4 and IPv6 ranges; not checked against the whole registry. |
+| 7050 | Discovery of the IPv6 Prefix Used for IPv6 Address Synthesis | not examined | Finding out that the network translates IPv6 to IPv4: see RFC 8880 above. |
+| 4861 | Neighbor Discovery for IP version 6 (IPv6) | not examined | IPv6 neighbour discovery, by which a router can name a resolver: Windows'. See RFC 9463 above. |
+| 2131 | Dynamic Host Configuration Protocol | not examined | DHCP, by which a network names its resolver: Windows'. The product's concern is that the name it gives does not replace ours while connected. |
+
+## The rest, and why each does not bind us
+
+**Not about the DNS (matched by a word in the title)** (28): 8, 46, 304, 316, 356, 377, 382, 384, 402, 569, 647, 823, 902, 2242, 2378, 2776, 3927, 4438, 4936, 6154, 6529, 6557, 7808, 8099, 8457, 8579, 9636, 9844.
+
+**Other signature algorithms: not supported, so such zones are unsigned to us** (3): 5933, 9558, 9563.
+
+**For resolvers that walk the tree of names themselves: ours asks ones that do** (5): 7901, 8806, 9471, 9539, 9609.
+
+**Telephone numbers in the DNS (ENUM)** (30): 3403, 3405, 3482, 3762, 3764, 3953, 3958, 4002, 4114, 4355, 4414, 4415, 4725, 4769, 4969, 4979, 5028, 5067, 5076, 5105, 5278, 5333, 5346, 5483, 5526, 5527, 6116, 6117, 6118, 6315.
+
+**Registries and registrars (EPP, RDAP, registration)** (11): 3743, 4290, 4713, 5731, 5910, 5992, 6927, 9022, 9095, 9803, 10037.
+
+**International names: done by the program that shows the name, before it reaches us as ASCII** (15): 2825, 3492, 4185, 4690, 5890, 5891, 5892, 5893, 5894, 5895, 6055, 6452, 6912, 8753, 9233.
+
+**Finding services on the local network (DNS-SD, multicast extensions)** (16): 3832, 6763, 6804, 7216, 7558, 8222, 8490, 8764, 8765, 8766, 8777, 8801, 8882, 9540, 9664, 9665.
+
+**How a network tells a computer its resolver, or registers the computer's name (DHCP, PPP, IKE, router advertisements)** (14): 1877, 3646, 4339, 4701, 4702, 4703, 4704, 6440, 6731, 7393, 8106, 8598, 9464, 9704.
+
+**Running servers that hold zones, and moving zones between them** (21): 1794, 1995, 1996, 2136, 2182, 3007, 3258, 4892, 5936, 6168, 7314, 7534, 7535, 7720, 8483, 8976, 9103, 9199, 9432, 9660, 9859.
+
+**Running signed zones: keys, rollovers, parent and child** (12): 4471, 4956, 6781, 6841, 7344, 7477, 7583, 8078, 8901, 9615, 9975, 10026.
+
+**Signing messages between servers (TSIG, SIG(0), TKEY)** (4): 2930, 2931, 3645, 8945.
+
+**Kinds of record and conventions for using them: passed through as bytes (RFC 3597)** (59): 1101, 1183, 1464, 1706, 1712, 1876, 2163, 2219, 2230, 2345, 2352, 2517, 2539, 2540, 2782, 2874, 3123, 3596, 4018, 4025, 4027, 4255, 4398, 4501, 5509, 5679, 5782, 5864, 6394, 6471, 6594, 6641, 6698, 6742, 7043, 7218, 7479, 7505, 7553, 7671, 7672, 7673, 7712, 7929, 8000, 8005, 8162, 8552, 8553, 8567, 8659, 8904, 8958, 9102, 9108, 9799, 9849, 9886, 10023.
+
+**Looking addresses up backwards, and the `arpa` zones** (10): 2317, 3172, 3681, 4183, 5158, 5855, 7745, 8501, 9120, 9965.
+
+**How the name space is governed** (11): 1591, 2146, 2826, 3071, 4955, 6014, 6725, 6895, 7085, 8128, 9157.
+
+**Other encrypted or unusual transports, not used** (2): 8094, 9953.
+
+**History, measurement, formats and background reading** (37): 756, 881, 897, 921, 953, 1383, 1401, 1535, 1611, 1612, 1713, 1912, 2694, 3130, 3197, 3363, 3364, 3467, 3833, 4074, 4367, 4431, 4472, 4986, 5074, 5507, 6305, 6950, 7129, 8244, 8324, 8427, 8618, 8749, 8932, 9499, 9726.
+
+Sorting these was by their titles, by rule (`SORTED_BY_TITLE`), and a
+title can mislead. "Passed through as bytes" is a claim about us that
+one test stands behind (thirteen kinds of record in the virtual
+machine), not one test for each kind.

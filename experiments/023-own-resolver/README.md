@@ -490,3 +490,111 @@ split, none alone; two TCP connections; nothing unusable. An answer
 from memory took 2 to 6 microseconds to find. The long answers cost
 Windows about 150 ms more than the short ones: a UDP question, the
 "ask by TCP" answer, then the TCP connection.
+
+## 2026-12-01: questions in flight together, a leak, and every RFC
+
+The owner: "we must ensure we are not a broken proxy nor broken
+resolver", "should we have some threading model so we don't
+bottleneck? Consider if we had multiple in flight?", "we should have
+full internal is not escaped/leaked accidentally testing, right?"
+
+### A leak, found by the first test that looked at the whole path
+
+Until today the only test of "local names never leave" was of the rule
+that decides it. `validate.rs` now has
+`what_is_local_never_reaches_a_resolver`: two resolvers that write
+down every question reaching them, 34 local names in three spellings,
+fourteen kinds of record, with and without signatures asked for, and
+each also put through the checking of signatures. 2,856 questions.
+
+With signature checking on, **3,180 questions reached a resolver**.
+The validator, told by us that `printer` does not exist, set out to
+prove it and asked the resolvers about `printer` as a zone. Two
+changes:
+
+- a name that never leaves is not handed to the validator at all;
+- a name of one part asked about as a zone (`org`'s keys) goes out only
+  when our own validator asks on its way to a public name. From
+  anybody else it is a private name. So `nslookup -type=ns com`
+  through this resolver now says "no such name": a cost, taken for
+  the default; it could be a setting.
+
+The test was run with each change taken out, to see it fail. It also
+holds the other side: checking `www.example.com` asks about that name
+and the zones above it and nothing else.
+
+Also kept here from today: `resolver.arpa` (RFC 9462: it had been
+passed on, and a public resolver answered with a description of
+itself) and `alt` (RFC 9476).
+
+### One validator, kept
+
+`check` made a new validator for every name, so the root's keys and
+each top zone's keys were checked again every time. One is now kept
+for the life of the resolver (`Core::kept`), remembering 16,384
+checked sets of records where hickory's default is 1,048,576. A whole
+name checked again from answers already held:
+
+| | A new validator each time | One kept |
+|---|---|---|
+| www.cloudflare.com, with ring | 401 us | 21.1 us |
+| www.cloudflare.com, with Windows' cryptography | 798 us | 19.3 us |
+| ietf.org, with ring | 217 us | 15.7 us |
+| ietf.org, with Windows' cryptography | 483 us | 19.3 us |
+
+The difference between the two libraries (experiment 024) goes with
+it: neither is asked.
+
+### Forty at once (`scripts/burst.py`)
+
+| | All answered after | Middle | Slowest |
+|---|---|---|---|
+| Forty different questions, from nothing | 625 ms | 190 ms | 625 ms |
+| The same forty, again | 3.14 ms | 1.91 ms | 3.51 ms |
+| One new name, forty times at once | 126 ms | 36.3 ms | 125 ms |
+| That name forty times, again | 4.94 ms | 2.99 ms | 5.11 ms |
+
+One at a time, a question from nothing took 7 to 14 ms (above). Forty
+together take 190 ms each. The program's own counts say why: **424
+askings of the resolvers for 208 different things**. A question for
+something already being asked for does not wait for that answer: it
+asks again. Forty questions for one new name are forty askings, and
+each walks the same chain of keys. Half of everything sent was a
+copy.
+
+What this says about the owner's questions:
+
+- **Checking signatures is not the bottleneck.** With the validator
+  kept it is 20 us of a 190 ms wait.
+- **Threads do help with checks**, and Windows' cryptography does not
+  get in its own way: 7,000 checks a second on one thread, 42,400 on
+  twenty (ring: 15,200 and 100,800; experiment 024, `many_at_once`).
+- **Gathering checks into batches would lose.** A batch pays when
+  starting the work costs more than the work, or when the arithmetic
+  is cheaper for many at once. Here a check starts for nothing (it is
+  a call on the thread that wants the answer), and neither ECDSA nor
+  RSA is cheaper by the dozen. A wait of any length to fill a batch is
+  that much added to every answer, for nothing back.
+- **What would help**, in the order the numbers give: one asking
+  shared by everyone waiting for the same thing; failures remembered
+  (RFC 9520), which is the same waste one question at a time; and a
+  limit on how many questions are in hand at once, which is for not
+  being knocked over, not for speed.
+
+None of the three is built.
+
+### Every RFC
+
+`RFCS.md`, written by `scripts/rfc_ledger.py` from the RFC Editor's
+own index: 369 RFCs about the DNS that have not been replaced, each in
+one place. 91 bind a resolver like this one: 26 kept, 17 partly, 6 not
+kept, 24 not examined, 18 not used. 22 more are about what the DNS is
+carried by. The six that bind us and are not done: limits on TCP
+(9210), remembering failures (9520), SHA-1 signatures still trusted
+(9905), the root's key cannot be learnt anew without a rebuild (5011,
+9718), and no reason given when an answer is refused (8914).
+
+RFC 5625, guidelines for a DNS proxy, is the one written for exactly
+this program. It stands as "not examined": going through it point by
+point is the next thing to do with that list.
+

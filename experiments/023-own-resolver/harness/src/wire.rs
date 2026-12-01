@@ -64,6 +64,12 @@ pub(crate) struct Question {
     /// The answer goes back by a way with room for all of it (TCP, or
     /// straight to a caller in this program): never cut short.
     pub(crate) roomy: bool,
+    /// Asked by this program's own validator, on its way down from the
+    /// root to a public name it is checking. Only such a question may
+    /// ask about a name of one part as a zone (`org`'s keys): the same
+    /// from anybody else is a private name of one part being asked
+    /// about, and stays here (ask.rs, `resolve`).
+    pub(crate) ours: bool,
 }
 
 /// The one question of an ordinary query; `None` for anything else
@@ -104,7 +110,7 @@ pub(crate) fn question(m: &[u8]) -> Option<Question> {
         }
     }
     let plain = extra == 0 && end == m.len();
-    Some(Question { name, kind, class, end, edns, wants_signatures, unchecked: m[3] & 0x10 != 0, plain, roomy: false })
+    Some(Question { name, kind, class, end, edns, wants_signatures, unchecked: m[3] & 0x10 != 0, plain, roomy: false, ours: false })
 }
 
 /// A question made here (for `ask`, and the tests).
@@ -371,6 +377,13 @@ pub(crate) fn ttls_to(out: &mut [u8], read: &Answer, seconds: u32) {
 ///   `internal` (set aside by ICANN in 2024); `lan`, `home`, `corp`,
 ///   `mail` (never to be given out, because so many networks use
 ///   them); `mshome.net` (Windows' own name for a shared connection);
+///   `alt` (9476: names that are not the DNS's at all);
+/// - `resolver.arpa` (RFC 9462): what a computer asks the resolver it
+///   was given, to learn whether that resolver also speaks an encrypted
+///   way. The question is about *us*. Passed on, it was answered by
+///   whichever resolver came first with a description of *itself*
+///   (seen 2026-12-01: 529 bytes naming that resolver's own HTTPS
+///   address), which is an answer to a question nobody asked it;
 /// - `wpad`, wherever it is asked for: the name programs try in order
 ///   to be told a proxy, which whoever answers gets to be;
 /// - the names by which private addresses are looked up backwards
@@ -391,7 +404,7 @@ pub(crate) fn kept_here(name: &str, kind: u16) -> bool {
         return true;
     }
     let ends = |suffix: &str| name == suffix || name.strip_suffix(suffix).is_some_and(|rest| rest.ends_with('.'));
-    if ["localhost", "invalid", "test", "local", "onion", "home.arpa", "internal", "lan", "home", "corp", "mail", "mshome.net"].iter().any(|s| ends(s)) {
+    if ["localhost", "invalid", "test", "local", "onion", "home.arpa", "internal", "lan", "home", "corp", "mail", "mshome.net", "alt", "resolver.arpa"].iter().any(|s| ends(s)) {
         return true;
     }
     if ends("in-addr.arpa") {
@@ -539,6 +552,7 @@ mod tests {
         for name in [
             "printer", "wpad", "wpad.example.com", "localhost", "foo.localhost", "nas.local", "x.invalid", "a.test", "abc.onion", "tv.home.arpa",
             "db.internal", "pc.lan", "router.home", "intranet.corp", "wpad.mshome.net", "host.mshome.net",
+            "example.alt", "_dns.resolver.arpa", "resolver.arpa",
             "1.0.0.10.in-addr.arpa", "5.1.168.192.in-addr.arpa", "1.0.16.172.in-addr.arpa", "9.9.31.172.in-addr.arpa", "1.0.0.127.in-addr.arpa",
             "1.1.254.169.in-addr.arpa", "1.0.64.100.in-addr.arpa", "1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.8.e.f.ip6.arpa", "0.0.d.f.ip6.arpa",
         ] {
@@ -547,7 +561,7 @@ mod tests {
         for name in [
             "example.com", "www.example.org", "localhost.example.com", "local.example.com", "test.example.com", "mylan.io", "homes.com", "mail.example.com",
             "8.8.8.8.in-addr.arpa", "1.0.32.172.in-addr.arpa", "1.0.15.172.in-addr.arpa", "1.0.128.100.in-addr.arpa", "1.2.169.192.in-addr.arpa",
-            "0.0.0.2.ip6.arpa", "xn--mnchen-3ya.de", "notwpad.example.com",
+            "0.0.0.2.ip6.arpa", "xn--mnchen-3ya.de", "notwpad.example.com", "ipv4only.arpa", "cobalt.io", "myresolver.arpa",
         ] {
             assert!(!kept_here(name, A), "{name} should be asked");
         }

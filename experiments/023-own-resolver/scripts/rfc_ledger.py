@@ -1,0 +1,329 @@
+"""Write RFCS.md: every RFC about the DNS, and where this resolver stands on it.
+
+    python -I -B scripts/rfc_ledger.py            write RFCS.md
+    python -I -B scripts/rfc_ledger.py --check    fail if RFCS.md is not what this would write
+
+The list of RFCs is not from memory. `rfcs/index.tsv` is cut from the
+RFC Editor's own index (https://www.rfc-editor.org/rfc-index.xml, read
+2026-12-01): every entry whose working group is one of the DNS ones or
+whose title names the DNS, with its status and what has replaced it.
+`rfcs/below.tsv` is the same for RFCs about what the DNS is carried by,
+chosen by hand and their titles taken from the same index.
+
+What is from judgement is in this file: which RFCs bind a resolver of
+our kind (`OURS`, each with where we stand and how that is known), and
+the rules that sort the rest (`SORTED_BY_TITLE`). Every RFC in the
+index that has not been replaced is put in exactly one place; one that
+no rule places stops the script, so that a new RFC cannot go unsorted.
+
+Standing is one of:
+  kept          done, and a test or a run named that shows it
+  partly        some of it; the note says which part is missing
+  not kept      it binds us and we do not do it
+  not examined  it may bind us; nobody has read it against the code
+  not used      a choice it offers that we have not taken
+"""
+
+import pathlib
+import re
+import sys
+
+HERE = pathlib.Path(__file__).resolve().parent.parent
+
+# number: (standing, note). The notes say what is known and how.
+OURS = {
+    # --- the protocol, and being a proxy for it ---
+    1034: ("partly", "A forwarder: it reads the header and the question and passes the rest as bytes. Not read against the code line by line."),
+    1035: ("partly", "As 1034. 200,000 damaged messages do it no harm (`wire.rs`, `damaged_messages_are_harmless`). A packet that is not a plain question is counted and not answered; the RFC's answer for an operation not supported is 'not implemented'."),
+    2181: ("not examined", "Clarifications: how long a set of records lives, which answer to believe over which. Ours are whole messages kept by their least TTL."),
+    3425: ("partly", "Inverse queries are obsolete; ours are dropped with every other non-question, unanswered (see 1035)."),
+    3597: ("kept", "Records of kinds we do not know are passed on as bytes. Thirteen kinds through Windows' DNS Client in the virtual machine (README, run 3)."),
+    4343: ("kept", "Names are compared without regard to case: lowered for the memory's key (`wire.rs`), and an answer's question compared ignoring case."),
+    5625: ("not examined", "**The one written for us: guidelines for a DNS proxy.** Its points (pass unknown kinds and flags, TCP, EDNS, do not break DNSSEC's bits, truncation) are each done or not somewhere in this list, but the RFC itself has not been gone through point by point."),
+    6891: ("partly", "EDNS: the asker's size is honoured, our own option record is taken off answers, long answers are cut with 'ask again by TCP'. Unknown options from the asker pass through. Version numbers other than 0 are not answered 'bad version'."),
+    7766: ("kept", "TCP as well as UDP. Without it long answers failed in the virtual machine (README, run 1)."),
+    9210: ("not kept", "TCP in operation: limits on connections and on idle time. One thread for every connection, none refused, five seconds to read."),
+    8482: ("not examined", "Questions for 'any' kind: passed on like any other, and the resolvers answer as they see fit."),
+    9619: ("kept", "One question to a message: anything else is not a question we pass on (`wire.rs`, `question`)."),
+    6604: ("not examined", "The result code of an answer reached through an alias. We sort answers into found, nothing, no such name, failed."),
+    9267: ("partly", "Known ways of getting record parsing wrong (pointers that loop, lengths that lie). Ours reads little and survives 200,000 damaged messages; hickory reads everything, and its reading has not been put to the same test here."),
+    1536: ("not examined", "Old list of common errors: retrying without end, answers believed from anywhere."),
+    4697: ("not examined", "Misbehaviour seen in resolvers: asking again and again for what failed (see 9520), not learning."),
+    8906: ("not examined", "How a server must answer what it does not understand, so that askers are not left waiting. We are a server to Windows; see 1035 on unanswered packets."),
+    5452: ("partly", "Forged answers: towards the resolvers we speak HTTPS, where this does not arise. Towards the asker we listen on this computer alone. Not examined beyond that."),
+    5358: ("kept", "Not to be usable for attacking others: it listens on a loopback address only (`main.rs`, `serve`)."),
+    # --- what is remembered ---
+    2308: ("kept", "'No such name' and 'nothing of that kind' are kept, for the zone's own time and at most five minutes; 'no such name' for the whole name (`cache.rs` tests)."),
+    8767: ("kept", "An answer past its time is given at once and asked for again behind (within an hour), or given when nobody answers (within a day) (`ask.rs` tests)."),
+    9520: ("not kept", "**Failures must be remembered for a while.** Ours are not: a name that fails is asked for again at every question (measured 2026-12-01: 5.9 ms, resolvers asked each time)."),
+    8020: ("not used", "'No such name' means nothing beneath it either. We keep it for the name asked, not for names under it."),
+    8198: ("not used", "Answering 'no such name' from proofs already held. Needs the proofs understood; the validator has them and the memory does not."),
+    9077: ("not examined", "How long those proofs may be kept."),
+    # --- transport, and what it gives away ---
+    8484: ("partly", "DNS over HTTPS: POST of `application/dns-message`, question number 0 as it asks. What it says about HTTP's own caching and about answers longer than a packet is not examined."),
+    7830: ("kept", "Padding of questions (`wire.rs`, `outgoing`)."),
+    8467: ("partly", "How much to pad: questions to 128 bytes as it recommends. Its advice for answers is the resolvers' to follow; theirs arrive padded to 468 and the padding is taken off."),
+    7858: ("not used", "DNS over TLS."),
+    9250: ("not used", "DNS over QUIC."),
+    8310: ("not examined", "How strictly an encrypted resolver must be authenticated. Ours are named in the program and checked by Windows' certificate checking."),
+    9230: ("not used", "Oblivious DoH: a relay between us and the resolver, so that no one party sees both who asks and what. Would answer 'the resolver knows what we ask'."),
+    7871: ("partly", "Client subnet: we add none, so resolvers are not told where we are. One sent by the asker would pass through; it is not taken off."),
+    9156: ("not used", "Asking each server only for as much of the name as it needs: for resolvers that walk the tree themselves. Ours hands the whole name to a resolver that does."),
+    9076: ("not examined", "What the DNS gives away, and to whom. The README's notes on what each resolver learns are ours, not checked against this."),
+    7873: ("not used", "Cookies against forged packets: for UDP. Not offered to the asker."),
+    9018: ("not used", "How servers make those cookies so that several machines agree."),
+    7828: ("not used", "Keeping a TCP connection open by agreement."),
+    5001: ("not used", "Asking a server which of its machines answered."),
+    # --- names that are not asked for like other names ---
+    6761: ("kept", "`localhost`, `invalid`, `test` are answered here and never leave (`wire.rs`, `names_that_stay_here`)."),
+    6762: ("kept", "`local` never leaves; it has its own way of being asked, which is Windows' to do."),
+    7686: ("kept", "`onion` never leaves."),
+    8375: ("kept", "`home.arpa` never leaves."),
+    6303: ("kept", "The names by which private addresses are looked up backwards never leave."),
+    7793: ("kept", "The same for a carrier's shared range."),
+    9476: ("kept", "`alt` never leaves (added 2026-12-01)."),
+    9462: ("kept", "`resolver.arpa` never leaves (added 2026-12-01). Before, the question 'does my resolver speak an encrypted way' was passed on and answered by a public resolver describing itself."),
+    9606: ("not used", "A record by which a resolver tells its askers what it does (encrypts, minimises, explains errors). Asked for under `resolver.arpa`, which stays here: we say nothing."),
+    9461: ("not used", "How a resolver describes its encrypted ways. We describe none: the asker is this computer."),
+    9463: ("not examined", "Resolvers named by the network (DHCP, router advertisements). Windows' to act on; whether it then goes round us is not examined."),
+    8880: ("not examined", "`ipv4only.arpa`, by which a computer finds out whether its network translates IPv6 to IPv4. Passed on today, so the answer describes the resolver's network and not ours."),
+    6147: ("not examined", "DNS64. Not done here; on a network that depends on it, names with no IPv6 address of their own would not resolve to one."),
+    2606: ("partly", "Reserved names: `test`, `invalid`, `localhost` stay here; `example` is asked for like any name."),
+    4795: ("not used", "LLMNR, Windows' older way of asking the local network. Not ours to answer."),
+    # --- checking signatures (hickory's validator, over our asking) ---
+    4033: ("partly", "DNSSEC, as hickory 0.26.4 does it. 49 real zones judged as expected (experiment 024, `scripts/algorithms.sh`). Not read against the RFC."),
+    4034: ("partly", "As 4033."),
+    4035: ("partly", "As 4033. Signatures out of date and not yet in date are refused (seen)."),
+    3225: ("kept", "The bit by which signatures are asked for: set on every question of the validator's, and kept apart in the memory."),
+    3226: ("kept", "Room for signed answers: the validator's answers are not cut to a packet."),
+    4509: ("kept", "SHA-256 in the parent's record of a child's key (seen)."),
+    5155: ("partly", "Hashed proof that a name is not there. Broken hash, broken chain, broken signature, wrong salt: all refused (seen)."),
+    5702: ("kept", "RSA with SHA-256 and SHA-512 (seen)."),
+    6605: ("kept", "ECDSA P-256 and P-384 (seen)."),
+    8080: ("partly", "Ed25519 kept (seen). Ed448 not checked by either library: such zones are taken as unsigned."),
+    6840: ("not examined", "Clarifications to DNSSEC."),
+    9364: ("not examined", "DNSSEC as current best practice: the list of what a validator should do."),
+    9276: ("kept", "Proofs made with too many rounds of hashing are not trusted: above 100 the answer is unsigned, above 500 refused (hickory's limits; 200 rounds seen as unsigned)."),
+    9904: ("not examined", "How the list of algorithms to support and to avoid is kept from now on."),
+    9905: ("not kept", "**SHA-1 is to be retired from DNSSEC.** Zones signed with RSA/SHA-1 (algorithms 5 and 7) still count as signed here (seen). What exactly it asks of a validator has not been read."),
+    9906: ("kept", "GOST signatures retired: never supported, such zones are unsigned."),
+    3110: ("kept", "RSA/SHA-1: still checked (see 9905)."),
+    2536: ("kept", "DSA: not supported; such a zone is taken as unsigned (seen)."),
+    5011: ("not kept", "**The root's key changes from time to time, and a validator is meant to learn the new one by itself.** Ours are the two compiled into hickory (20326 and 38696). When the root moves to a third, this program calls everything forged until it is rebuilt."),
+    9718: ("not kept", "Where the root's keys are published for programs to fetch. Not fetched."),
+    8145: ("not used", "Telling the root which keys we trust."),
+    8509: ("not used", "A test name by which a user can see which root key a resolver trusts."),
+    7646: ("not used", "A list of zones known to be broken, to be let through. No such list: a broken zone does not resolve."),
+    8027: ("not examined", "What to do when the network in the way breaks DNSSEC (drops signatures, blocks TCP). Ours asks over HTTPS, which avoids most of it."),
+    9567: ("not used", "Reporting a zone's broken signatures to an address the zone names. Not done; it would tell that address what was asked for here."),
+    1982: ("not examined", "Arithmetic on numbers that wrap round: how a signature's dates are compared. hickory's; out-of-date and not-yet signatures are refused (seen), the wrap itself not tested."),
+    8914: ("not kept", "Saying why an answer was refused (a code and words beside 'failed'). Ours says 'failed' and no more, so nothing downstream can tell 'forged' from 'unreachable'."),
+    9824: ("not examined", "A newer, shorter proof that a name is not there, used by large operators. Whether hickory 0.26.4 accepts it has not been looked at."),
+    4470: ("not examined", "Proofs made on the fly, covering as little as possible."),
+    6975: ("not used", "Telling servers which algorithms we understand."),
+    4592: ("not examined", "Wildcards. The validator must check that a wildcard answer was allowed; hickory's handling not tested here."),
+    6672: ("not examined", "DNAME: a whole subtree renamed. Passed through; the validator's handling not tested here."),
+    # --- carried, with a consequence worth a line ---
+    9460: ("partly", "SVCB and HTTPS records: passed through as bytes. They can carry addresses ('hints'), which our look for private addresses in answers does not read."),
+    9848: ("kept", "Keys for Encrypted Client Hello travel in those records: passed through untouched."),
+    10029: ("not examined", "Several kinds asked for in one question. New; a question carrying it is passed on as it is."),
+    10001: ("not examined", "Guidance on DNS transport where IPv4 and IPv6 are mixed. New; not read."),
+    9715: ("partly", "Keeping answers out of fragmented packets: answers by UDP are cut to what the asker said it takes, with 'ask again by TCP'. No ceiling of our own (1,232 bytes is the usual advice)."),
+}
+
+# Sections of OURS, in the order shown.
+SECTIONS = [
+    ("The protocol, and being a proxy for it", [1034, 1035, 2181, 3425, 3597, 4343, 5625, 6891, 7766, 9210, 8482, 9619, 6604, 9267, 1536, 4697, 8906, 5452, 5358]),
+    ("What is remembered", [2308, 8767, 9520, 8020, 8198, 9077]),
+    ("Transport, and what it gives away", [8484, 7830, 8467, 9715, 10001, 7858, 9250, 8310, 9230, 7871, 9156, 9076, 7873, 9018, 7828, 5001]),
+    ("Names that are not asked for like other names", [6761, 6762, 7686, 8375, 6303, 7793, 9476, 9462, 9606, 9461, 9463, 8880, 6147, 2606, 4795]),
+    ("Checking signatures", [4033, 4034, 4035, 3225, 3226, 4509, 5155, 5702, 6605, 8080, 3110, 2536, 6840, 9364, 9276, 9904, 9905, 9906, 5011, 9718, 8145, 8509, 7646, 8027, 8914, 9567, 1982, 9824, 4470, 6975, 4592, 6672]),
+    ("Carried through, with a consequence", [9460, 9848, 10029]),
+]
+
+# What the DNS is carried by: (number, standing, note). Titles from rfcs/below.tsv.
+BELOW = [
+    (8484, None, None),
+    (9110, "not examined", "HTTP itself: done by Windows' HTTP client (WinHTTP), not by us."),
+    (9111, "not examined", "HTTP's caching. A DoH answer may be cached by HTTP for as long as its shortest TTL; whether WinHTTP ever serves ours from a cache of its own has not been looked at."),
+    (9113, "not examined", "HTTP/2: WinHTTP's. Many questions share one connection; how many at once it allows was not measured."),
+    (9114, "not used", "HTTP/3."),
+    (9000, "not used", "QUIC."),
+    (9846, "not examined", "TLS 1.3 (replaces RFC 8446): Windows' (SChannel). Which version and ciphers are actually agreed with each resolver was not recorded."),
+    (9325, "not examined", "Recommendations for using TLS safely: Windows' defaults, not checked against it."),
+    (5280, "kept", "Certificates: checked by Windows, and experiment 021 pins which authorities may vouch for a pinned host."),
+    (9525, "not examined", "That the certificate is for the name asked for: Windows'."),
+    (6960, "not examined", "Whether a certificate has been revoked: Windows' policy, not looked at."),
+    (7301, "not examined", "The TLS extension that says HTTP/2 is wanted: WinHTTP's."),
+    (9293, "not examined", "TCP: Windows'. Ours to get right is only what RFC 7766 and 9210 ask."),
+    (768, "kept", "UDP: one question in, one answer out, to the address it came from."),
+    (8085, "not examined", "How a program should use UDP (no bursts, no amplification). Ours answers only this computer."),
+    (8900, "partly", "Fragmented packets are fragile: see RFC 9715 in the list above."),
+    (1123, "not examined", "What every host's resolver must do (section 6.1): try TCP after a cut answer, keep answers, time out. Written for the asker's side, which is Windows'."),
+    (8305, "not used", "Trying IPv6 and IPv4 together and taking the first: the resolvers are reached by whatever WinHTTP picks."),
+    (6724, "not examined", "Which of several addresses to use: Windows'. It decides whether an answer's IPv6 or IPv4 address is tried first, whatever order we give them in."),
+    (6890, "partly", "The registries of addresses that are not public: our 'private address for a public name' count knows the private IPv4 and IPv6 ranges; not checked against the whole registry."),
+    (7050, "not examined", "Finding out that the network translates IPv6 to IPv4: see RFC 8880 above."),
+    (4861, "not examined", "IPv6 neighbour discovery, by which a router can name a resolver: Windows'. See RFC 9463 above."),
+    (2131, "not examined", "DHCP, by which a network names its resolver: Windows'. The product's concern is that the name it gives does not replace ours while connected."),
+]
+
+# The rest, sorted by what their titles say. First match wins.
+SORTED_BY_TITLE = [
+    ("Not about the DNS (matched by a word in the title)", r"ARPA Network|ARPA-like|ARPA Internet Protocol|DARPA Internet|NETED|Time Zone|Special-Use Mailbox|Special-Use Attribute|Topology-Transparent Zone|Fibre.Channel|Zone Announcement|NetWare|IPv4 Link-Local|IPv6 Zone Identifiers|CCSO|Multicast-Scope"),
+    ("Other signature algorithms: not supported, so such zones are unsigned to us", r"GOST|SM2"),
+    ("For resolvers that walk the tree of names themselves: ours asks ones that do", r"Root Server Local|Priming|Glue Requirements|Recursive-to-Authoritative|CHAIN Query"),
+    ("Telephone numbers in the DNS (ENUM)", r"ENUM|Enumservice|E\.164|Number Portability|DDDS|Dynamic Delegation Discovery"),
+    ("Registries and registrars (EPP, RDAP, registration)", r"Extensible Provisioning|\(EPP\)|RDAP|Registration Data|Registration and Administration|Registration of Internationalized|Guidelines for Internationalized Domain Names|Variants in Second-Level"),
+    ("International names: done by the program that shows the name, before it reaches us as ASCII", r"Internationali[sz]ed|IDNA|Punycode|Unicode|I18N|National and Local Characters|Chinese Domain"),
+    ("Finding services on the local network (DNS-SD, multicast extensions)", r"Service Discovery|DNS-SD|Multicast DNS|Discovery Proxy|Push Notifications|Long-Lived Queries|Service Registration Protocol|Stateful Operations|Leases on DNS Updates|DISCOVER"),
+    ("How a network tells a computer its resolver, or registers the computer's name (DHCP, PPP, IKE, router advertisements)", r"DHCP|Dynamic Host Configuration|PPP|Router Advertisement|IKEv2|Internet Key Exchange|Provisioning Domain|Port Control Protocol|Host Configuration of DNS|Recursive DNS Server Selection|Local DNS Authority"),
+    ("Running servers that hold zones, and moving zones between them", r"Zone Transfer|NOTIFY|Dynamic Update|DNS UPDATE|Secondary DNS|Catalog Zones|Message Digest for DNS Zones|Serial Number|Zone Version|Root Name Service|Large Authoritative|Shared Unicast|Nameserver Operations|AS112|Name Server Instance|Management of Name Servers|Generalized DNS Notifications|EXPIRE Option|Load Balancing|Yeti"),
+    ("Running signed zones: keys, rollovers, parent and child", r"Operational Practices|Key Rollover|Trust Maintenance|\bCDS\b|Child-to-Parent|Multi-Signer|DNSSEC Policies|Bootstrapping Using|Delegation Signer \(DS\) Automation|On-line Signing|Opt-In|DNSSEC Experiments|Lookaside|Name Predecessor|Trust Anchor Rollover|Roadblock"),
+    ("Signing messages between servers (TSIG, SIG(0), TKEY)", r"TSIG|Transaction Signatures|TKEY|Secret Key|\bGSS\b"),
+    ("Kinds of record and conventions for using them: passed through as bytes (RFC 3597)", r"\bRR\b|Resource Record|\bSRV\b|TLSA|\bDANE\b|Authentication of Named Entities|Certificat|SSH|Underscored|Attrleaf|Null MX|\bURI\b|IPsec|Location|Geographical|EUI-|NSAP|String Attributes|Network Names|Diffie-Hellman|Key Exchange Delegation|Detached|\bAPL\b|IPv6 Address Aggregation|Support IP Version 6|Host Identity|Customer Management|Blacklists|DNSBL|Whitelist|DNS Aliases|Oblivious Services|Media Types|Uniform Resource Identifiers|DRIP|_for-sale|Automatic Multicast|MIXER|iSCSI|NFS|\bAFS\b|XMPP|Mobility Services|Location Information Server|Company Name|Legal Names|Directories from DNS|Encrypted Client Hello|ClientHello|S/MIME|OpenPGP|TLS DNSSEC Chain"),
+    ("Looking addresses up backwards, and the `arpa` zones", r"IN-ADDR|Reverse DNS|Reverse Zones|Reverse Mapping|IP6\.ARPA|URI\.ARPA|\"arpa\"|Address and Routing Parameter|6to4|eap\.arpa|Networks and Gateways"),
+    ("How the name space is governed", r"Structure and Delegation|Top.Level|Unique DNS Root|Categories of Domains|Government Internet Domain|Root Zone Evolution|Dotless|IANA Considerations|IANA Registry|Algorithm Identifier Allocation|Revised IANA|YANG"),
+    ("Other encrypted or unusual transports, not used", r"DTLS|CoAP"),
+    ("History, measurement, formats and background reading", r"\bMIB\b|debugging|Threat Analysis|State-Of-The-Technology|Role of the Domain Name System|Design Choices|Architectural Considerations|False Assumptions|Tangled Web|Terminology|Privacy Service Operators|Compacted-DNS|JSON|Authenticated Denial of Existence in the DNS|Problem Statement|Tradeoffs|Operational Considerations and Issues with IPv6|Representing Internet Protocol version 6|Common Misbehavior Against DNS Queries for IPv6|Internet of Things|PRISONER|\bIAB\b|Hostname Server|NIC name server|plan and schedule|implementation schedule|Security Problem and Proposed Correction|Operational and Configuration Errors|Resolver Information|Error Reporting|Split DNS|DNS Privacy, Authorization|IP Routing|Selecting Labels|Address Translators"),
+]
+
+# Where a title says too little for a rule: number -> the heading it goes under.
+BY_HAND = {
+    1535: "History, measurement, formats and background reading",
+    2874: "Kinds of record and conventions for using them: passed through as bytes (RFC 3597)",
+    4431: "History, measurement, formats and background reading",
+    5074: "History, measurement, formats and background reading",
+    8749: "History, measurement, formats and background reading",
+    4955: "How the name space is governed",
+    4986: "History, measurement, formats and background reading",
+    6014: "How the name space is governed",
+    6725: "How the name space is governed",
+    6471: "Kinds of record and conventions for using them: passed through as bytes (RFC 3597)",
+    6594: "Kinds of record and conventions for using them: passed through as bytes (RFC 3597)",
+    2694: "History, measurement, formats and background reading",
+    8094: "Other encrypted or unusual transports, not used",
+    9102: "Kinds of record and conventions for using them: passed through as bytes (RFC 3597)",
+}
+
+SHORT = {"PROPOSED STANDARD": "proposed standard", "INTERNET STANDARD": "standard", "BEST CURRENT PRACTICE": "best practice", "INFORMATIONAL": "informational", "EXPERIMENTAL": "experimental", "HISTORIC": "historic", "DRAFT STANDARD": "draft standard", "UNKNOWN": "early"}
+
+
+def rows(name: str, width: int) -> list[list[str]]:
+    lines = (HERE / "rfcs" / name).read_text(encoding="utf-8").splitlines()
+    return [line.split("\t", width - 1) for line in lines if line.strip()]
+
+
+def ledger() -> str:
+    index = {int(r[0]): r for r in rows("index.tsv", 7)}
+    below = {int(r[0]): r for r in rows("below.tsv", 5)}
+    current = {n: r for n, r in index.items() if not r[4]}
+    listed = [n for _, numbers in SECTIONS for n in numbers]
+    assert sorted(listed) == sorted(OURS), "SECTIONS and OURS must name the same RFCs: " + str(set(listed) ^ set(OURS))
+    for n in OURS:
+        assert n in current, f"RFC {n} is not in the index, or has been replaced: {index.get(n)}"
+
+    placed: dict[str, list[int]] = {title: [] for title, _ in SORTED_BY_TITLE}
+    lost = []
+    for n, r in sorted(current.items()):
+        if n in OURS:
+            continue
+        if n in BY_HAND:
+            assert BY_HAND[n] in placed, f"RFC {n} is sent by hand to a heading that is not there"
+            placed[BY_HAND[n]].append(n)
+            continue
+        for title, pattern in SORTED_BY_TITLE:
+            if re.search(pattern, r[6], re.I):
+                placed[title].append(n)
+                break
+        else:
+            lost.append(f"{n} {r[6]}")
+    assert not lost, "no rule places:\n  " + "\n  ".join(lost)
+
+    counts: dict[str, int] = {}
+    for standing, _ in OURS.values():
+        counts[standing] = counts.get(standing, 0) + 1
+    order = ["kept", "partly", "not kept", "not examined", "not used"]
+    out = [
+        "# Every RFC about the DNS, and where this resolver stands",
+        "",
+        "Written by `scripts/rfc_ledger.py`; change that file, not this one.",
+        "",
+        "The owner (2026-12-01): \"we must ensure we are not a broken proxy nor",
+        "broken resolver, I think we'd need to field ALL RFCs relating to DNS",
+        "and the like? Also any RFCs relating to how DNS is transported or any",
+        "of the other lower layers that can impact it.\"",
+        "",
+        f"The RFC Editor's index, read 2026-12-01, has {len(index)} RFCs about the DNS and",
+        f"names; {len(index) - len(current)} have been replaced by later ones, leaving {len(current)}. Each of those",
+        "is in exactly one place below. The script stops if one is not.",
+        "",
+        f"- **{len(OURS)} bind a resolver of our kind** (it takes questions from this",
+        "  computer, asks public resolvers over HTTPS, keeps answers, and can",
+        "  check signatures). Each has a standing and how it is known:",
+        "  " + ", ".join(f"{counts.get(s, 0)} {s}" for s in order) + ".",
+        f"- **{sum(len(v) for v in placed.values())} do not**, sorted by why not.",
+        f"- **{len(BELOW) - 1} more** are about what the DNS is carried by.",
+        "",
+        "\"Kept\" means a test or a run shows it. \"Not examined\" means nobody",
+        "has read the RFC against the code: it is the honest standing of most",
+        "of what a library does for us, and it is the list of work.",
+        "",
+        "## What binds us and is not done",
+        "",
+    ]
+    for n in listed:
+        standing, note = OURS[n]
+        if standing == "not kept":
+            out.append(f"- **RFC {n}**, {index[n][6]}. {note}")
+    out.append("")
+    for title, numbers in SECTIONS:
+        out += [f"## {title}", "", "| RFC | Title | Standing | What is known |", "|---|---|---|---|"]
+        for n in numbers:
+            standing, note = OURS[n]
+            r = index[n]
+            out.append(f"| {n} | {r[6]} ({SHORT.get(r[1], r[1].lower())}, {r[2]}) | {standing} | {note} |")
+        out.append("")
+
+    out += ["## What the DNS is carried by", "", "| RFC | Title | Standing | What is known |", "|---|---|---|---|"]
+    for n, standing, note in BELOW:
+        if standing is None:
+            continue
+        r = below[n] if n in below else None
+        assert r is not None or n == 9846, f"RFC {n} is not in rfcs/below.tsv"
+        title = r[4] if r else "The Transport Layer Security (TLS) Protocol Version 1.3"
+        if r:
+            assert not r[3], f"RFC {n} has been replaced by {r[3]}"
+        out.append(f"| {n} | {title} | {standing} | {note} |")
+    out.append("")
+
+    out += ["## The rest, and why each does not bind us", ""]
+    for title, _ in SORTED_BY_TITLE:
+        numbers = placed[title]
+        if not numbers:
+            continue
+        out += [f"**{title}** ({len(numbers)}): " + ", ".join(str(n) for n in numbers) + ".", ""]
+    out += [
+        "Sorting these was by their titles, by rule (`SORTED_BY_TITLE`), and a",
+        "title can mislead. \"Passed through as bytes\" is a claim about us that",
+        "one test stands behind (thirteen kinds of record in the virtual",
+        "machine), not one test for each kind.",
+        "",
+    ]
+    return "\n".join(out)
+
+
+def main() -> None:
+    text = ledger()
+    target = HERE / "RFCS.md"
+    if "--check" in sys.argv:
+        if not target.exists() or target.read_text(encoding="utf-8") != text:
+            sys.exit("RFCS.md is not what scripts/rfc_ledger.py writes: run it")
+        print("RFCS.md is as the script writes it")
+        return
+    target.write_text(text, encoding="utf-8", newline="\n")
+    print(f"wrote {target.name}: {len(text.splitlines())} lines")
+
+
+if __name__ == "__main__":
+    main()

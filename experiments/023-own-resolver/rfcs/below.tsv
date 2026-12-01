@@ -1,0 +1,44 @@
+768	INTERNET STANDARD	1980		User Datagram Protocol
+791	INTERNET STANDARD	1981		Internet Protocol
+792	INTERNET STANDARD	1981		Internet Control Message Protocol
+1122	INTERNET STANDARD	1989		Requirements for Internet Hosts - Communication Layers
+1123	INTERNET STANDARD	1989		Requirements for Internet Hosts - Application and Support
+1191	DRAFT STANDARD	1990		Path MTU discovery
+1918	BEST CURRENT PRACTICE	1996		Address Allocation for Private Internets
+2131	DRAFT STANDARD	1997		Dynamic Host Configuration Protocol
+3849	INFORMATIONAL	2004		IPv6 Address Prefix Reserved for Documentation
+4193	PROPOSED STANDARD	2005		Unique Local IPv6 Unicast Addresses
+4291	DRAFT STANDARD	2006		IP Version 6 Addressing Architecture
+4443	INTERNET STANDARD	2006		Internet Control Message Protocol (ICMPv6) for the Internet Protocol Version 6 (IPv6) Specification
+4821	PROPOSED STANDARD	2007		Packetization Layer Path MTU Discovery
+4861	DRAFT STANDARD	2007		Neighbor Discovery for IP version 6 (IPv6)
+5280	PROPOSED STANDARD	2008		Internet X.509 Public Key Infrastructure Certificate and Certificate Revocation List (CRL) Profile
+5735	BEST CURRENT PRACTICE	2010	6890	Special Use IPv4 Addresses
+5737	INFORMATIONAL	2010		IPv4 Address Blocks Reserved for Documentation
+6066	PROPOSED STANDARD	2011		Transport Layer Security (TLS) Extensions: Extension Definitions
+6125	PROPOSED STANDARD	2011	9525	Representation and Verification of Domain-Based Application Service Identity within Internet Public Key Infrastructure Using X.509 (PKIX) Certificates in the Context of Transport Layer Security (TLS)
+6146	PROPOSED STANDARD	2011		Stateful NAT64: Network Address and Protocol Translation from IPv6 Clients to IPv4 Servers
+6598	BEST CURRENT PRACTICE	2012		IANA-Reserved IPv4 Prefix for Shared Address Space
+6724	PROPOSED STANDARD	2012		Default Address Selection for Internet Protocol Version 6 (IPv6)
+6890	BEST CURRENT PRACTICE	2013		Special-Purpose IP Address Registries
+6960	PROPOSED STANDARD	2013		X.509 Internet Public Key Infrastructure Online Certificate Status Protocol - OCSP
+7050	PROPOSED STANDARD	2013		Discovery of the IPv6 Prefix Used for IPv6 Address Synthesis
+7301	PROPOSED STANDARD	2014		Transport Layer Security (TLS) Application-Layer Protocol Negotiation Extension
+7413	EXPERIMENTAL	2014		TCP Fast Open
+8085	BEST CURRENT PRACTICE	2017		UDP Usage Guidelines
+8200	INTERNET STANDARD	2017		Internet Protocol, Version 6 (IPv6) Specification
+8201	INTERNET STANDARD	2017		Path MTU Discovery for IP version 6
+8305	PROPOSED STANDARD	2017		Happy Eyeballs Version 2: Better Connectivity Using Concurrency
+8415	PROPOSED STANDARD	2018	9915	Dynamic Host Configuration Protocol for IPv6 (DHCPv6)
+8446	PROPOSED STANDARD	2018	9846	The Transport Layer Security (TLS) Protocol Version 1.3
+8899	PROPOSED STANDARD	2020		Packetization Layer Path MTU Discovery for Datagram Transports
+8900	BEST CURRENT PRACTICE	2020		IP Fragmentation Considered Fragile
+9000	PROPOSED STANDARD	2021		QUIC: A UDP-Based Multiplexed and Secure Transport
+9001	PROPOSED STANDARD	2021		Using TLS to Secure QUIC
+9110	INTERNET STANDARD	2022		HTTP Semantics
+9111	INTERNET STANDARD	2022		HTTP Caching
+9113	PROPOSED STANDARD	2022		HTTP/2
+9114	PROPOSED STANDARD	2022		HTTP/3
+9293	INTERNET STANDARD	2022		Transmission Control Protocol (TCP)
+9325	BEST CURRENT PRACTICE	2022		Recommendations for Secure Use of Transport Layer Security (TLS) and Datagram Transport Layer Security (DTLS)
+9525	PROPOSED STANDARD	2023		Service Identity in TLS

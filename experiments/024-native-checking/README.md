@@ -284,6 +284,23 @@ every program of the product), international names (6 KiB) for names
 that arrive as ASCII, and a random-number generator (3 KiB) for
 question numbers that our own asking never uses.
 
+**Many at once** (`tests/against_ring.rs`, `many_at_once`): ECDSA
+P-256 checks a second, by threads.
+
+| Threads | Windows | `ring` |
+|---|---|---|
+| 1 | 7,032 | 15,218 |
+| 4 | 21,838 | 52,044 |
+| 8 | 33,037 | 72,752 |
+| 20 | 42,443 | 100,849 |
+| 40 | 39,240 | 96,900 |
+
+Both rise in the same shape (this computer has 20 logical processors,
+not all alike), so nothing in Windows' cryptography makes threads wait
+for one another. And experiment 023 now keeps its validator between
+names, after which a name already checked costs 20 us with either
+library: see its README, "One validator, kept".
+
 ## What else changes
 
 - **No C is compiled.** `ring` is built from C and assembly by a build

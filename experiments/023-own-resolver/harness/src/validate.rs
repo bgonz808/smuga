@@ -17,7 +17,7 @@ use std::future::Future;
 use std::io;
 use std::net::SocketAddr;
 use std::pin::{pin, Pin};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use std::task::{Context, Poll, Wake, Waker};
 use std::time::Duration;
 
@@ -33,9 +33,31 @@ use hickory_net::{DnsHandle, NetError};
 use crate::ask::Core;
 use crate::wire;
 
-/// Our asking, as hickory wants it.
+/// Our asking, as hickory wants it. It does not keep the resolver
+/// alive: the resolver keeps the validator (`Core::kept`), and two
+/// things each keeping the other would never be let go.
 #[derive(Clone)]
-pub(crate) struct Ours(pub(crate) Arc<Core>);
+pub(crate) struct Ours(pub(crate) Weak<Core>);
+
+/// How many checked sets of records the validator remembers. hickory's
+/// own default is 1,048,576, sized for a resolver serving the public;
+/// this serves one computer, and what it keeps is so many answers
+/// (cache.rs, `MOST`), each of a few sets.
+const CHECKED_KEPT: usize = 4 * crate::cache::MOST;
+
+/// The validator for this resolver: one, made when first wanted, so
+/// that what it has checked (the root's keys, a top zone's keys) is
+/// not checked again for every name. Setting RESOLVELAB_FRESH_VALIDATOR
+/// makes a new one each time, as this did before 2026-12-01, to
+/// measure the difference.
+fn validator(core: &Arc<Core>) -> DnssecDnsHandle<Ours> {
+    let new = || DnssecDnsHandle::new(Ours(Arc::downgrade(core))).validation_cache_size(CHECKED_KEPT);
+    if std::env::var_os("RESOLVELAB_FRESH_VALIDATOR").is_some() {
+        return new();
+    }
+    // A copy shares what the first has checked.
+    core.kept.get_or_init(|| Box::new(new())).downcast_ref::<DnssecDnsHandle<Ours>>().expect("only the validator is ever kept there").clone()
+}
 
 impl DnsHandle for Ours {
     type Response = Once<Ready<Result<DnsResponse, NetError>>>;
@@ -46,6 +68,7 @@ impl DnsHandle for Ours {
         // back is already finished. (In the service this would be a task
         // of tokio's; the validator does not care which.)
         let result = (|| {
+            let core = self.0.upgrade().ok_or_else(|| NetError::from("the resolver is gone"))?;
             let mut asked = request.to_vec().map_err(|e| NetError::from(e.to_string()))?;
             // "Whether or not the signatures hold" (CD): the resolver's
             // own verdict is not wanted here, the records are, so that
@@ -55,7 +78,8 @@ impl DnsHandle for Ours {
             // Straight back to the validator: no packet to fit into.
             // Zone keys with their signatures are often longer than one.
             q.roomy = true;
-            let outcome = self.0.resolve(&asked, &q);
+            q.ours = true;
+            let outcome = core.resolve(&asked, &q);
             if std::env::var_os("RESOLVELAB_TRACE").is_some() {
                 eprintln!("  validator asks {} type {} (edns {:?}, plain {}): {:?} {:?}, {} bytes, reads as {:?}", q.name, q.kind, q.edns, q.plain, outcome.how, outcome.kind, outcome.reply.len(), DnsResponse::from_buffer(outcome.reply.clone()).map(|r| (r.answers.len(), r.authorities.len())).map_err(|e| e.to_string()));
             }
@@ -87,7 +111,16 @@ pub(crate) fn check(core: &Arc<Core>, name: &str, kind: u16) -> (Checked, String
     let Ok(name) = Name::from_ascii(format!("{}.", name.trim_end_matches('.'))) else {
         return (Checked::Unsettled, "not a name".into());
     };
-    let validator = DnssecDnsHandle::new(Ours(core.clone()));
+    // A name that never leaves is answered here and there is nothing
+    // to check. Without this the validator, told "no such name" by us,
+    // set out to prove it, and asked the resolvers about the private
+    // name as a zone (`printer`'s name servers, its keys). The test
+    // below, with this line taken out: 3,180 questions reached a
+    // resolver, of 2,856 put (2026-12-01).
+    if wire::kept_here(&name.to_ascii().trim_end_matches('.').to_ascii_lowercase(), wire::A) {
+        return (Checked::Unsigned, "answered here: not a name of the public DNS".into());
+    }
+    let validator = validator(core);
     let mut options = DnsRequestOptions::default();
     options.use_edns = true;
     options.edns_set_dnssec_ok = true;
@@ -250,6 +283,71 @@ mod tests {
             assert_eq!(verdict, expected, "{name}");
             // And again, from what is kept.
             assert_eq!(check(&core, name, wire::A).0, expected, "{name}, again");
+        }
+    }
+
+    /// Two resolvers that write down every question that reaches them,
+    /// and say "no such name" to all of them, so that whoever asked
+    /// goes on to ask whatever it would ask next.
+    fn watched() -> (Arc<Core>, Arc<std::sync::Mutex<Vec<(String, u16)>>>) {
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let watcher = |seen: Arc<std::sync::Mutex<Vec<(String, u16)>>>| -> crate::ask::Asker {
+            Box::new(move |sent: &[u8]| {
+                let q = wire::question(sent).expect("what we send is a question");
+                seen.lock().unwrap().push((q.name.clone(), q.kind));
+                Ok(wire::no_name(sent, &q))
+            })
+        };
+        (Core::of(vec![("one", watcher(seen.clone())), ("two", watcher(seen.clone()))]), seen)
+    }
+
+    /// Names that belong to this computer or its network, in every
+    /// spelling and asked for in every way, with the checking of
+    /// signatures on: not one question may reach a resolver. This is
+    /// the whole path (the deciding, the memory, the validator and what
+    /// the validator asks on its own account), not the rule alone.
+    #[test]
+    fn what_is_local_never_reaches_a_resolver() {
+        let (core, seen) = watched();
+        // A, AAAA, PTR, TXT, MX, CNAME, SRV, SVCB, HTTPS, "any", and
+        // what is asked of a zone: NS, SOA, DS, DNSKEY.
+        let kinds = [1u16, 28, 12, 16, 15, 5, 33, 64, 65, 255, 2, 6, 43, 48];
+        let local = [
+            "printer", "nas", "desktop-abc123", "wpad", "intranet", "localhost",
+            "wpad.example.com", "wpad.corp.example.com",
+            "foo.localhost", "a.b.localhost", "nas.local", "_ipp._tcp.local", "x.invalid", "a.test", "abcdefghijklmnop.onion",
+            "tv.home.arpa", "db.internal", "pc.lan", "router.home", "intranet.corp", "smtp.mail", "host.mshome.net", "wpad.mshome.net",
+            "example.alt", "_dns.resolver.arpa", "resolver.arpa",
+            "1.0.0.10.in-addr.arpa", "5.1.168.192.in-addr.arpa", "1.0.16.172.in-addr.arpa", "1.0.0.127.in-addr.arpa", "1.1.254.169.in-addr.arpa",
+            "1.0.64.100.in-addr.arpa", "1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.8.e.f.ip6.arpa", "0.0.d.f.ip6.arpa",
+        ];
+        let mut asked_for = 0;
+        for name in local {
+            for spelling in [name.to_string(), name.to_uppercase(), format!("{}{}", name[..1].to_uppercase(), &name[1..])] {
+                for kind in kinds {
+                    for signatures in [false, true] {
+                        let asked = wire::make_question(&spelling, kind, signatures);
+                        let q = wire::question(&asked).expect("a question");
+                        let outcome = core.resolve(&asked, &q);
+                        assert_eq!(outcome.how, crate::ask::How::Here, "{spelling} kind {kind}");
+                        asked_for += 1;
+                    }
+                    // And as the program does when it checks signatures.
+                    check(&core, &spelling, kind);
+                }
+            }
+        }
+        let left = seen.lock().unwrap().clone();
+        assert!(left.is_empty(), "{} questions reached a resolver, of {asked_for} put; the first: {:?}", left.len(), &left[..left.len().min(12)]);
+
+        // So that the empty list means something: a public name does
+        // reach them, and while it is checked nothing is asked about
+        // but that name and the zones above it.
+        check(&core, "www.example.com", wire::A);
+        let left = seen.lock().unwrap().clone();
+        assert!(left.iter().any(|(name, _)| name == "www.example.com"), "{left:?}");
+        for (name, kind) in &left {
+            assert!(["www.example.com", "example.com", "com", ""].contains(&name.as_str()), "asked about {name} (kind {kind}) while checking www.example.com");
         }
     }
 }

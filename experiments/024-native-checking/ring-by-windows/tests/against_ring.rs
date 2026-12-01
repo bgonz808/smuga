@@ -568,3 +568,49 @@ fn timing_of_one_check() {
     let r = each(20000, || real::digest::digest(&real::digest::SHA256, &message).as_ref()[0] < 255 || true);
     println!("SHA-256 of 300 bytes: the stand-in {o} ns, ring {r} ns");
 }
+
+/// How many checks a second, with so many threads at it at once. Not a
+/// test of anything: run with
+/// `cargo test --release --target x86_64-pc-windows-msvc -- --ignored --nocapture many_at_once`.
+#[test]
+#[ignore]
+fn many_at_once() {
+    use std::sync::Arc;
+    use std::time::Instant;
+    let rng = real::rand::SystemRandom::new();
+    let message = Arc::new(vec![0x5au8; 300]);
+    let signing = &real::signature::ECDSA_P256_SHA256_FIXED_SIGNING;
+    let document = real::signature::EcdsaKeyPair::generate_pkcs8(signing, &rng).unwrap();
+    let pair = real::signature::EcdsaKeyPair::from_pkcs8(signing, document.as_ref(), &rng).unwrap();
+    let key = Arc::new(pair.public_key().as_ref().to_vec());
+    let signature = Arc::new(pair.sign(&rng, &message).unwrap().as_ref().to_vec());
+    const EACH: u32 = 3000;
+    println!("threads: checks a second by the stand-in, by ring (ECDSA P-256)");
+    for threads in [1u32, 2, 4, 8, 12, 16, 20, 40] {
+        let mut rates = Vec::new();
+        for ours in [true, false] {
+            let started = Instant::now();
+            let running: Vec<_> = (0..threads)
+                .map(|_| {
+                    let (key, message, signature) = (key.clone(), message.clone(), signature.clone());
+                    std::thread::spawn(move || {
+                        for _ in 0..EACH {
+                            let held = if ours {
+                                ring::signature::UnparsedPublicKey::new(&ring::signature::ECDSA_P256_SHA256_FIXED, &key[..]).verify(&message, &signature).is_ok()
+                            } else {
+                                real::signature::UnparsedPublicKey::new(&real::signature::ECDSA_P256_SHA256_FIXED, &key[..]).verify(&message, &signature).is_ok()
+                            };
+                            assert!(std::hint::black_box(held));
+                        }
+                    })
+                })
+                .collect();
+            for thread in running {
+                thread.join().unwrap();
+            }
+            rates.push((threads * EACH) as u64 * 1_000_000_000 / started.elapsed().as_nanos() as u64);
+        }
+        println!("{threads:>2}: {:>7} {:>7}", rates[0], rates[1]);
+    }
+}
+

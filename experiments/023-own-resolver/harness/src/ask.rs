@@ -152,6 +152,10 @@ pub(crate) struct Core {
     /// How far ahead of the real clock this one runs: nothing, but in
     /// tests, which cannot wait an hour.
     ahead: Mutex<Duration>,
+    /// For the checker of signatures (validate.rs), which this file
+    /// knows nothing about: the one it keeps for as long as this
+    /// resolver lives, with what it has already checked.
+    pub(crate) kept: std::sync::OnceLock<Box<dyn std::any::Any + Send + Sync>>,
 }
 
 impl Core {
@@ -187,7 +191,7 @@ impl Core {
     /// With resolvers given as they are.
     pub(crate) fn of(asked: Vec<(&'static str, Asker)>) -> Arc<Self> {
         let counts = Counts { each: asked.iter().map(|_| Default::default()).collect(), ..Default::default() };
-        Arc::new(Self { asked, cache: Mutex::new(Cache::default()), counts: Mutex::new(counts), ahead: Mutex::new(Duration::ZERO) })
+        Arc::new(Self { asked, cache: Mutex::new(Cache::default()), counts: Mutex::new(counts), ahead: Mutex::new(Duration::ZERO), kept: Default::default() })
     }
 
     pub(crate) fn words(&self) -> Vec<&'static str> {
@@ -208,7 +212,10 @@ impl Core {
     /// once and deciding.
     pub(crate) fn resolve(self: &Arc<Self>, asked: &[u8], q: &Question) -> Outcome {
         let started = Instant::now();
-        if wire::kept_here(&q.name, q.kind) {
+        // A name of one part asked about as a zone goes out only when
+        // it is our own validator asking (`q.ours`): from anybody else
+        // it is judged as a machine's name would be.
+        if wire::kept_here(&q.name, if q.ours { q.kind } else { wire::A }) {
             let mut c = self.counts.lock().unwrap();
             c.questions += 1;
             c.how[How::Here as usize] += 1;
