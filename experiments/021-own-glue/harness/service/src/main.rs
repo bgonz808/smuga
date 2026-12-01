@@ -218,7 +218,7 @@ fn answer(request: Request, who: pipe::Caller, shared: &Mutex<Shared>, commands:
         }
         Request::Disconnect => send(Command::Disconnect),
         Request::Probe => send(Command::Probe),
-        Request::Locate { how } => send(Command::Locate(how)),
+        Request::Locate { how, list } => send(Command::Locate(how, list)),
         Request::Recover { on } => send(Command::Recover(on)),
         Request::KillSwitch { on } => {
             if who.elevated {

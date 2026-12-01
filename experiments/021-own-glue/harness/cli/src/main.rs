@@ -10,12 +10,16 @@
 //!   smuga connect [fastest | COUNTRY [CITY]] [--refresh] [--no-wait]
 //!   smuga disconnect
 //!   smuga countries [TEXT]
-//!   smuga locate [--again]
+//!   smuga locate [--again] [--fetch-list]
 //!
 //! `locate` says which of Nord's cities answers soonest from this
 //! network, as the service found by timing them: what is kept for the
 //! network, or, if nothing is, a search made now. `--again` makes one
 //! now whatever is kept. The service times only while disconnected.
+//! Before its first connection the service knows only the few servers
+//! built into it; `--fetch-list` has it fetch Nord's whole list first,
+//! from this computer's own address, which shows this network the name
+//! of Nord's API (`api.nordvpn.com`).
 //! COUNTRY is a name, the start of one, or its two-letter code.
 //! `--refresh` asks Nord for a server now instead of using a kept one.
 //! Leaves 0 when what was asked for happened, 1 when it did not, 2 for
@@ -41,9 +45,11 @@ use std::time::{Duration, Instant};
 
 use proto::{Located, Phase, Request, Response, Seek, Status, Target};
 
-const USAGE: &str = "usage: smuga status | connect [fastest | COUNTRY [CITY]] [--refresh] [--no-wait] | disconnect | countries [TEXT] | locate [--again]";
-/// How long `locate` waits for the service to have dealt with it.
+const USAGE: &str = "usage: smuga status | connect [fastest | COUNTRY [CITY]] [--refresh] [--no-wait] | disconnect | countries [TEXT] | locate [--again] [--fetch-list]";
+/// How long `locate` waits for the service to have dealt with it; the
+/// longer when the list is to be fetched first.
 const LOCATE_WAIT: Duration = Duration::from_secs(25);
+const FETCH_WAIT: Duration = Duration::from_secs(90);
 /// How long `connect` watches before giving the prompt back.
 const WAIT: Duration = Duration::from_secs(90);
 
@@ -170,7 +176,7 @@ fn watch_connect() -> i32 {
 
 fn run(arguments: &[String]) -> Result<i32, String> {
     let (flags, words): (Vec<&String>, Vec<&String>) = arguments.iter().skip(1).partition(|a| a.starts_with("--"));
-    if let Some(unknown) = flags.iter().find(|f| !["--refresh", "--no-wait", "--again"].contains(&f.as_str())) {
+    if let Some(unknown) = flags.iter().find(|f| !["--refresh", "--no-wait", "--again", "--fetch-list"].contains(&f.as_str())) {
         return Err(format!("{unknown} is not an option. {USAGE}"));
     }
     let has = |flag: &str| flags.iter().any(|f| *f == flag);
@@ -196,9 +202,14 @@ fn run(arguments: &[String]) -> Result<i32, String> {
         }
         Some("locate") => {
             let before = status()?;
-            let how = if has("--again") { Seek::Anew } else { Seek::IfNone };
-            if let Response::Refused(why) = ask(&Request::Locate { how })? {
+            // A list fetched for the purpose is a reason to time again.
+            let list = has("--fetch-list");
+            let how = if has("--again") || list { Seek::Anew } else { Seek::IfNone };
+            if let Response::Refused(why) = ask(&Request::Locate { how, list })? {
                 return Err(format!("refused: {why}"));
+            }
+            if list {
+                println!("asked the service to fetch Nord's list from this network first, if it has none");
             }
             // The service counts each one it has dealt with.
             let started = Instant::now();
@@ -206,7 +217,7 @@ fn run(arguments: &[String]) -> Result<i32, String> {
                 std::thread::sleep(Duration::from_millis(250));
                 match status() {
                     Ok(now) if now.locates != before.locates => break now,
-                    _ if started.elapsed() > LOCATE_WAIT => return Err("the service has not answered yet; `smuga locate` again shows what it finds".into()),
+                    _ if started.elapsed() > if list { FETCH_WAIT } else { LOCATE_WAIT } => return Err("the service has not answered yet; `smuga locate` again shows what it finds".into()),
                     _ => {}
                 }
             };

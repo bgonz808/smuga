@@ -1,0 +1,50 @@
+# Made 2026-12-01 by scripts/make_bootstrap.py from 6727 servers Nord listed, 4631 of them ordinary and where they say.
+# name, address, place, made
+uk6255.nordvpn.com	187.13.129.140	United Kingdom, London	2026-07-13
+uk6007.nordvpn.com	187.40.251.16	United Kingdom, London	2026-07-16
+nz137.nordvpn.com	186.247.184.13	New Zealand, Auckland	2026-07-16
+nz138.nordvpn.com	186.247.184.25	New Zealand, Auckland	2026-07-29
+ar74.nordvpn.com	206.223.232.51	Argentina, Buenos Aires	2026-03-10
+ar92.nordvpn.com	187.13.30.1	Argentina, Buenos Aires	2026-07-16
+hk333.nordvpn.com	186.247.47.6	Hong Kong, Hong Kong	2026-05-20
+hk334.nordvpn.com	186.247.47.16	Hong Kong, Hong Kong	2026-05-20
+us12904.nordvpn.com	187.13.178.78	United States, Los Angeles	2026-07-16
+us5848.nordvpn.com	152.89.204.150	United States, Los Angeles	2026-08-03
+za154.nordvpn.com	186.247.68.1	South Africa, Johannesburg	2026-07-29
+za155.nordvpn.com	186.247.68.14	South Africa, Johannesburg	2026-07-29
+ae66.nordvpn.com	195.86.23.20	United Arab Emirates, Fujairah	2025-12-05
+ae67.nordvpn.com	195.86.23.2	United Arab Emirates, Fujairah	2025-12-05
+au1004.nordvpn.com	186.247.45.1	Australia, Perth	2026-05-27
+au1113.nordvpn.com	187.14.113.14	Australia, Perth	2026-07-16
+co19.nordvpn.com	187.13.11.1	Colombia, Bogota	2026-06-09
+co20.nordvpn.com	187.13.11.12	Colombia, Bogota	2026-06-09
+ng13.nordvpn.com	187.40.243.89	Nigeria, Lagos	2026-07-29
+ng14.nordvpn.com	187.40.243.112	Nigeria, Lagos	2026-07-29
+us14099.nordvpn.com	187.13.14.180	United States, Boston	2026-07-21
+us14100.nordvpn.com	187.13.14.192	United States, Boston	2026-07-21
+id62.nordvpn.com	187.40.232.100	Indonesia, Jakarta	2026-07-30
+id63.nordvpn.com	187.40.232.102	Indonesia, Jakarta	2026-07-30
+jp838.nordvpn.com	186.247.39.6	Japan, Tokyo	2026-05-18
+jp1244.nordvpn.com	187.15.134.18	Japan, Tokyo	2026-07-15
+au1027.nordvpn.com	187.13.204.1	Australia, Melbourne	2026-07-14
+au1028.nordvpn.com	187.13.204.3	Australia, Melbourne	2026-07-14
+tr78.nordvpn.com	187.40.231.3	Turkey, Istanbul	2026-07-21
+tr79.nordvpn.com	187.40.231.23	Turkey, Istanbul	2026-07-21
+mx160.nordvpn.com	187.13.205.11	Mexico, Mexico	2026-07-15
+mx135.nordvpn.com	187.14.126.110	Mexico, Mexico	2026-07-27
+us13997.nordvpn.com	187.14.60.100	United States, Omaha	2026-07-20
+us13998.nordvpn.com	187.14.60.102	United States, Omaha	2026-07-20
+us13223.nordvpn.com	187.13.209.27	United States, Miami	2026-07-21
+us13224.nordvpn.com	187.13.209.29	United States, Miami	2026-07-21
+is88.nordvpn.com	187.14.81.11	Iceland, Reykjavik	2026-07-23
+is89.nordvpn.com	187.14.81.53	Iceland, Reykjavik	2026-07-23
+pe6.nordvpn.com	187.40.245.22	Peru, Lima	2026-08-14
+pe7.nordvpn.com	187.40.245.1	Peru, Lima	2026-08-17
+fi202.nordvpn.com	187.40.61.151	Finland, Helsinki	2026-07-23
+fi203.nordvpn.com	187.40.61.153	Finland, Helsinki	2026-07-23
+ca1937.nordvpn.com	186.247.35.1	Canada, Calgary	2026-05-12
+ca1938.nordvpn.com	186.247.35.2	Canada, Calgary	2026-05-12
+br143.nordvpn.com	187.15.85.1	Brazil, Sao Paulo	2026-07-14
+br144.nordvpn.com	187.15.85.21	Brazil, Sao Paulo	2026-07-14
+pt158.nordvpn.com	187.40.246.64	Portugal, Lisbon	2026-07-27
+pt159.nordvpn.com	187.40.246.79	Portugal, Lisbon	2026-07-27

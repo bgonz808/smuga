@@ -18,7 +18,7 @@ use crate::fuzz::{mutate, setting, Rng};
 use crate::proto::{hidden, tidy, Target, GROUPS};
 
 /// One valid line for every kind of request.
-const VALID: [&str; 13] = [
+const VALID: [&str; 14] = [
     r#""Status""#,
     r#"{"Connect":{"target":"Fastest","label":"Fastest"}}"#,
     r#"{"Connect":{"target":{"Country":228},"label":"United States"}}"#,
@@ -32,6 +32,7 @@ const VALID: [&str; 13] = [
     r#"{"Locate":{"how":"Kept"}}"#,
     r#"{"Locate":{"how":"IfNone"}}"#,
     r#"{"Locate":{"how":"Anew"}}"#,
+    r#"{"Locate":{"how":"Anew","list":true}}"#,
 ];
 
 fn case(rng: &mut Rng) -> Vec<u8> {

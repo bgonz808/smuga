@@ -61,8 +61,14 @@ pub(crate) enum Request {
     /// found by timing them (`service/src/locate.rs`). What comes of it
     /// shows in later statuses, as `located`. The caller names no
     /// address: the service times servers from its own copy of Nord's
-    /// list, and at most every twenty seconds, whoever asks.
-    Locate { how: Seek },
+    /// list, and at most every twenty seconds, whoever asks. `list`:
+    /// first fetch Nord's list from this computer's own address, if
+    /// there is no copy of it yet. Absent means no.
+    Locate {
+        how: Seek,
+        #[serde(default)]
+        list: bool,
+    },
 }
 
 /// How far a `Locate` goes.

@@ -33,8 +33,9 @@ pub(crate) enum Command {
     Recover(bool),
     /// Measure the tunnel's round trip now (someone has the menu open).
     Probe,
-    /// Show, or find by timing, the city nearest this network.
-    Locate(crate::proto::Seek),
+    /// Show, or find by timing, the city nearest this network; and
+    /// whether Nord's list may first be fetched from our own address.
+    Locate(crate::proto::Seek, bool),
     /// Nothing to do in itself: something happened that the worker
     /// should look at now (news from the tunnel, a change of network).
     Wake,
@@ -1048,8 +1049,8 @@ impl Worker {
                 }
                 return After::Skip;
             }
-            Command::Locate(how) => {
-                self.locate(how);
+            Command::Locate(how, list) => {
+                self.locate(how, list);
                 update(&self.shared, &|s| s.locates += 1);
             }
             Command::Wake => {}
@@ -1358,6 +1359,7 @@ impl Worker {
             // somewhere else: it works from anywhere. Then the copy of
             // Nord's whole list, if there is one.
             None if !switching => {
+                let anywhere = || crate::store::whole()?.1.into_iter().find(|p| !p.virtual_location && p.kinds == 0 && !self.kept_tried.contains(&p.station) && helpers::best_route(p.station).is_ok());
                 let listed = || {
                     let (age, listed) = crate::store::for_target(target, home.map(|p| p.city))?;
                     Some((age, listed.into_iter().find(|p| !self.kept_tried.contains(&p.station) && helpers::best_route(p.station).is_ok())?))
@@ -1366,7 +1368,13 @@ impl Worker {
                     log::event("api", &format!("conn={conn} Nord's API did not answer and no server is kept for the fastest on this network; trying {}, kept on another network", pick.hostname));
                     Ok((pick, REMEMBERED_HANDSHAKE))
                 } else if let Some((age, pick)) = listed() {
-                    log::event("api", &format!("conn={conn} Nord's API did not answer and no server is kept for this place; trying {} from the copy of Nord's list made {} days ago", pick.hostname, age / 86_400));
+                    log::event("api", &format!("conn={conn} Nord's API did not answer and no server is kept for this place; trying {} from {} made {} days ago", pick.hostname, crate::store::source(), age / 86_400));
+                    Ok((pick, REMEMBERED_HANDSHAKE))
+                } else if let Some(pick) = anywhere().filter(|_| fastest) {
+                    // Nothing says which city is near, and Nord cannot be
+                    // asked. Any server carries traffic, and the request
+                    // for Nord's list with it.
+                    log::event("api", &format!("conn={conn} Nord's API did not answer and nothing says which city is near; trying {} ({}), from {}", pick.hostname, pick.place, crate::store::source()));
                     Ok((pick, REMEMBERED_HANDSHAKE))
                 } else {
                     Err(e)
@@ -1385,10 +1393,14 @@ impl Worker {
     /// copy yet, nothing answered, or its servers there were all tried.
     fn by_timing(&self, conn: u32, network: &str, city: Option<u64>) -> Option<net::Pick> {
         let Some((age, servers)) = crate::store::whole() else {
-            log::event("locate", &format!("conn={conn} find_city=timing, but there is no copy of Nord's list yet (it is fetched through a tunnel): asking Nord"));
+            log::event("locate", &format!("conn={conn} find_city=timing, but there is no list of Nord's servers: asking Nord"));
             return None;
         };
-        let city = city.or_else(|| {
+        // A city found among the few built in is a rough answer. Once
+        // Nord's own list is here, with four times the cities, it is
+        // looked for again.
+        let rough = crate::locate::kept(network).is_some_and(|kept| usize::from(kept.of) * 2 < crate::locate::cities(&servers).len());
+        let city = city.filter(|_| !rough).or_else(|| {
             let found = self.time_cities(conn, network, &servers);
             if found.is_none() {
                 log::event("locate", &format!("conn={conn} no city could be timed: asking Nord"));
@@ -1397,8 +1409,8 @@ impl Worker {
         })?;
         let pick = crate::store::choose(servers, &net::Target::City(city), None).into_iter().find(|p| !p.virtual_location && !self.kept_tried.contains(&p.station) && helpers::best_route(p.station).is_ok());
         match &pick {
-            Some(pick) => log::event("attempt", &format!("conn={conn} {}, in the city found by timing, from the copy of Nord's list made {} days ago: trying it without asking Nord's API", pick.hostname, age / 86_400)),
-            None => log::event("locate", &format!("conn={conn} the copy of Nord's list has no untried server in the city found by timing (id {city}): asking Nord")),
+            Some(pick) => log::event("attempt", &format!("conn={conn} {}, in the city found by timing, from {} made {} days ago: trying it without asking Nord's API", pick.hostname, crate::store::source(), age / 86_400)),
+            None => log::event("locate", &format!("conn={conn} {} has no untried server in the city found by timing (id {city}): asking Nord", crate::store::source())),
         }
         pick
     }
@@ -1419,7 +1431,7 @@ impl Worker {
     /// timed only as far as `how` allows, and never through a tunnel:
     /// from inside one, every city is timed from Nord's server and not
     /// from here.
-    fn locate(&mut self, how: crate::proto::Seek) {
+    fn locate(&mut self, how: crate::proto::Seek, list: bool) {
         use crate::proto::Seek;
         let tunnel = self.session.is_some();
         // A connection keeps the network it was started on.
@@ -1447,15 +1459,30 @@ impl Worker {
         if self.located_at.is_some_and(|at| at.elapsed() < LOCATE_EVERY) {
             return decline("The cities were timed a moment ago; what was found is shown.");
         }
-        let Some((_, servers)) = crate::store::whole() else {
-            return decline("There is no copy of Nord's server list yet to time cities from. It is fetched after the first connection.");
-        };
-        self.located_at = Some(Instant::now());
         // Not a connection: no number of its own.
         let conn = 0;
-        log::event("locate", &format!("conn={conn} asked to time Nord's cities from this network ({how:?})"));
+        // The owner's say-so, given for this once, to ask Nord's API
+        // from our own address: nothing else here ever does.
+        if list && !crate::store::have_nords() {
+            log::event("locate", &format!("conn={conn} asked to fetch Nord's list from this computer's own address first: there is no copy of it"));
+            match crate::store::fetch_from_here() {
+                Ok(servers) => log::event("list", &format!("Nord's list of servers fetched from our own address, as asked: {servers} servers")),
+                Err(e) => {
+                    log::event("list", &format!("Nord's list of servers not fetched: {e:#}"));
+                    decline(&format!("Nord's list could not be fetched from this network ({}); timing the cities built into this program.", crate::proto::tidy(&format!("{e:#}"), 160)));
+                }
+            }
+        }
+        let Some((_, servers)) = crate::store::whole() else {
+            return decline("There is no list of Nord's servers to time cities from.");
+        };
+        self.located_at = Some(Instant::now());
+        log::event("locate", &format!("conn={conn} asked to time Nord's cities from this network ({how:?}), from {}", crate::store::source()));
         if self.time_cities(conn, &network, &servers).is_none() {
-            decline("Timing found no city from this network: either nothing answered, or something on the network answered in the servers' place. The log has the detail.");
+            return decline("Timing found no city from this network: either nothing answered, or something on the network answered in the servers' place. The log has the detail.");
+        }
+        if !crate::store::have_nords() {
+            decline("Timed among the cities built into this program only: there is no copy of Nord's whole list yet. It comes through the VPN after a first connection; or `smuga locate --fetch-list` fetches it now from this network, which shows this network the name of Nord's API.");
         }
     }
 

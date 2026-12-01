@@ -189,10 +189,53 @@ pub(crate) fn choose(servers: Vec<Pick>, target: &Target, home_city: Option<u64>
     found
 }
 
-/// The list on disk: its age in seconds, and all its servers.
-pub(crate) fn whole() -> Option<(i64, Vec<Pick>)> {
+/// A few of Nord's servers, built into the program: two in each of two
+/// dozen cities far from one another, in the same form as the list on
+/// disk (`scripts/make_bootstrap.py`, which says how they are chosen;
+/// `bootstrap.txt` beside this names them).
+///
+/// For a service that has never connected (owner, 2026-11-30). It has
+/// no copy of Nord's list, since that comes through a tunnel, and so
+/// had to ask Nord's API from its own address for its first server.
+/// With these it need not: any of them will carry the request for the
+/// list. Each is here with its public key, and the tunnel comes up only
+/// with the holder of that key: a server built in is vouched for by the
+/// program itself, which is worth as much as the program's own
+/// integrity. They go stale (about one in forty a week, 2026-11); one
+/// that is gone costs a wait, and then Nord is asked as before.
+const BUILT_IN: &[u8] = include_bytes!("../bootstrap.bin");
+
+fn from_disk() -> Option<(i64, Vec<Pick>)> {
     let (made, servers) = unpack(&std::fs::read(path()).ok()?)?;
     Some(((crate::log::unix_now() - made).max(0), servers))
+}
+
+/// The servers built in: how long ago they were chosen, in seconds,
+/// and the servers.
+pub(crate) fn built_in() -> Option<(i64, Vec<Pick>)> {
+    let (made, servers) = unpack(BUILT_IN)?;
+    Some(((crate::log::unix_now() - made).max(0), servers))
+}
+
+/// Whether there is a copy of Nord's own list, and not only the few
+/// servers built in.
+pub(crate) fn have_nords() -> bool {
+    from_disk().is_some()
+}
+
+/// What `whole` gives, in words for the log.
+pub(crate) fn source() -> &'static str {
+    if have_nords() {
+        "the copy of Nord's list"
+    } else {
+        "the servers built into this program"
+    }
+}
+
+/// The copy of Nord's list, or, before there is one, the servers built
+/// in: its age in seconds, and all its servers.
+pub(crate) fn whole() -> Option<(i64, Vec<Pick>)> {
+    from_disk().or_else(built_in)
 }
 
 /// The list on disk: its age in seconds, and its servers for a place.
@@ -240,17 +283,8 @@ pub(crate) fn refresh_if_due() {
     *last = Some(std::time::Instant::now());
     drop(last);
     let spawned = std::thread::Builder::new().name("server-list".into()).spawn(|| {
-        match fetch() {
-            Ok(servers) => {
-                let bytes = pack(&servers, crate::log::unix_now());
-                let part = path().with_extension("part");
-                let written = std::fs::write(&part, &bytes).and_then(|()| std::fs::rename(&part, path()));
-                let _ = std::fs::write(virtual_path(), virtual_countries(&servers));
-                match written {
-                    Ok(()) => crate::log::event("list", &format!("Nord's list of servers renewed through the tunnel: {} servers, {} KB kept", servers.len(), bytes.len() / 1024)),
-                    Err(e) => crate::log::event("warning", &format!("Nord's list of servers could not be written: {e}")),
-                }
-            }
+        match renew(true) {
+            Ok((servers, bytes)) => crate::log::event("list", &format!("Nord's list of servers renewed through the tunnel: {servers} servers, {} KB kept", bytes / 1024)),
             Err(e) => crate::log::event("list", &format!("Nord's list of servers not renewed: {e:#}")),
         }
         FETCHING.store(false, Ordering::SeqCst);
@@ -260,10 +294,34 @@ pub(crate) fn refresh_if_due() {
     }
 }
 
-fn fetch() -> anyhow::Result<Vec<Pick>> {
+/// Fetch Nord's list now, from our own address, and keep it. Only ever
+/// because a person asked for exactly that (`smuga locate
+/// --fetch-list`): it shows the network the name of Nord's API, which
+/// fetching through the tunnel is there to avoid. How many servers.
+pub(crate) fn fetch_from_here() -> anyhow::Result<usize> {
+    if FETCHING.swap(true, Ordering::SeqCst) {
+        anyhow::bail!("the list is being fetched already");
+    }
+    let fetched = renew(false);
+    FETCHING.store(false, Ordering::SeqCst);
+    fetched.map(|(servers, _)| servers)
+}
+
+/// Fetch the list and put it on disk: how many servers, and bytes.
+/// `through_tunnel`: stop if the tunnel goes down meanwhile.
+fn renew(through_tunnel: bool) -> anyhow::Result<(usize, usize)> {
+    let servers = fetch(through_tunnel)?;
+    let bytes = pack(&servers, crate::log::unix_now());
+    let part = path().with_extension("part");
+    std::fs::write(&part, &bytes).and_then(|()| std::fs::rename(&part, path())).map_err(|e| anyhow::anyhow!("the list could not be written: {e}"))?;
+    let _ = std::fs::write(virtual_path(), virtual_countries(&servers));
+    Ok((servers.len(), bytes.len()))
+}
+
+fn fetch(through_tunnel: bool) -> anyhow::Result<Vec<Pick>> {
     let mut all = Vec::new();
     for page in 0..PAGES {
-        if !TUNNEL_UP.load(Ordering::Relaxed) {
+        if through_tunnel && !TUNNEL_UP.load(Ordering::Relaxed) {
             anyhow::bail!("the tunnel went down after {page} pages");
         }
         let (picks, listed) = crate::net::fetch_page(page * PAGE, PAGE)?;
@@ -336,6 +394,31 @@ mod tests {
         assert!(hosts(&Target::Fastest, None).is_empty());
         assert_eq!(hosts(&Target::Fastest, Some(500)), [2, 1]);
         assert_eq!(virtual_countries(&list()), "16\tall\n81\tsome\n");
+    }
+
+    #[test]
+    fn the_servers_built_in_are_sound() {
+        let (age, servers) = built_in().expect("bootstrap.bin is read by the reader of the list on disk");
+        println!("{} servers built in, chosen {} days ago, {} bytes", servers.len(), age / 86_400, BUILT_IN.len());
+        assert!((40..=64).contains(&servers.len()) && BUILT_IN.len() < 4096);
+        for s in &servers {
+            assert!(crate::net::public_address(s.station) && !s.virtual_location && s.kinds == 0, "{}", s.hostname);
+            assert!(s.hostname.ends_with(SUFFIX) && s.id != 0 && s.country_id != 0 && s.city_id != 0 && s.at.is_some(), "{}", s.hostname);
+            assert!(s.place.contains(", "), "{}", s.place);
+        }
+        // No server twice, no key twice, and two to a city.
+        let distinct = |of: Vec<String>| of.iter().collect::<std::collections::BTreeSet<_>>().len();
+        assert_eq!(distinct(servers.iter().map(|s| s.station.to_string()).collect()), servers.len());
+        assert_eq!(distinct(servers.iter().map(|s| format!("{:?}", s.key.0)).collect()), servers.len());
+        let cities = distinct(servers.iter().map(|s| s.city_id.to_string()).collect());
+        assert!(cities >= 20 && cities * 2 == servers.len(), "{cities} cities");
+        // Every city of them can be timed, by both its servers.
+        let timed = crate::locate::cities(&servers);
+        assert!(timed.len() == cities && timed.iter().all(|c| c.servers.len() == 2));
+        // Packed again by our own packer, it is the same file but for the
+        // load, which the maker does not know, and the time.
+        let again = pack(&servers, 0);
+        assert_eq!(again.len(), BUILT_IN.len());
     }
 
     /// Damaged at random, the file is refused or gives only servers on

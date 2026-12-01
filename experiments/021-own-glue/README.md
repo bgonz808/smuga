@@ -4066,3 +4066,90 @@ the 96 cities even the oldest server is under a year old; 21 cities
 have one older. So a list built into the program would be mostly dead
 in half a year unless it is picked from the servers that have already
 lasted years, and remade at each release. Nothing is built in.
+
+## A few servers built in; fetching the list from here when asked; what the list weighs on the wire (2026-11-30)
+
+### Corrections first
+
+- **"4.5 MB of transfer" was wrong** (owner: "even with transport
+  compression?"). That is the list's size unpacked. The service asks
+  for gzip, and one page of 700 servers is 515,900 bytes plain,
+  44,554 with gzip and 41,728 with Brotli (which Windows' client does
+  not ask for). The whole list, ten pages, is about **0.44 MB on the
+  wire**.
+- **"Pick the servers that have lasted years" was wrong**, on the
+  evidence. A copy of Nord's list from 2026-11-22
+  (`experiments/004`) against today's, the ordinary servers that are
+  where they say, by when each was made:
+
+  | Made, before 11-22 | Servers | Gone 8 days later |
+  |---|---|---|
+  | under 90 days | 81 | 0 |
+  | 90 to 180 days | 3,581 | 82 (2.3%) |
+  | 180 days to a year | 177 | 8 (4.5%) |
+  | one to three years | 358 | 14 (3.9%) |
+  | over three years | 533 | 25 (4.7%) |
+
+  Three quarters of the fleet was made in July and August 2026. The
+  older servers are what is left of the fleet before, and they went at
+  twice the rate. "Gone" is "not online with WireGuard at that address
+  today", so it counts a server down for a day. One week; the old
+  groups are small. But nothing here says old is safe, and something
+  says it is not.
+
+### The servers built in (`service/bootstrap.bin`, 3,136 bytes)
+
+48 servers, two in each of 24 cities far from one another, made by
+`scripts/make_bootstrap.py` from one anonymous request to Nord's API;
+`service/bootstrap.txt` names them. Chosen: in each city, servers made
+between three months and a year ago first (106 to 361 days, here), a
+second network where the city has one of the right age, then by
+Nord's number.
+
+**What is kept of each** (owner: "what fields would we keep? pubkey
+too?"): the address, the public key, Nord's number, the name, and the
+city (Nord's numbers, the place on the map, the name): 45 bytes and the
+name, the form of the list on disk, read by the same reader
+(`store::unpack`; test `the_servers_built_in_are_sound`). The key is
+the point of it. A handshake needs it; and the tunnel comes up only
+with whoever holds the key that matches, so a server built in is
+vouched for by the program, not by a network. That is worth what the
+program's own integrity is worth: today the install folder's
+permissions, later a signature.
+
+**When they are used.** They are what `store::whole()` gives until
+there is a copy of Nord's own list. So:
+
+- `smuga locate` and F5 work before any connection, among 24 cities.
+  The answer is rough, and says so; once Nord's list is here (four
+  times the cities) a Quick connect by timing looks again
+  (`by_timing`).
+- With `find_city=timing`, a first connection needs nothing from
+  Nord's API outside the tunnel: time the 24, connect to the soonest,
+  and the list comes through the tunnel.
+- Without it nothing changes while Nord's API answers. When it does
+  not, and nothing is kept and no city is known, any built-in server
+  is tried before giving up: it carries traffic from anywhere.
+- They go stale: at 2.3% a week, half in about seven months. One that
+  is gone does not answer the timing and is passed over, or costs a
+  ten-second wait, and Nord is asked as before there was a list.
+  Remake at each release.
+
+What it saves: the name `api.nordvpn.com` on the network outside, at
+the first connection. What it does not: the tunnel is still WireGuard
+to an address of Nord's.
+
+### `smuga locate --fetch-list`
+
+Before a first connection, `smuga locate` now times the built-in
+cities and says what would do better: connect once, or
+`--fetch-list`, which has the service fetch Nord's whole list from
+this computer's own address (the pinned request, as ever; 0.44 MB)
+and then time. It is the one way the list is ever fetched outside a
+tunnel, and only on that word: the map and F5 never do it. The
+message says what it shows the network.
+
+Tests: service 54, set-up 4, command line 8, tray 10. Service
+1,142,272 bytes (6.6 KB more: the list is 3.1 of it). Imports and the
+strings check as recorded. **Built, not installed; not run against a
+service.**

@@ -166,7 +166,7 @@ fn link(commands: mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>) {
             Ok(Command::Probe) => {
                 let _ = link::request(&Request::Probe);
             }
-            Ok(Command::Locate(how)) => ask(Request::Locate { how }),
+            Ok(Command::Locate(how)) => ask(Request::Locate { how, list: false }),
             Ok(Command::Quit) | Err(_) => {
                 update(&|s| s.quit = true);
                 return;
