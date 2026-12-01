@@ -139,7 +139,12 @@ pub(crate) fn question(m: &[u8]) -> Option<Question> {
         at = skip_name(m, at)?;
         let (record, length) = (u16_at(m, at)?, u16_at(m, at + 8)? as usize);
         m.get(at + 10..at + 10 + length)?;
-        if record == OPT && m[start] == 0 && edns.is_none() {
+        if record == OPT && edns.is_some() {
+            // Two EDNS records: "a FORMERR MUST be returned"
+            // (RFC 6891, 6.1.1).
+            return None;
+        }
+        if record == OPT && m[start] == 0 {
             // Its class is a size, its TTL a higher part of the answer
             // code, a version and flags.
             size = u16_at(m, at + 2)?.max(512);
@@ -299,9 +304,13 @@ pub(crate) fn answer(m: &[u8]) -> Option<Answer> {
             at = skip_name(m, at)?;
             let (kind, ttl, length) = (u16_at(m, at)?, u32_at(m, at + 4)?, u16_at(m, at + 8)? as usize);
             let data = m.get(at + 10..at + 10 + length)?;
-            if kind == OPT {
-                // Its "TTL" is not a time: the higher part of the
-                // answer's code, a version and flags.
+            if kind == OPT && section == 2 {
+                // The EDNS record: only ever among the records at the
+                // end. (One of that kind among the answers is a record
+                // like any other, to be passed on; a question for kind
+                // 41 was answered with one in a test, and it was taken
+                // off as if it were ours.) Its "TTL" is not a time: the
+                // higher part of the answer's code, a version and flags.
                 code |= (ttl >> 24) as u16 * 16;
                 if at + 10 + length == m.len() {
                     edns = Some(start);
@@ -699,6 +708,29 @@ mod tests {
         let back = incoming(&reply, &read, &bare, &q, 0);
         assert_eq!(u16_at(&back, 10), Some(0));
         assert!(answer(&back).unwrap().edns.is_none());
+    }
+
+    #[test]
+    fn an_answers_code_is_read_in_full() {
+        // "Bad version" from a resolver: nothing in the header's four
+        // bits, one in the EDNS record's eight (16 in all), no records.
+        // Read by the header alone it is "the name is there, with
+        // nothing of that kind", and would be kept as such.
+        let asked = make_question("example.com", A, false);
+        let q = question(&asked).unwrap();
+        let mut reply = bad_version(&asked, &q);
+        let read = answer(&reply).unwrap();
+        assert_eq!((read.code, read.kind, read.keep), (16, Kind::Failed, None));
+        // The same record saying nothing of the kind: an empty answer.
+        let record = reply.len() - 11;
+        reply[record + 5] = 0;
+        assert_eq!(answer(&reply).unwrap().kind, Kind::Nothing);
+        // And the header's own codes, with and without the record.
+        for (code, kind) in [(0u8, Kind::Nothing), (1, Kind::Failed), (2, Kind::Failed), (3, Kind::NoName), (4, Kind::Failed), (5, Kind::Failed), (9, Kind::Failed)] {
+            reply[3] = 0x80 | code;
+            assert_eq!(answer(&reply).unwrap().kind, kind, "code {code}");
+            assert_eq!(answer(&reply[..record]).is_none(), true, "cut before the record it counts");
+        }
     }
 
     #[test]

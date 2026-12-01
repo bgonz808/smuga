@@ -1,0 +1,854 @@
+//! Listening: questions in by UDP and TCP on this computer's own
+//! address, each answered or refused, none left without a word.
+//!
+//! What is done with a packet (`take`), from RFC 5625 (guidelines for a
+//! DNS proxy), 1035, 6891, 8906 and 9619:
+//!
+//! - too short to carry a number, or itself an answer: nothing. An
+//!   answer to an answer could go round for ever.
+//! - any operation but a question (a status request, a notification,
+//!   an update): "not implemented", under its own number.
+//! - a question we cannot read (none or two in one message, a name
+//!   that runs off the end, bytes after the last record): "format
+//!   error". RFC 5625, 6.3: a proxy "SHOULD synthesise a suitable DNS
+//!   error response ... instead of dropping the packet", so that the
+//!   asker knows at once and does not wait out its retries.
+//! - a question in a version of EDNS other than 0: "bad version".
+//! - anything else is a question, whatever flags are set in it, whatever
+//!   kind and class it asks for, with or without an EDNS record and
+//!   whatever options that carries.
+//!
+//! Limits, because every question in hand is a thread and memory
+//! (RFC 9210: a server "SHOULD actively manage" its connections):
+//! so many questions in hand at once, so many TCP connections, so long
+//! a connection may sit idle. Past a limit the asker is told "could not
+//! say" at once, or the connection is closed: never silence.
+//!
+//! Only on a loopback address (RFC 5625, 6.2; RFC 5358): `run` refuses
+//! any other.
+
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream, UdpSocket};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+
+use anyhow::{bail, Context, Result};
+
+use crate::ask::{Core, Outcome};
+use crate::wire::{self, Kind, Question};
+
+/// What a packet is to us.
+pub(crate) enum Taken {
+    Question(Question),
+    /// Not a question we answer: this goes back instead.
+    Refused(Vec<u8>),
+    /// Not to be answered at all.
+    Nothing,
+}
+
+pub(crate) fn take(packet: &[u8]) -> Taken {
+    // No answer to what has no number, nor to an answer.
+    if wire::refusal(packet, 0).is_none() {
+        return Taken::Nothing;
+    }
+    let refused = |code| wire::refusal(packet, code).map_or(Taken::Nothing, Taken::Refused);
+    if packet[2] & 0x78 != 0 {
+        return refused(wire::NOT_IMPLEMENTED);
+    }
+    match wire::question(packet) {
+        None => refused(wire::FORMAT_ERROR),
+        Some(q) if q.version != 0 => Taken::Refused(wire::bad_version(packet, &q)),
+        Some(q) => Taken::Question(q),
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Limits {
+    /// Questions being answered at one moment.
+    pub(crate) in_hand: usize,
+    /// TCP connections open at one moment.
+    pub(crate) connections: usize,
+    /// How long a TCP connection may say nothing.
+    pub(crate) idle: Duration,
+    /// How often the listener looks up from waiting, to see whether it
+    /// has been told to stop. (The service would wait on an event.)
+    pub(crate) tick: Duration,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self { in_hand: 256, connections: 32, idle: Duration::from_secs(5), tick: Duration::from_millis(200) }
+    }
+}
+
+/// What came and what was done with it.
+#[derive(Default)]
+pub(crate) struct Tally {
+    /// Packets refused with an answer code (not a question we answer).
+    pub(crate) refused: AtomicU64,
+    /// Packets not answered at all (too short, or answers).
+    pub(crate) unanswerable: AtomicU64,
+    pub(crate) connections: AtomicU64,
+    /// Questions told "could not say" because too many were in hand,
+    /// and connections closed because too many were open.
+    pub(crate) turned_away: AtomicU64,
+    /// Answers refused here as wrongly signed.
+    pub(crate) wrongly_signed: AtomicU64,
+}
+
+/// Counted while it lives: a question in hand, or a connection open.
+struct Held(Arc<AtomicUsize>);
+
+impl Held {
+    /// `None` if that would be more than `most`.
+    fn one_more(count: &Arc<AtomicUsize>, most: usize) -> Option<Self> {
+        let mut now = count.load(Ordering::SeqCst);
+        loop {
+            if now >= most {
+                return None;
+            }
+            match count.compare_exchange(now, now + 1, Ordering::SeqCst, Ordering::SeqCst) {
+                Ok(_) => return Some(Self(count.clone())),
+                Err(seen) => now = seen,
+            }
+        }
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+struct Serving {
+    core: Arc<Core>,
+    check: bool,
+    limits: Limits,
+    tally: Arc<Tally>,
+    in_hand: Arc<AtomicUsize>,
+    say: bool,
+}
+
+impl Serving {
+    /// One question answered: what goes back.
+    fn answer(&self, asked: &[u8], q: &Question, by: &str) -> Vec<u8> {
+        let outcome: Outcome = self.core.resolve(asked, q);
+        let mut reply = outcome.reply.clone();
+        let mut note = String::new();
+        if self.check && outcome.kind != Kind::Failed {
+            if let Some((wrong, words)) = crate::checked(&self.core, &q.name, q.kind) {
+                note = format!(" checked here: {words}");
+                if wrong {
+                    reply = wire::failed_because(asked, q, wire::WRONGLY_SIGNED);
+                    self.tally.wrongly_signed.fetch_add(1, Ordering::SeqCst);
+                }
+            }
+        }
+        if self.say {
+            println!("{by} {} {}: {:?}, {:?}, {}, {} bytes back. {}{note}", q.name, q.kind, outcome.how, outcome.kind, crate::ms(outcome.ns), reply.len(), crate::said(&self.core, &outcome));
+        }
+        reply
+    }
+
+    /// What goes back for a packet, or nothing. `roomy`: by a way with
+    /// room for all of it (TCP).
+    fn reply_to(&self, packet: &[u8], roomy: bool, by: &str) -> Option<Vec<u8>> {
+        match take(packet) {
+            Taken::Nothing => {
+                self.tally.unanswerable.fetch_add(1, Ordering::SeqCst);
+                None
+            }
+            Taken::Refused(reply) => {
+                self.tally.refused.fetch_add(1, Ordering::SeqCst);
+                Some(reply)
+            }
+            Taken::Question(mut q) => {
+                q.roomy = roomy;
+                Some(self.answer(packet, &q, by))
+            }
+        }
+    }
+
+    /// Questions over one TCP connection (RFC 7766): each with its
+    /// length in front, as many as the asker sends, until it closes or
+    /// says nothing for `idle`. Nothing is cut short here.
+    fn by_tcp(&self, mut stream: TcpStream) {
+        let _ = stream.set_nonblocking(false);
+        let _ = stream.set_read_timeout(Some(self.limits.idle));
+        let _ = stream.set_write_timeout(Some(self.limits.idle));
+        loop {
+            let mut length = [0u8; 2];
+            if stream.read_exact(&mut length).is_err() {
+                return;
+            }
+            let mut asked = vec![0u8; u16::from_be_bytes(length) as usize];
+            if stream.read_exact(&mut asked).is_err() {
+                return;
+            }
+            // Something we will not answer, on a connection: there is
+            // nothing to say and no knowing where the next message
+            // starts being sense. Closed.
+            let Some(reply) = self.reply_to(&asked, true, "tcp") else { return };
+            let Ok(length) = u16::try_from(reply.len()) else { return };
+            if stream.write_all(&length.to_be_bytes()).and_then(|_| stream.write_all(&reply)).is_err() {
+                return;
+            }
+        }
+    }
+}
+
+/// Answer questions arriving at these two sockets until `stop` is set.
+/// The sockets must be on a loopback address.
+pub(crate) fn run(core: Arc<Core>, udp: UdpSocket, tcp: TcpListener, check: bool, stop: Arc<AtomicBool>, limits: Limits, say: bool) -> Result<Arc<Tally>> {
+    for (what, address) in [("UDP", udp.local_addr()?), ("TCP", tcp.local_addr()?)] {
+        if !address.ip().is_loopback() {
+            bail!("{what} socket at {address}: this listens on this computer's own address and no other");
+        }
+    }
+    let udp = Arc::new(udp);
+    udp.set_read_timeout(Some(limits.tick)).context("the UDP socket")?;
+    tcp.set_nonblocking(true).context("the TCP socket")?;
+    let serving = Arc::new(Serving { core, check, limits, tally: Arc::new(Tally::default()), in_hand: Default::default(), say });
+    let connections = Arc::new(AtomicUsize::new(0));
+    let mut threads = Vec::new();
+    while !stop.load(Ordering::SeqCst) {
+        while let Ok((stream, _)) = tcp.accept() {
+            serving.tally.connections.fetch_add(1, Ordering::SeqCst);
+            let Some(held) = Held::one_more(&connections, limits.connections) else {
+                // Too many open: this one is closed at once. The asker
+                // sees a connection that ended, and tries again.
+                serving.tally.turned_away.fetch_add(1, Ordering::SeqCst);
+                continue;
+            };
+            let serving = serving.clone();
+            threads.push(std::thread::spawn(move || {
+                let _held = held;
+                serving.by_tcp(stream);
+            }));
+        }
+        // A question fits in a few hundred bytes; room for the longest
+        // name with every option there is.
+        let mut packet = [0u8; 4096];
+        let Ok((n, who)) = udp.recv_from(&mut packet) else { continue };
+        let asked = packet[..n].to_vec();
+        let Some(held) = Held::one_more(&serving.in_hand, limits.in_hand) else {
+            // Too many in hand: told so at once, not left waiting.
+            serving.tally.turned_away.fetch_add(1, Ordering::SeqCst);
+            let reply = match take(&asked) {
+                Taken::Question(q) => Some(wire::failed(&asked, &q)),
+                Taken::Refused(reply) => Some(reply),
+                Taken::Nothing => None,
+            };
+            if let Some(reply) = reply {
+                let _ = udp.send_to(&reply, who);
+            }
+            continue;
+        };
+        let (serving, udp) = (serving.clone(), udp.clone());
+        threads.push(std::thread::spawn(move || {
+            let _held = held;
+            if let Some(reply) = serving.reply_to(&asked, false, "udp") {
+                let _ = udp.send_to(&reply, who);
+            }
+        }));
+        // Threads that have finished are let go of as we go, so that a
+        // long run does not keep a list of every question ever asked.
+        if threads.len() > 4 * limits.in_hand {
+            threads.retain(|thread| !thread.is_finished());
+        }
+    }
+    // The last answers out before the caller counts.
+    for thread in threads {
+        let _ = thread.join();
+    }
+    Ok(serving.tally.clone())
+}
+
+#[cfg(test)]
+mod tests {
+    //! The listener as an asker meets it: real sockets on this
+    //! computer's own address, resolvers made up for the purpose behind
+    //! it. One test for each thing RFC 5625 asks of a proxy, and for
+    //! what RFC 1035, 6891, 7766, 9210 and 9619 ask of anything that
+    //! answers questions.
+
+    use super::*;
+    use crate::ask::Asker;
+    use std::net::{Ipv4Addr, SocketAddr};
+    use std::sync::Mutex;
+    use std::time::Instant;
+
+    type Seen = Arc<Mutex<Vec<Vec<u8>>>>;
+
+    /// An answer to whatever was sent: the question back, and one
+    /// record made by `record` (kind, class, data).
+    fn answer_with(sent: &[u8], kind: u16, class: u16, data: &[u8]) -> Vec<u8> {
+        let q = wire::question(sent).unwrap();
+        let mut m = sent[..q.end].to_vec();
+        m[2] = 0x81;
+        m[3] = 0x80;
+        m[6..12].copy_from_slice(&[0, 1, 0, 0, 0, 0]);
+        m.extend_from_slice(&[0xC0, 12]);
+        m.extend_from_slice(&kind.to_be_bytes());
+        m.extend_from_slice(&class.to_be_bytes());
+        m.extend_from_slice(&60u32.to_be_bytes());
+        m.extend_from_slice(&(data.len() as u16).to_be_bytes());
+        m.extend_from_slice(data);
+        m
+    }
+
+    /// A resolver that answers every question with one record of the
+    /// kind and class asked for, `length` bytes of data in it.
+    fn echoing(seen: &Seen, slow: Duration, length: usize) -> Asker {
+        let seen = seen.clone();
+        Box::new(move |sent: &[u8]| {
+            seen.lock().unwrap().push(sent.to_vec());
+            std::thread::sleep(slow);
+            let q = wire::question(sent).unwrap();
+            Ok(answer_with(sent, q.kind, q.class, &vec![0xAB; length]))
+        })
+    }
+
+    /// The listener, running, with two such resolvers behind it.
+    struct Lab {
+        at: SocketAddr,
+        seen: Seen,
+        stop: Arc<AtomicBool>,
+        running: Option<std::thread::JoinHandle<Arc<Tally>>>,
+    }
+
+    impl Lab {
+        fn with(limits: Limits, slow: Duration, length: usize) -> Self {
+            let seen: Seen = Default::default();
+            let core = Core::of(vec![("a", echoing(&seen, slow, length)), ("b", echoing(&seen, slow, length))]);
+            Self::over(core, seen, limits)
+        }
+
+        fn new() -> Self {
+            Self::with(Limits { tick: Duration::from_millis(10), ..Limits::default() }, Duration::ZERO, 4)
+        }
+
+        fn over(core: Arc<Core>, seen: Seen, limits: Limits) -> Self {
+            // A port that is free for both: asked of the system for
+            // UDP, then taken for TCP; again if somebody has that one.
+            let (udp, tcp) = (0..50)
+                .find_map(|_| {
+                    let udp = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).ok()?;
+                    let tcp = TcpListener::bind(udp.local_addr().ok()?).ok()?;
+                    Some((udp, tcp))
+                })
+                .expect("a port free for UDP and TCP");
+            let at = udp.local_addr().unwrap();
+            let stop = Arc::new(AtomicBool::new(false));
+            let stopping = stop.clone();
+            let running = std::thread::spawn(move || run(core, udp, tcp, false, stopping, limits, false).expect("listening"));
+            Self { at, seen, stop, running: Some(running) }
+        }
+
+        /// One packet by UDP, and what came back within `wait`.
+        fn udp(&self, packet: &[u8], wait: Duration) -> Option<Vec<u8>> {
+            let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+            socket.set_read_timeout(Some(wait)).unwrap();
+            socket.send_to(packet, self.at).unwrap();
+            let mut reply = [0u8; 65535];
+            let (n, from) = socket.recv_from(&mut reply).ok()?;
+            assert_eq!(from, self.at, "an answer from somewhere else");
+            Some(reply[..n].to_vec())
+        }
+
+        fn asked(&self, packet: &[u8]) -> Vec<u8> {
+            self.udp(packet, Duration::from_secs(3)).expect("an answer")
+        }
+
+        fn tcp(&self) -> TcpStream {
+            let stream = TcpStream::connect(self.at).unwrap();
+            stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+            stream
+        }
+
+        fn stop(mut self) -> Arc<Tally> {
+            self.stop.store(true, Ordering::SeqCst);
+            self.running.take().unwrap().join().unwrap()
+        }
+    }
+
+    impl Drop for Lab {
+        fn drop(&mut self) {
+            self.stop.store(true, Ordering::SeqCst);
+        }
+    }
+
+    fn over_tcp(stream: &mut TcpStream, packet: &[u8]) -> Option<Vec<u8>> {
+        stream.write_all(&(packet.len() as u16).to_be_bytes()).ok()?;
+        stream.write_all(packet).ok()?;
+        let mut length = [0u8; 2];
+        stream.read_exact(&mut length).ok()?;
+        let mut reply = vec![0u8; u16::from_be_bytes(length) as usize];
+        stream.read_exact(&mut reply).ok()?;
+        Some(reply)
+    }
+
+    /// A question: its number, flags, name, kind, class, and whatever
+    /// follows (with the count of records in it).
+    fn question(number: u16, flags: [u8; 2], name: &str, kind: u16, class: u16, after: &[u8], extra: u16) -> Vec<u8> {
+        let mut m = number.to_be_bytes().to_vec();
+        m.extend_from_slice(&flags);
+        m.extend_from_slice(&[0, 1, 0, 0, 0, 0]);
+        m.extend_from_slice(&extra.to_be_bytes());
+        for label in name.split('.') {
+            m.push(label.len() as u8);
+            m.extend_from_slice(label.as_bytes());
+        }
+        m.push(0);
+        m.extend_from_slice(&kind.to_be_bytes());
+        m.extend_from_slice(&class.to_be_bytes());
+        m.extend_from_slice(after);
+        m
+    }
+
+    /// An EDNS record: the size the asker takes, the version, options.
+    fn edns(size: u16, version: u8, options: &[(u16, &[u8])]) -> Vec<u8> {
+        let mut data = Vec::new();
+        for (code, value) in options {
+            data.extend_from_slice(&code.to_be_bytes());
+            data.extend_from_slice(&(value.len() as u16).to_be_bytes());
+            data.extend_from_slice(value);
+        }
+        let mut m = vec![0, 0, 41];
+        m.extend_from_slice(&size.to_be_bytes());
+        m.extend_from_slice(&[0, version, 0, 0]);
+        m.extend_from_slice(&(data.len() as u16).to_be_bytes());
+        m.extend_from_slice(&data);
+        m
+    }
+
+    const RD: [u8; 2] = [0x01, 0x00];
+
+    fn code_of(reply: &[u8]) -> u8 {
+        reply[3] & 0x0F
+    }
+
+    /// RFC 5625, 4.1: "proxies MUST ignore any unknown DNS flags and
+    /// proxy those packets as usual."
+    #[test]
+    fn rfc5625_4_1_flags_of_any_kind_do_not_stop_a_question() {
+        let lab = Lab::new();
+        // Recursion desired or not; the bit nobody has given a meaning
+        // (Z); "authentic data"; "checking disabled"; "truncated" and
+        // "authoritative" and "recursion available", which mean nothing
+        // in a question; and all of them at once.
+        for (i, flags) in [[0x00, 0x00], [0x01, 0x00], [0x01, 0x40], [0x01, 0x20], [0x01, 0x10], [0x03, 0x00], [0x05, 0x00], [0x01, 0x80], [0x07, 0xF0]].into_iter().enumerate() {
+            let asked = question(0x1000 + i as u16, flags, &format!("flags{i}.example"), 1, 1, &[], 0);
+            let reply = lab.asked(&asked);
+            assert_eq!((&reply[..2], code_of(&reply), reply[2] & 0x80), (&asked[..2], 0, 0x80), "flags {flags:02x?}");
+            assert_eq!(u16::from_be_bytes([reply[6], reply[7]]), 1, "flags {flags:02x?}: an answer in it");
+        }
+        let tally = lab.stop();
+        assert_eq!((tally.refused.load(Ordering::SeqCst), tally.unanswerable.load(Ordering::SeqCst)), (0, 0));
+    }
+
+    /// RFC 5625, 4.3: "All requests and responses MUST be proxied
+    /// regardless of the values of the QTYPE and QCLASS fields", and of
+    /// the kind and class of any record in an answer; 4.2: whether or
+    /// not names in it are written with compression.
+    #[test]
+    fn rfc5625_4_2_and_4_3_any_kind_and_class_goes_through_and_comes_back_as_it_was() {
+        let lab = Lab::new();
+        // Kinds: nothing, the common ones, ones with no meaning yet,
+        // the ones that are requests in themselves (a zone transfer,
+        // "any"), the private range and the last number there is.
+        // (249 and 250 are TKEY and TSIG: RFC 5625, 4.5, names them.)
+        let kinds = [0u16, 1, 2, 5, 6, 12, 15, 16, 28, 33, 41, 43, 46, 48, 64, 65, 99, 249, 250, 251, 252, 255, 256, 257, 32768, 65280, 65534, 65535];
+        // Classes: the internet, Chaos, Hesiod, "none", "any", and
+        // numbers with no meaning.
+        let classes = [1u16, 3, 4, 254, 255, 2, 0, 65280, 65535];
+        let mut number = 0x2000;
+        for kind in kinds {
+            for class in classes {
+                number += 1;
+                let name = format!("k{kind}c{class}.example");
+                let asked = question(number, RD, &name, kind, class, &[], 0);
+                let reply = lab.asked(&asked);
+                assert_eq!((&reply[..2], code_of(&reply)), (&asked[..2], 0), "kind {kind} class {class}");
+                // The answer's one record is of that kind and class,
+                // its data untouched.
+                let record = &reply[asked.len()..];
+                assert_eq!(record.len(), 16, "kind {kind} class {class}: {} bytes after the question", record.len());
+                assert_eq!(&record[2..6], &[(kind >> 8) as u8, kind as u8, (class >> 8) as u8, class as u8], "kind {kind} class {class}");
+                assert_eq!(&record[12..], &[0xAB; 4], "kind {kind} class {class}");
+            }
+        }
+        // And each reached the resolvers as that kind and class.
+        let seen = lab.seen.lock().unwrap().clone();
+        for kind in kinds {
+            for class in classes {
+                let name = format!("k{kind}c{class}.example");
+                assert!(seen.iter().filter_map(|m| wire::question(m)).any(|q| q.name == name && q.kind == kind && q.class == class), "kind {kind} class {class} did not reach a resolver as itself");
+            }
+        }
+        lab.stop();
+    }
+
+    /// The same for the answer: a record of a kind nobody has defined,
+    /// its name written out in full where a pointer would do, comes
+    /// back byte for byte.
+    #[test]
+    fn rfc5625_4_2_an_answer_without_compression_and_with_unknown_records_is_not_touched() {
+        let seen: Seen = Default::default();
+        let odd = |seen: &Seen| -> Asker {
+            let seen = seen.clone();
+            Box::new(move |sent: &[u8]| {
+                seen.lock().unwrap().push(sent.to_vec());
+                let q = wire::question(sent).unwrap();
+                let mut m = sent[..q.end].to_vec();
+                m[2] = 0x81;
+                m[3] = 0x80;
+                m[6..12].copy_from_slice(&[0, 2, 0, 0, 0, 0]);
+                // The owner's name in full, not a pointer; kind 65280.
+                m.extend_from_slice(&sent[12..q.end - 4]);
+                m.extend_from_slice(&[0xFF, 0x00, 0, 1, 0, 0, 0, 60, 0, 7, 1, 2, 3, 0xC0, 0xFF, 0, 9]);
+                // And one with a pointer, kind 99, no data at all.
+                m.extend_from_slice(&[0xC0, 12, 0, 99, 0, 1, 0, 0, 0, 60, 0, 0]);
+                Ok(m)
+            })
+        };
+        let core = Core::of(vec![("a", odd(&seen)), ("b", odd(&seen))]);
+        let lab = Lab::over(core, seen, Limits { tick: Duration::from_millis(10), ..Limits::default() });
+        let asked = question(0x2222, RD, "odd.example", 65280, 1, &[], 0);
+        let reply = lab.asked(&asked);
+        let mut expected = asked.clone();
+        expected[2] = 0x81;
+        expected[3] = 0x80;
+        expected[6..8].copy_from_slice(&[0, 2]);
+        expected.extend_from_slice(&asked[12..asked.len() - 4]);
+        expected.extend_from_slice(&[0xFF, 0x00, 0, 1, 0, 0, 0, 60, 0, 7, 1, 2, 3, 0xC0, 0xFF, 0, 9]);
+        expected.extend_from_slice(&[0xC0, 12, 0, 99, 0, 1, 0, 0, 0, 60, 0, 0]);
+        assert_eq!(reply, expected);
+        lab.stop();
+    }
+
+    /// RFC 5625, 4.4: "If a proxy must unilaterally truncate a
+    /// response, then the proxy MUST set the TC bit"; "proxies SHOULD
+    /// NOT truncate UDP packets that exceed" 512 bytes; 4.4.3: "SHOULD
+    /// be capable of forwarding UDP packets up to a payload size of at
+    /// least 4096 octets"; 4.4.1: "MUST therefore be prepared to
+    /// receive and forward queries over TCP."
+    #[test]
+    fn rfc5625_4_4_a_long_answer_is_cut_only_as_far_as_the_asker_needs_and_says_so() {
+        let lab = Lab::with(Limits { tick: Duration::from_millis(10), ..Limits::default() }, Duration::ZERO, 3000);
+        // The question, one record of 3,000 bytes, an EDNS record.
+        let whole = |question_len: usize| question_len + 12 + 3000 + 11;
+        // No EDNS record: 512 bytes is all it takes. Cut to the
+        // question, marked "truncated", and well formed.
+        let asked = question(0x3001, RD, "long.example", 16, 1, &[], 0);
+        let reply = lab.asked(&asked);
+        assert!(reply.len() <= 512 && reply[2] & 0x02 != 0, "{} bytes, flags {:02x}", reply.len(), reply[2]);
+        assert_eq!((&reply[12..], &reply[4..12]), (&asked[12..], &[0u8, 1, 0, 0, 0, 0, 0, 0][..]));
+        // It says it takes 1,232: still too long. Cut, and said so.
+        let asked = question(0x3002, RD, "long.example", 16, 1, &edns(1232, 0, &[]), 1);
+        let reply = lab.asked(&asked);
+        assert!(reply.len() <= 1232 && reply[2] & 0x02 != 0);
+        // It says it takes 4,096: all of it, by UDP, not marked.
+        let asked = question(0x3003, RD, "long.example", 16, 1, &edns(4096, 0, &[]), 1);
+        let reply = lab.asked(&asked);
+        assert_eq!((reply.len(), reply[2] & 0x02), (whole(asked.len() - 11), 0));
+        assert_eq!(&reply[asked.len() - 11 + 12..][..3000], &[0xAB; 3000][..], "the data, all of it");
+        // And by TCP, whatever the asker said of sizes: all of it.
+        let mut stream = lab.tcp();
+        for (number, after, extra) in [(0x3004u16, Vec::new(), 0u16), (0x3005, edns(512, 0, &[]), 1)] {
+            let asked = question(number, RD, "long.example", 16, 1, &after, extra);
+            let reply = over_tcp(&mut stream, &asked).expect("an answer by TCP");
+            assert_eq!((&reply[..2], reply[2] & 0x02), (&asked[..2], 0));
+            assert!(reply.len() >= asked.len() - after.len() + 12 + 3000, "{} bytes by TCP", reply.len());
+        }
+        lab.stop();
+    }
+
+    /// RFC 5625, 4.4: "proxies MUST NOT remove the TC bit from
+    /// responses." And an answer that says it was cut short is not one
+    /// to keep.
+    #[test]
+    fn rfc5625_4_4_an_answer_that_arrives_cut_short_stays_marked_and_is_not_kept() {
+        let seen: Seen = Default::default();
+        let cut = |seen: &Seen| -> Asker {
+            let seen = seen.clone();
+            Box::new(move |sent: &[u8]| {
+                seen.lock().unwrap().push(sent.to_vec());
+                let q = wire::question(sent).unwrap();
+                let mut m = answer_with(sent, q.kind, q.class, &[1, 2, 3, 4]);
+                m[2] |= 0x02;
+                Ok(m)
+            })
+        };
+        let core = Core::of(vec![("a", cut(&seen)), ("b", cut(&seen))]);
+        let lab = Lab::over(core, seen, Limits { tick: Duration::from_millis(10), ..Limits::default() });
+        let asked = question(0x3100, RD, "cut.example", 1, 1, &[], 0);
+        for _ in 0..2 {
+            let reply = lab.asked(&asked);
+            assert!(reply[2] & 0x02 != 0, "the mark was taken off");
+        }
+        assert_eq!(lab.seen.lock().unwrap().len(), 4, "asked for again: it was not kept");
+        lab.stop();
+    }
+
+    /// RFC 5625, 4.4.2: a proxy "MUST NOT refuse to proxy" a question
+    /// with an EDNS record. RFC 6891, 6.1.1: a question with one is
+    /// answered with one, and one without is answered without; 6.1.3:
+    /// a version that does not exist is answered "bad version".
+    #[test]
+    fn rfc5625_4_4_2_and_rfc6891_edns_is_answered_in_kind() {
+        let lab = Lab::new();
+        // One record after the answers, and it is an EDNS record with
+        // nothing in it: the root's name, kind 41, no options.
+        let has_record = |reply: &[u8]| {
+            let record = &reply[reply.len() - 11..];
+            wire::answer(reply).is_some_and(|read| read.code == 0) && reply[11] == 1 && record[..3] == [0, 0, 41] && record[9..] == [0, 0]
+        };
+        // Without: answered, without.
+        let asked = question(0x4001, RD, "plain.example", 1, 1, &[], 0);
+        let reply = lab.asked(&asked);
+        assert_eq!((code_of(&reply), reply[11]), (0, 0));
+        // With, and with signatures wanted: answered, with.
+        let mut with = edns(1232, 0, &[]);
+        with[7] = 0x80;
+        let asked = question(0x4002, RD, "edns.example", 1, 1, &with, 1);
+        let reply = lab.asked(&asked);
+        assert!(has_record(&reply), "{reply:02x?}");
+        // With options nobody has defined, a cookie, the asker's
+        // network: answered all the same, with a record.
+        let cookie = [9u8; 8];
+        let options: [(u16, &[u8]); 4] = [(10, &cookie), (8, &[0, 1, 24, 0, 198, 51, 100]), (65001, &[1, 2, 3]), (3, &[])];
+        let asked = question(0x4003, RD, "options.example", 1, 1, &edns(1232, 0, &options), 1);
+        let reply = lab.asked(&asked);
+        assert_eq!((code_of(&reply), reply[11], u16::from_be_bytes([reply[6], reply[7]])), (0, 1, 1));
+        // None of which reached a resolver.
+        for m in lab.seen.lock().unwrap().iter() {
+            assert!(!m.windows(8).any(|w| w == cookie), "the asker's cookie went out");
+            assert!(!m.windows(3).any(|w| w == [198, 51, 100]), "the asker's network went out");
+        }
+        // A version there is not: "bad version" (16: one in the
+        // record's part of the code, nothing in the header's), said in
+        // version 0, and no resolver asked.
+        let before = lab.seen.lock().unwrap().len();
+        let asked = question(0x4004, RD, "future.example", 1, 1, &edns(1232, 1, &[]), 1);
+        let reply = lab.asked(&asked);
+        let read = wire::answer(&reply).expect("an answer we can read");
+        assert_eq!((read.code, &reply[..2], reply[11]), (16, &asked[..2], 1));
+        assert_eq!(reply[reply.len() - 5], 0, "said in version 0");
+        assert_eq!(lab.seen.lock().unwrap().len(), before);
+        lab.stop();
+    }
+
+    /// RFC 5625, 6.3: for a packet it will not pass on, a proxy "SHOULD
+    /// synthesise a suitable DNS error response to the client ...
+    /// instead of dropping the packet completely." RFC 1035, 4.1.1: an
+    /// operation not supported is answered "not implemented".
+    /// RFC 9619: more than one question is a "format error".
+    #[test]
+    fn rfc5625_6_3_what_is_not_a_question_is_refused_at_once_not_met_with_silence() {
+        let lab = Lab::new();
+        let good = question(0x5000, RD, "ok.example", 1, 1, &[], 0);
+        let began = Instant::now();
+        // Operations that are not a question: an inverse query (1), a
+        // status request (2), a notification (4), an update (5), DSO
+        // (6) and one with no meaning (15).
+        for operation in [1u8, 2, 4, 5, 6, 15] {
+            let mut asked = good.clone();
+            asked[1] = operation;
+            asked[2] = (operation << 3) | 0x01;
+            let reply = lab.asked(&asked);
+            assert_eq!((reply.len(), &reply[..2], code_of(&reply), (reply[2] >> 3) & 0x0F, reply[2] & 0x80), (12, &asked[..2], wire::NOT_IMPLEMENTED, operation, 0x80), "operation {operation}");
+        }
+        // Not one question: none, two, and a count of 65,535.
+        for (i, count) in [0u16, 2, 65535].into_iter().enumerate() {
+            let mut asked = good.clone();
+            asked[1] = 0x10 + i as u8;
+            asked[4..6].copy_from_slice(&count.to_be_bytes());
+            let reply = lab.asked(&asked);
+            assert_eq!((reply.len(), &reply[..2], code_of(&reply)), (12, &asked[..2], wire::FORMAT_ERROR), "{count} questions");
+        }
+        // Damaged: cut off in the name; a label that runs off the end;
+        // a pointer where the name should be; bytes after the question
+        // that the header does not count; answers counted in a question.
+        let mut cut = good[..20].to_vec();
+        cut[1] = 0x20;
+        let mut runs_off = good.clone();
+        runs_off[1] = 0x21;
+        runs_off[12] = 63;
+        let mut pointer = good.clone();
+        pointer[1] = 0x22;
+        pointer[12] = 0xC0;
+        let mut trailing = good.clone();
+        trailing[1] = 0x23;
+        trailing.extend_from_slice(&[1, 2, 3]);
+        let mut answers = good.clone();
+        answers[1] = 0x24;
+        answers[7] = 1;
+        let mut long_name = vec![0x50, 0x25, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0];
+        for _ in 0..5 {
+            long_name.push(63);
+            long_name.extend_from_slice(&[b'a'; 63]);
+        }
+        long_name.extend_from_slice(&[0, 0, 1, 0, 1]);
+        // Two EDNS records (RFC 6891, 6.1.1: "a FORMERR MUST be returned").
+        let mut twice = edns(1232, 0, &[]);
+        twice.extend_from_slice(&edns(512, 0, &[]));
+        let two_records = question(0x5026, RD, "ok.example", 1, 1, &twice, 2);
+        for (what, asked) in [("cut off", cut), ("a label past the end", runs_off), ("a pointer for a name", pointer), ("bytes after", trailing), ("answers in a question", answers), ("a name of 320 bytes", long_name), ("two EDNS records", two_records)] {
+            let reply = lab.asked(&asked);
+            assert_eq!((reply.len(), &reply[..2], code_of(&reply)), (12, &asked[..2], wire::FORMAT_ERROR), "{what}");
+        }
+        // All of that was answered at once: nobody waited for a retry.
+        assert!(began.elapsed() < Duration::from_secs(2), "{:?}", began.elapsed());
+        // And none of it reached a resolver.
+        assert!(lab.seen.lock().unwrap().is_empty());
+        let tally = lab.stop();
+        assert_eq!(tally.refused.load(Ordering::SeqCst), 16);
+    }
+
+    /// What must never be answered: a packet with no room for a number,
+    /// and anything that says it is itself an answer.
+    #[test]
+    fn an_answer_is_never_answered_nor_a_packet_too_short_to_have_a_number() {
+        let lab = Lab::new();
+        let wait = Duration::from_millis(250);
+        let mut an_answer = question(0x6000, RD, "loop.example", 1, 1, &[], 0);
+        an_answer[2] |= 0x80;
+        let mut a_refusal = vec![0x60, 0x01, 0x81, 0x84, 0, 0, 0, 0, 0, 0, 0, 0];
+        assert!(lab.udp(&an_answer, wait).is_none());
+        assert!(lab.udp(&a_refusal, wait).is_none());
+        a_refusal[2] = 0xA9;
+        assert!(lab.udp(&a_refusal, wait).is_none());
+        for short in [&[][..], &[0x60], &[0x60, 0x02, 1, 0, 0, 1, 0, 0, 0, 0, 0]] {
+            assert!(lab.udp(short, wait).is_none(), "{} bytes", short.len());
+        }
+        // It is still there for a question.
+        assert_eq!(code_of(&lab.asked(&question(0x6003, RD, "after.example", 1, 1, &[], 0))), 0);
+        let tally = lab.stop();
+        assert_eq!((tally.unanswerable.load(Ordering::SeqCst), tally.refused.load(Ordering::SeqCst)), (6, 0));
+    }
+
+    /// RFC 5625, 6.1: answers are "directed to the correct client".
+    /// Forty askers at once, each with its own number and its own
+    /// socket, some asking the same thing: each gets its own answer.
+    #[test]
+    fn rfc5625_6_1_each_asker_gets_the_answer_to_its_own_question() {
+        let lab = Arc::new(Lab::with(Limits { tick: Duration::from_millis(10), ..Limits::default() }, Duration::from_millis(40), 4));
+        let start = Arc::new(std::sync::Barrier::new(40));
+        let asking: Vec<_> = (0..40u16)
+            .map(|i| {
+                let (lab, start) = (lab.clone(), start.clone());
+                std::thread::spawn(move || {
+                    // Ten names, four askers to each, in their own capitals.
+                    let name = if i % 2 == 0 { format!("Host{}.Example", i % 10) } else { format!("host{}.EXAMPLE", i % 10) };
+                    let asked = question(0x7000 + i, RD, &name, 1, 1, &[], 0);
+                    start.wait();
+                    (asked.clone(), lab.asked(&asked))
+                })
+            })
+            .collect();
+        for thread in asking {
+            let (asked, reply) = thread.join().unwrap();
+            assert_eq!(&reply[..2], &asked[..2]);
+            assert_eq!(&reply[12..asked.len()], &asked[12..], "its own question, as it spelt it");
+            assert_eq!(code_of(&reply), 0);
+        }
+        // Ten different things were asked for: each resolver ten times.
+        assert_eq!(lab.seen.lock().unwrap().len(), 20);
+    }
+
+    /// RFC 5625, 6.2: a proxy "SHOULD NOT, by default, be accessible
+    /// from the WAN". Ours cannot be made to listen anywhere but on
+    /// this computer's own address.
+    #[test]
+    fn rfc5625_6_2_it_listens_on_this_computers_own_address_and_no_other() {
+        let core = Core::of(Vec::new());
+        for everywhere in ["0.0.0.0:0", "[::]:0"] {
+            let (Ok(udp), Ok(tcp)) = (UdpSocket::bind(everywhere), TcpListener::bind("127.0.0.1:0")) else { continue };
+            let refused = run(core.clone(), udp, tcp, false, Arc::new(AtomicBool::new(true)), Limits::default(), false);
+            assert!(refused.is_err(), "it agreed to listen at {everywhere}");
+        }
+        let (udp, tcp) = (UdpSocket::bind("127.0.0.1:0").unwrap(), TcpListener::bind("0.0.0.0:0").unwrap());
+        assert!(run(core.clone(), udp, tcp, false, Arc::new(AtomicBool::new(true)), Limits::default(), false).is_err());
+        // The IPv6 loopback address is this computer's own too.
+        if let (Ok(udp), Ok(tcp)) = (UdpSocket::bind("[::1]:0"), TcpListener::bind("[::1]:0")) {
+            assert!(run(core, udp, tcp, false, Arc::new(AtomicBool::new(true)), Limits::default(), false).is_ok());
+        }
+    }
+
+    /// RFC 7766: several questions over one connection, each answered;
+    /// RFC 9210: a connection that says nothing is closed after a
+    /// while, and there is a limit to how many are open at once.
+    #[test]
+    fn rfc7766_and_rfc9210_tcp_connections_are_served_and_kept_within_limits() {
+        let limits = Limits { connections: 3, idle: Duration::from_millis(300), tick: Duration::from_millis(10), ..Limits::default() };
+        let lab = Lab::with(limits, Duration::ZERO, 4);
+        // Five questions down one connection, answered in turn, each
+        // under its own number; a refusal among them does not end it.
+        let mut stream = lab.tcp();
+        for i in 0..5u16 {
+            let asked = question(0x8000 + i, RD, &format!("tcp{i}.example"), 1, 1, &[], 0);
+            let reply = over_tcp(&mut stream, &asked).expect("an answer by TCP");
+            assert_eq!((&reply[..2], code_of(&reply)), (&asked[..2], 0));
+            if i == 2 {
+                let mut update = asked.clone();
+                update[2] = 5 << 3;
+                let reply = over_tcp(&mut stream, &update).expect("a refusal by TCP");
+                assert_eq!(code_of(&reply), wire::NOT_IMPLEMENTED);
+            }
+        }
+        // Two more open and idle: that is the limit. A fourth is closed
+        // without an answer; the first three are not disturbed.
+        let (_second, _third) = (lab.tcp(), lab.tcp());
+        std::thread::sleep(Duration::from_millis(60));
+        let mut fourth = lab.tcp();
+        assert!(over_tcp(&mut fourth, &question(0x8100, RD, "fourth.example", 1, 1, &[], 0)).is_none(), "a connection past the limit was served");
+        assert!(over_tcp(&mut stream, &question(0x8101, RD, "still.example", 1, 1, &[], 0)).is_some());
+        // Left alone past the idle time, a connection is closed, and
+        // its place is free again.
+        std::thread::sleep(Duration::from_millis(500));
+        assert!(over_tcp(&mut stream, &question(0x8102, RD, "late.example", 1, 1, &[], 0)).is_none(), "an idle connection was kept");
+        let mut fresh = lab.tcp();
+        assert!(over_tcp(&mut fresh, &question(0x8103, RD, "fresh.example", 1, 1, &[], 0)).is_some());
+        // An answer sent to us down a connection: closed, not answered.
+        let mut odd = lab.tcp();
+        let mut an_answer = question(0x8104, RD, "odd.example", 1, 1, &[], 0);
+        an_answer[2] |= 0x80;
+        assert!(over_tcp(&mut odd, &an_answer).is_none());
+        let tally = lab.stop();
+        assert_eq!(tally.turned_away.load(Ordering::SeqCst), 1);
+    }
+
+    /// More questions at once than it will hold: the ones over are told
+    /// "could not say" at once, none is left without an answer, and it
+    /// goes on serving after.
+    #[test]
+    fn past_its_limit_it_says_so_at_once_and_leaves_nobody_waiting() {
+        let limits = Limits { in_hand: 4, tick: Duration::from_millis(10), ..Limits::default() };
+        let lab = Arc::new(Lab::with(limits, Duration::from_millis(400), 4));
+        let start = Arc::new(std::sync::Barrier::new(16));
+        let asking: Vec<_> = (0..16u16)
+            .map(|i| {
+                let (lab, start) = (lab.clone(), start.clone());
+                std::thread::spawn(move || {
+                    let asked = question(0x9000 + i, RD, &format!("busy{i}.example"), 1, 1, &[], 0);
+                    start.wait();
+                    let began = Instant::now();
+                    let reply = lab.udp(&asked, Duration::from_secs(3)).expect("no question may go unanswered");
+                    assert_eq!(&reply[..2], &asked[..2]);
+                    (code_of(&reply), began.elapsed())
+                })
+            })
+            .collect();
+        let results: Vec<_> = asking.into_iter().map(|t| t.join().unwrap()).collect();
+        let served = results.iter().filter(|(code, _)| *code == 0).count();
+        let turned_away: Vec<_> = results.iter().filter(|(code, _)| *code == 2).collect();
+        assert_eq!((served, turned_away.len()), (4, 12), "{results:?}");
+        // The ones turned away were told well before the others were served.
+        assert!(turned_away.iter().all(|(_, took)| *took < Duration::from_millis(300)), "{results:?}");
+        // Afterwards it serves as before.
+        assert_eq!(code_of(&lab.asked(&question(0x9100, RD, "after.example", 1, 1, &[], 0))), 0);
+    }
+}

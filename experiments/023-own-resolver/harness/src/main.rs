@@ -6,8 +6,9 @@
 //!       was decided, and (built with `validate`, and asked to `check`)
 //!       whether the signatures hold.
 //!   resolvelab serve <address:port> <seconds> <resolvers> [check]
-//!       Answer DNS questions arriving by UDP at that address, by
-//!       asking the resolvers over HTTPS. Counts at the end.
+//!       Answer DNS questions arriving by UDP and TCP at that address
+//!       (this computer's own, or it refuses), by asking the resolvers
+//!       over HTTPS. Counts at the end. See serve.rs.
 //!   resolvelab signals [walks] [file]
 //!       What the router says its outer address is, and the first
 //!       routers on the way out. No address is written.
@@ -22,6 +23,7 @@ mod http;
 mod ask;
 mod cache;
 mod hist;
+mod serve;
 mod show;
 mod signals;
 #[cfg(feature = "validate")]
@@ -115,107 +117,40 @@ fn middle(times: &hist::Hist) -> String {
     }
 }
 
-/// One question answered: what goes back, and a line for the list.
-fn answer_one(core: &Arc<Core>, asked: &[u8], q: &wire::Question, check: bool, by: &str) -> (Vec<u8>, bool) {
-    let outcome = core.resolve(asked, q);
-    let mut reply = outcome.reply.clone();
-    let (mut note, mut refused) = (String::new(), false);
-    if check && outcome.kind != wire::Kind::Failed {
-        if let Some((wrong, words)) = checked(core, &q.name, q.kind) {
-            note = format!(" checked here: {words}");
-            if wrong {
-                reply = wire::failed_because(asked, q, wire::WRONGLY_SIGNED);
-                refused = true;
-            }
-        }
-    }
-    println!("{by} {} {}: {:?}, {:?}, {}, {} bytes back. {}{note}", q.name, q.kind, outcome.how, outcome.kind, ms(outcome.ns), reply.len(), said(core, &outcome));
-    (reply, refused)
-}
-
-/// Questions over one TCP connection (RFC 7766): each with its length
-/// in front, as many as the asker sends, until it closes or is quiet
-/// for five seconds. What an asker falls back to when an answer was
-/// too long for its packet; nothing is cut short here.
-fn by_tcp(core: &Arc<Core>, mut stream: std::net::TcpStream, check: bool, wrong: &std::sync::mpsc::Sender<()>) {
-    use std::io::{Read, Write};
-    let _ = stream.set_nonblocking(false);
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
-    let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
-    loop {
-        let mut length = [0u8; 2];
-        if stream.read_exact(&mut length).is_err() {
-            return;
-        }
-        let mut asked = vec![0u8; u16::from_be_bytes(length) as usize];
-        if stream.read_exact(&mut asked).is_err() {
-            return;
-        }
-        let Some(mut q) = wire::question(&asked) else { return };
-        q.roomy = true;
-        let (reply, refused) = answer_one(core, &asked, &q, check, "tcp");
-        if refused {
-            let _ = wrong.send(());
-        }
-        let Ok(length) = u16::try_from(reply.len()) else { return };
-        if stream.write_all(&length.to_be_bytes()).and_then(|_| stream.write_all(&reply)).is_err() {
-            return;
-        }
-    }
-}
-
 fn serve(at: &str, seconds: &str, resolvers: &str, check: bool) -> Result<()> {
     let core = Core::new(resolvers)?;
     if check && checked(&core, "invalid", wire::A).is_none() {
         bail!("this program was built without the validator (feature `validate`)");
     }
-    let socket = Arc::new(UdpSocket::bind(at).with_context(|| format!("listening at {at} (UDP)"))?);
-    let listener = std::net::TcpListener::bind(at).with_context(|| format!("listening at {at} (TCP)"))?;
-    // The lab looks at each in turn, a fifth of a second at a time, so as
-    // to stop when its time is up. (The service would wait on both at
-    // once, woken by Windows when something arrives: no looking.)
-    socket.set_read_timeout(Some(Duration::from_millis(200)))?;
-    listener.set_nonblocking(true)?;
-    let until = Instant::now() + Duration::from_secs(seconds.parse().context("seconds")?);
+    let udp = UdpSocket::bind(at).with_context(|| format!("listening at {at} (UDP)"))?;
+    let tcp = std::net::TcpListener::bind(at).with_context(|| format!("listening at {at} (TCP)"))?;
+    let seconds: u64 = seconds.parse().context("seconds")?;
+    // The lab stops when its time is up.
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let stopping = stop.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(seconds));
+        stopping.store(true, std::sync::atomic::Ordering::SeqCst);
+    });
     println!("listening at {at} (UDP and TCP), asking {}", core.words().join(", "));
-    let (mut not_questions, mut by_tcp_count) = (0u64, 0u64);
-    let mut answering = Vec::new();
-    let (wrong_tell, wrong_told) = std::sync::mpsc::channel::<()>();
-    while Instant::now() < until {
-        while let Ok((stream, _)) = listener.accept() {
-            by_tcp_count += 1;
-            let (core, wrong_tell) = (core.clone(), wrong_tell.clone());
-            answering.push(std::thread::spawn(move || by_tcp(&core, stream, check, &wrong_tell)));
-        }
-        let mut packet = [0u8; 1500];
-        let Ok((n, who)) = socket.recv_from(&mut packet) else { continue };
-        let asked = packet[..n].to_vec();
-        let Some(q) = wire::question(&asked) else {
-            not_questions += 1;
-            continue;
-        };
-        let (core, socket, wrong_tell) = (core.clone(), socket.clone(), wrong_tell.clone());
-        answering.push(std::thread::spawn(move || {
-            let (reply, refused) = answer_one(&core, &asked, &q, check, "udp");
-            if refused {
-                let _ = wrong_tell.send(());
-            }
-            let _ = socket.send_to(&reply, who);
-        }));
-    }
-    // The last answers out before counting.
-    for thread in answering {
-        let _ = thread.join();
-    }
+    let tally = serve::run(core.clone(), udp, tcp, check, stop, serve::Limits::default(), true)?;
+    let of = |count: &std::sync::atomic::AtomicU64| count.load(std::sync::atomic::Ordering::SeqCst);
     let c = core.counts.lock().unwrap();
-    println!("\nquestions: {} (TCP connections: {by_tcp_count}; packets that were not a question we pass on: {not_questions})", c.questions);
+    println!(
+        "\nquestions: {} (TCP connections: {}; packets refused with an answer code: {}; packets not to be answered: {}; turned away at a limit: {})",
+        c.questions,
+        of(&tally.connections),
+        of(&tally.refused),
+        of(&tally.unanswerable),
+        of(&tally.turned_away)
+    );
     for how in [How::Memory, How::Past, How::FailedLately, How::Shared, How::Agreed, How::Split, How::Alone, How::Nobody, How::Here] {
         println!("  {how:?}: {}; {}", c.how[how as usize], middle(&c.took[how as usize]));
     }
     println!("  asked for again behind an answer given past its time: {}", c.asked_behind);
     println!("  found by two or more, with other addresses: {}", c.other_addresses);
     println!("  answers with a private address for a public name: {}; questions for names in international form (xn--): {}", c.private_answers, c.international);
-    println!("  refused here as wrongly signed: {}", wrong_told.try_iter().count());
+    println!("  refused here as wrongly signed: {}", of(&tally.wrongly_signed));
     println!("  from the first answer to the decision, when two agreed: {}", middle(&c.waited));
     for (word, each) in core.words().iter().zip(&c.each) {
         println!("  {word}: answered {}, first {}, no answer {}, unusable {}; {}", each.answered, each.first, each.failed, each.unusable, middle(&each.ns));

@@ -1,7 +1,7 @@
 """Ask `resolvelab serve` many questions at the same moment, and time them.
 
     resolvelab serve 127.0.0.1:53535 40 cloudflare,quad9,dnssb check   (in another window)
-    python -I -B scripts/burst.py [port]
+    python -I -B scripts/burst.py [port] [--after-one]
 
 A measurement for experiment 023: what happens when questions are in
 flight together, as they are when a browser opens a page. Three rounds:
@@ -95,8 +95,13 @@ def at_once(port: int, what: str, questions: list) -> None:
 
 
 def main() -> None:
-    port = int(sys.argv[1]) if len(sys.argv) > 1 else 53535
+    port = int(sys.argv[1]) if len(sys.argv) > 1 and sys.argv[1].isdigit() else 53535
     forty = [(name, kind) for name in NAMES for kind in (A, AAAA)]
+    if "--after-one" in sys.argv:
+        # One question first, by itself, so that the connections to the
+        # resolvers are open and the root's keys are in hand before the
+        # forty arrive: what a service that has been running a while is.
+        at_once(port, "one question by itself, first", [("example.net", A)])
     at_once(port, "forty different questions, from nothing", forty)
     at_once(port, "the same forty, again", forty)
     at_once(port, "one new name, forty times", [(ONE_NEW_NAME, A)] * 40)

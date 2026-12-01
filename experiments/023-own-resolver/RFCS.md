@@ -11,11 +11,11 @@ The RFC Editor's index (read 2026-12-01 (UTC)) has 453 RFCs about the DNS and
 names; 84 have been replaced by later ones, leaving 369. Each of those
 is in exactly one place below. The script stops if one is not.
 
-- **91 bind a resolver of our kind** (it takes questions from this
+- **92 bind a resolver of our kind** (it takes questions from this
   computer, asks public resolvers over HTTPS, keeps answers, and can
   check signatures). Each has a standing and how it is known:
-  26 kept, 17 partly, 6 not kept, 24 not examined, 18 not used.
-- **278 do not**, sorted by why not.
+  31 kept, 18 partly, 3 not kept, 22 not examined, 18 not used.
+- **277 do not**, sorted by why not.
 - **22 more** are about what the DNS is carried by.
 
 "Kept" means a test or a run shows it. "Not examined" means nobody
@@ -24,44 +24,42 @@ of what a library does for us, and it is the list of work.
 
 ## What binds us and is not done
 
-- **RFC 9210**, DNS Transport over TCP - Operational Requirements. TCP in operation: limits on connections and on idle time. One thread for every connection, none refused, five seconds to read.
-- **RFC 9520**, Negative Caching of DNS Resolution Failures. **Failures must be remembered for a while.** Ours are not: a name that fails is asked for again at every question (measured 2026-12-01: 5.9 ms, resolvers asked each time).
 - **RFC 9905**, Deprecating the Use of SHA-1 in DNSSEC Signature Algorithms. **SHA-1 is to be retired from DNSSEC.** Zones signed with RSA/SHA-1 (algorithms 5 and 7) still count as signed here (seen). What exactly it asks of a validator has not been read.
 - **RFC 5011**, Automated Updates of DNS Security (DNSSEC) Trust Anchors. **The root's key changes from time to time, and a validator is meant to learn the new one by itself.** Ours are the two compiled into hickory (20326 and 38696). When the root moves to a third, this program calls everything forged until it is rebuilt.
 - **RFC 9718**, DNSSEC Trust Anchor Publication for the Root Zone. Where the root's keys are published for programs to fetch. Not fetched.
-- **RFC 8914**, Extended DNS Errors. Saying why an answer was refused (a code and words beside 'failed'). Ours says 'failed' and no more, so nothing downstream can tell 'forged' from 'unreachable'.
 
 ## The protocol, and being a proxy for it
 
 | RFC | Title | Standing | What is known |
 |---|---|---|---|
 | 1034 | Domain names - concepts and facilities (standard, 1987; errata reported) | partly | A forwarder: it reads the header and the question and passes the rest as bytes. Not read against the code line by line. |
-| 1035 | Domain names - implementation and specification (standard, 1987; errata reported) | partly | As 1034. 200,000 damaged messages do it no harm (`wire.rs`, `damaged_messages_are_harmless`). A packet that is not a plain question is counted and not answered; the RFC's answer for an operation not supported is 'not implemented'. |
+| 1035 | Domain names - implementation and specification (standard, 1987; errata reported) | partly | As 1034. 200,000 damaged messages do no harm to anything that reads or writes one (`wire.rs`, `damaged_messages_are_harmless`). An operation that is not a question is answered 'not implemented' and a question that cannot be read 'format error', at once (`serve.rs`, `rfc5625_6_3...`); an answer sent to us is never answered. Not read against the code line by line. |
 | 2181 | Clarifications to the DNS Specification (proposed standard, 1997) | not examined | Clarifications: how long a set of records lives, which answer to believe over which. Ours are whole messages kept by their least TTL. |
-| 3425 | Obsoleting IQUERY (proposed standard, 2002) | partly | Inverse queries are obsolete; ours are dropped with every other non-question, unanswered (see 1035). |
-| 3597 | Handling of Unknown DNS Resource Record (RR) Types (proposed standard, 2003; errata reported) | kept | Records of kinds we do not know are passed on as bytes. Thirteen kinds through Windows' DNS Client in the virtual machine (README, run 3). |
-| 4343 | Domain Name System (DNS) Case Insensitivity Clarification (proposed standard, 2006; errata reported) | kept | Names are compared without regard to case: lowered for the memory's key (`wire.rs`), and an answer's question compared ignoring case. |
-| 5625 | DNS Proxy Implementation Guidelines (best practice, 2009) | not examined | **The one written for us: guidelines for a DNS proxy.** Its points (pass unknown kinds and flags, TCP, EDNS, do not break DNSSEC's bits, truncation) are each done or not somewhere in this list, but the RFC itself has not been gone through point by point. |
-| 6891 | Extension Mechanisms for DNS (EDNS(0)) (standard, 2013; errata reported) | partly | EDNS: the asker's size is honoured, our own option record is taken off answers, long answers are cut with 'ask again by TCP'. Unknown options from the asker pass through. Version numbers other than 0 are not answered 'bad version'. |
-| 7766 | DNS Transport over TCP - Implementation Requirements (proposed standard, 2016) | kept | TCP as well as UDP. Without it long answers failed in the virtual machine (README, run 1). |
-| 9210 | DNS Transport over TCP - Operational Requirements (best practice, 2022) | not kept | TCP in operation: limits on connections and on idle time. One thread for every connection, none refused, five seconds to read. |
+| 3425 | Obsoleting IQUERY (proposed standard, 2002) | kept | Inverse queries are obsolete: answered 'not implemented' (`serve.rs`, `rfc5625_6_3...`). |
+| 3597 | Handling of Unknown DNS Resource Record (RR) Types (proposed standard, 2003; errata reported) | kept | Records of kinds we do not know are passed on as bytes: 28 kinds in 9 classes through the listener, and an answer with unknown records and no compression comes back byte for byte (`serve.rs`, `rfc5625_4_2...`). Thirteen kinds through Windows' DNS Client in the virtual machine (README, run 3). |
+| 4343 | Domain Name System (DNS) Case Insensitivity Clarification (proposed standard, 2006; errata reported) | kept | Names are compared without regard to case: lowered for the memory's key, and an answer's question compared ignoring case. The asker's own spelling comes back in its answer, byte for byte (`ask.rs`, `forty_at_once...`). |
+| 5625 | DNS Proxy Implementation Guidelines (best practice, 2009) | partly | **The one written for us.** Gone through point by point on 2026-12-01, a test for each in `serve.rs` (`rfc5625_...`): 4.1 flags, 4.2 compression, 4.3 any kind and class, 4.4 truncation and the mark for it, 4.4.1 TCP, 4.4.2 EDNS, 4.4.3 4,096 bytes by UDP, 4.5 signed messages passed on as they came (`ask.rs`), 6.1 each asker its own answer, 6.2 this computer's own address only, 6.3 an error answer in place of silence. Not done, on purpose: section 3 asks a proxy to be transparent, and this one keeps answers, asks several resolvers, answers local names itself and writes the question afresh; 4.4.1 asks that a question by TCP go on by TCP, and ours go on by HTTPS; section 5 is about DHCP, which this does not serve. |
+| 6891 | Extension Mechanisms for DNS (EDNS(0)) (standard, 2013; errata reported) | kept | EDNS, as a hop of its own: a version other than 0 is answered 'bad version'; two records are a format error; a question with a record is answered with one, and one without, without; the asker's options stay here and ours go up; the size each side says it takes is honoured; an answer's code is read in full (`serve.rs`, `rfc5625_4_4_2...`; `wire.rs`, `an_answers_code_is_read_in_full`). |
+| 7766 | DNS Transport over TCP - Implementation Requirements (proposed standard, 2016) | kept | TCP as well as UDP: several questions down one connection, each answered (`serve.rs`, `rfc7766_and_rfc9210...`). Answered in the order asked, one at a time; the RFC would rather they were answered as each is ready. |
+| 9210 | DNS Transport over TCP - Operational Requirements (best practice, 2022) | partly | TCP in operation: at most so many connections, an idle one closed after a time, one past the limit closed at once (`serve.rs`, `rfc7766_and_rfc9210...`). The limits are fixed in the program, not settings; the idle time is not told to the asker (RFC 7828). |
 | 8482 | Providing Minimal-Sized Responses to DNS Queries That Have QTYPE=ANY (proposed standard, 2019) | not examined | Questions for 'any' kind: passed on like any other, and the resolvers answer as they see fit. |
-| 9619 | In the DNS, QDCOUNT Is (Usually) One (proposed standard, 2024; errata reported) | kept | One question to a message: anything else is not a question we pass on (`wire.rs`, `question`). |
+| 9619 | In the DNS, QDCOUNT Is (Usually) One (proposed standard, 2024; errata reported) | kept | One question to a message: none, two or 65,535 are a format error (`serve.rs`, `rfc5625_6_3...`). |
 | 6604 | xNAME RCODE and Status Bits Clarification (proposed standard, 2012) | not examined | The result code of an answer reached through an alias. We sort answers into found, nothing, no such name, failed. |
+| 8945 | Secret Key Transaction Authentication for DNS (TSIG) (standard, 2020; errata reported) | kept | Signatures over whole messages (TSIG). We neither sign nor check; what RFC 5625 asks of a proxy is that such a message go on as it came, and its answer back likewise, and nothing of it be kept (`ask.rs`, `a_message_with_a_signature_over_it...`). |
 | 9267 | Common Implementation Anti-Patterns Related to Domain Name System (DNS) Resource Record (RR) Processing (informational, 2022) | partly | Known ways of getting record parsing wrong (pointers that loop, lengths that lie). Ours reads little and survives 200,000 damaged messages; hickory reads everything, and its reading has not been put to the same test here. |
 | 1536 | Common DNS Implementation Errors and Suggested Fixes (informational, 1993) | not examined | Old list of common errors: retrying without end, answers believed from anywhere. |
 | 4697 | Observed DNS Resolution Misbehavior (best practice, 2006) | not examined | Misbehaviour seen in resolvers: asking again and again for what failed (see 9520), not learning. |
-| 8906 | A Common Operational Problem in DNS Servers: Failure to Communicate (best practice, 2020; errata reported) | not examined | How a server must answer what it does not understand, so that askers are not left waiting. We are a server to Windows; see 1035 on unanswered packets. |
-| 5452 | Measures for Making DNS More Resilient against Forged Answers (proposed standard, 2009) | partly | Forged answers: towards the resolvers we speak HTTPS, where this does not arise. Towards the asker we listen on this computer alone. Not examined beyond that. |
-| 5358 | Preventing Use of Recursive Nameservers in Reflector Attacks (best practice, 2008) | kept | Not to be usable for attacking others: it listens on a loopback address only (`main.rs`, `serve`). |
+| 8906 | A Common Operational Problem in DNS Servers: Failure to Communicate (best practice, 2020; errata reported) | partly | How a server must answer what it does not understand. Not read through. What it is known to ask and is tested here: an unknown operation is answered 'not implemented', an unknown EDNS version 'bad version', unknown EDNS options and unknown flags do not stop an answer (`serve.rs`). |
+| 5452 | Measures for Making DNS More Resilient against Forged Answers (proposed standard, 2009) | partly | Forged answers: towards the resolvers we speak HTTPS, where this does not arise. Towards the asker we listen on this computer alone, and each asker gets the answer to its own question under its own number (`serve.rs`, `rfc5625_6_1...`). Not examined beyond that. |
+| 5358 | Preventing Use of Recursive Nameservers in Reflector Attacks (best practice, 2008) | kept | Not to be usable for attacking others: it refuses to listen anywhere but on a loopback address (`serve.rs`, `rfc5625_6_2...`), and never answers an answer. |
 
 ## What is remembered
 
 | RFC | Title | Standing | What is known |
 |---|---|---|---|
 | 2308 | Negative Caching of DNS Queries (DNS NCACHE) (proposed standard, 1998; errata reported) | kept | 'No such name' and 'nothing of that kind' are kept, for the zone's own time and at most five minutes; 'no such name' for the whole name (`cache.rs` tests). |
-| 8767 | Serving Stale Data to Improve DNS Resiliency (proposed standard, 2020) | kept | An answer past its time is given at once and asked for again behind (within an hour), or given when nobody answers (within a day) (`ask.rs` tests). |
-| 9520 | Negative Caching of DNS Resolution Failures (proposed standard, 2023; errata reported) | not kept | **Failures must be remembered for a while.** Ours are not: a name that fails is asked for again at every question (measured 2026-12-01: 5.9 ms, resolvers asked each time). |
+| 8767 | Serving Stale Data to Improve DNS Resiliency (proposed standard, 2020) | kept | An answer past its time is given at once and asked for again behind (within an hour), or given when nobody answers (within a day), marked as stale for an asker that can read the mark (`ask.rs` tests). |
+| 9520 | Negative Caching of DNS Resolution Failures (proposed standard, 2023; errata reported) | kept | Failures are remembered: five seconds, doubling to five minutes, when a resolver says it cannot say; one second, doubling to thirty, when nobody answers; never in place of an answer that can still be given; forgotten when the caller says the connection changed (`cache.rs`, `a_failure_is_kept_briefly...`; `ask.rs`, `when_nobody_answers...`, `a_resolver_saying_it_cannot_say...`). The times are fixed in the program, where the RFC would have the least of them a setting. A signature that fails is remembered by the validator for a minute (hickory's). |
 | 8020 | NXDOMAIN: There Really Is Nothing Underneath (proposed standard, 2016; errata reported) | not used | 'No such name' means nothing beneath it either. We keep it for the name asked, not for names under it. |
 | 8198 | Aggressive Use of DNSSEC-Validated Cache (proposed standard, 2017) | not used | Answering 'no such name' from proofs already held. Needs the proofs understood; the validator has them and the memory does not. |
 | 9077 | NSEC and NSEC3: TTLs and Aggressive Use (proposed standard, 2021) | not examined | How long those proofs may be kept. |
@@ -70,19 +68,19 @@ of what a library does for us, and it is the list of work.
 
 | RFC | Title | Standing | What is known |
 |---|---|---|---|
-| 8484 | DNS Queries over HTTPS (DoH) (proposed standard, 2018; errata reported) | partly | DNS over HTTPS: POST of `application/dns-message`, question number 0 as it asks. What it says about HTTP's own caching and about answers longer than a packet is not examined. |
+| 8484 | DNS Queries over HTTPS (DoH) (proposed standard, 2018; errata reported) | partly | DNS over HTTPS: POST of `application/dns-message`, question number 0 as it asks, and the same question from any asker the same bytes. What it says about HTTP's own caching is not examined. |
 | 7830 | The EDNS(0) Padding Option (proposed standard, 2016) | kept | Padding of questions (`wire.rs`, `outgoing`). |
 | 8467 | Padding Policies for Extension Mechanisms for DNS (EDNS(0)) (experimental, 2018) | partly | How much to pad: questions to 128 bytes as it recommends. Its advice for answers is the resolvers' to follow; theirs arrive padded to 468 and the padding is taken off. |
-| 9715 | IP Fragmentation Avoidance in DNS over UDP (informational, 2025) | partly | Keeping answers out of fragmented packets: answers by UDP are cut to what the asker said it takes, with 'ask again by TCP'. No ceiling of our own (1,232 bytes is the usual advice). |
+| 9715 | IP Fragmentation Avoidance in DNS over UDP (informational, 2025) | partly | Keeping answers out of fragmented packets: answers by UDP are cut to what the asker said it takes, with 'ask again by TCP' (`serve.rs`, `rfc5625_4_4...`). No ceiling of our own (1,232 bytes is the usual advice); on this computer's own address nothing is fragmented. |
 | 10001 | Operational Guidelines for DNS Transport in Mixed IPv4/IPv6 Environments (best practice, 2026) | not examined | Guidance on DNS transport where IPv4 and IPv6 are mixed. New; not read. |
 | 7858 | Specification for DNS over Transport Layer Security (TLS) (proposed standard, 2016; errata reported) | not used | DNS over TLS. |
 | 9250 | DNS over Dedicated QUIC Connections (proposed standard, 2022; errata reported) | not used | DNS over QUIC. |
 | 8310 | Usage Profiles for DNS over TLS and DNS over DTLS (proposed standard, 2018) | not examined | How strictly an encrypted resolver must be authenticated. Ours are named in the program and checked by Windows' certificate checking. |
 | 9230 | Oblivious DNS over HTTPS (experimental, 2022) | not used | Oblivious DoH: a relay between us and the resolver, so that no one party sees both who asks and what. Would answer 'the resolver knows what we ask'. |
-| 7871 | Client Subnet in DNS Queries (informational, 2016; errata reported) | partly | Client subnet: we add none, so resolvers are not told where we are. One sent by the asker would pass through; it is not taken off. |
+| 7871 | Client Subnet in DNS Queries (informational, 2016; errata reported) | kept | Client subnet: none is added, and one sent by the asker does not go up: the question for a resolver is written afresh with no option but padding (`ask.rs`, `what_goes_to_a_resolver...`; `serve.rs`, `rfc5625_4_4_2...`). |
 | 9156 | DNS Query Name Minimisation to Improve Privacy (proposed standard, 2021) | not used | Asking each server only for as much of the name as it needs: for resolvers that walk the tree themselves. Ours hands the whole name to a resolver that does. |
 | 9076 | DNS Privacy Considerations (informational, 2021) | not examined | What the DNS gives away, and to whom. The README's notes on what each resolver learns are ours, not checked against this. |
-| 7873 | Domain Name System (DNS) Cookies (proposed standard, 2016) | not used | Cookies against forged packets: for UDP. Not offered to the asker. |
+| 7873 | Domain Name System (DNS) Cookies (proposed standard, 2016) | not used | Cookies against forged packets: for UDP. Not offered to the asker, and an asker's cookie is not sent on (tested). |
 | 9018 | Interoperable Domain Name System (DNS) Server Cookies (proposed standard, 2021) | not used | How servers make those cookies so that several machines agree. |
 | 7828 | The edns-tcp-keepalive EDNS0 Option (proposed standard, 2016) | not used | Keeping a TCP connection open by agreement. |
 | 5001 | DNS Name Server Identifier (NSID) Option (proposed standard, 2007) | not used | Asking a server which of its machines answered. |
@@ -135,7 +133,7 @@ of what a library does for us, and it is the list of work.
 | 8509 | A Root Key Trust Anchor Sentinel for DNSSEC (proposed standard, 2018) | not used | A test name by which a user can see which root key a resolver trusts. |
 | 7646 | Definition and Use of DNSSEC Negative Trust Anchors (informational, 2015) | not used | A list of zones known to be broken, to be let through. No such list: a broken zone does not resolve. |
 | 8027 | DNSSEC Roadblock Avoidance (best practice, 2016; errata reported) | not examined | What to do when the network in the way breaks DNSSEC (drops signatures, blocks TCP). Ours asks over HTTPS, which avoids most of it. |
-| 8914 | Extended DNS Errors (proposed standard, 2020) | not kept | Saying why an answer was refused (a code and words beside 'failed'). Ours says 'failed' and no more, so nothing downstream can tell 'forged' from 'unreachable'. |
+| 8914 | Extended DNS Errors (proposed standard, 2020) | partly | Saying why. Given: 'signed and the signatures do not hold' (6), 'nobody answered' (23), 'this answer is past its time' (3, 19); a resolver's own reasons are passed on (`ask.rs` tests). Not given: which of the validator's findings it was (a signature out of date, a key missing). |
 | 9567 | DNS Error Reporting (proposed standard, 2024) | not used | Reporting a zone's broken signatures to an address the zone names. Not done; it would tell that address what was asked for here. |
 | 1982 | Serial Number Arithmetic (proposed standard, 1996) | not examined | Arithmetic on numbers that wrap round: how a signature's dates are compared. hickory's; out-of-date and not-yet signatures are refused (seen), the wrap itself not tested. |
 | 9824 | Compact Denial of Existence in DNSSEC (proposed standard, 2025) | not examined | A newer, shorter proof that a name is not there, used by large operators. Whether hickory 0.26.4 accepts it has not been looked at. |
@@ -229,7 +227,7 @@ belongs above.
 
 **Running signed zones: keys, rollovers, parent and child** (12): 4471, 4956, 6781, 6841, 7344, 7477, 7583, 8078, 8901, 9615, 9975, 10026.
 
-**Signing messages between servers (TSIG, SIG(0), TKEY)** (4): 2930, 2931, 3645, 8945.
+**Signing messages between servers (TSIG, SIG(0), TKEY)** (3): 2930, 2931, 3645.
 
 **Kinds of record and conventions for using them: passed through as bytes (RFC 3597)** (59): 1101, 1183, 1464, 1706, 1712, 1876, 2163, 2219, 2230, 2345, 2352, 2517, 2539, 2540, 2782, 2874, 3123, 3596, 4018, 4025, 4027, 4255, 4398, 4501, 5509, 5679, 5782, 5864, 6394, 6471, 6594, 6641, 6698, 6742, 7043, 7218, 7479, 7505, 7553, 7671, 7672, 7673, 7712, 7929, 8000, 8005, 8162, 8552, 8553, 8567, 8659, 8904, 8958, 9102, 9108, 9799, 9849, 9886, 10023.
 

@@ -598,3 +598,110 @@ RFC 5625, guidelines for a DNS proxy, is the one written for exactly
 this program. It stands as "not examined": going through it point by
 point is the next thing to do with that list.
 
+## 2026-12-01, later: RFC 5625 point by point, and the rest of the list
+
+The owner: "Do we have a way of ingesting RFCs from the canonical
+APIs? ... 5625 and related shall be examined and tested, as well as
+any further testing building you had planned."
+
+### Taking the RFCs in
+
+`scripts/rfc_ingest.py` reads the RFC Editor's own index
+(`rfc-index.xml`: every RFC with its status, working group, what
+replaces and updates what, and whether errata are reported), rewrites
+`rfcs/index.tsv`, and says what changed since it was last read:
+new RFCs, changed status, RFCs replaced, and loudest any of those that
+`RFCS.md` lists as binding us. `text` fetches RFCs to read (into a
+cache outside the repository) and `errata` lists what has been
+reported against one. `rfc_ledger.py` then stops if any RFC is
+unsorted, and lists every RFC that says of itself that it updates one
+that binds us and was sorted as not binding.
+
+### What RFC 5625 asks, and what was found
+
+Read in full. Each point has a test in `harness/src/serve.rs` that
+goes through real sockets on this computer's own address, with
+made-up resolvers behind (the listener was moved out of `main.rs`
+into that file to make this possible).
+
+| Section | What it asks | Before today | Now |
+|---|---|---|---|
+| 4.1 | Flags it does not know must not stop a question | Held | Held, tested: nine combinations |
+| 4.2 | With or without compression | Held for answers | Tested: an uncompressed answer with unknown records comes back byte for byte |
+| 4.3 | Any kind, any class | **A record of kind 41 among the answers was taken off as if it were our EDNS record** | Mended; 28 kinds in 9 classes go through and come back as they were |
+| 4.4 | Cut only when it must, and say so; never take the mark off | Held | Tested, with an answer that arrives already cut (and is then not kept) |
+| 4.4.1 | TCP | Held | Tested |
+| 4.4.2 | Do not refuse EDNS | Held, but **the asker's options went on to the resolvers** (a cookie; its network's address if it sent one), **a version that does not exist was passed on**, and **"bad version" coming back would have been read as an empty answer and kept** | The question for a resolver is written afresh; "bad version" is answered here; an answer's code is read in full |
+| 4.4.3 | 4,096 bytes by UDP | Held | Tested: 3,000 bytes whole to an asker that takes 4,096 |
+| 4.5 | A signed message goes on as it came | Held by accident | Tested, and nothing of it is kept |
+| 6.1 | Each asker its own answer | Held | Tested: forty at once, each with its own number and spelling |
+| 6.2 | Not reachable from outside | **Listened wherever it was told** | Refuses any address but this computer's own |
+| 6.3 | An error answer, not silence | **Every packet it could not read was dropped**: an update, two questions, a damaged name. The asker waited out its retries | "Not implemented" or "format error" at once; an answer sent to us is still never answered |
+
+Section 3 (be transparent) is not kept and is not meant to be: this
+keeps answers, asks several resolvers, answers local names itself.
+Section 5 is about DHCP.
+
+From the RFCs beside it:
+
+- **RFC 6891**: an asker that sends an EDNS record gets one back in
+  every answer, also the ones written here (they had none); two EDNS
+  records are a format error.
+- **RFC 9210**: at most 32 TCP connections, one closed after five
+  seconds of saying nothing, at most 256 questions in hand. Past a
+  limit a question is told "could not say" at once and a connection
+  is closed: 16 questions at once against a limit of 4 gave 4 answers
+  and 12 refusals, the refusals well before the answers, and nothing
+  unanswered.
+- **RFC 8914**: the reason is said, to an asker that can read it:
+  signed and wrong (6), nobody answered (23), past its time (3, 19).
+- **RFC 9520**: failures are remembered (below).
+
+### The three things planned
+
+**One asking for all who wait for it.** Forty questions at once for
+one new name: each resolver asked once, thirty-nine waited (4 ms
+each); all answered after 23.6 ms where it had been 126 ms. The whole
+run of `scripts/burst.py`: **204 askings for 204 different things**
+(before: 424 for 208), 272 questions answered by waiting.
+
+**Failures remembered** (RFC 9520). A resolver says it cannot say:
+not asked again for five seconds, then ten, to five minutes. Nobody
+answers at all: one second, then two, to thirty, since that is more
+likely our own connection; and forgotten when the caller says the
+connection has changed. A failure never takes the place of an answer
+past its time: with the resolvers gone, a name with an old answer was
+asked for again at every question and each asker waited two seconds
+for nothing; now the old answer is given at once.
+
+**A limit on what is in hand.** Above.
+
+And what the measuring showed beside: the first question after
+starting pays for three TLS connections. Forty different questions
+from nothing take 178 ms each in the middle; after one question by
+itself first, 75 ms (`burst.py --after-one`). A service that asked
+for the root's keys when it started would have its connections open
+and those keys checked before anybody asked for anything, and would
+tell nobody anything by it.
+
+### Is each test worth having
+
+`scripts/each_fix_out.sh` takes out, one at a time, sixteen things the
+resolver does on purpose (the two leak fixes, the error answers, bad
+version, the address check, both limits, the shared asking, both
+kinds of remembered failure, and six points of reading and writing
+messages) and runs the test meant to notice. All sixteen fail when
+they should. It is to be run whenever one of those tests is changed,
+and added to with every fix.
+
+Tests: 55 (33 yesterday), and the test of damaged messages now puts
+all 200,000 through every function that reads or writes one, and
+requires every answer written here to be one we can read ourselves.
+
+### Still open in `RFCS.md`
+
+Three that bind us and are not done: SHA-1 signatures still trusted
+(RFC 9905), and the root's key cannot be learnt anew without a
+rebuild (5011, 9718). Twenty-two not examined, most of them what
+hickory does for us.
+
