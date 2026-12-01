@@ -4272,3 +4272,39 @@ the built ones, service and tray running, and `smuga status` now ends
 "DNS: Nord's own (not encrypted) [nord]; Not connected: no names are
 asked through the VPN", which is the new command-line program reading
 the new service's new field. Nothing else was run.
+
+## What makes a search stale, and whether a server's reputation can be checked (2026-11-30)
+
+The owner's search on the installed `a909f0d` found San Francisco, and
+the owner asked what then invalidates a result, and whether the
+address we land on should be looked up for bad reputation.
+
+**What is remembered, and what ends it** (read from the code, not from
+memory of it):
+
+| Kept, for each network | Ended by |
+|---|---|
+| The network's city and its usual delay (`data\secret\home`, 12 networks) | A delay through the tunnel far above the usual (more than twice and 40 ms): the line is dropped. Nord answering "fastest" from our own address. A new search. **Not by time**: the line carries when it was written, and nothing reads it |
+| The last search, city by city (`data\secret\located`, 12 networks) | A new search on that network, and nothing else. A delay that drops the city above leaves this picture as it was |
+| Servers kept for a place | Seven days before Nord is asked again; thirty before they are dropped |
+
+A network is told by its router's hardware address, so another network
+is another line, and the same router carried elsewhere is caught only
+by the delay. **The gap: age.** A search made in March is shown and
+used in November as if made today, and the map does not say how old it
+is (`smuga locate` does). Not changed yet; the owner to say how old is
+too old.
+
+**Reputation** (`scripts/reputation.py`): the 120 servers built in,
+asked of five lists of abusive addresses (by DNS, through Cloudflare's
+resolver) and of Stop Forum Spam. 119 are on none, one is on one
+(DroneBL), and Stop Forum Spam has never seen any of them. In the 24
+cities with two servers, the two never differed.
+
+That is too clean to be the addresses web sites see a VPN's users come
+from: those are shared by thousands and are reported daily. It reads as
+**the address we connect to is not the address traffic leaves by**, so
+looking it up before connecting says nothing. What a site sees is only
+known once connected, by asking through the tunnel; a check would have
+to be made then, on that address. Not built; whether the two addresses
+differ has not been looked at on a live connection.
