@@ -4600,3 +4600,102 @@ would be ours to keep that way. If what is wanted is what RouteDNS
 does (ask several, check DNSSEC, pad), then RouteDNS run behind the
 same lock is the honest alternative: 26 MB of Go, and somebody else's
 to keep right. Not decided.
+
+### Installed as fce28d7
+
+2026-11-30, by `smuga-setup.exe install` (its own elevation). The four
+installed files match the build by SHA-256; the service runs; not
+connected. Nothing of the build has yet been tried on a connection.
+
+### Taking somebody's resolver and cutting it down, and WinHTTP under it
+
+The owner (2026-11-30): "can we take an option but vendor/patch/carve
+out pieces to reduce size? ... could any of them be built around
+winhttp so it's not as large a binary? or is that not wise?" Read from
+the projects' own sources this day; no size below is measured, because
+measuring means fetching crates, which has not been asked for.
+
+**Where the size of the others comes from.** Three things: the
+language's own runtime (a Go program starts at a megabyte or two before
+it does anything: from memory, not measured here); their own TLS, HTTP/2 and QUIC, since none of them
+uses the system's; and what they can do besides. RouteDNS's list of
+what it is built from shows the third plainly: quic-go, a DTLS
+library, a Lua interpreter, a Redis client, a reader for MaxMind's
+databases, Oblivious DoH with its own cryptography. It has build tags
+for leaving out Lua (`nolua`) and Redis (`noredis`), and none for QUIC
+or DTLS; those would be a patch of ours to carry.
+
+**Cutting a Go one down** (dnscrypt-proxy, dnsproxy, RouteDNS): the
+runtime stays, the TLS stays (Go's own; putting WinHTTP under Go means
+writing its HTTP transport over again by raw calls to the DLL), and we would keep a fork in a second language with a second
+toolchain to fetch, pin and audit. How much comes off is a guess until one is built; the runtime and the
+TLS are a floor. Not wise for what it buys.
+
+**hickory (Rust), in pieces.** As of 0.26 it is split so that this is
+possible without a fork: `hickory-proto` is the messages alone (no
+network, no async runtime), and `hickory-net` holds a DNSSEC validator,
+`DnssecDnsHandle<H>`, that wraps anything implementing its `DnsHandle`
+trait: a thing that takes a question and gives back answers. Its own
+HTTPS is a feature (`https-ring`: rustls, h2) that can be left off. So
+the shape "their validator, our WinHTTP session underneath" is one
+trait to implement. What it would add to the winhttp build: `ring`
+(for the signatures: the winhttp build has none today, it comes only
+with rustls), `time`, the futures crates, and hickory's two. The
+validator carries limits against the 2024 attacks on validators (its
+NSEC3 iteration limits are in the source). tokio is already in the
+service for libtelio. NLnet Labs' `domain` has a validator too, behind
+a feature named `unstable-validator`, and needs ring or OpenSSL.
+
+**A validator of our own over Windows' cryptography** would add no
+crate at all, and is the one thing here that should not be done: the
+widely used validators were all caught by the same two flaws in 2024 (KeyTrap,
+CVE-2023-50387, and the NSEC3 one, CVE-2023-50868), and those were
+written by people who do nothing else. (Whether Windows' CNG verifies
+Ed25519 was looked for and not found documented; RSA and the P-256 and
+P-384 curves it does.)
+
+**Is WinHTTP under a resolver wise?** For DoH, yes, and it is already
+there: `shared/http.rs` keeps a session, a later question costs one
+round trip (measured), HTTP/3 comes by a flag. What it costs: Windows
+decides whom to trust (its root store, so a root that an antivirus or
+an employer installed is believed, unless we also check the server's
+key ourselves, which WinHTTP allows); it drops an idle connection
+after one to two minutes (measured) and has no 0-RTT; it is HTTP only,
+so no DoT and no DoQ; and how it packs requests into the connection is
+not ours to shape. Padding is not lost by it: RFC 8467 pads the DNS
+message itself, which is ours to write.
+
+**So the choices, smallest first:**
+
+1. Windows' client, as now. Nothing added. Asks one resolver, the next
+   on silence. No counts, no racing, nothing checked here.
+2. Our pass-through over WinHTTP, messages forwarded as bytes: asks
+   two or three at once, compares, pads, counts, keeps what TTLs
+   allow. Trusts the resolvers' own DNSSEC checking (two operators
+   both saying "checked" is the quorum). Expected size: of the order
+   of what the timing search cost (26 KB before trimming).
+3. 2, with hickory's validator on top: checks signatures here. Adds
+   ring and hickory's two crates; size unmeasured.
+4. RouteDNS, built with `nolua noredis`, as a fifth program behind the
+   lock: everything, at some 20 MB of Go that is not ours.
+
+Not decided.
+
+### Other ways to learn the address we are seen by
+
+The owner (2026-11-30): "Also STUN, are there any other ways to get
+WAN IP or is that also OPSEC?" What each tells whom:
+
+| Way | Who learns something | What it is worth |
+|---|---|---|
+| Cloudflare's page by HTTPS (what the service does first) | Cloudflare: that this address asked. The network: a TLS connection to 1.1.1.1, as DNS over HTTPS makes | vouched for by TLS |
+| STUN (the spare) | the STUN operator: this address. The network: a STUN packet in the clear, as any video call makes | nothing vouches for it, hence two operators |
+| The router: NAT-PMP or PCP (one packet to the gateway, port 5351), or UPnP | nobody outside the local network | only what the router knows: its own outer address, which behind a carrier's NAT is not the public one. Many routers have it off |
+| A DNS name that answers with the asker's address | the resolver and the name's owner | gives the resolver's address unless the name's own server is asked directly, in the clear |
+| An IPv6 address on the adapter | nobody; it is read, not asked | its first half names the network, where there is IPv6 at all |
+| The first routers on the way out (a packet made to expire two or three steps away) | the provider's own routers, which carry everything anyway | not our address, but a mark of whose network we are on; changes with the provider, not with the address |
+| Nord's own API | Nord, who learns the address at the connection anyway. The network: Nord's name, before the tunnel | what the kill switch exists to avoid showing |
+
+For what the service wants (has this network's place in the world
+changed), the router's answer and the first routers out are signals
+that tell nobody outside anything. Neither is built or measured.
