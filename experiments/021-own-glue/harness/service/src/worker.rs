@@ -1291,6 +1291,11 @@ impl Worker {
             log::event("attempt", &format!("conn={conn} {}, kept for this place {} h ago: trying it without asking Nord's API{}", pick.hostname, age / 3600, if self.kept_tried.is_empty() { "" } else { " (the one before it did not answer)" }));
             return Ok((pick.clone(), REMEMBERED_HANDSHAKE));
         }
+        if fastest && !switching && self.kept_tried.len() < KEPT_TRIES && net::setting("find_city").as_deref() == Some("timing") {
+            if let Some(pick) = self.by_timing(conn, &network, home.filter(|_| !again).map(|p| p.city)) {
+                return Ok((pick, REMEMBERED_HANDSHAKE));
+            }
+        }
         // Nord picks "fastest" by the address the question comes
         // from. Through a tunnel that is the exit, not us, so it
         // offers the place we are already connected to. Ask instead
@@ -1339,6 +1344,34 @@ impl Worker {
             }
             None => Err(e),
         })
+    }
+
+    /// "Fastest" with `find_city=timing`: a server in the city that
+    /// answers soonest from here, without asking Nord's API from our
+    /// own address (`locate.rs`). The city is the network's, if it has
+    /// one; else it is found now and becomes the network's. The server
+    /// is from the copy of Nord's list: the least loaded there when the
+    /// copy was made. None, and Nord is asked as ever, if there is no
+    /// copy yet, nothing answered, or its servers there were all tried.
+    fn by_timing(&self, conn: u32, network: &str, city: Option<u64>) -> Option<net::Pick> {
+        let Some((age, servers)) = crate::store::whole() else {
+            log::event("locate", &format!("conn={conn} find_city=timing, but there is no copy of Nord's list yet (it is fetched through a tunnel): asking Nord"));
+            return None;
+        };
+        let city = city.or_else(|| {
+            let found = crate::locate::find(&servers, &crate::position::cities_known(), &mut |line| log::event("locate", &format!("conn={conn} {line}")));
+            match found {
+                Some(city) => crate::position::set(network, city),
+                None => log::event("locate", &format!("conn={conn} no city could be timed: asking Nord")),
+            }
+            found
+        })?;
+        let pick = crate::store::choose(servers, &net::Target::City(city), None).into_iter().find(|p| !p.virtual_location && !self.kept_tried.contains(&p.station) && helpers::best_route(p.station).is_ok());
+        match &pick {
+            Some(pick) => log::event("attempt", &format!("conn={conn} {}, in the city found by timing, from the copy of Nord's list made {} days ago: trying it without asking Nord's API", pick.hostname, age / 86_400)),
+            None => log::event("locate", &format!("conn={conn} the copy of Nord's list has no untried server in the city found by timing (id {city}): asking Nord")),
+        }
+        pick
     }
 
     #[allow(clippy::too_many_arguments)]

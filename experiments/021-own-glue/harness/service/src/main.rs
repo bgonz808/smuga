@@ -34,6 +34,7 @@ mod log;
 mod net;
 #[cfg(test)]
 mod neptun_tests;
+mod locate;
 mod pipe;
 mod position;
 #[path = "../../shared/place.rs"]

@@ -189,10 +189,16 @@ pub(crate) fn choose(servers: Vec<Pick>, target: &Target, home_city: Option<u64>
     found
 }
 
+/// The list on disk: its age in seconds, and all its servers.
+pub(crate) fn whole() -> Option<(i64, Vec<Pick>)> {
+    let (made, servers) = unpack(&std::fs::read(path()).ok()?)?;
+    Some(((crate::log::unix_now() - made).max(0), servers))
+}
+
 /// The list on disk: its age in seconds, and its servers for a place.
 pub(crate) fn for_target(target: &Target, home_city: Option<u64>) -> Option<(i64, Vec<Pick>)> {
-    let (made, servers) = unpack(&std::fs::read(path()).ok()?)?;
-    Some(((crate::log::unix_now() - made).max(0), choose(servers, target, home_city)))
+    let (age, servers) = whole()?;
+    Some((age, choose(servers, target, home_city)))
 }
 
 /// "id, all" or "id, some" for each country with virtual servers,

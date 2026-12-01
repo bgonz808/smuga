@@ -132,8 +132,22 @@ pub(crate) fn of(network: &str) -> Option<Place> {
     place_in(&std::fs::read_to_string(path()).unwrap_or_default(), network)
 }
 
-/// Nord, asked from our own address on this network, chose this city.
-/// The usual delay is kept only if the city is the one it was for.
+/// The cities of every network remembered, the most lately used first:
+/// where this computer has been, for a search by timing to start from.
+pub(crate) fn cities_known() -> Vec<u64> {
+    let text = std::fs::read_to_string(path()).unwrap_or_default();
+    let mut cities = Vec::new();
+    for (_, city, _) in text.lines().filter_map(fields) {
+        if !cities.contains(&city) {
+            cities.push(city);
+        }
+    }
+    cities
+}
+
+/// Nord, asked from our own address on this network, chose this city;
+/// or timing found it (`locate.rs`). The usual delay is kept only if
+/// the city is the one it was for.
 pub(crate) fn set(network: &str, city: u64) {
     if city == 0 {
         return;

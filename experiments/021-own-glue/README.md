@@ -3710,3 +3710,68 @@ it), as NetworkService, with a service identity of its own
   that is wanted, or they should be let through to Nord's resolver as
   now, is a choice.
   <https://techcommunity.microsoft.com/blog/networkingblog/resolve-dnsname-vs-nslookup-in-windows/4483858>
+
+## The near city found by timing: `find_city=timing`, off unless set (2026-11-30)
+
+The owner said yes to building the measurement above into the
+service, as the "strict" way: Nord's API is not asked from our own
+address for "fastest". `service/src/locate.rs`; its own top says how
+it works and why. In short:
+
+- **When**: Quick connect, on a network with no city of its own yet (or
+  after `--refresh`), with `find_city=timing` in `data\options`. Without
+  that line nothing here runs and Nord is asked as before.
+- **What is timed**: how long a TCP connection to port 443 of a server
+  takes to open, not an echo. All 96 cities answered both ways and the
+  soonest was the same; the kill switch already lets the service's own
+  connections out, which for echoes is not known.
+- **From what**: the copy of Nord's list (`store.rs`), which says where
+  each server is and which are virtual. Only ordinary servers that are
+  where they say. No copy yet (it is fetched through a tunnel, so not
+  before the first connection): Nord is asked.
+- **How it ends**: a delay limits distance (light in glass, 100 km for
+  each ms there and back), so each answer rules cities out untimed. It
+  stops when no untimed city could be sooner, and says so; or at 40
+  cities, and says that.
+- **Then**: the city becomes the network's (`position.rs`), and a server
+  there is taken from the copy of the list, least loaded when the copy
+  was made. Which server is put right through the tunnel, as always.
+- **If it cannot**: nothing answers, or the answers cannot be true,
+  or the list's servers there were all tried: Nord is asked. A network
+  where that must never happen would need a further setting; there is
+  none.
+
+Three things came from the owner's questions while it was being
+written:
+
+- "Pings are a floor": the quickest of the tries counts, from two
+  servers in each city.
+- "Negative testing": something on the network that answers port 443
+  itself makes every server look next door. Two cities far apart that
+  both answer at once cannot be; the first round is cities far apart,
+  so it is the test, and timing is given up when it fails.
+- "Geodetic coords": the distance is made short on purpose (through
+  the earth, least radius, 50 km off each end for a server not being at
+  its city's centre), because short costs a wasted probe and long could
+  rule out the right city. The earth's shape is under 1% of a distance;
+  the 50 km is more than that wherever it matters.
+
+**To see what it did**: the service's log, kind `locate`, a line for
+each round with every city timed and its delay, then the verdict. The
+log is administrators' only. Without installing anything:
+`./build.sh test live_the_near_city --ignored` fetches Nord's list as
+the service does and prints the same lines.
+
+Measured from here, twice: 15 cities timed in three rounds, 1.0 s; 12
+in two rounds, 1.2 s (the opening differs each time). Both the city
+Nord recommends, both proven. On a made-up world of 96 cities, from
+seven places, with and without slow paths: always the soonest city, 23
+timed on average, 31 at most.
+
+Tests: service 46 (9 new), set-up 3, command line 7, tray 8. The
+service is 1,104,896 bytes, 22 KB more than before this; imports as
+recorded. Sine and cosine are a few terms written out in `locate.rs`:
+the C library's, with its arcsine, were another 7 KB.
+
+**Not tried**: any connection made this way. Nothing is installed. The
+log lines name cities, as the log already does for every connection.
