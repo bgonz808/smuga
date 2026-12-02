@@ -16,6 +16,10 @@ path = "src/main.rs"
 # Check DNSSEC here, with hickory's validator over our own asking.
 # Without it nothing of hickory's or ring's is compiled in.
 validate = ["dep:hickory-net", "dep:futures-util", "dep:futures-io", "dep:async-trait", "dep:tracing"]
+# Only experiment 025 switches this on: its hickory-proto is the crate
+# with a rule applied that adds the function this asks for. Switched on
+# with the crate as published, the program does not compile.
+patched-hickory = []
 
 [dependencies]
 anyhow = "1"

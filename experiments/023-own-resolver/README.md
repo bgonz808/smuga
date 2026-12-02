@@ -939,3 +939,59 @@ Seen on the way:
 - Windows' `Resolve-DnsName` cannot ask for kinds 64 and 65 at all, so
   those two were not asked.
 
+## 2026-12-01: the root's key, read up (RFC 9718, 5011)
+
+The owner: "Do read 9718 and follow the chains of related, does ingest
+already cover that?" It did not: `rfc_ingest.py chain N` now prints
+what an RFC replaces, updates and cites, and what does so to it, each
+with where `RFCS.md` has it (or "NOT IN OUR LIST").
+
+RFC 9718 replaces 7958 and cites, of what matters here, 5011 (learning
+a new key in band), 4034 (how a key's digest is made) and 5652 (the
+signature format of the published file). It is a complement to 5011,
+not a substitute, in its own words: "one way to establish an initial
+trust anchor".
+
+What it gives: a file at
+`https://data.iana.org/root-anchors/root-anchors.xml` with, for each
+root key past, present and to come, its tag, algorithm and digest, the
+date it is good from and (once retired) the date it is good until. Two
+reasons to believe the file: it came over HTTPS from that host, or a
+signature beside it (`root-anchors.p7s`) made under an authority of
+ICANN's own, whose certificate one must already have. Its two rules
+for whoever uses the file: not to use a key outside its dates, and not
+to use one whose digest does not fit its key.
+
+The state of things today, seen and not assumed: hickory has two keys
+compiled in (20326, 38696). In today's recordings the root's key set
+is signed by 38696 and still lists 20326. So a change has lately been
+made, and this program came through it only because the newer key was
+already compiled in.
+
+A plan, for the owner to accept or not (nothing is built):
+
+1. **Keys come with the program**, as now, and a new release carries
+   new ones. Enough as long as people update between a new key's
+   publication and the old one's retirement, which has been more than
+   a year.
+2. **A look at IANA's file now and then** (monthly, say; over the
+   tunnel when there is one), by the HTTPS client we already have. A
+   key in the file that we do not have is taken on only if the root's
+   own key set, fetched as any answer is, contains it **and** is
+   signed by a key we already trust. That is 5011's safeguard (the old
+   key vouches for the new) without its thirty-day wait and its
+   bookkeeping, and it means a false certificate for data.iana.org
+   alone gets an attacker nothing. What is taken on is kept in a file
+   only SYSTEM can write.
+3. **When nothing we hold fits any more** (a copy not run or updated
+   through a whole change of keys): everything signed is refused, and
+   the program must say so plainly and say that it needs updating. It
+   could instead believe IANA's file on the strength of HTTPS alone
+   (or of ICANN's signature, checked with Windows' own means); that is
+   a decision about whom to trust when the chain of trust is broken,
+   and should be the owner's, not a default.
+
+Not in the plan: RFC 5011 as written. Its waiting time is counted in
+days of watching, which suits a resolver that is always on and not a
+laptop.
+

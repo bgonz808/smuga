@@ -1,0 +1,65 @@
+# Experiment 023's resolver, source and all, as experiment 024 builds
+# it (Windows' own cryptography under hickory's validator), with one
+# thing more: hickory-proto is not the crate as published but the
+# crate with ../rules.toml applied (../vendor.py unpacks it into
+# third_party/ and applies the rules). The feature `patched-hickory`
+# tells the resolver's source that the patched function is there to
+# call.
+[workspace]
+
+[package]
+name = "smuga-resolver-lab"
+version = "0.0.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[[bin]]
+name = "resolvelab"
+path = "../../023-own-resolver/harness/src/main.rs"
+
+[features]
+default = ["validate", "patched-hickory"]
+patched-hickory = []
+validate = ["dep:hickory-net", "dep:futures-util", "dep:futures-io", "dep:async-trait", "dep:tracing"]
+
+# As experiment 023's, line for line.
+[dependencies]
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+hickory-net = { version = "0.26", default-features = false, features = ["dnssec-ring"], optional = true }
+futures-util = { version = "0.3", default-features = false, features = ["std"], optional = true }
+futures-io = { version = "0.3", default-features = false, features = ["std"], optional = true }
+async-trait = { version = "0.1", optional = true }
+tracing = { version = "0.1", default-features = false, features = ["release_max_level_off"], optional = true }
+windows-sys = { version = "0.61", features = [
+  "Win32_Foundation",
+  "Win32_Networking_WinHttp",
+  "Win32_Security_Cryptography",
+  "Win32_NetworkManagement_IpHelper",
+  "Win32_NetworkManagement_Ndis",
+  "Win32_Networking_WinSock",
+  "Win32_System_IO",
+] }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+
+# Test and debug builds (not the programs that are shipped, which are
+# [profile.release]): no state kept for compiling a changed file faster
+# next time, and only as much debug information as a backtrace needs to
+# name a file and a line. For the disk's sake (owner, 2026-12-01: "C:
+# is running out of space"). Measured that day on experiment 024's
+# tests from an empty folder: 413 MB of cargo's working files as it
+# was, 217 MB with these two.
+[profile.dev]
+incremental = false
+debug = "line-tables-only"
+
+[patch.crates-io]
+ring = { path = "../../024-native-checking/ring-by-windows" }
+hickory-proto = { path = "../../../third_party/hickory-proto-0.26.4" }

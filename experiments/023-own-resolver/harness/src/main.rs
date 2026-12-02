@@ -14,6 +14,9 @@
 //!       write every answer the checking used to the file: what
 //!       `src/recorded/` holds, for the tests to check again and to
 //!       tamper with.
+//!   resolvelab probe <address:port>
+//!       Put some forty questions to whatever resolver listens there
+//!       (this one, or any other), and write down what comes back.
 //!   resolvelab signals [walks] [file]
 //!       What the router says its outer address is, and the first
 //!       routers on the way out. No address is written.
@@ -28,6 +31,7 @@ mod http;
 mod ask;
 mod cache;
 mod hist;
+mod probe;
 mod serve;
 mod show;
 mod signals;
@@ -51,11 +55,12 @@ fn main() {
     let done = match words.as_slice() {
         ["ask", resolvers, name, rest @ ..] => ask_once(resolvers, name, rest),
         ["serve", at, seconds, resolvers, rest @ ..] => serve(at, seconds, resolvers, rest.contains(&"check")),
+        ["probe", at] => probe::run(at),
         ["signals", rest @ ..] => signals(rest),
         #[cfg(feature = "validate")]
         ["record", resolver, file, name, kind] => kind_number(kind).and_then(|kind| validate::record(resolver, file, name, kind)),
         ["agent"] => agent(),
-        _ => Err(anyhow::anyhow!("usage: resolvelab ask|serve|signals ... (see the top of src/main.rs)")),
+        _ => Err(anyhow::anyhow!("usage: resolvelab ask|serve|probe|record|signals ... (see the top of src/main.rs)")),
     };
     if let Err(error) = done {
         eprintln!("resolvelab: {error:#}");

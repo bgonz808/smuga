@@ -5,6 +5,8 @@
     python -I -B scripts/rfc_ingest.py text 5625 8906   fetch those RFCs' text into the cache, print the paths
     python -I -B scripts/rfc_ingest.py text --ours      the same for every RFC the ledger says binds us
     python -I -B scripts/rfc_ingest.py errata 5625      print the reported errata of an RFC
+    python -I -B scripts/rfc_ingest.py chain 9718       what an RFC replaces, updates and cites, and what
+                                                        does so to it, each with where our ledger has it
 
 The owner (2026-12-01): "Do we have a way of ingesting RFCs from the
 canonical APIs? So that we can decide which RFCs are available and in
@@ -245,6 +247,76 @@ def errata(args: argparse.Namespace) -> None:
                 print(f"      {line.strip()}")
 
 
+def whole_index() -> dict:
+    """Every RFC in the Editor's index, by number: title, status, and its four
+    lists (replaces, replaced by, updates, updated by). Kept in the cache for a day."""
+    path = cache_dir() / "rfc-index.xml"
+    fresh = path.exists() and datetime.datetime.now().timestamp() - path.stat().st_mtime < 86_400
+    if not fresh:
+        with client() as http:
+            reply = http.get(f"{EDITOR}/rfc-index.xml")
+            reply.raise_for_status()
+            path.write_bytes(reply.content)
+    root = defusedxml.ElementTree.fromstring(path.read_bytes())
+    found = {}
+    for entry in root.iter(NS + "rfc-entry"):
+        number = int((entry.findtext(NS + "doc-id") or "RFC0")[3:])
+        lists = {tag: [int(n) for n in numbers_of(entry, tag).split(",") if n] for tag in ("obsoletes", "obsoleted-by", "updates", "updated-by")}
+        found[number] = {"title": (entry.findtext(NS + "title") or "").strip(), "status": (entry.findtext(NS + "current-status") or "").strip().lower(), **lists}
+    return found
+
+
+def chain(args: argparse.Namespace) -> None:
+    index, ledger = whole_index(), ledger_module()
+    ours = ledger.OURS
+    below = {number: standing for number, standing, _ in ledger.BELOW}
+    listed = {int(line.split(chr(9))[0]) for line in (RFCS / "index.tsv").read_text(encoding="utf-8").splitlines() if line.strip()}
+
+    def where(number: int) -> str:
+        if number in ours:
+            return f"binds us: {ours[number][0]}"
+        if number in below and below[number]:
+            return f"carries the DNS: {below[number]}"
+        if number in listed:
+            return "in our list, sorted as not binding"
+        return "NOT IN OUR LIST"
+
+    def line(number: int) -> str:
+        entry = index.get(number)
+        if entry is None:
+            return f"RFC {number}: not in the index"
+        replaced = f"; replaced by {', '.join(map(str, entry['obsoleted-by']))}" if entry["obsoleted-by"] else ""
+        return f"RFC {number} {entry['title']} ({entry['status']}{replaced}) [{where(number)}]"
+
+    seen: set[int] = set()
+    todo = [(int(n), 0) for n in args.numbers]
+    while todo:
+        number, depth = todo.pop(0)
+        if number in seen or number not in index:
+            continue
+        seen.add(number)
+        entry = index[number]
+        print(("  " * depth) + line(number))
+        for tag, words in (("obsoletes", "replaces"), ("obsoleted-by", "is replaced by"), ("updates", "updates"), ("updated-by", "is updated by")):
+            for other in entry[tag]:
+                print(("  " * depth) + f"    {words}: {line(other)}")
+                if depth < args.depth and tag in ("obsoleted-by", "updated-by", "updates"):
+                    todo.append((other, depth + 1))
+        # What its own text cites, if the text is in the cache.
+        text = cache_dir() / f"rfc{number}.txt"
+        if not text.exists():
+            with client() as http:
+                reply = http.get(f"{EDITOR}/rfc/rfc{number}.txt")
+                if reply.status_code == 200:
+                    text.write_bytes(reply.content)
+        if text.exists():
+            cited = sorted({int(n) for n in re.findall(r"\[RFC(\d+)\]", text.read_text(encoding="utf-8", errors="replace"))} - {number})
+            for other in cited:
+                print(("  " * depth) + f"    cites: {line(other)}")
+            if depth < args.depth:
+                todo.extend((other, depth + 1) for other in cited if where(other) == "NOT IN OUR LIST" and re.search(TITLE, index.get(other, {}).get("title", "")))
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     actions = parser.add_subparsers(dest="action", required=True)
@@ -260,6 +332,10 @@ def main() -> None:
     three.add_argument("numbers", nargs="+")
     three.add_argument("--again", action="store_true", help="fetch the list even if today's is there")
     three.set_defaults(run=errata)
+    four = actions.add_parser("chain", help="what an RFC replaces, updates and cites, and what does so to it")
+    four.add_argument("numbers", nargs="+")
+    four.add_argument("--depth", type=int, default=1, help="how far to follow (1: the RFC and what touches it)")
+    four.set_defaults(run=chain)
     args = parser.parse_args()
     args.run(args)
 

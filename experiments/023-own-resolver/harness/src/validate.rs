@@ -60,6 +60,10 @@ const CHECKED_KEPT: usize = 4 * crate::cache::MOST;
 /// makes a new one each time, as this did before 2026-12-01, to
 /// measure the difference.
 fn validator(core: &Arc<Core>) -> DnssecDnsHandle<Ours> {
+    // Whether signatures made with SHA-1 count (RFC 9905 says not):
+    // a setting, where hickory has been given one (experiment 025).
+    #[cfg(feature = "patched-hickory")]
+    hickory_net::proto::dnssec::Algorithm::trust_sha1(std::env::var_os("RESOLVELAB_TRUST_SHA1").is_some());
     let new = || DnssecDnsHandle::new(Ours(Arc::downgrade(core))).validation_cache_size(CHECKED_KEPT);
     if std::env::var_os("RESOLVELAB_FRESH_VALIDATOR").is_some() {
         return new();

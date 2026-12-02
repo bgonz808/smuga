@@ -22,6 +22,10 @@ path = "../../023-own-resolver/harness/src/main.rs"
 [features]
 default = ["validate"]
 validate = ["dep:hickory-net", "dep:futures-util", "dep:futures-io", "dep:async-trait", "dep:tracing"]
+# Only experiment 025 switches this on: its hickory-proto is the crate
+# with a rule applied that adds the function this asks for. Switched on
+# with the crate as published, the program does not compile.
+patched-hickory = []
 
 # As experiment 023's, line for line.
 [dependencies]

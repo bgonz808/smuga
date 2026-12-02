@@ -1,0 +1,67 @@
+# Changes made to hickory-proto 0.26.4 after it is unpacked from the
+# crate cargo downloaded, by vendor.py. The format is experiment 021's
+# (rules.toml there): each rule names a file, the exact text to find
+# (it must occur exactly once) and what replaces it.
+
+# The crate these rules were written against, and its SHA-256 as the
+# lock files of experiments 023 and 024 record it.
+crate = "hickory-proto"
+version = "0.26.4"
+checksum = "927c672dc4fd1e4b7cfcb7b751fe1d5766638080b8d243b78165ef660c2061e7"
+
+[[rule]]
+name = "sha1-is-a-policy"
+why = """
+RFC 9905: whoever runs a validator "MUST treat DNSSEC signing
+algorithms RSASHA1 and RSASHA1-NSEC3-SHA1 as unsupported, rendering
+responses insecure if they cannot be validated by other supported
+signing algorithms", while the code "MUST continue to support
+validation using these algorithms". hickory decides which algorithms
+are supported in this one function, at build time, and counts those
+two in. With this rule the answer for those two is a setting read when
+it is asked (off unless switched on: the RFC's way), and everything
+hickory does with an unsupported algorithm follows from it: a DS
+record naming one is passed over, a zone with no other is unsigned, a
+key of that kind is not used.
+"""
+file = "src/dnssec/algorithm.rs"
+find = """
+    /// Whether this algorithm is supported by hickory's build settings
+    pub fn is_supported(&self) -> bool {
+        matches!(
+            self,
+            Algorithm::ECDSAP256SHA256
+                | Algorithm::ECDSAP384SHA384
+                | Algorithm::ED25519
+                | Algorithm::RSASHA1
+                | Algorithm::RSASHA1NSEC3SHA1
+                | Algorithm::RSASHA256
+                | Algorithm::RSASHA512
+        )
+    }
+"""
+replace = """
+    /// smuga (experiment 025, rules.toml): whether signatures made
+    /// with SHA-1 (algorithms 5 and 7) count for anything. Off unless
+    /// set: RFC 9905.
+    fn sha1_trusted() -> &'static core::sync::atomic::AtomicBool {
+        static TRUSTED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+        &TRUSTED
+    }
+
+    /// smuga: say whether signatures made with SHA-1 are to count, for
+    /// the whole program, from now on.
+    pub fn trust_sha1(yes: bool) {
+        Self::sha1_trusted().store(yes, core::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Whether this algorithm is supported by hickory's build settings
+    /// and, for the two that sign with SHA-1, by the setting above.
+    pub fn is_supported(&self) -> bool {
+        match self {
+            Algorithm::RSASHA1 | Algorithm::RSASHA1NSEC3SHA1 => Self::sha1_trusted().load(core::sync::atomic::Ordering::Relaxed),
+            Algorithm::ECDSAP256SHA256 | Algorithm::ECDSAP384SHA384 | Algorithm::ED25519 | Algorithm::RSASHA256 | Algorithm::RSASHA512 => true,
+            _ => false,
+        }
+    }
+"""

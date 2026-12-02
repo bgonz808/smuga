@@ -692,6 +692,15 @@ pub(crate) fn with_reason(mut reply: Vec<u8>, q: &Question, reason: u16) -> Vec<
     reply
 }
 
+/// An answer's EDNS record, if it has one at its end: the size its
+/// sender takes, the version, "signatures wanted", and the other
+/// flags. For `probe`, which writes down what any resolver says.
+pub(crate) fn record_of(reply: &[u8]) -> Option<(u16, u8, bool, u16)> {
+    let record = answer(reply)?.edns?;
+    let flags = u16_at(reply, record + 7)?;
+    Some((u16_at(reply, record + 3)?, *reply.get(record + 6)?, flags & 0x8000 != 0, flags & 0x7FFF))
+}
+
 /// The reasons an answer gives (RFC 8914), for the tests and the log.
 pub(crate) fn reasons(reply: &[u8]) -> Vec<u16> {
     let Some(record) = answer(reply).and_then(|read| read.edns) else { return Vec::new() };
