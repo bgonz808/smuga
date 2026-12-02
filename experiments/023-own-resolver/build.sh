@@ -11,6 +11,8 @@
 #                       (a test named after "test": with it only)
 #   ./build.sh bloat    where the bytes of the second are, by crate
 #   ./build.sh fetch    download the crates in the lock file
+#   ./build.sh count    for measuring: every allocation counted
+#   ./build.sh segment-heap   the same, with Windows' segment heap asked for
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/../.." && pwd)"
@@ -48,6 +50,17 @@ bloat) cargo bloat "${paths[@]}" "${std[@]}" --locked --offline --release --targ
         cp "$CARGO_TARGET_DIR/$triple/release/resolvelab.exe" "$here/built/$kind/"
     done
     ls -l "$here"/built/*/resolvelab.exe
+    ;;
+segment-heap)
+    # For measuring only: as `count`, and with Windows' segment heap
+    # asked for by a manifest in the program (harness/segment-heap.manifest,
+    # given to the linker; no crate and no resource compiler), to set
+    # against `count` (README, 2026-12-02).
+    manifest="$(cygpath -w "$here/harness/segment-heap.manifest")"
+    cargo build "${paths[@]}" "${std[@]}" --config "target.$triple.rustflags=['-Clink-arg=/MANIFEST:EMBED', '-Clink-arg=/MANIFESTINPUT:$manifest']" --locked --offline --release --target $triple --features validate,count
+    mkdir -p "$here/built/segment-heap"
+    cp "$CARGO_TARGET_DIR/$triple/release/resolvelab.exe" "$here/built/segment-heap/"
+    ls -l "$here/built/segment-heap/resolvelab.exe"
     ;;
 count)
     # For measuring only: the validator's build with every allocation

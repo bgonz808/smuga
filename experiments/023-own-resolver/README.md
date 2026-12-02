@@ -2190,3 +2190,35 @@ ranges' edges, other classes, a target written with a pointer). Five
 entries in `each_fix_out.sh`, each caught (66 in all;
 `EACH_FIX_ONLY=<pattern>` now runs only the entries whose words
 match). A live run with checking on, the probe's names: none refused.
+
+### Windows' segment heap, measured
+
+Approved by the owner, 2026-12-02 (the third of "in this order"). A
+program gets Windows' older heap unless its manifest asks for the
+"segment heap", which Microsoft says "will generally reduce your
+overall memory usage" (Windows 10 2004 and later; the element is
+ignored before). `./build.sh segment-heap` is `./build.sh count` with
+`harness/segment-heap.manifest` given to the linker
+(`/MANIFEST:EMBED /MANIFESTINPUT`; no crate, no resource compiler), so
+the manifest is the only difference: both count every allocation, and
+the counts came out the same. The program carries the manifest's words
+and the other does not (looked for in both). `scripts/audit.py --build
+segment-heap` measures it.
+
+Each figure twice, the two builds taking turns:
+
+| | The older heap | The segment heap |
+|---|---|---|
+| Private memory at rest after the audit, checking off | 7.0, 6.4 MB | 3.9, 4.1 MB |
+| The same, checking on | 15.9, 15.7 MB | 7.8, 8.4 MB |
+| Most in use (working set), checking on | 23.2, 24.4 MB | 18.9, 20.3 MB |
+| 100 new names at once, checking on: most private memory | 34.1, 34.5 MB | 29.1, 29.2 MB |
+| The same, 16 seconds after | 15.0, 14.9 MB | 7.1, 7.3 MB |
+| A remembered answer, middle | 41.0 to 42.4 µs | 41.7 to 44.3 µs |
+| A new name, middle, checking on | 20.3, 20.7 ms | 18.7, 21.9 ms |
+
+Half the memory held at rest, a sixth less at the most, and no time
+lost that the noise does not cover. It also gives memory back sooner
+after a burst. The figures were the Windows heap's doing, not ours: the
+bytes asked for were the same. Not yet in the product: whether the
+product's build takes the same manifest is the owner's to say.

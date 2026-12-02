@@ -151,10 +151,11 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--names", type=int, default=40, help="how many new names (of a fixed list)")
     parser.add_argument("--warm", type=int, default=4000, help="how many questions for names already remembered")
+    parser.add_argument("--build", default="count", help="which build under built/ (count, segment-heap)")
     args = parser.parse_args()
-    exe = HERE / "built" / "count" / "resolvelab.exe"
+    exe = HERE / "built" / args.build / "resolvelab.exe"
     if not exe.exists():
-        sys.exit("built/count/resolvelab.exe is not there: ./build.sh count")
+        sys.exit(f"built/{args.build}/resolvelab.exe is not there: ./build.sh {args.build}")
     names = NAMES[: args.names]
     print(f"the program: {exe.stat().st_size:,} bytes (with the counting in it)")
     for check in (False, True):

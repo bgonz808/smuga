@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!--
+  Embedded in the program only by `./build.sh segment-heap` (experiment
+  023, 2026-12-02), to measure: Windows' "segment heap" in place of the
+  heap a program gets unless it says otherwise. Microsoft: "Segment heap
+  is a modern heap implementation that will generally reduce your
+  overall memory usage"; Windows 10, version 2004 (build 19041) and
+  later; any value but SegmentHeap is ignored
+  (learn.microsoft.com/en-us/windows/win32/sbscs/application-manifests).
+  Nothing else is said here, so that this is the only difference.
+-->
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0" xmlns:asmv3="urn:schemas-microsoft-com:asm.v3">
+  <asmv3:application>
+    <asmv3:windowsSettings xmlns="http://schemas.microsoft.com/SMI/2020/WindowsSettings">
+      <heapType>SegmentHeap</heapType>
+    </asmv3:windowsSettings>
+  </asmv3:application>
+</assembly>
