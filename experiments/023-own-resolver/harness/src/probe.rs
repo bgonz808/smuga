@@ -265,5 +265,39 @@ pub(crate) fn run(at: &str) -> Result<()> {
             _ => println!("twenty names, {round}: none answered"),
         }
     }
+
+    // The same twenty, remembered by now, two thousand times more down
+    // one socket, every time kept as it was. The two lines above are
+    // too coarse to lay one resolver beside another below a
+    // millisecond: twenty samples, a socket opened for each, and read
+    // out of a histogram whose steps there are a quarter of a
+    // millisecond wide (2026-12-01: "0.79 ms against 0.33" was three
+    // steps against one, and said nothing of why).
+    let socket = UdpSocket::bind(if at.is_ipv4() { "127.0.0.1:0" } else { "[::1]:0" })?;
+    socket.set_read_timeout(Some(WAIT))?;
+    socket.connect(at)?;
+    let (mut took, mut unanswered, mut reply) = (Vec::new(), 0, vec![0u8; 65535]);
+    for i in 0..2000usize {
+        let packet = with(0x1000 + i as u16, RD, names[i % names.len()], 1, edns(1232, 0, [0, 0], &[]));
+        let began = Instant::now();
+        if socket.send(&packet).is_err() {
+            unanswered += 1;
+            continue;
+        }
+        // The answer to this question: one that comes late to an
+        // earlier question is passed over.
+        loop {
+            match socket.recv(&mut reply) {
+                Ok(n) if n >= 2 && reply[..2] == packet[..2] => break took.push(began.elapsed().as_nanos() as u64),
+                Ok(_) => continue,
+                Err(_) => break unanswered += 1,
+            }
+        }
+    }
+    took.sort_unstable();
+    if let (Some(least), false) = (took.first(), took.is_empty()) {
+        let at = |per: usize| took[(took.len() * per / 1000).min(took.len() - 1)];
+        println!("remembered, 2,000 more down one socket: middle {}, nine in ten within {}, 99 in 100 within {}, least {}; {unanswered} unanswered", show::time(at(500)), show::time(at(900)), show::time(at(990)), show::time(*least));
+    }
     Ok(())
 }

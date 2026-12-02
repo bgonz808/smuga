@@ -1,3 +1,3 @@
 https://www.rfc-editor.org/rfc-index.xml
-read 2026-12-01 (UTC)
+read 2026-12-02 (UTC)
 Last-Modified: not said; HTTP/2

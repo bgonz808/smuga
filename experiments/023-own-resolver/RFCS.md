@@ -7,7 +7,7 @@ broken resolver, I think we'd need to field ALL RFCs relating to DNS
 and the like? Also any RFCs relating to how DNS is transported or any
 of the other lower layers that can impact it."
 
-The RFC Editor's index (read 2026-12-01 (UTC)) has 453 RFCs about the DNS and
+The RFC Editor's index (read 2026-12-02 (UTC)) has 453 RFCs about the DNS and
 names; 84 have been replaced by later ones, leaving 369. Each of those
 is in exactly one place below. The script stops if one is not.
 

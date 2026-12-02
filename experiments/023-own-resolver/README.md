@@ -1118,7 +1118,7 @@ Everything else came out the same from all three. The measures:
 | | Ours | Unbound | dnscrypt-proxy |
 |---|---|---|---|
 | Twenty names from nothing, middle | 50 ms | 117 ms | 268 ms |
-| The same again, middle | 0.79 ms | 0.33 ms | 0.39 ms |
+| The same again, middle (too coarse to compare: see below) | 0.79 ms | 0.33 ms | 0.39 ms |
 | Memory of its own after that | 5.6 MB | 5.9 MB | 67 MB |
 | Programs and libraries on disk | 0.6 MB | 69 MB | 12 MB |
 | Packets on the wire for the whole set | 2,667 (591 kB) | 786 (255 kB) | 5,817 (2.3 MB, most of it fetching and trying its list of servers) |
@@ -1141,12 +1141,23 @@ What this says of ours:
   `what_is_no_kind_of_record_is_declined_here_and_nobody_is_accused`,
   which fails with the fix out (seen), and is in `each_fix_out.sh`
   (30 there now). Seen live afterwards.
-- **A remembered answer is twice as slow as theirs** (0.79 ms against
-  0.33). Inside, finding it takes microseconds; `ask ... check` shows
-  the checking of a remembered answer over again at 0.16 to 0.66 ms.
-  So the cost is that every answer is judged afresh, remembered or
-  not. Keeping the verdict with the answer it was reached on would
-  remove it. Not done.
+- **A remembered answer: the figures above cannot say.** The first
+  writing of this section said ours was twice as slow as theirs "since
+  every answer is judged afresh". That was read off too coarse a
+  measure and the reason was a guess; measured properly the same
+  night, on the development machine (two thousand questions down one
+  socket, every time kept): 89 microseconds in the middle with
+  checking off, 108 to 173 with it on (by which names: a signed one
+  costs more to judge again), 99 in 100 within 0.28 ms. So judging a
+  remembered answer again costs 25 to 85 microseconds on a path of 89,
+  and keeping the verdict with the answer would save that much and no
+  more. What the two lines of the table are: twenty samples, a socket
+  opened for each, read out of a histogram whose steps below a
+  millisecond are a quarter of one wide (0.79 against 0.33 is three
+  steps against one); and in the virtual machine ours was writing a
+  line for every question down a pipe to PowerShell, which the others
+  were not. `probe` now ends with the two thousand down one socket, so
+  the next run beside the others will say. Not yet run there.
 - **Three times the packets.** Each question goes to two resolvers at
   once, and the keys and proofs are asked for as questions of their
   own; Unbound sends each once down one connection. The price of
