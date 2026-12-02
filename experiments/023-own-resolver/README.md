@@ -1403,3 +1403,110 @@ last to go, without anybody having meant it. A rule that went by what
 was used last would put it out first, since the validator, once it
 has checked a zone's keys, does not ask for them again.
 
+## 2026-12-02: a verdict kept with its answer
+
+The owner: "Keep verdicts, sig expiry, and tests, that could become a
+security gap", and then: "handle the allocation reduction, without
+making code dangerous? Report back the improvements".
+
+### What was built
+
+1. **The verdict is kept with the answer it was reached on**
+   (`cache.rs`, `Stamp` and `vouch`; `validate.rs`,
+   `keep_the_verdict`). An answer given again from memory is not
+   judged again while the verdict stands.
+2. **The judged answer is kept as an asker gets it** (`ask.rs`,
+   `keep_judged` and `judged_before`): with the records that are only
+   for checking already taken out, under the asker's own question,
+   with the same verdict for the same time. Taking them out again for
+   every asker was 36 allocations, a message read and written by
+   hickory each time.
+3. **Nothing warmed at the start** (the owner, 2026-12-02: approved).
+   Instead the top of every chain (the root's keys, a top zone's keys
+   and the root's word for them) is the last thing the memory puts
+   out to make room, said outright in `cache.rs` and no longer left to
+   follow from the rule that happens to be there.
+
+No `unsafe` and no new crate in any of it.
+
+### What keeps it from vouching for more than was checked
+
+- Only "signed" and "unsigned" are kept. "Wrong" and "could not be
+  settled" are reached afresh every time.
+- A verdict is written against one putting-into-memory, which has a
+  number of its own, and no other. If the answer was replaced while it
+  was being judged, nothing is written.
+- An answer given past its time (RFC 8767) carries no stamp. It is
+  judged at the hour it is given, as before, and is refused if its
+  signatures have ended by then (the owner, 2026-12-02: keep
+  refusing).
+- A verdict stands no longer than the least of three times, less a
+  second: the time the answer is kept as good; the times the validator
+  itself puts on what it checked, which it has cut to the end of the
+  signatures (RFC 4035, 5.3.3: "a value no greater than ... the
+  difference of the RRSIG RR's Signature Expiration time and the
+  current time"); and the soonest end of any signature in the answer,
+  read here from the bytes a second time.
+- "Signed" with no signature to be seen in the answer is not kept.
+- The answer kept ready for askers is given only with a verdict that
+  stands. An answer under the same question that nobody judged has no
+  verdict and is never given that way.
+
+### The tests, and each guard taken out
+
+- `a_verdict_is_kept_with_its_answer_and_no_longer_than_its_signatures_hold`:
+  a recorded answer, good for minutes, whose signature ends in thirty
+  seconds. Judged once; given again from memory with the same records
+  and the same "checked"; and forty seconds on, judged afresh.
+- `an_answer_in_memory_that_nobody_judged_is_not_given_as_judged`: a
+  forged address is put in memory under the asker's own question by
+  asking without checking. With checking on, the true address is
+  given, and it is the true one that is kept ready afterwards.
+- `a_verdict_is_written_against_the_answer_that_was_judged_and_no_other`
+  and `the_top_of_every_chain_is_the_last_to_be_put_out`, in
+  `cache.rs`.
+
+Each of six guards was taken out and a test failed each time (in
+`each_fix_out.sh`, 38 there now). A seventh could not be caught and
+is marked in the code as belt and braces: the verdict's time is also
+cut to the answer's own, and an answer past its time is not given
+with a stamp in any case.
+
+Found on the way: an edit of 2026-12-01 had left one line of
+`serve.rs` reading `let judged =if`, which compiles, and which the
+script's entry for "the asker is given the judged answer" no longer
+matched. The script says "NO CHANGE MADE" for such an entry and
+counts it as missed; it had not been run in full since that edit.
+
+### What it bought
+
+`scripts/audit.py`, sixty names and 4,000 questions for them again.
+A remembered answer:
+
+| | Checking off | Checking on |
+|---|---|---|
+| Allocations, 2026-12-01 evening | 17.4 | 95.2 |
+| with the threads kept | 15.5 | 92.8 |
+| with the verdict kept | 15.5 | 51.6 |
+| with the answer kept ready, and one key fewer made | 14.4 | 17.2 |
+| Bytes through the allocator, before and now | 890, 744 | 21,233, 1,363 |
+| Page faults, before and now | 5.0, 0.0 | 8.1, 0.1 |
+| Time in this harness, before and now | 429 us, 40 us | 435 us, 38 us |
+
+With checking on, an answer from memory now costs what it costs with
+checking off. Memory holds one more entry for each name asked for
+without signatures (577 against 518 in this run, 4 kB more).
+At rest before anything is asked, the program now holds 1.5 MB with
+checking on, where it held 9.5: the warming had opened the
+connections.
+
+What is left, about 14 allocations an answer: the question's bytes
+copied for the thread, the thread's job, the name written out twice
+(once to read the question, once as the key it is looked up by), the
+kept answer copied out of the memory, its parts listed to rewrite its
+times, the answer written, and a line for the log. At 30 to 60 ns
+each that is under a microsecond of forty. Getting them to none means
+keeping an answer in memory in a form that needs no reading before it
+is sent, which is a change to the code every answer passes through
+(`wire::incoming`) and is not made here.
+

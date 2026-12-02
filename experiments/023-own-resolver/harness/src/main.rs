@@ -215,48 +215,25 @@ fn middle(times: &hist::Hist) -> String {
     }
 }
 
-/// Top zones whose keys are fetched when the resolver starts and kept
-/// in memory while it runs, so that the first name asked for under one
-/// does not wait for them. A fixed list, the same for everybody: asking
-/// for it says nothing of who is asking or what they will go on to ask.
-/// (A list learned from use would say something, and would have to be
-/// written to disk to be of use at the next start: not done.)
-#[cfg(feature = "validate")]
-const WARM: [&str; 12] = ["com", "net", "org", "io", "dev", "app", "ai", "co", "edu", "gov", "co.uk", "de"];
-
 /// With checking on: have the validator's questions about a name put
-/// all at once (validate.rs, `chain_at_once`), and keep the root's
-/// keys and those of the zones in `WARM` in memory, looked at again
-/// every five minutes (what is still within its time is not asked
-/// for). Two settings, for measuring one way against the other:
-/// RESOLVELAB_CHAIN_IN_TURN leaves the validator to ask one question
-/// after another as before; RESOLVELAB_START_COLD fetches nothing
-/// ahead at the start.
+/// all at once (validate.rs, `chain_at_once`). RESOLVELAB_CHAIN_IN_TURN
+/// leaves the validator to ask one after another as before, for
+/// measuring one way against the other.
+///
+/// (Until 2026-12-02 this also fetched the root's keys and those of
+/// twelve top zones at the start and looked at them again every five
+/// minutes. Measured, it made no difference that could be seen: with
+/// the chain asked for at once, a top zone's keys come back in the
+/// same trip as everything else. Taken out with the owner's leave.
+/// What matters of it is kept another way: the top of every chain is
+/// the last thing the memory puts out to make room, cache.rs.)
 #[cfg(feature = "validate")]
-fn ahead_of_need(core: &Arc<Core>, stop: &Arc<std::sync::atomic::AtomicBool>) {
-    use std::sync::atomic::Ordering;
-    core.chain_at_once.store(std::env::var_os("RESOLVELAB_CHAIN_IN_TURN").is_none(), Ordering::Relaxed);
-    if std::env::var_os("RESOLVELAB_START_COLD").is_some() {
-        return;
-    }
-    let (core, stop) = (core.clone(), stop.clone());
-    std::thread::spawn(move || {
-        while !stop.load(Ordering::SeqCst) {
-            for zone in WARM {
-                validate::chain_at_once(&core, zone);
-            }
-            for _ in 0..300 {
-                if stop.load(Ordering::SeqCst) {
-                    return;
-                }
-                std::thread::sleep(Duration::from_secs(1));
-            }
-        }
-    });
+fn ahead_of_need(core: &Arc<Core>) {
+    core.chain_at_once.store(std::env::var_os("RESOLVELAB_CHAIN_IN_TURN").is_none(), std::sync::atomic::Ordering::Relaxed);
 }
 
 #[cfg(not(feature = "validate"))]
-fn ahead_of_need(_: &Arc<Core>, _: &Arc<std::sync::atomic::AtomicBool>) {}
+fn ahead_of_need(_: &Arc<Core>) {}
 
 fn serve(at: &str, seconds: &str, resolvers: &str, check: bool) -> Result<()> {
     let core = Core::new(resolvers)?;
@@ -282,7 +259,7 @@ fn serve(at: &str, seconds: &str, resolvers: &str, check: bool) -> Result<()> {
     });
     println!("listening at {at} (UDP and TCP), asking {}", core.words().join(", "));
     if check {
-        ahead_of_need(&core, &stop);
+        ahead_of_need(&core);
     }
     #[cfg(feature = "count")]
     counted::say_while_running(&core, &stop);
@@ -304,6 +281,7 @@ fn serve(at: &str, seconds: &str, resolvers: &str, check: bool) -> Result<()> {
     println!("  found by two or more, with other addresses: {}", c.other_addresses);
     println!("  answers with a private address for a public name: {}; questions for names in international form (xn--): {}", c.private_answers, c.international);
     println!("  refused here as wrongly signed: {}", of(&tally.wrongly_signed));
+    println!("  signatures checked afresh: {}; answers given on a verdict kept from an earlier check: {}", c.judged, c.judged_before);
     println!("  threads started for the questions that came by UDP: {}", of(&tally.threads_started));
     println!("  from the first answer to the decision, when two agreed: {}", middle(&c.waited));
     for (word, each) in core.words().iter().zip(&c.each) {

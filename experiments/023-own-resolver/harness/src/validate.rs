@@ -32,6 +32,7 @@ use hickory_net::runtime::{DnsTcpStream, DnsUdpSocket, RuntimeProvider, Spawn, T
 use hickory_net::{DnsHandle, NetError};
 
 use crate::ask::{Core, Outcome};
+use crate::cache::Vouched;
 use crate::wire::{self, Question};
 
 thread_local! {
@@ -251,15 +252,39 @@ pub(crate) fn judged(core: &Arc<Core>, asked: &[u8], q: &Question) -> Judgement 
         let reply = for_the_asker(&outcome.reply, asked, q).unwrap_or_else(|| wire::failed(asked, q));
         return Judgement { outcome, reply, refused: false, holds: false, words: "the resolvers could not say".into() };
     }
-    IN_HAND.set(Some((q.name.clone(), q.kind, outcome.reply.clone())));
-    let (verdict, why) = check(core, &q.name, q.kind);
-    IN_HAND.set(None);
+    // Judged before, these very bytes, and that verdict still stands
+    // (cache.rs, `vouch`): it is not reached again.
+    let (verdict, why, written) = match outcome.stamp.and_then(|stamp| stamp.vouched) {
+        Some(how) => {
+            core.counts.lock().unwrap().judged_before += 1;
+            (if how == Vouched::Signed { Checked::Signed } else { Checked::Unsigned }, "as judged when this answer was put in memory".to_string(), None)
+        }
+        None => {
+            core.counts.lock().unwrap().judged += 1;
+            IN_HAND.set(Some((q.name.clone(), q.kind, outcome.reply.clone())));
+            let (verdict, why, good_for) = check_for(core, &q.name, q.kind);
+            IN_HAND.set(None);
+            let written = keep_the_verdict(core, &asking, &outcome, verdict, good_for);
+            (verdict, why, written)
+        }
+    };
     let words = format!("{verdict:?} ({why})");
     let made = match verdict.refused_for() {
         Some(reason) => Err(reason),
         // Judged and passed, and then not to be read: refused, as what
         // could not be settled.
-        None => for_the_asker(&outcome.reply, asked, q).ok_or(wire::NOT_SETTLED),
+        None => match ready_for(&outcome.reply, q) {
+            Some(ready) => {
+                // Judged just now, and the verdict written down: the
+                // answer as this asker gets it is kept too, with the
+                // same verdict for the same time (ask.rs, `keep_judged`).
+                if let Some((how, seconds)) = written {
+                    core.keep_judged(q, &ready, how, Duration::from_secs(seconds as u64));
+                }
+                wire::answer(&ready).map(|read| wire::incoming(&ready, &read, asked, q, 0)).ok_or(wire::NOT_SETTLED)
+            }
+            None => Err(wire::NOT_SETTLED),
+        },
     };
     match made {
         Ok(reply) => Judgement { outcome, reply, refused: false, holds: verdict == Checked::Signed, words },
@@ -275,6 +300,16 @@ pub(crate) fn judged(core: &Arc<Core>, asked: &[u8], q: &Question) -> Judgement 
 /// again by hickory, because taking records out of a message means
 /// rewriting every pointer after them.
 fn for_the_asker(judged: &[u8], asked: &[u8], q: &Question) -> Option<Vec<u8>> {
+    let bytes = ready_for(judged, q)?;
+    let read = wire::answer(&bytes)?;
+    Some(wire::incoming(&bytes, &read, asked, q, 0))
+}
+
+/// The first half of that: the records for checking taken out (unless
+/// asked for), and the message written again. Not yet under any
+/// asker's number or cut to any size, so that it can be kept and given
+/// to each asker who asks the same.
+fn ready_for(judged: &[u8], q: &Question) -> Option<Vec<u8>> {
     let mut message = Message::from_vec(judged).ok()?;
     if !q.wants_signatures {
         let asked_for = RecordType::from(q.kind);
@@ -283,19 +318,68 @@ fn for_the_asker(judged: &[u8], asked: &[u8], q: &Question) -> Option<Vec<u8>> {
         message.authorities.retain(|r| !for_checking(r.record_type()));
         message.additionals.retain(|r| !for_checking(r.record_type()));
     }
-    let bytes = message.to_vec().ok()?;
-    let read = wire::answer(&bytes)?;
-    Some(wire::incoming(&bytes, &read, asked, q, 0))
+    message.to_vec().ok()
+}
+
+/// Write the verdict down against the answer it was reached on, so
+/// that the same answer given again from memory is not judged again
+/// (measured 2026-12-01: judging again cost 78 allocations and 20 kB
+/// through the allocator for every answer given from memory).
+///
+/// What keeps this from vouching for more than was checked:
+///
+/// - only "signed" and "unsigned" are kept; "wrong" and "could not be
+///   settled" are reached afresh every time;
+/// - it is written against the putting-into-memory that was judged
+///   and no other (`Stamp`): if the answer has been replaced since,
+///   nothing is written;
+/// - an answer given past its time carries no stamp, so it is always
+///   judged afresh, at the hour it is given;
+/// - it stands no longer than the least of: the time the answer is
+///   kept as good; the times the validator itself puts on the records
+///   it checked, which it has already cut to the end of their
+///   signatures (RFC 4035, 5.3.3: "a value no greater than ... the
+///   difference of the RRSIG RR's Signature Expiration time and the
+///   current time"); and, read here a second time from the bytes, the
+///   soonest end of any signature in the answer; less a second, since
+///   those are whole seconds and the clock is not;
+/// - "signed" with no signature to be seen in the answer is not kept.
+///
+/// Gives back what was written and for how many seconds, or nothing if
+/// nothing was.
+fn keep_the_verdict(core: &Arc<Core>, asking: &Question, outcome: &Outcome, verdict: Checked, good_for: Option<u32>) -> Option<(Vouched, u32)> {
+    let how = match verdict {
+        Checked::Signed => Vouched::Signed,
+        Checked::Unsigned => Vouched::Unsigned,
+        Checked::Wrong | Checked::Unsettled => return None,
+    };
+    let (Some(stamp), Some(by_the_validator)) = (outcome.stamp, good_for) else { return None };
+    let by_the_signatures = match (wire::soonest_signature_end(&outcome.reply), how) {
+        (Some(end), _) => (end as u64).saturating_sub(<Clock as Time>::current_time()).min(u32::MAX as u64) as u32,
+        (None, Vouched::Signed) => return None,
+        (None, Vouched::Unsigned) => u32::MAX,
+    };
+    let seconds = by_the_validator.min(by_the_signatures).saturating_sub(1);
+    (seconds > 0 && core.vouch(asking, stamp.mark, how, Duration::from_secs(seconds as u64))).then_some((how, seconds))
 }
 
 /// Ask for `name` and check what comes back. The words say why, for
 /// the log.
 pub(crate) fn check(core: &Arc<Core>, name: &str, kind: u16) -> (Checked, String) {
+    let (verdict, why, _) = check_for(core, name, kind);
+    (verdict, why)
+}
+
+/// The same, and for how many seconds the validator itself holds what
+/// it checked to be good: the least of the times on the records it
+/// gave back, which for signed records it has cut to the end of their
+/// signatures. Nothing if it gave no records back.
+pub(crate) fn check_for(core: &Arc<Core>, name: &str, kind: u16) -> (Checked, String, Option<u32>) {
     // With the dot at the end: to hickory a name without it is a
     // different name from the one in the answer, and every answer then
     // looks like an answer to something else.
     let Ok(name) = Name::from_ascii(format!("{}.", name.trim_end_matches('.'))) else {
-        return (Checked::Unsettled, "not a name".into());
+        return (Checked::Unsettled, "not a name".into(), None);
     };
     // A name that never leaves is answered here and there is nothing
     // to check. Without this the validator, told "no such name" by us,
@@ -304,7 +388,7 @@ pub(crate) fn check(core: &Arc<Core>, name: &str, kind: u16) -> (Checked, String
     // below, with this line taken out: 3,180 questions reached a
     // resolver, of 2,856 put (2026-12-01).
     if wire::kept_here(&name.to_ascii().trim_end_matches('.').to_ascii_lowercase(), wire::A) {
-        return (Checked::Unsigned, "answered here: not a name of the public DNS".into());
+        return (Checked::Unsigned, "answered here: not a name of the public DNS".into(), None);
     }
     let validator = validator(core);
     let mut options = DnsRequestOptions::default();
@@ -325,7 +409,8 @@ pub(crate) fn check(core: &Arc<Core>, name: &str, kind: u16) -> (Checked, String
             } else {
                 Checked::Unsettled
             };
-            (verdict, format!("{} records, {:?}", proofs.len(), response.response_code))
+            let good_for = response.answers.iter().chain(response.authorities.iter()).map(|r| r.ttl).min();
+            (verdict, format!("{} records, {:?}", proofs.len(), response.response_code), good_for)
         }
         Some(Err(error)) => {
             let words = error.to_string();
@@ -337,9 +422,9 @@ pub(crate) fn check(core: &Arc<Core>, name: &str, kind: u16) -> (Checked, String
             } else {
                 Checked::Unsettled
             };
-            (verdict, words)
+            (verdict, words, None)
         }
-        None => (Checked::Unsettled, "no answer".into()),
+        None => (Checked::Unsettled, "no answer".into(), None),
     }
 }
 
@@ -584,6 +669,71 @@ mod tests {
         let asked = wire::make_question("example.org", 255, false);
         crate::serve::answered(&core, false, &asked, &wire::question(&asked).unwrap());
         assert!(seen.lock().unwrap().len() > before);
+    }
+
+    /// **A verdict kept is a verdict that still holds.** An answer
+    /// judged once is given again from memory on that verdict, without
+    /// the checking being done over; the asker gets the same records
+    /// and the same word for them. But the verdict stands no longer
+    /// than the signatures in the answer do: here the answer is good
+    /// for minutes more, a signature in it ends in thirty seconds, and
+    /// forty seconds on the answer must be judged afresh.
+    #[test]
+    fn a_verdict_is_kept_with_its_answer_and_no_longer_than_its_signatures_hold() {
+        use crate::ask::How;
+        let mut shown = Vec::new();
+        for (which, text) in RECORDED {
+            let r = recorded(text);
+            // The recordings whose answer has a signature of its own in it.
+            let Some(end) = r.answers.get(&(r.name.clone(), r.kind, true, true)).and_then(|answer| wire::soonest_signature_end(answer)) else { continue };
+            let (answers, unanswered) = (Arc::new(r.answers.clone()), Arc::new(std::sync::atomic::AtomicUsize::new(0)));
+            let core = Core::of(vec![("one", replaying(&answers, &unanswered)), ("two", replaying(&answers, &unanswered))]);
+            // Asked as Windows asks, and to be told if it was checked.
+            let mut asked = wire::make_question(&r.name, r.kind, false);
+            asked[3] |= 0x20;
+            let q = wire::question(&asked).unwrap();
+            let judged = |core: &Arc<Core>| {
+                let c = core.counts.lock().unwrap();
+                (c.judged, c.judged_before)
+            };
+            // Half a minute before the first signature in the answer ends.
+            STOPPED_AT.set(end as u64 - 30);
+            let (_, first, _, refused) = crate::serve::answered(&core, true, &asked, &q);
+            if refused || first[3] & 0x20 == 0 {
+                // A signature higher up had ended before that: this
+                // recording cannot show it.
+                STOPPED_AT.set(0);
+                continue;
+            }
+            assert_eq!(judged(&core), (1, 0), "{which}");
+
+            // Again: from memory, not judged again, and the same to the asker.
+            let (outcome, second, _, refused) = crate::serve::answered(&core, true, &asked, &q);
+            assert_eq!((outcome.how, refused, judged(&core)), (How::Memory, false, (1, 1)), "{which}");
+            assert_eq!(second[3] & 0x20, 0x20, "{which}: still said to be checked");
+            assert_eq!(records_of(&first).iter().map(|(name, kind, _)| (name.clone(), *kind)).collect::<Vec<_>>(), records_of(&second).iter().map(|(name, kind, _)| (name.clone(), *kind)).collect::<Vec<_>>(), "{which}");
+            assert_eq!(wire::answer(&first).unwrap().addresses, wire::answer(&second).unwrap().addresses, "{which}");
+
+            // An asker that asks for the signatures gets the same
+            // answer from memory, on the same verdict.
+            let with_signatures = wire::make_question(&r.name, r.kind, true);
+            let (outcome, signed, _, _) = crate::serve::answered(&core, true, &with_signatures, &wire::question(&with_signatures).unwrap());
+            assert_eq!((outcome.how, judged(&core)), (How::Memory, (1, 2)), "{which}");
+            assert!(records_of(&signed).iter().any(|(_, kind, _)| *kind == 46), "{which}: the signatures are in it");
+
+            // Forty seconds on, by every clock. The answer is still
+            // kept as good; the signature it rests on has ended. The
+            // kept verdict must not be used: it is judged afresh.
+            core.forward(Duration::from_secs(40));
+            STOPPED_AT.set(end as u64 + 10);
+            let (outcome, _, _, _) = crate::serve::answered(&core, true, &asked, &q);
+            STOPPED_AT.set(0);
+            if outcome.how == How::Memory {
+                assert_eq!(judged(&core), (2, 2), "{which}: given on a verdict whose signature had ended");
+                shown.push(which);
+            }
+        }
+        assert!(!shown.is_empty(), "no recording had an answer kept for longer than forty seconds with a signature of its own");
     }
 
     /// Asking ahead for what the checking will need: exactly the
@@ -1158,6 +1308,45 @@ mod tests {
         let kinds = records_of(&reply).into_iter().map(|(_, kind, _)| kind as u16).collect();
         let seen = seen.lock().unwrap().clone();
         (read.addresses, reply[3] & 0x20 != 0, kinds, seen, reply[3] & 0x10)
+    }
+
+    /// **An answer nobody judged is never given as judged.** A forged
+    /// address is put in memory under the asker's own question, as a
+    /// program asking without checking would put it there. With
+    /// checking on, the same question is not answered from that: it is
+    /// judged, the true address is given, and what is then kept ready
+    /// for the next asker is the judged answer and not the forged one.
+    #[test]
+    fn an_answer_in_memory_that_nobody_judged_is_not_given_as_judged() {
+        let forged = std::net::IpAddr::from(FORGED);
+        let r = recorded(RECORDED.iter().find(|(name, _)| *name == "cloudflare-a").unwrap().1);
+        let (answers, seen) = (Arc::new(r.answers.clone()), Arc::new(std::sync::Mutex::new(Vec::new())));
+        let core = Core::of(vec![("one", two_faced(&answers, &seen)), ("two", two_faced(&answers, &seen))]);
+        let mut asked = wire::make_question(&r.name, r.kind, false);
+        asked[3] |= 0x20;
+        let q = wire::question(&asked).unwrap();
+        let judged = |core: &Arc<Core>| {
+            let c = core.counts.lock().unwrap();
+            (c.judged, c.judged_before)
+        };
+
+        // Asked without checking: the forged address, and it is kept.
+        assert_eq!(wire::answer(&core.resolve(&asked, &q).reply).unwrap().addresses, vec![forged]);
+        let from_memory = core.resolve(&asked, &q);
+        assert_eq!((from_memory.how, wire::answer(&from_memory.reply).unwrap().addresses), (crate::ask::How::Memory, vec![forged]));
+
+        // The same question with checking on.
+        STOPPED_AT.set(r.time);
+        let (_, first, _, refused) = crate::serve::answered(&core, true, &asked, &q);
+        let (outcome, second, _, _) = crate::serve::answered(&core, true, &asked, &q);
+        STOPPED_AT.set(0);
+        let given = wire::answer(&first).unwrap();
+        assert!(!refused && !given.addresses.is_empty() && !given.addresses.contains(&forged), "{:?}", given.addresses);
+        assert_eq!(first[3] & 0x20, 0x20);
+        // The second time from memory, on the verdict: the judged
+        // answer, not the forged one that was there before it.
+        assert_eq!((outcome.how, judged(&core)), (crate::ask::How::Memory, (1, 1)));
+        assert_eq!((wire::answer(&second).unwrap().addresses, second[3] & 0x20), (given.addresses, 0x20));
     }
 
     /// **What is served is what was judged.** The resolvers here would

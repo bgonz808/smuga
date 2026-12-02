@@ -66,6 +66,17 @@ pub(crate) struct Key {
     pub(crate) unchecked: bool,
 }
 
+impl Key {
+    /// The root's keys, a top zone's keys, and the root's word for a
+    /// top zone's keys: what every chain of signatures under that zone
+    /// ends in. Good for hours where the answers under it are good for
+    /// minutes (README, "How long each kind is good for"), and wanted
+    /// again by the next name that is new.
+    fn top_of_a_chain(&self) -> bool {
+        matches!(self.kind, 43 | 48) && !self.name.contains('.')
+    }
+}
+
 struct Kept {
     reply: Vec<u8>,
     since: Instant,
@@ -80,6 +91,14 @@ struct Kept {
     /// Nobody is to be asked for this before then: a failure is being
     /// waited out.
     quiet_until: Option<Instant>,
+    /// Which putting this is: no two the same, so that what was made
+    /// of one answer is never written against another that has since
+    /// taken its place.
+    mark: u64,
+    /// What the checker made of these very bytes, and until when that
+    /// stands: never past `until`, and never past the end of a
+    /// signature it rests on (`vouch`).
+    vouched: Option<(Vouched, Instant)>,
 }
 
 /// The waits after a failure: the first, and the longest.
@@ -91,10 +110,32 @@ fn wait_after(failures: u8, nobody: bool) -> Duration {
     Duration::from_secs((first << (failures.saturating_sub(1)).min(10)).min(longest))
 }
 
+/// What a checker of signatures made of an answer that is kept: its
+/// signatures hold all the way up, or it is proved to lie in a zone
+/// that is not signed. (An answer that is wrongly signed, or that
+/// could not be settled, is never written down as anything: it is
+/// judged again each time.)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(not(feature = "validate"), allow(dead_code))]
+pub(crate) enum Vouched {
+    Signed,
+    Unsigned,
+}
+
+/// Which putting-into-memory an answer is (each has a number of its
+/// own), and what was made of it, if that was written down and still
+/// stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Stamp {
+    pub(crate) mark: u64,
+    pub(crate) vouched: Option<Vouched>,
+}
+
 /// What the memory has for a question.
 pub(crate) enum Had {
-    /// Within its time: the answer, and the seconds it has been kept.
-    Fresh(Vec<u8>, u32),
+    /// Within its time: the answer, the seconds it has been kept, and
+    /// its stamp.
+    Fresh(Vec<u8>, u32, Stamp),
     /// Past its time by so many seconds, and not yet by a day.
     /// `asking`: somebody was already asking again when this was looked
     /// up; if not, whoever gets this is the one to ask (`asked` when
@@ -116,6 +157,8 @@ pub(crate) struct Cache {
     pub(crate) crowded_out: u64,
     /// Questions answered with a remembered failure, nobody asked.
     pub(crate) failures_served: u64,
+    /// How many answers were ever put: the next one's mark.
+    puts: u64,
 }
 
 /// The kind a "no such name" is kept under: no kind at all.
@@ -127,7 +170,7 @@ impl Cache {
     #[cfg(test)]
     pub(crate) fn get(&mut self, key: &Key, now: Instant) -> Option<(Vec<u8>, u32)> {
         match self.look(key, now) {
-            Some(Had::Fresh(reply, kept_for)) => Some((reply, kept_for)),
+            Some(Had::Fresh(reply, kept_for, _)) => Some((reply, kept_for)),
             _ => None,
         }
     }
@@ -145,9 +188,15 @@ impl Cache {
     /// What is kept for this question: within its time, or past it.
     pub(crate) fn look(&mut self, key: &Key, now: Instant) -> Option<Had> {
         // Under the question itself, or under the name as one that is
-        // not there.
-        let whole_name = Key { kind: ANY_KIND, ..key.clone() };
-        let key = if self.kept.contains_key(key) { key } else { &whole_name };
+        // not there (a second key, made only when the first finds
+        // nothing: it costs an allocation).
+        let whole_name;
+        let key = if self.kept.contains_key(key) {
+            key
+        } else {
+            whole_name = Key { kind: ANY_KIND, ..key.clone() };
+            &whole_name
+        };
         match self.kept.get_mut(key) {
             Some(k) if k.is_failure && now < k.until => {
                 self.failures_served += 1;
@@ -161,7 +210,8 @@ impl Cache {
             }
             Some(k) if !k.is_failure && now < k.until => {
                 self.served += 1;
-                Some(Had::Fresh(k.reply.clone(), now.duration_since(k.since).as_secs() as u32))
+                let vouched = k.vouched.filter(|(_, until)| now < *until).map(|(how, _)| how);
+                Some(Had::Fresh(k.reply.clone(), now.duration_since(k.since).as_secs() as u32, Stamp { mark: k.mark, vouched }))
             }
             Some(k) if !k.is_failure && now < k.until + Duration::from_secs(PAST_LONGEST) => {
                 let quiet = k.quiet_until.is_some_and(|until| now < until);
@@ -196,20 +246,69 @@ impl Cache {
         self.put_as(key, reply, kind, seconds, now, false);
     }
 
+    /// The answer kept for this question, only if it is within its time
+    /// and a verdict on it is written down and still stands: the bytes,
+    /// the seconds they have been kept, the stamp. Anything else (no
+    /// answer, a failure, one past its time, one nobody has judged or
+    /// whose verdict has run out) is nothing, and nothing is changed
+    /// by the looking: what to do then is for the one who judges.
+    pub(crate) fn vouched_fresh(&mut self, key: &Key, now: Instant) -> Option<(Vec<u8>, u32, Stamp)> {
+        let whole_name;
+        let key = if self.kept.contains_key(key) {
+            key
+        } else {
+            whole_name = Key { kind: ANY_KIND, ..key.clone() };
+            &whole_name
+        };
+        let kept = self.kept.get(key)?;
+        let (how, stands_until) = kept.vouched?;
+        if kept.is_failure || now >= kept.until || now >= stands_until {
+            return None;
+        }
+        self.served += 1;
+        Some((kept.reply.clone(), now.duration_since(kept.since).as_secs() as u32, Stamp { mark: kept.mark, vouched: Some(how) }))
+    }
+
+    /// Write down what the checker of signatures made of the answer
+    /// kept for this question, to stand until `until`. Only if what is
+    /// kept is still the putting that was judged (`mark`): an answer
+    /// that has taken its place since was not judged, and gets nothing
+    /// written against it. Never for longer than the answer itself is
+    /// kept as good; never against a failure. Says whether it was
+    /// written.
+    pub(crate) fn vouch(&mut self, key: &Key, mark: u64, how: Vouched, until: Instant) -> bool {
+        // Under the question itself, or under the name as one that is
+        // not there (`look` finds it the same way).
+        let whole_name = Key { kind: ANY_KIND, ..key.clone() };
+        let key = if self.kept.contains_key(key) { key } else { &whole_name };
+        match self.kept.get_mut(key) {
+            Some(kept) if !kept.is_failure && kept.mark == mark => {
+                // (The lesser of the two is belt and braces: an answer
+                // past its own time is not given with a stamp at all.)
+                kept.vouched = Some((how, until.min(kept.until)));
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// The same. `through_an_alias`: the answer is "no such name" with
     /// records in it: the name asked for is an alias, and it is what
     /// the alias points to that is not there (RFC 6604, 3). The name
     /// asked for does exist, so the answer is kept for the question
     /// that was asked and not for the name whatever is asked of it.
-    pub(crate) fn put_as(&mut self, key: Key, reply: &[u8], kind: Kind, seconds: Option<u32>, now: Instant, through_an_alias: bool) {
+    ///
+    /// Gives back the mark of this putting, or nothing if the answer
+    /// was not kept.
+    pub(crate) fn put_as(&mut self, key: Key, reply: &[u8], kind: Kind, seconds: Option<u32>, now: Instant, through_an_alias: bool) -> Option<u64> {
         let most = match kind {
             Kind::Found => LONGEST,
             Kind::Nothing | Kind::NoName => LONGEST_NO,
-            Kind::Failed => return,
+            Kind::Failed => return None,
         };
         let seconds = match seconds {
             Some(s) if s > 0 => s.min(most),
-            _ => return,
+            _ => return None,
         };
         let key = if kind == Kind::NoName && !through_an_alias { Key { kind: ANY_KIND, ..key } } else { key };
         if self.kept.len() >= MOST && !self.kept.contains_key(&key) {
@@ -217,13 +316,21 @@ impl Cache {
             // would have gone soonest.
             self.kept.retain(|_, k| now < k.until);
             if self.kept.len() >= MOST {
-                if let Some(soonest) = self.kept.iter().min_by_key(|(_, k)| k.until).map(|(key, _)| key.clone()) {
+                // Not the top of a chain, while there is anything
+                // else to put out. (Going by what is out of date
+                // soonest keeps it in any case, as it is good for
+                // the longest; said here so that it stays true under
+                // whatever rule comes after this one.)
+                let goes = |top: bool| self.kept.iter().filter(|(key, _)| key.top_of_a_chain() == top).min_by_key(|(_, k)| k.until).map(|(key, _)| key.clone());
+                if let Some(soonest) = goes(false).or_else(|| goes(true)) {
                     self.kept.remove(&soonest);
                     self.crowded_out += 1;
                 }
             }
         }
-        self.kept.insert(key, Kept { reply: reply.to_vec(), since: now, until: now + Duration::from_secs(seconds as u64), asking: false, failures: 0, is_failure: false, quiet_until: None });
+        self.puts += 1;
+        self.kept.insert(key, Kept { reply: reply.to_vec(), since: now, until: now + Duration::from_secs(seconds as u64), asking: false, failures: 0, is_failure: false, quiet_until: None, mark: self.puts, vouched: None });
+        Some(self.puts)
     }
 
     /// Asking for this failed: `reply` is what the asker was told.
@@ -253,7 +360,8 @@ impl Cache {
                 return;
             }
         }
-        self.kept.insert(key, Kept { reply: reply.to_vec(), since: now, until: now + wait_after(failures, nobody), asking: false, failures, is_failure: true, quiet_until: None });
+        self.puts += 1;
+        self.kept.insert(key, Kept { reply: reply.to_vec(), since: now, until: now + wait_after(failures, nobody), asking: false, failures, is_failure: true, quiet_until: None, mark: self.puts, vouched: None });
     }
 
     /// Forget every failure, and every wait: the connection has changed,
@@ -297,6 +405,56 @@ impl Cache {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What a checker made of an answer is written against that
+    /// putting of it and no other: not against the answer that has
+    /// taken its place, not against a failure, not for longer than
+    /// the answer is kept as good, and not at all once it is past its
+    /// time.
+    #[test]
+    fn a_verdict_is_written_against_the_answer_that_was_judged_and_no_other() {
+        let t = Instant::now();
+        let later = |seconds: u64| t + Duration::from_secs(seconds);
+        let vouched = |c: &mut Cache, now: Instant| match c.look(&key("a"), now) {
+            Some(Had::Fresh(_, _, stamp)) => Some(stamp),
+            _ => None,
+        };
+        let mut c = Cache::default();
+        let first = c.put_as(key("a"), b"the first answer", Kind::Found, Some(60), t, false).expect("kept");
+        assert_eq!(vouched(&mut c, t), Some(Stamp { mark: first, vouched: None }));
+
+        // Another answer takes its place before the verdict on the
+        // first comes back: the verdict is not written.
+        let second = c.put_as(key("a"), b"another answer", Kind::Found, Some(60), t, false).expect("kept");
+        assert_ne!(first, second);
+        assert!(!c.vouch(&key("a"), first, Vouched::Signed, later(30)));
+        assert_eq!(vouched(&mut c, t), Some(Stamp { mark: second, vouched: None }));
+
+        // Against the one that was judged: written, and it stands
+        // until the time given and not a second longer.
+        assert!(c.vouch(&key("a"), second, Vouched::Signed, later(30)));
+        assert_eq!(vouched(&mut c, later(29)), Some(Stamp { mark: second, vouched: Some(Vouched::Signed) }));
+        assert_eq!(vouched(&mut c, later(30)), Some(Stamp { mark: second, vouched: None }));
+
+        // Never for longer than the answer itself is kept as good.
+        assert!(c.vouch(&key("a"), second, Vouched::Unsigned, later(3600)));
+        assert_eq!(vouched(&mut c, later(59)), Some(Stamp { mark: second, vouched: Some(Vouched::Unsigned) }));
+        assert_eq!(vouched(&mut c, later(60)), None, "past its time it is not given as fresh at all");
+
+        // Nothing is kept under this name, or a failure is: nothing written.
+        assert!(!c.vouch(&key("nobody"), 1, Vouched::Signed, later(30)));
+        c.fail(key("f"), b"could not say", false, t);
+        for mark in 0..8 {
+            assert!(!c.vouch(&key("f"), mark, Vouched::Signed, later(30)));
+        }
+
+        // A name that is not there is kept for the name whatever is
+        // asked of it, and its verdict with it.
+        let gone = c.put_as(key("gone"), b"no such name", Kind::NoName, Some(60), t, false).expect("kept");
+        assert!(c.vouch(&key("gone"), gone, Vouched::Signed, later(30)));
+        let other_kind = Key { kind: 28, ..key("gone") };
+        assert!(matches!(c.look(&other_kind, later(1)), Some(Had::Fresh(_, _, Stamp { vouched: Some(Vouched::Signed), .. }))));
+    }
 
     fn key(name: &str) -> Key {
         Key { name: name.into(), kind: 1, class: 1, signatures: false, unchecked: false }
@@ -370,6 +528,32 @@ mod tests {
         for name in ["failed", "zero", "unsaid"] {
             assert!(c.look(&key(name), t).is_none(), "{name}");
         }
+    }
+
+    /// When room must be made, the top of every chain (the root's
+    /// keys, a top zone's keys and the root's word for them) stays,
+    /// even when it is what would be out of date soonest; a zone's keys
+    /// lower down are put out like anything else.
+    #[test]
+    fn the_top_of_every_chain_is_the_last_to_be_put_out() {
+        let (mut c, t) = (Cache::default(), Instant::now());
+        let of_a_zone = |name: &str, kind: u16| Key { kind, signatures: true, unchecked: true, ..key(name) };
+        let tops = [of_a_zone("", 48), of_a_zone("com", 48), of_a_zone("com", 43)];
+        // Good for the shortest time of anything here.
+        for top in &tops {
+            c.put(top.clone(), b"keys", Kind::Found, Some(30), t);
+        }
+        c.put(of_a_zone("example.com", 48), b"keys lower down", Kind::Found, Some(31), t);
+        for i in 0..MOST {
+            c.put(key(&format!("name{i}.example")), b"an address", Kind::Found, Some(60 + (i % 100) as u32), t);
+        }
+        // Four more were put than there is room for: four went, and
+        // none of them a top.
+        assert_eq!((c.len(), c.crowded_out), (MOST, 4));
+        for top in &tops {
+            assert!(c.get(top, t).is_some(), "{top:?}");
+        }
+        assert!(c.get(&of_a_zone("example.com", 48), t).is_none(), "a zone's keys lower down go like anything else");
     }
 
     #[test]

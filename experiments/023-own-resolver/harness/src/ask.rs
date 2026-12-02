@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{bail, Result};
 
-use crate::cache::{Cache, Had, Key};
+use crate::cache::{Cache, Had, Key, Stamp, Vouched};
 use crate::hist::Hist;
 use crate::http;
 use crate::wire::{self, Answer, Kind, Question};
@@ -144,6 +144,11 @@ pub(crate) struct Outcome {
     /// padding): what anybody else waiting for the same question makes
     /// an answer of their own from. `None`: nobody answered.
     pub(crate) raw: Option<Vec<u8>>,
+    /// If this answer is one kept in memory, within its time: which
+    /// putting it is, and what the checker of signatures made of it if
+    /// that was written down and still stands (cache.rs, `Stamp`).
+    /// Nothing for an answer that is not kept, or is past its time.
+    pub(crate) stamp: Option<Stamp>,
 }
 
 /// An asking under way, and those waiting for it.
@@ -177,6 +182,10 @@ impl Drop for Flying<'_> {
 
 #[derive(Default)]
 pub(crate) struct Counts {
+    /// Answers whose signatures were checked afresh, and answers given
+    /// on a verdict kept from an earlier check (validate.rs, `judged`).
+    pub(crate) judged: u64,
+    pub(crate) judged_before: u64,
     pub(crate) questions: u64,
     pub(crate) how: [u64; WAYS],
     /// Askings begun behind an answer given past its time.
@@ -285,7 +294,7 @@ impl Core {
             c.questions += 1;
             c.how[How::Here as usize] += 1;
             let (reply, kind) = wire::here(asked, q);
-            return Outcome { how: How::Here, reply, kind, said: Vec::new(), ns: started.elapsed().as_nanos() as u64, raw: None };
+            return Outcome { how: How::Here, reply, kind, said: Vec::new(), ns: started.elapsed().as_nanos() as u64, raw: None, stamp: None };
         }
         if q.name.split('.').any(|label| label.starts_with("xn--")) {
             self.counts.lock().unwrap().international += 1;
@@ -297,9 +306,11 @@ impl Core {
         if ordinary {
             let had = self.cache.lock().unwrap().look(&key, now);
             match had {
-                Some(Had::Fresh(reply, kept_for)) => {
+                Some(Had::Fresh(reply, kept_for, stamp)) => {
                     if let Some(read) = wire::answer(&reply) {
-                        return self.from_memory(How::Memory, wire::incoming(&reply, &read, asked, q, kept_for), read.kind, started);
+                        let mut outcome = self.from_memory(How::Memory, wire::incoming(&reply, &read, asked, q, kept_for), read.kind, started);
+                        outcome.stamp = Some(stamp);
+                        return outcome;
                     }
                 }
                 // Asking for it failed lately: what was said then,
@@ -394,11 +405,72 @@ impl Core {
         c.questions += 1;
         c.how[how as usize] += 1;
         c.took[how as usize].note(ns);
-        Outcome { how, reply, kind, said: Vec::new(), ns, raw: landed.raw }
+        Outcome { how, reply, kind, said: Vec::new(), ns, raw: landed.raw, stamp: None }
     }
 
     fn now(&self) -> Instant {
         Instant::now() + *self.ahead.lock().unwrap()
+    }
+
+    /// Write down what the checker of signatures made of the answer
+    /// kept for this question, to stand for so long from now and no
+    /// longer (cache.rs, `vouch`: only against the putting that was
+    /// judged, and never for longer than the answer is kept as good).
+    #[cfg_attr(not(feature = "validate"), allow(dead_code))]
+    pub(crate) fn vouch(&self, q: &Question, mark: u64, how: Vouched, good_for: Duration) -> bool {
+        let key = Key { name: q.name.clone(), kind: q.kind, class: q.class, signatures: q.wants_signatures, unchecked: q.unchecked };
+        self.cache.lock().unwrap().vouch(&key, mark, how, self.now() + good_for)
+    }
+
+    /// An answer to this very question that was judged before, made
+    /// ready then for an asker who wants no signatures, and whose
+    /// verdict still stands (`keep_judged`): the answer for this asker,
+    /// and whether its signatures held (if not, it was proved to be
+    /// unsigned). Nothing, if there is no such answer in memory within
+    /// its time with a verdict standing; the caller then has it judged.
+    ///
+    /// An answer under the same question that nobody judged (one put
+    /// there by asking without checking) carries no verdict, and is
+    /// never given by this.
+    pub(crate) fn judged_before(&self, asked: &[u8], q: &Question) -> Option<(Outcome, bool)> {
+        let started = Instant::now();
+        if q.wants_signatures || q.unchecked || q.verbatim || q.class != 1 {
+            return None;
+        }
+        let key = Key { name: q.name.clone(), kind: q.kind, class: q.class, signatures: false, unchecked: false };
+        let (reply, kept_for, stamp) = self.cache.lock().unwrap().vouched_fresh(&key, self.now())?;
+        let how = stamp.vouched?;
+        let read = wire::answer(&reply)?;
+        let mut outcome = self.from_memory(How::Memory, wire::incoming(&reply, &read, asked, q, kept_for), read.kind, started);
+        outcome.stamp = Some(stamp);
+        self.counts.lock().unwrap().judged_before += 1;
+        Some((outcome, how == Vouched::Signed))
+    }
+
+    /// Keep a judged answer as it is given to an asker who wants no
+    /// signatures (`ready`: the judged records less those that are only
+    /// for checking), under that asker's question, with the verdict,
+    /// which stands for `good_for` and no longer. So that the next such
+    /// asker is given it without the signatures being taken out again
+    /// (36 allocations each time, measured 2026-12-02).
+    #[cfg_attr(not(feature = "validate"), allow(dead_code))]
+    pub(crate) fn keep_judged(&self, q: &Question, ready: &[u8], how: Vouched, good_for: Duration) {
+        if q.wants_signatures || q.unchecked || q.verbatim || q.class != 1 {
+            return;
+        }
+        let Some(read) = wire::answer(ready) else { return };
+        let key = Key { name: q.name.clone(), kind: q.kind, class: q.class, signatures: false, unchecked: false };
+        let now = self.now();
+        let mut cache = self.cache.lock().unwrap();
+        if let Some(mark) = cache.put_as(key.clone(), ready, read.kind, read.keep, now, read.through_an_alias) {
+            cache.vouch(&key, mark, how, now + good_for);
+        }
+    }
+
+    /// The clock moved on, for a test that cannot wait.
+    #[cfg(all(test, feature = "validate"))]
+    pub(crate) fn forward(&self, by: Duration) {
+        *self.ahead.lock().unwrap() += by;
     }
 
     /// What the memory weighs (cache.rs, `weight`).
@@ -420,7 +492,7 @@ impl Core {
         c.questions += 1;
         c.how[how as usize] += 1;
         c.took[how as usize].note(ns);
-        Outcome { how, reply, kind, said: Vec::new(), ns, raw: None }
+        Outcome { how, reply, kind, said: Vec::new(), ns, raw: None, stamp: None }
     }
 
     /// Put the question to every resolver at once and decide. What is
@@ -486,6 +558,7 @@ impl Core {
         };
         let ns = started.elapsed().as_nanos() as u64;
         let raw = chosen.map(|i| said[i].reply.clone());
+        let mut put_as = None;
         let (reply, kind) = match chosen {
             Some(i) => {
                 let s = &said[i];
@@ -495,7 +568,7 @@ impl Core {
                     // again without asking, for a while.
                     self.cache.lock().unwrap().fail(key, &s.reply, false, now);
                 } else if ordinary && how == How::Agreed {
-                    self.cache.lock().unwrap().put_as(key, &s.reply, s.read.kind, s.read.keep, now, s.read.through_an_alias);
+                    put_as = self.cache.lock().unwrap().put_as(key, &s.reply, s.read.kind, s.read.keep, now, s.read.through_an_alias);
                 }
                 (wire::incoming(&s.reply, &s.read, asked, q, 0), s.read.kind)
             }
@@ -543,7 +616,7 @@ impl Core {
             c.each[who].unusable += 1;
         }
         drop(c);
-        Outcome { how, reply, kind, said, ns, raw }
+        Outcome { how, reply, kind, said, ns, raw, stamp: put_as.map(|mark| Stamp { mark, vouched: None }) }
     }
 }
 

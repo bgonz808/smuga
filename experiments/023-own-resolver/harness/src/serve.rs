@@ -126,16 +126,28 @@ pub(crate) fn answered(core: &Arc<Core>, check: bool, asked: &[u8], q: &Question
         // Nothing that could come back can be checked as the answer to
         // this (wire.rs, `not_a_record`): said so here, and not asked.
         let reply = wire::not_supported(asked, q);
-        let outcome = Outcome { how: crate::ask::How::Here, reply: reply.clone(), kind: wire::Kind::Failed, said: Vec::new(), ns: 0, raw: None };
+        let outcome = Outcome { how: crate::ask::How::Here, reply: reply.clone(), kind: wire::Kind::Failed, said: Vec::new(), ns: 0, raw: None, stamp: None };
         return (outcome, reply, " not a kind of record: nothing to check, so not asked".into(), false);
     }
-    let judged =if to_check { crate::judged(core, asked, q) } else { None };
-    let (outcome, mut reply, note, refused, holds) = match judged {
-        Some(j) => (j.outcome, j.reply, format!(" checked here: {}", j.words), j.refused, j.holds),
-        None => {
-            let outcome = core.resolve(asked, q);
+    // Judged before, and kept ready for an asker like this one, with
+    // a verdict that still stands: given as it is (ask.rs,
+    // `judged_before`). Anything else is judged now.
+    let before = if to_check { core.judged_before(asked, q) } else { None };
+    let (outcome, mut reply, note, refused, holds) = match before {
+        Some((outcome, holds)) => {
             let reply = outcome.reply.clone();
-            (outcome, reply, String::new(), false, false)
+            (outcome, reply, String::from(" checked here: as judged when this answer was put in memory"), false, holds)
+        }
+        None => {
+            let judged = if to_check { crate::judged(core, asked, q) } else { None };
+            match judged {
+                Some(j) => (j.outcome, j.reply, format!(" checked here: {}", j.words), j.refused, j.holds),
+                None => {
+                    let outcome = core.resolve(asked, q);
+                    let reply = outcome.reply.clone();
+                    (outcome, reply, String::new(), false, false)
+                }
+            }
         }
     };
     if !q.verbatim && reply.len() >= 12 {

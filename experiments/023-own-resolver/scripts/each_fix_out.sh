@@ -116,6 +116,12 @@ out wire.rs 's/    if under("resolver.arpa") || under("localhost") {/    if fals
 out serve.rs 's/    if to_check \&\& wire::not_a_record(q.kind) {/    if false \&\& to_check \&\& wire::not_a_record(q.kind) {/' what_is_no_kind_of_record "a question for no kind of record is declined here, not asked and not called wrongly signed"
 out validate.rs 's/^    if wire::kept_here(name, wire::A) {$/    if false \&\& wire::kept_here(name, wire::A) {/' the_chain_is "asking ahead for a name's chain of keys never asks about a name that stays here"
 out serve.rs 's/        if waiting.jobs.len() > waiting.idle \&\& waiting.threads < self.most {/        if waiting.threads == 0 {/' threads_are_kept "questions that come together each get a thread at once, and none waits behind a slow one"
+out validate.rs 's/    let seconds = by_the_validator.min(by_the_signatures).saturating_sub(1);/    let seconds = u32::MAX;/' a_verdict_is_kept "a kept verdict stands no longer than the signatures in the answer hold"
+out cache.rs 's/            Some(kept) if !kept.is_failure \&\& kept.mark == mark => {/            Some(kept) if !kept.is_failure => {/' a_verdict_is_written "a verdict is written only against the answer that was judged"
+out cache.rs 's/                let vouched = k.vouched.filter(|(_, until)| now < \*until).map(|(how, _)| how);/                let vouched = k.vouched.map(|(how, _)| how);/' a_verdict_is "a kept verdict is not given once its time has run out"
+out cache.rs 's/        if kept.is_failure || now >= kept.until || now >= stands_until {/        if kept.is_failure || now >= kept.until {/' a_verdict_is_kept "the answer kept ready for askers is not given once its verdict has run out"
+out ask.rs 's/            cache.vouch(\&key, mark, how, now + good_for);/            cache.vouch(\&key, mark, how, now + Duration::from_secs(86_400));/' a_verdict_is_kept "the answer kept ready carries its verdict for no longer than the verdict was given"
+out cache.rs 's/filter(|(key, _)| key.top_of_a_chain() == top)/filter(|_| !top)/' the_top_of_every_chain "the top of every chain is the last thing put out to make room"
 
 echo "caught: $caught; not caught or not made: $missed"
 [ "$missed" -eq 0 ]

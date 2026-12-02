@@ -44,6 +44,38 @@ fn u32_at(m: &[u8], at: usize) -> Option<u32> {
     Some(u32::from_be_bytes([*m.get(at)?, *m.get(at + 1)?, *m.get(at + 2)?, *m.get(at + 3)?]))
 }
 
+/// The soonest end of any signature in a message (the "expiration"
+/// of its RRSIG records: RFC 4034, 3.1.5), in seconds since 1970, or
+/// nothing if it holds no signature or cannot be read to its end. For
+/// keeping a verdict no longer than the signatures it rests on hold
+/// (validate.rs); the checking itself is the validator's.
+#[cfg_attr(not(feature = "validate"), allow(dead_code))]
+pub(crate) fn soonest_signature_end(m: &[u8]) -> Option<u32> {
+    const RRSIG: u16 = 46;
+    let mut at = 12;
+    for _ in 0..u16_at(m, 4)? {
+        at = skip_name(m, at)? + 4;
+    }
+    let records = u16_at(m, 6)? as usize + u16_at(m, 8)? as usize + u16_at(m, 10)? as usize;
+    let mut soonest = None;
+    for _ in 0..records {
+        at = skip_name(m, at)?;
+        let (kind, length) = (u16_at(m, at)?, u16_at(m, at + 8)? as usize);
+        let data = at + 10;
+        if data + length > m.len() {
+            return None;
+        }
+        if kind == RRSIG {
+            // Covered kind (2), algorithm (1), labels (1), original
+            // TTL (4), then the end and the beginning (4 each).
+            let end = if length >= 12 { u32_at(m, data + 8)? } else { return None };
+            soonest = Some(soonest.map_or(end, |so_far: u32| so_far.min(end)));
+        }
+        at = data + length;
+    }
+    soonest
+}
+
 /// Past a name, compressed or not. Not followed: only stepped over.
 fn skip_name(m: &[u8], mut at: usize) -> Option<usize> {
     loop {
@@ -1021,6 +1053,7 @@ mod tests {
                     assert!(answers(&made, &made_read, &m, &q2));
                     let _ = reasons(&made);
                 }
+                let _ = soonest_signature_end(&m);
                 read += 1;
             }
             if let Some(a) = answer(&m) {
