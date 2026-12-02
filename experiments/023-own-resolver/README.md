@@ -896,3 +896,46 @@ the root's key cannot be learnt anew, twice over), 1 done otherwise on
 purpose (`alt`), 8 not examined, 22 not used. In the morning: 26, 17,
 6, none, 24, 18.
 
+## 2026-12-01, evening: the wire watched from outside
+
+The tests watch what reaches a resolver from inside the program. In
+the clean virtual machine the wire itself was recorded
+(`scripts/vm-leak-lab.ps1`: Windows' own packet monitor on the guest's
+adapter; `scripts/wire_check.py` reads the recording), while Windows'
+DNS Client, pointed at `resolvelab serve` on 127.0.0.1 with checking
+on and Windows' cryptography underneath, was asked for fifteen names
+that must stay on the computer, each carrying a word found nowhere
+else, and then for public names. 972 packets.
+
+| Part of the run | The word readable on the wire | Plain DNS (port 53) | To the resolvers |
+|---|---|---|---|
+| Local names, asked of DNS alone | In no packet | None | HTTPS only (for names Windows itself was asking: its update and telemetry services, seventeen of them in the resolver's list) |
+| The same names "the ordinary way" | **Yes: by mDNS, LLMNR and NetBIOS** | None | Two packets |
+| Public names | In no packet | None | HTTPS only |
+
+**Our part holds.** All 28 questions carrying the word that reached
+the resolver were answered here; none went up; no packet anywhere in
+the recording was plain DNS.
+
+**Windows' own part does not, and that is outside this program.**
+Asked for a name the ordinary way, Windows first asks DNS (us: "no
+such name") and then calls out on the local network by its three
+other ways of finding a name. `zzleak7q-printer` went out by LLMNR and
+(cut to fifteen letters) by NetBIOS; `zzleak7q.local` and
+`zzleak7q-printer.local` by mDNS. Anybody on the same network hears
+those. Names of more than one part other than `.local` did not go out.
+This is how Windows behaves with any resolver; what the product should
+do about it while a tunnel is up (the kill switch may already stop
+it, which has not been looked at) is a decision, not a bug here.
+
+Seen on the way:
+
+- `org` asked for its keys (DNSKEY) by Windows was answered "no such
+  name" here: the cost, named this morning, of keeping names of one
+  part from leaving when anybody but our own validator asks.
+- `localhost` got the loopback address and `resolver.arpa` "nothing of
+  that kind", as their RFCs word it; the name signed wrongly on
+  purpose got "server failure"; a long answer came by TCP.
+- Windows' `Resolve-DnsName` cannot ask for kinds 64 and 65 at all, so
+  those two were not asked.
+
