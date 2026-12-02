@@ -263,6 +263,14 @@ fn power_watch(seconds: &str) -> Result<()> {
 
 fn serve(at: &str, seconds: &str, resolvers: &str, check: bool) -> Result<()> {
     let core = Core::new(resolvers)?;
+    // Which names may be given an address of this computer or its
+    // network: RESOLVELAB_PRIVATE_NAMES, with commas between; "*" for
+    // any name (the guard off). Unless said, none.
+    match std::env::var("RESOLVELAB_PRIVATE_NAMES").ok().as_deref() {
+        Some("*") => core.allow_private(None),
+        Some(names) => core.allow_private(Some(names.split(',').map(str::to_string).filter(|n| !n.is_empty()).collect())),
+        None => {}
+    }
     if check && !cfg!(feature = "validate") {
         bail!("this program was built without the validator (feature `validate`)");
     }
@@ -312,6 +320,7 @@ fn serve(at: &str, seconds: &str, resolvers: &str, check: bool) -> Result<()> {
     println!("  found by two or more, with other addresses: {}", c.other_addresses);
     println!("  answers with a private address for a public name: {}; questions for names in international form (xn--): {}", c.private_answers, c.international);
     println!("  refused here as wrongly signed: {}", of(&tally.wrongly_signed));
+    println!("  refused for giving a public name an address of this computer or its network: {}", c.rebinding_refused);
     println!("  signatures checked afresh: {}; answers given on a verdict kept from an earlier check: {}; taken from another resolver when the first failed its check: {}", c.judged, c.judged_before, c.second_opinions);
     println!("  threads started for the questions that came by UDP: {}", of(&tally.threads_started));
     println!("  from the first answer to the decision, when two agreed: {}", middle(&c.waited));

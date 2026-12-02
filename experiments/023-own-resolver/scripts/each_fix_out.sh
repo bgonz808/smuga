@@ -40,6 +40,12 @@ echo "as it stands:"
 echo "$standing"
 out() {
     local file="harness/src/$1" change="$2" test="$3" what="$4" result
+    # EACH_FIX_ONLY: a pattern (grep -E) on the words of each entry; only
+    # those that match are tried. For a quick look at new entries; the
+    # whole run, with nothing set, is the one that counts.
+    if [ -n "${EACH_FIX_ONLY:-}" ] && ! printf '%s' "$what" | grep -qE "$EACH_FIX_ONLY"; then
+        return
+    fi
     held="$file"
     cp "$file" "$keep"
     sed -i "$change" "$file"
@@ -127,6 +133,11 @@ out ask.rs 's/            self.askers.give(move || {/            std::thread::sp
 out cache.rs 's/            while others(self).iter().map(|(_, bytes, _)| bytes).sum::<usize>() + reply.len() > LONG_BYTES {/            while false {/' it_never_holds_more_bytes "long answers share a small room, and the soonest out of date goes for the newest"
 out threads.rs 's/        if waiting.jobs.len() >= most_waiting {/        if false {/' the_line_of_things "the line of things waiting has an end for what may be left undone"
 out threads.rs 's/            waiting.may_go = (idle - letting_go.kept).div_ceil(2);/            waiting.may_go = idle - letting_go.kept;/' after_a_burst "after a burst the threads go by halves, not all at once"
+out serve.rs 's/    if !wire::kept_here(\&q.name, wire::A) \&\& !core.may_be_private(\&q.name) {/    if false {/' an_address_of_this_computer "no address of this computer or its network for a public name"
+out wire.rs 's/ || o\[0\] == 10 || o\[0\] == 127 / || o[0] == 127 /' an_address_of_this_computer "a private network's addresses (10.0.0.0/8) are not public"
+out wire.rs 's/            SVCB | HTTPS => hints(data)?,/            SVCB | HTTPS => Vec::new(),/' an_address_of_this_computer "an address given as a hint in an HTTPS record counts"
+out wire.rs 's/ || a.to_ipv4_mapped().is_some_and(|v4| not_public(\&IpAddr::V4(v4)))$//' an_address_of_this_computer "a private IPv4 address written as IPv6 counts"
+out wire.rs 's/^            _ if class != 1 => Vec::new(),$//' an_address_that_is_not_public "only records of the internet's class hold internet addresses"
 out ../../rules.toml 's/^    if matches!(query.query_type(), RecordType::CNAME | RecordType::DS) {$/    if true {/' recorded_chains_check "a denial reached through an alias is checked for the alias's last name (hickory-net, rules.toml)"
 out ../../rules.toml 's/^        (Some(_), Some((_, next_closer_nsec3)), Some(_)) if next_closer_nsec3.nsec3_data.opt_out() => cx.proof($/        (Some(_), Some((_, next_closer_nsec3)), Some(_)) if false => cx.proof(/' recorded_chains_check "a name not there, proved with an opt-out record, is not called checked (RFC 5155, 9.2; rules.toml)"
 out ../../rules.toml 's/^                if through_an_alias.is_none()$/                if true/' an_alias_is_no_proof "an alias is no proof about its target: a denial through it needs a proof (hickory #4232; rules.toml)"

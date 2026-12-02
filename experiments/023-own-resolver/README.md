@@ -2141,3 +2141,52 @@ run). It walks the whole memory, under its lock:
 At 4,096 it follows a trip to the resolvers of tens of milliseconds and
 is fine. Room for many more needs a queue by time and a running count
 of bytes first.
+
+### No address of this computer or its network for a public name
+
+Approved by the owner, 2026-12-02 ("in this order: yes approved"), on
+by default. A page from anywhere can have its own name answered with
+127.0.0.1 or 192.168.1.1; the browser then talks to this computer's
+services, or the router, as if they were the page's site ("DNS
+rebinding"). The kill switch keeps the local network out of reach
+while connected, but not this computer, and not a tailnet.
+
+- **Refused:** an answer for a name of the public DNS that holds an
+  address of 0.0.0.0/8, 10/8, 100.64/10 (a carrier's network, and a
+  tailnet's), 127/8, 169.254/16, 172.16/12 or 192.168/16; ::, ::1,
+  fc00::/7 or fe80::/10; or any of the first lot written as IPv6
+  (::ffff:a.b.c.d). Looked for in address records of the internet's
+  class in every section, and in the address hints of SVCB and HTTPS
+  records (keys 4 and 6, RFC 9460, 7.3). The whole answer is refused,
+  as "the server failed", with the reason "Blocked" (RFC 8914, 4.16,
+  the nearest of its codes) to an asker that sent EDNS. It is not cut
+  down to what is public: one name with a public and a private address
+  is the trick itself.
+- **Failing closed:** a service record of the internet's class that
+  cannot be read is refused too. Nobody can say it holds no such hint,
+  and a client that reads it more loosely than RFC 9460 allows (a
+  target written with a pointer) might find one. This is the one
+  exception to passing any kind through untouched, written into the
+  RFC 5625 test.
+- **Not refused:** names answered here (`localhost` and the like); names
+  the owner allows, and the names under them
+  (`RESOLVELAB_PRIVATE_NAMES`, commas between; `*` turns the guard
+  off). Some services hand out such names on purpose (a media server's
+  names for the addresses of a home network, for example): those are
+  for the owner to allow, by name. The memory keeps what came; only the
+  asker's copy is refused.
+- The count of answers with such an address, made where the resolvers'
+  answers are read, now uses the guard's own idea of "not public" (it
+  had its own, narrower: no 0.0.0.0/8 past 0.0.0.0, no 100.64/10, no
+  IPv6 forms), so the two cannot disagree.
+
+Tests `an_address_of_this_computer_or_its_network_is_never_given_for_a_public_name`
+(through the listener: a router's address, this computer's, 0.0.0.0, a
+tailnet's, one beside a public one, a ULA, a mapped IPv4, a hint, an
+unreadable service record; then what is public, an allowed name and
+one under it, `localhost`, and the guard off) and
+`an_address_that_is_not_public_is_found_where_it_can_be_used` (the
+ranges' edges, other classes, a target written with a pointer). Five
+entries in `each_fix_out.sh`, each caught (66 in all;
+`EACH_FIX_ONLY=<pattern>` now runs only the entries whose words
+match). A live run with checking on, the probe's names: none refused.

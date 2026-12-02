@@ -261,6 +261,9 @@ pub(crate) struct Counts {
     /// Answers judged good from another resolver after the one first
     /// taken failed its check (validate.rs, `judged`).
     pub(crate) second_opinions: u64,
+    /// Answers refused to an asker because they gave a public name an
+    /// address of this computer or its network (serve.rs, `answered`).
+    pub(crate) rebinding_refused: u64,
     /// Answers whose signatures were checked afresh, and answers given
     /// on a verdict kept from an earlier check (validate.rs, `judged`).
     pub(crate) judged: u64,
@@ -331,6 +334,10 @@ pub(crate) struct Core {
     /// switches it on when it checks.
     #[cfg_attr(not(feature = "validate"), allow(dead_code))]
     pub(crate) chain_at_once: std::sync::atomic::AtomicBool,
+    /// Names that may be given an address of this computer or its
+    /// network (and all names under them). `None`: any name may; no
+    /// answer is refused for that (serve.rs, `answered`).
+    private_allowed: Mutex<Option<Vec<String>>>,
     /// The threads that ask resolvers: each asking of one resolver is
     /// one thing for one of them to do, and waits on nothing but the
     /// resolver. So many and no more (`ASKING_A_RESOLVER` for each
@@ -376,7 +383,7 @@ impl Core {
     /// The same, with so many threads for asking and for asking ahead.
     pub(crate) fn of_sized(asked: Vec<(&'static str, Asker)>, asking: usize, fetching: usize) -> Arc<Self> {
         let counts = Counts { each: asked.iter().map(|_| Default::default()).collect(), ..Default::default() };
-        Arc::new(Self { askers: Threads::elastic(asking, idle_time(), asked.len(), KEPT_QUIET), fetchers: Threads::elastic(fetching, idle_time(), 1, KEPT_QUIET), asked, cache: Mutex::new(Cache::default()), counts: Mutex::new(counts), ahead: Mutex::new(Duration::ZERO), kept: Default::default(), validators_made: Default::default(), flights: Default::default(), chain_at_once: Default::default() })
+        Arc::new(Self { private_allowed: Mutex::new(Some(Vec::new())), askers: Threads::elastic(asking, idle_time(), asked.len(), KEPT_QUIET), fetchers: Threads::elastic(fetching, idle_time(), 1, KEPT_QUIET), asked, cache: Mutex::new(Cache::default()), counts: Mutex::new(counts), ahead: Mutex::new(Duration::ZERO), kept: Default::default(), validators_made: Default::default(), flights: Default::default(), chain_at_once: Default::default() })
     }
 
     pub(crate) fn words(&self) -> Vec<&'static str> {
@@ -653,6 +660,21 @@ impl Core {
         self.cache.lock().unwrap().in_blocks()
     }
 
+    /// Which names may be given an address of this computer or its
+    /// network: `None`, any name; otherwise these and the names under
+    /// them. Unless said, none.
+    pub(crate) fn allow_private(&self, names: Option<Vec<String>>) {
+        *self.private_allowed.lock().unwrap() = names.map(|names| names.into_iter().map(|n| n.trim_end_matches('.').to_ascii_lowercase()).collect());
+    }
+
+    /// Whether an answer for this name may carry such an address.
+    pub(crate) fn may_be_private(&self, name: &str) -> bool {
+        match &*self.private_allowed.lock().unwrap() {
+            None => true,
+            Some(allowed) => allowed.iter().any(|zone| name == zone || name.ends_with(&format!(".{zone}"))),
+        }
+    }
+
     /// What the memory weighs (cache.rs, `weight`).
     pub(crate) fn weight(&self) -> (usize, usize, usize, usize) {
         self.cache.lock().unwrap().weight()
@@ -777,11 +799,9 @@ impl Core {
                 c.other_addresses += 1;
             }
         }
-        let not_public = |a: &std::net::IpAddr| match a {
-            std::net::IpAddr::V4(a) => a.is_private() || a.is_loopback() || a.is_link_local() || a.is_unspecified(),
-            std::net::IpAddr::V6(a) => a.is_loopback() || a.is_unspecified() || (a.segments()[0] & 0xFE00) == 0xFC00 || (a.segments()[0] & 0xFFC0) == 0xFE80,
-        };
-        if said.iter().any(|s| s.read.addresses.iter().any(not_public)) {
+        // The listener's guard's own idea of it (wire.rs, `not_public`),
+        // so that the count and what is refused never disagree.
+        if said.iter().any(|s| s.read.addresses.iter().any(wire::not_public)) {
             c.private_answers += 1;
         }
         for s in &said {

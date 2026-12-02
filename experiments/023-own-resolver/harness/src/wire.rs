@@ -32,6 +32,14 @@ pub(crate) const STALE_NO_NAME: u16 = 19;
 pub(crate) const NOBODY_ANSWERED: u16 = 23;
 /// "The requested operation or query is not supported" (RFC 8914, 4.22).
 pub(crate) const NOT_SUPPORTED: u16 = 21;
+/// "Blocked" (RFC 8914, 4.16): "The server is unable to respond to the
+/// request because the domain is on a blocklist due to an internal
+/// security policy imposed by the operator of the server resolving or
+/// forwarding the query." For an answer refused because of an address in
+/// it (`private_address`), the nearest of its codes: the policy is ours,
+/// though what it looks at is the answer, not a list of names. (Code 0,
+/// "Other Error", would fit as well and tell a client nothing.)
+pub(crate) const BLOCKED: u16 = 15;
 /// Answer codes (RFC 1035, 4.1.1; RFC 6891, 9).
 pub(crate) const FORMAT_ERROR: u8 = 1;
 pub(crate) const NOT_IMPLEMENTED: u8 = 4;
@@ -125,6 +133,95 @@ pub(crate) fn wipe(bytes: &mut [u8]) {
         unsafe { std::ptr::write_volatile(byte, 0) };
     }
     std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
+}
+
+/// An address that is this computer's own, or a network's that is not
+/// the public internet: never the address of a public name. 0.0.0.0/8
+/// (which some systems take for this computer), 10/8, 100.64/10 (a
+/// carrier's network, and a tailnet's), 127/8, 169.254/16, 172.16/12,
+/// 192.168/16; ::, ::1, fc00::/7, fe80::/10, and any of the first lot
+/// written as an IPv6 address (::ffff:a.b.c.d).
+pub(crate) fn not_public(address: &IpAddr) -> bool {
+    match address {
+        IpAddr::V4(a) => {
+            let o = a.octets();
+            o[0] == 0 || o[0] == 10 || o[0] == 127 || (o[0] == 100 && o[1] & 0xC0 == 64) || (o[0] == 169 && o[1] == 254) || (o[0] == 172 && o[1] & 0xF0 == 16) || (o[0] == 192 && o[1] == 168)
+        }
+        IpAddr::V6(a) => {
+            let first = a.segments()[0];
+            a.is_unspecified() || a.is_loopback() || first & 0xFE00 == 0xFC00 || first & 0xFFC0 == 0xFE80 || a.to_ipv4_mapped().is_some_and(|v4| not_public(&IpAddr::V4(v4)))
+        }
+    }
+}
+
+/// The first address in a message that is not public (`not_public`):
+/// in an address record (A, AAAA) of the internet's class in any
+/// section, or among the address hints of such a service record (SVCB,
+/// HTTPS: "ipv4hint" and "ipv6hint", keys 4 and 6, RFC 9460, 7.3). `Err`
+/// if the message cannot be read to its end, or a service record in it
+/// is not well formed: then nobody can say there is no such address in
+/// it, and a client that reads it more loosely than this (a target
+/// written with a pointer, which RFC 9460, 2.2 does not allow) might
+/// find one. Records of other classes hold no internet addresses.
+pub(crate) fn private_address(m: &[u8]) -> Result<Option<IpAddr>, ()> {
+    const SVCB: u16 = 64;
+    const HTTPS: u16 = 65;
+    let mut at = 12;
+    for _ in 0..u16_at(m, 4).ok_or(())? {
+        at = skip_name(m, at).ok_or(())? + 4;
+    }
+    let records = [6, 8, 10].iter().map(|&count| u16_at(m, count).map(usize::from)).sum::<Option<usize>>().ok_or(())?;
+    for _ in 0..records {
+        at = skip_name(m, at).ok_or(())?;
+        let (kind, class, length) = (u16_at(m, at).ok_or(())?, u16_at(m, at + 2).ok_or(())?, u16_at(m, at + 8).ok_or(())? as usize);
+        let data = m.get(at + 10..at + 10 + length).ok_or(())?;
+        let addresses: Vec<IpAddr> = match kind {
+            _ if class != 1 => Vec::new(),
+            A if length == 4 => vec![IpAddr::V4(Ipv4Addr::new(data[0], data[1], data[2], data[3]))],
+            AAAA if length == 16 => vec![IpAddr::V6(Ipv6Addr::from(<[u8; 16]>::try_from(data).map_err(|_| ())?))],
+            SVCB | HTTPS => hints(data)?,
+            _ => Vec::new(),
+        };
+        if let Some(found) = addresses.into_iter().find(not_public) {
+            return Ok(Some(found));
+        }
+        at += 10 + length;
+    }
+    if at != m.len() {
+        return Err(());
+    }
+    Ok(None)
+}
+
+/// The address hints of a service record's data (RFC 9460, 2.2): its
+/// priority, its target written in full ("uncompressed"), then pairs of
+/// key and value to the end. Not well formed: `Err`.
+fn hints(data: &[u8]) -> Result<Vec<IpAddr>, ()> {
+    let mut at = 2;
+    loop {
+        let length = *data.get(at).ok_or(())? as usize;
+        at += 1;
+        if length == 0 {
+            break;
+        }
+        if length & 0xC0 != 0 {
+            return Err(());
+        }
+        at += length;
+    }
+    let mut found = Vec::new();
+    while at < data.len() {
+        let (key, length) = (u16_at(data, at).ok_or(())?, u16_at(data, at + 2).ok_or(())? as usize);
+        let value = data.get(at + 4..at + 4 + length).ok_or(())?;
+        match key {
+            4 if length % 4 == 0 => found.extend(value.chunks(4).map(|a| IpAddr::V4(Ipv4Addr::new(a[0], a[1], a[2], a[3])))),
+            6 if length % 16 == 0 => found.extend(value.chunks(16).map(|a| IpAddr::V6(Ipv6Addr::from(<[u8; 16]>::try_from(a).unwrap_or([0; 16]))))),
+            4 | 6 => return Err(()),
+            _ => {}
+        }
+        at += 4 + length;
+    }
+    Ok(found)
 }
 
 /// Past a name, compressed or not. Not followed: only stepped over.
@@ -872,6 +969,39 @@ pub(crate) fn reasons(reply: &[u8]) -> Vec<u16> {
 
 #[cfg(test)]
 mod tests {
+    /// What counts as an address that is not public, and where it is
+    /// looked for: the internet's class only; a service record of that
+    /// class that cannot be read is not taken as having none.
+    #[test]
+    fn an_address_that_is_not_public_is_found_where_it_can_be_used() {
+        let message = |class: u16, kind: u16, data: &[u8]| {
+            let mut m = make_question("x.example", kind, false);
+            let q = question(&m).unwrap();
+            m.truncate(q.end);
+            m[2] = 0x81;
+            m[6..12].copy_from_slice(&[0, 1, 0, 0, 0, 0]);
+            m.extend_from_slice(&[0xC0, 12]);
+            m.extend_from_slice(&kind.to_be_bytes());
+            m.extend_from_slice(&class.to_be_bytes());
+            m.extend_from_slice(&[0, 0, 0, 60]);
+            m.extend_from_slice(&(data.len() as u16).to_be_bytes());
+            m.extend_from_slice(data);
+            m
+        };
+        assert_eq!(private_address(&message(1, A, &[10, 0, 0, 1])), Ok(Some(IpAddr::from([10, 0, 0, 1]))));
+        assert_eq!(private_address(&message(1, A, &[100, 64, 0, 1])), Ok(Some(IpAddr::from([100, 64, 0, 1]))));
+        assert_eq!(private_address(&message(1, A, &[100, 128, 0, 1])), Ok(None), "100.128 is past 100.64/10");
+        assert_eq!(private_address(&message(1, A, &[0, 1, 2, 3])), Ok(Some(IpAddr::from([0, 1, 2, 3]))));
+        // Not the internet's class: no internet address in it.
+        assert_eq!(private_address(&message(3, A, &[10, 0, 0, 1])), Ok(None));
+        assert_eq!(private_address(&message(3, 65, &[0xAB; 4])), Ok(None));
+        // A service record that cannot be read: nobody can say.
+        assert_eq!(private_address(&message(1, 65, &[0xAB; 4])), Err(()));
+        // A target written with a pointer (RFC 9460, 2.2: never), then a
+        // private hint: not read past.
+        assert_eq!(private_address(&message(1, 65, &[0, 1, 0xC0, 12, 0, 4, 0, 4, 10, 0, 0, 1])), Err(()));
+    }
+
     use super::*;
 
     /// An answer to `asked`: one A record, with EDNS.
@@ -1152,6 +1282,7 @@ mod tests {
                     let _ = reasons(&made);
                 }
                 let _ = soonest_signature_end(&m);
+                let _ = private_address(&m);
                 read += 1;
             }
             if let Some(a) = answer(&m) {

@@ -153,6 +153,28 @@ pub(crate) fn answered(core: &Arc<Core>, check: bool, asked: &[u8], q: &Question
             }
         }
     };
+    // **No address of this computer or its network for a public name.**
+    // Without this, a page from anywhere can have its own name answered
+    // with 127.0.0.1 or 192.168.1.1, and the browser then talks to this
+    // computer's own services, or the router, as if they were the page's
+    // own site ("DNS rebinding"). The kill switch keeps the local network
+    // out of reach while connected, but not this computer, nor a tailnet.
+    // Refused whole, with the reason, and not cut down to what is public:
+    // an answer with a public and a private address for one name is the
+    // rebinding trick itself, and taking records out of a message means
+    // rewriting it. Names answered here (localhost and the like) are
+    // ours to answer as we do; names allowed by the owner (`may_be_private`)
+    // pass. The memory is untouched: what is refused is the asker's copy.
+    let mut note = note;
+    if !wire::kept_here(&q.name, wire::A) && !core.may_be_private(&q.name) {
+        let found = wire::private_address(&reply);
+        if found != Ok(None) {
+            core.counts.lock().unwrap().rebinding_refused += 1;
+            let what = found.map_or_else(|_| "a message that could not be read to its end".to_string(), |a| a.map(|a| a.to_string()).unwrap_or_default());
+            note.push_str(&format!(" refused: a public name with an address that is not public ({what})"));
+            reply = wire::failed_because(asked, q, wire::BLOCKED);
+        }
+    }
     if !q.verbatim && reply.len() >= 12 {
         let asked_to_be_told = asked[3] & 0x20 != 0 || q.wants_signatures;
         let told = if holds && asked_to_be_told { 0x20 } else { 0 };
@@ -590,6 +612,16 @@ mod tests {
                 let name = format!("k{kind}c{class}.example");
                 let asked = question(number, RD, &name, kind, class, &[], 0);
                 let reply = lab.asked(&asked);
+                // The one exception, by design: a service record of the
+                // internet's class (SVCB, HTTPS) that cannot be read is
+                // refused, as one that might hold an address of this
+                // computer or its network (wire.rs, `private_address`).
+                // These four bytes are not a service record. (No reason
+                // with it: this asker sent no EDNS record to carry one.)
+                if matches!(kind, 64 | 65) && class == 1 {
+                    assert_eq!((&reply[..2], code_of(&reply)), (&asked[..2], 2), "kind {kind} class {class}");
+                    continue;
+                }
                 assert_eq!((&reply[..2], code_of(&reply)), (&asked[..2], 0), "kind {kind} class {class}");
                 // The answer's one record is of that kind and class,
                 // its data untouched.
@@ -983,6 +1015,73 @@ mod tests {
         assert!(over_tcp(&mut odd, &an_answer).is_none());
         let tally = lab.stop();
         assert_eq!(tally.turned_away.load(Ordering::SeqCst), 1);
+    }
+
+    /// **No address of this computer or its network for a public name**
+    /// (DNS rebinding). Whatever the resolvers say, the asker is never
+    /// given such an address for a name of the public DNS: not in an
+    /// address record, not as one of two addresses, not written as an
+    /// IPv6 address, not as a hint in an HTTPS record. It is told why.
+    /// Names answered here, and names the owner allows, are given what
+    /// there is; with the guard off, so is everything.
+    #[test]
+    fn an_address_of_this_computer_or_its_network_is_never_given_for_a_public_name() {
+        fn reply(sent: &[u8]) -> Result<Vec<u8>> {
+            let q = wire::question(sent).unwrap();
+            let mut m = sent[..q.end].to_vec();
+            m[2] = 0x81;
+            m[3] = 0x80;
+            let record = |kind: u16, data: &[u8]| {
+                let mut r = vec![0xC0, 12];
+                r.extend_from_slice(&kind.to_be_bytes());
+                r.extend_from_slice(&[0, 1, 0, 0, 0, 60]);
+                r.extend_from_slice(&(data.len() as u16).to_be_bytes());
+                r.extend_from_slice(data);
+                r
+            };
+            let mapped = |a: [u8; 4]| [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF, a[0], a[1], a[2], a[3]];
+            let label = q.name.split('.').next().unwrap();
+            let records: Vec<Vec<u8>> = match label {
+                "router" => vec![record(1, &[192, 168, 1, 1])],
+                "self" => vec![record(1, &[127, 0, 0, 1])],
+                "zero" => vec![record(1, &[0, 0, 0, 0])],
+                "tailnet" => vec![record(1, &[100, 101, 102, 103])],
+                "mixed" => vec![record(1, &[192, 0, 2, 9]), record(1, &[10, 0, 0, 9])],
+                "ula" => vec![record(28, &[0xFD, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1])],
+                "mapped" => vec![record(28, &mapped([172, 16, 0, 1]))],
+                "hinted" => vec![record(65, &[0, 1, 0, 0, 4, 0, 4, 10, 1, 2, 3])],
+                "broken" => vec![record(65, &[0, 1, 0, 0, 4, 0, 4, 10, 1])],
+                "plex" | "public" => vec![record(1, &[192, 0, 2, 9])],
+                _ => vec![record(65, &[0, 1, 0, 0, 4, 0, 4, 192, 0, 2, 9])],
+            };
+            let records = if label == "plex" { vec![record(1, &[192, 168, 7, 7])] } else { records };
+            m[6..8].copy_from_slice(&(records.len() as u16).to_be_bytes());
+            m[8..12].fill(0);
+            records.iter().for_each(|r| m.extend_from_slice(r));
+            Ok(m)
+        }
+        let core = Core::of(vec![("one", Box::new(reply) as Asker), ("two", Box::new(reply) as Asker)]);
+        core.allow_private(Some(vec!["Plex.Example.".into()]));
+        let give = |name: &str, kind: u16| {
+            let asked = wire::make_question(name, kind, false);
+            answered(&core, false, &asked, &wire::question(&asked).unwrap()).1
+        };
+        for (name, kind) in [("router.example.com", 1), ("self.example.com", 1), ("zero.example.com", 1), ("tailnet.example.com", 1), ("mixed.example.com", 1), ("ula.example.com", 28), ("mapped.example.com", 28), ("hinted.example.com", 65), ("broken.example.com", 65)] {
+            let reply = give(name, kind);
+            assert_eq!((reply[3] & 0x0F, wire::reasons(&reply)), (2, vec![wire::BLOCKED]), "{name}");
+            assert_eq!(wire::private_address(&reply), Ok(None), "{name}: an address that is not public reached the asker");
+        }
+        assert_eq!(core.counts.lock().unwrap().rebinding_refused, 9);
+        // What is public; a hint that is public; a name allowed (and one
+        // under it); a name answered here: given.
+        for (name, kind) in [("public.example.com", 1), ("fine.example.com", 65), ("plex.example", 1), ("plex.server.plex.example", 1)] {
+            assert_eq!(give(name, kind)[3] & 0x0F, 0, "{name}");
+        }
+        let local = give("localhost", 1);
+        assert_eq!((local[3] & 0x0F, wire::answer(&local).unwrap().addresses), (0, vec![std::net::IpAddr::from([127, 0, 0, 1])]));
+        // The guard off: given as it came.
+        core.allow_private(None);
+        assert_eq!(wire::answer(&give("router.example.com", 1)).unwrap().addresses, vec![std::net::IpAddr::from([192, 168, 1, 1])]);
     }
 
     /// More questions at once than it will hold: the ones over are told
