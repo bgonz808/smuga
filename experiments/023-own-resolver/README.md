@@ -1226,3 +1226,93 @@ and `RESOLVELAB_START_COLD` are the settings):
   memory's 4,096 places) would buy anything. A candidate for taking
   out again.
 
+## 2026-12-01, last of the night: what it costs the computer
+
+The owner: "for our DNS solution to be the best it can we should
+audit not just binary size, but also PF and deltas, cswitches and
+delta, latency? how much memory goes into caching those 4096 slots?
+we never decided if that was right sized or not."
+
+`scripts/audit.py`, against `./build.sh count` (the validator's build
+with every allocation counted, feature `count`: for measuring only).
+Sixty names not asked for before, then 4,000 questions for the same
+names, on the development machine.
+
+| | Checking off | Checking on |
+|---|---|---|
+| At rest before anything is asked: memory of its own | 1.5 MB | 9.5 MB (connections already open: it asks ahead at the start) |
+| **A new name**: allocations | 126 | 1,541 |
+| bytes asked of the allocator | 9 kB | 262 kB |
+| page faults | 70 | 388 |
+| processor time (its own and the system's, half each) | 7 ms | 24 ms |
+| **A remembered answer**: allocations | 17 | 95 |
+| bytes asked of the allocator | 0.9 kB | 21 kB |
+| page faults | 5 | 8 |
+| processor time | 0.35 ms, more than half of it the system's | 0.39 ms |
+| After all of it: memory of its own | 6.2 MB | 14.8 MB |
+| of which held through the allocator | 0.13 MB | 1.0 MB |
+| Answers remembered | 60 (6.9 kB) | 518 (141 kB) |
+| Threads, handles | 17, 1,260 | 31, 1,328 |
+
+Processor time comes in steps of 15.6 ms and is good only as a sum.
+Switches between threads could not be measured: Windows keeps no
+total for a process that outlives its threads, and the count for the
+whole computer swung between 16,000 and 45,000 a second at rest. The
+times in this run are not the resolver's: it was writing a line for
+every question down a pipe (429 microseconds for a remembered answer
+here, 89 to 108 when it writes to nowhere). Which is what it was doing
+beside Unbound in the virtual machine.
+
+What it says:
+
+- **The memory is not where it was thought to be.** Everything that
+  goes through the allocator comes to 1 MB with checking on. The rest
+  of 14.8 MB is Windows' own HTTPS (the connections to three
+  resolvers) and the threads' stacks.
+- **Our memory of answers is small.** An answer kept costs its own
+  bytes (272 in the middle of this mix, 1,244 at most), its name, and
+  112 bytes besides. 518 of them: about 210 kB. All 4,096 places full
+  of such answers: about 2 MB.
+- **The validator's memory is the larger and nobody sized it.** Of
+  the 1 MB held, ours is a fifth; most of the rest is what hickory
+  remembers of what it has checked, as records taken apart, which is
+  the same data a second time in a fatter form. Its limit was set at
+  16,384 sets by a guess (`CHECKED_KEPT`). At what this run suggests a
+  set weighs (about 1.4 kB) that is some 23 MB if it ever fills. Not
+  measured at that size.
+- **With checking, a name is not one place in memory but nine.** 60
+  names made 518 entries (the answer, and the keys and proofs of each
+  zone above it). So 4,096 places hold about 475 names, not 4,096.
+  The comment in `cache.rs` that sized it ("a few hundred different
+  names in an hour") was written before checking.
+- **Judging a remembered answer again is cheap in time and dear in
+  churn**: 78 more allocations and 20 kB through the allocator for
+  every answer given from memory. Keeping the verdict with the answer
+  it was reached on would remove that. (Said on 2026-12-01 to be not
+  worth doing, on the time alone.)
+- **A thread for every question** is most of what a remembered answer
+  costs: 5 page faults (a new stack each time) and about 0.2 ms of the
+  system's time, with checking off. The listener also keeps the
+  handles of threads that have ended until 1,024 have gathered.
+- **When the memory is full, every new answer walks all of it** twice
+  (once to drop what is out of date, once to find what would go
+  soonest). Never reached in these runs.
+
+### Packing what is kept
+
+82 recorded answers as the memory keeps them with checking on (39 kB):
+
+| | Bytes saved | Come out no smaller |
+|---|---|---|
+| deflate, level 6 | 2.0% | 35 of 82 |
+| zstd, level 3 | 3.4% | 22 of 82 |
+| zstd, level 19 | 3.6% | 23 of 82 |
+
+82 per cent of those bytes are keys, signatures and hashes, which no
+packer can shorten. (A dictionary made from the same 82 answers saved
+56 per cent: it had learnt them by heart, the same zones' keys being in
+several of the recordings. Not a result.) So a second, packed level of
+memory would hold almost nothing more than the first. What would save
+memory is not holding the same records twice, once as they came and
+once taken apart by the validator.
+

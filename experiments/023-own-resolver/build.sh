@@ -46,6 +46,14 @@ bloat) cargo bloat "${paths[@]}" "${std[@]}" --locked --offline --release --targ
     done
     ls -l "$here"/built/*/resolvelab.exe
     ;;
+count)
+    # For measuring only: the validator's build with every allocation
+    # counted (feature `count`), for scripts/audit.py.
+    cargo build "${paths[@]}" "${std[@]}" --locked --offline --release --target $triple --features validate,count
+    mkdir -p "$here/built/count"
+    cp "$CARGO_TARGET_DIR/$triple/release/resolvelab.exe" "$here/built/count/"
+    ls -l "$here/built/count/resolvelab.exe"
+    ;;
 *)
     echo "unknown: $1" >&2
     exit 2

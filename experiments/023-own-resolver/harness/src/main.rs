@@ -49,6 +49,66 @@ use anyhow::{bail, Context, Result};
 
 use ask::{Core, How, Outcome};
 
+/// Every allocation counted (feature `count`): for measuring what an
+/// answer costs in allocations, not for a program in use.
+#[cfg(feature = "count")]
+mod counted {
+    use std::alloc::{GlobalAlloc, Layout, System};
+    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+
+    pub(crate) static CALLS: AtomicU64 = AtomicU64::new(0);
+    pub(crate) static BYTES: AtomicU64 = AtomicU64::new(0);
+    pub(crate) static HELD: AtomicU64 = AtomicU64::new(0);
+    pub(crate) static MOST_HELD: AtomicU64 = AtomicU64::new(0);
+
+    struct Counting;
+
+    fn took(bytes: usize) {
+        CALLS.fetch_add(1, Relaxed);
+        BYTES.fetch_add(bytes as u64, Relaxed);
+        let held = HELD.fetch_add(bytes as u64, Relaxed) + bytes as u64;
+        MOST_HELD.fetch_max(held, Relaxed);
+    }
+
+    // SAFETY: every call is handed on to the system's allocator as it
+    // came; this only counts.
+    unsafe impl GlobalAlloc for Counting {
+        unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+            took(layout.size());
+            // SAFETY: the caller's own promise, passed on.
+            unsafe { System.alloc(layout) }
+        }
+        unsafe fn dealloc(&self, at: *mut u8, layout: Layout) {
+            HELD.fetch_sub(layout.size() as u64, Relaxed);
+            // SAFETY: as above.
+            unsafe { System.dealloc(at, layout) }
+        }
+        unsafe fn realloc(&self, at: *mut u8, layout: Layout, size: usize) -> *mut u8 {
+            HELD.fetch_sub(layout.size() as u64, Relaxed);
+            took(size);
+            // SAFETY: as above.
+            unsafe { System.realloc(at, layout, size) }
+        }
+    }
+
+    #[global_allocator]
+    static ALLOCATOR: Counting = Counting;
+
+    /// Four times a second while the resolver runs, to the error
+    /// stream: the time, the counts so far, and what the memory weighs.
+    pub(crate) fn say_while_running(core: &std::sync::Arc<crate::ask::Core>, stop: &std::sync::Arc<std::sync::atomic::AtomicBool>) {
+        let (core, stop) = (core.clone(), stop.clone());
+        std::thread::spawn(move || {
+            while !stop.load(std::sync::atomic::Ordering::SeqCst) {
+                let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+                let (kept, answers, names, _) = core.weight();
+                eprintln!("COUNT {now} calls {} bytes {} held {} most {} kept {kept} answers {answers} names {names}", CALLS.load(Relaxed), BYTES.load(Relaxed), HELD.load(Relaxed), MOST_HELD.load(Relaxed));
+                std::thread::sleep(std::time::Duration::from_millis(250));
+            }
+        });
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -224,6 +284,8 @@ fn serve(at: &str, seconds: &str, resolvers: &str, check: bool) -> Result<()> {
     if check {
         ahead_of_need(&core, &stop);
     }
+    #[cfg(feature = "count")]
+    counted::say_while_running(&core, &stop);
     let tally = serve::run(core.clone(), udp, tcp, check, stop, serve::Limits::default(), true)?;
     let of = |count: &std::sync::atomic::AtomicU64| count.load(std::sync::atomic::Ordering::SeqCst);
     let c = core.counts.lock().unwrap();
@@ -248,6 +310,14 @@ fn serve(at: &str, seconds: &str, resolvers: &str, check: bool) -> Result<()> {
     }
     let (kept, served, missed, crowded_out) = core.memory();
     println!("  memory: {kept} kept; served {served}, not there {missed}, put out while still good {crowded_out} (counts our own questions too)");
+    let (_, answers, names, longest) = core.weight();
+    let each = cache::Cache::fixed_cost();
+    println!(
+        "  what is kept weighs: {answers} bytes of answers (the longest {longest}), {names} of names, {each} more for each: {} bytes in all, {} to an answer; room for {} answers",
+        answers + names + kept * each,
+        (answers + names + kept * each).checked_div(kept).unwrap_or(0),
+        cache::MOST
+    );
     Ok(())
 }
 

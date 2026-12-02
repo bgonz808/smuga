@@ -20,6 +20,11 @@ validate = ["dep:hickory-net", "dep:futures-util", "dep:futures-io", "dep:async-
 # with a rule applied that adds the function this asks for. Switched on
 # with the crate as published, the program does not compile.
 patched-hickory = []
+# For measuring only: every allocation counted (how many, how many
+# bytes, how much held at once), and said once a quarter of a second
+# while `serve` runs. Never in a program for use: it puts a counter on
+# every allocation.
+count = []
 
 [dependencies]
 anyhow = "1"

@@ -271,6 +271,22 @@ impl Cache {
         self.kept.len()
     }
 
+    /// What is kept weighs: how many answers, the bytes of the answers
+    /// themselves, the bytes of the names they are kept under, and the
+    /// longest answer.
+    pub(crate) fn weight(&self) -> (usize, usize, usize, usize) {
+        let answers = self.kept.values().map(|k| k.reply.len());
+        (self.kept.len(), answers.clone().sum(), self.kept.keys().map(|key| key.name.len()).sum(), answers.max().unwrap_or(0))
+    }
+
+    /// What each answer costs besides its own bytes and its name's:
+    /// the two records it is kept as, laid out as the compiler lays
+    /// them. (The table they are in adds its own share, a byte or so
+    /// each, and room it has not filled yet.)
+    pub(crate) fn fixed_cost() -> usize {
+        std::mem::size_of::<Key>() + std::mem::size_of::<Kept>()
+    }
+
     /// Forget everything: the answers were for a world that has changed.
     #[allow(dead_code)]
     pub(crate) fn empty(&mut self) {

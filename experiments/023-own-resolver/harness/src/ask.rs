@@ -401,6 +401,11 @@ impl Core {
         Instant::now() + *self.ahead.lock().unwrap()
     }
 
+    /// What the memory weighs (cache.rs, `weight`).
+    pub(crate) fn weight(&self) -> (usize, usize, usize, usize) {
+        self.cache.lock().unwrap().weight()
+    }
+
     /// Whether this question would be answered now from memory, nobody
     /// asked. Counts nothing.
     #[cfg_attr(not(feature = "validate"), allow(dead_code))]
