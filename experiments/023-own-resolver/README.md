@@ -1316,3 +1316,42 @@ memory would hold almost nothing more than the first. What would save
 memory is not holding the same records twice, once as they came and
 once taken apart by the validator.
 
+### Threads kept, and what an allocation costs
+
+**Threads kept** (`serve.rs`, `Threads`; the owner: "Thread pool yes,
+of course"). A thread that has answered waits for the next question;
+one more is started only when more questions are waiting than threads
+are idle, up to as many as may be in hand (256); one idle for thirty
+seconds ends. The same audit as above, a remembered answer:
+
+| | Checking off, before | after | Checking on, before | after |
+|---|---|---|---|---|
+| Page faults | 5.0 | 0.02 | 8.1 | 0.04 |
+| Processor time | 0.35 ms | 0.07 ms | 0.39 ms | 0.23 ms |
+| Handles held after 4,000 questions | 1,260 | 281 | 1,328 | 346 |
+
+Allocations are as they were (16 and 93). With the threads out of
+the way, judging a remembered answer again is now most of what such
+an answer costs with checking on (0.23 ms against 0.07). The test
+(`threads_are_kept_and_used_again...`) found a fault in the first
+writing: each idle thread that ended woke the others, which began
+their thirty seconds afresh, so forty idle threads would have taken
+twenty minutes to go. With the rule for starting a thread taken out,
+forty slow questions took six seconds in place of 0.15 (seen); in
+`each_fix_out.sh` (32 there now). New names were measured again
+afterwards, both ways of asking for the chain: both a fifth slower
+than two hours before, by the same share, so the resolvers and not
+the change.
+
+**What one allocation costs** (Windows' own allocator as Rust uses
+it, a small program of its own): 30 ns to take a block and give it
+back, 57 ns with a thousand blocks held and one replaced, 90 ns with
+eight threads doing so at once. Against the counts above: under 1 per
+cent of a remembered answer with checking off, 3 to 5 per cent with
+it on, under 1 per cent of a new name. So another allocator could win
+a few per cent at most, and the well-known fast ones (mimalloc,
+jemalloc, snmalloc, rpmalloc) all compile C or C++ from a build
+script, which this project's rules refuse (`deny.toml` bans `cc`).
+What is worth doing is allocating less: copying an answer into a
+buffer that is kept costs 4 to 10 ns.
+

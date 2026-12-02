@@ -115,6 +115,7 @@ out wire.rs 's/    if under("localhost") \&\& q.class == 1 {/    if false \&\& u
 out wire.rs 's/    if under("resolver.arpa") || under("localhost") {/    if false {/' names_that_stay_here "resolver.arpa is there, with nothing"
 out serve.rs 's/    if to_check \&\& wire::not_a_record(q.kind) {/    if false \&\& to_check \&\& wire::not_a_record(q.kind) {/' what_is_no_kind_of_record "a question for no kind of record is declined here, not asked and not called wrongly signed"
 out validate.rs 's/^    if wire::kept_here(name, wire::A) {$/    if false \&\& wire::kept_here(name, wire::A) {/' the_chain_is "asking ahead for a name's chain of keys never asks about a name that stays here"
+out serve.rs 's/        if waiting.jobs.len() > waiting.idle \&\& waiting.threads < self.most {/        if waiting.threads == 0 {/' threads_are_kept "questions that come together each get a thread at once, and none waits behind a slow one"
 
 echo "caught: $caught; not caught or not made: $missed"
 [ "$missed" -eq 0 ]

@@ -304,6 +304,7 @@ fn serve(at: &str, seconds: &str, resolvers: &str, check: bool) -> Result<()> {
     println!("  found by two or more, with other addresses: {}", c.other_addresses);
     println!("  answers with a private address for a public name: {}; questions for names in international form (xn--): {}", c.private_answers, c.international);
     println!("  refused here as wrongly signed: {}", of(&tally.wrongly_signed));
+    println!("  threads started for the questions that came by UDP: {}", of(&tally.threads_started));
     println!("  from the first answer to the decision, when two agreed: {}", middle(&c.waited));
     for (word, each) in core.words().iter().zip(&c.each) {
         println!("  {word}: answered {}, first {}, no answer {}, unusable {}; {}", each.answered, each.first, each.failed, each.unusable, middle(&each.ns));

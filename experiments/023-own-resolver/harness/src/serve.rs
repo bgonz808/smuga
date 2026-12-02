@@ -95,6 +95,9 @@ pub(crate) struct Tally {
     pub(crate) turned_away: AtomicU64,
     /// Answers refused here as wrongly signed.
     pub(crate) wrongly_signed: AtomicU64,
+    /// Threads started for questions that came by UDP (`Threads`): far
+    /// fewer than the questions, when one is asked at a time.
+    pub(crate) threads_started: AtomicU64,
 }
 
 /// A question answered, and with `check` its signatures checked: what
@@ -165,6 +168,126 @@ impl Held {
 impl Drop for Held {
     fn drop(&mut self) {
         self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// How long a thread with nothing to do is kept before it is let go.
+const IDLE_THREAD: Duration = Duration::from_secs(30);
+
+/// The threads that answer questions: kept and used again.
+///
+/// A thread used to be started for every question and ended with its
+/// answer. Measured 2026-12-01 (`scripts/audit.py`): that was most of
+/// what an answer from memory cost, five page faults for a new stack
+/// and about 0.2 ms of the system's time each, and Windows kept the
+/// ended threads' handles until a thousand had gathered.
+///
+/// Here a thread that has answered waits for the next question. One
+/// more is started only when there are more questions waiting than
+/// threads with nothing to do, and never beyond `most`; a thread idle
+/// for `idle_for` ends. So a computer asking one thing at a time is
+/// served by one thread, forty questions at once by forty (each may be
+/// waiting on a resolver, and none must wait for another's), and after
+/// the burst the forty go.
+struct Threads {
+    shared: Arc<Shared>,
+    most: usize,
+    idle_for: Duration,
+}
+
+#[derive(Default)]
+struct Shared {
+    waiting: std::sync::Mutex<Waiting>,
+    /// Something to do, or closing: for the threads that wait.
+    wake: std::sync::Condvar,
+    /// A thread has ended: for `close`, which waits for the last.
+    /// (Apart from `wake`: when the two were one, each thread that
+    /// ended woke the others, which began their idle time afresh, and
+    /// forty idle threads would have taken forty times as long to go.)
+    gone: std::sync::Condvar,
+}
+
+#[derive(Default)]
+struct Waiting {
+    jobs: std::collections::VecDeque<Box<dyn FnOnce() + Send>>,
+    /// Threads waiting for something to do.
+    idle: usize,
+    /// Threads there are.
+    threads: usize,
+    /// No more is coming: a thread with nothing to do ends.
+    closing: bool,
+    /// Threads ever started.
+    started: u64,
+}
+
+impl Threads {
+    fn new(most: usize, idle_for: Duration) -> Self {
+        Self { shared: Default::default(), most: most.max(1), idle_for }
+    }
+
+    /// Have this done by a thread: one that is waiting, or a new one
+    /// if there is more to do than threads waiting and there may be
+    /// one more, or else the first to finish what it has.
+    fn give(&self, job: impl FnOnce() + Send + 'static) {
+        let mut waiting = self.shared.waiting.lock().unwrap();
+        waiting.jobs.push_back(Box::new(job));
+        if waiting.jobs.len() > waiting.idle && waiting.threads < self.most {
+            waiting.threads += 1;
+            waiting.started += 1;
+            drop(waiting);
+            let (shared, idle_for) = (self.shared.clone(), self.idle_for);
+            std::thread::spawn(move || Self::work(&shared, idle_for));
+        } else {
+            self.shared.wake.notify_one();
+        }
+    }
+
+    fn work(shared: &Shared, idle_for: Duration) {
+        let mut waiting = shared.waiting.lock().unwrap();
+        loop {
+            if let Some(job) = waiting.jobs.pop_front() {
+                drop(waiting);
+                job();
+                waiting = shared.waiting.lock().unwrap();
+                continue;
+            }
+            if waiting.closing {
+                break;
+            }
+            // Wait for something to do, for the time allowed and no
+            // longer: being woken for nothing does not begin it again.
+            let until = std::time::Instant::now() + idle_for;
+            waiting.idle += 1;
+            let mut left = idle_for;
+            while waiting.jobs.is_empty() && !waiting.closing && !left.is_zero() {
+                waiting = shared.wake.wait_timeout(waiting, left).unwrap().0;
+                left = until.saturating_duration_since(std::time::Instant::now());
+            }
+            waiting.idle -= 1;
+            if waiting.jobs.is_empty() && !waiting.closing {
+                break;
+            }
+        }
+        waiting.threads -= 1;
+        shared.gone.notify_all();
+    }
+
+    /// No more is coming: what was given is finished, the threads end,
+    /// and then this returns, with how many threads were ever started.
+    fn close(&self) -> u64 {
+        let mut waiting = self.shared.waiting.lock().unwrap();
+        waiting.closing = true;
+        self.shared.wake.notify_all();
+        while waiting.threads > 0 {
+            waiting = self.shared.gone.wait(waiting).unwrap();
+        }
+        waiting.started
+    }
+
+    #[cfg(test)]
+    fn now(&self) -> (usize, u64) {
+        let waiting = self.shared.waiting.lock().unwrap();
+        (waiting.threads, waiting.started)
     }
 }
 
@@ -317,7 +440,9 @@ pub(crate) fn run(core: Arc<Core>, udp: UdpSocket, tcp: TcpListener, check: bool
         })
     };
 
-    let mut threads = Vec::new();
+    // As many threads as there may be questions in hand, so that none
+    // waits for a thread while another waits for a resolver.
+    let threads = Threads::new(limits.in_hand, IDLE_THREAD);
     loop {
         // A question fits in a few hundred bytes; room for the longest
         // name with every option there is.
@@ -345,22 +470,15 @@ pub(crate) fn run(core: Arc<Core>, udp: UdpSocket, tcp: TcpListener, check: bool
             continue;
         };
         let (serving, udp) = (serving.clone(), udp.clone());
-        threads.push(std::thread::spawn(move || {
+        threads.give(move || {
             let _held = held;
             if let Some(reply) = serving.reply_to(&asked, false, "udp") {
                 let _ = udp.send_to(&reply, who);
             }
-        }));
-        // Threads that have finished are let go of as we go, so that a
-        // long run does not keep a list of every question ever asked.
-        if threads.len() > 4 * limits.in_hand {
-            threads.retain(|thread| !thread.is_finished());
-        }
+        });
     }
     // The last answers out before the caller counts.
-    for thread in threads {
-        let _ = thread.join();
-    }
+    serving.tally.threads_started.store(threads.close(), Ordering::SeqCst);
     let _ = by_tcp.join();
     let _ = watching.join();
     Ok(serving.tally.clone())
@@ -932,6 +1050,83 @@ mod tests {
         assert!(over_tcp(&mut odd, &an_answer).is_none());
         let tally = lab.stop();
         assert_eq!(tally.turned_away.load(Ordering::SeqCst), 1);
+    }
+
+    /// The threads that answer: one serves questions that come one at
+    /// a time; questions that come together each get a thread at once
+    /// and none waits behind another; never more threads than allowed,
+    /// and what is over waits its turn and is still done; idle threads
+    /// go; closing waits for what is in hand.
+    #[test]
+    fn threads_are_kept_and_used_again_and_nobody_waits_behind_a_slow_question() {
+        use std::sync::mpsc;
+        let slow = Duration::from_millis(150);
+
+        // One at a time: one thread for all of them.
+        let threads = Threads::new(64, Duration::from_secs(5));
+        for i in 0..200u32 {
+            let (done, wait) = mpsc::channel();
+            threads.give(move || done.send(i).unwrap());
+            assert_eq!(wait.recv_timeout(Duration::from_secs(5)), Ok(i));
+            // Let the thread get back to waiting before the next comes.
+            while threads.shared.waiting.lock().unwrap().idle == 0 {
+                std::thread::yield_now();
+            }
+        }
+        assert_eq!(threads.now(), (1, 1));
+
+        // Forty together, each of which takes 150 ms: all done in about
+        // 150 ms (forty threads), not in six seconds (one after another).
+        let (done, wait) = mpsc::channel();
+        let began = std::time::Instant::now();
+        for i in 0..40u32 {
+            let done = done.clone();
+            threads.give(move || {
+                std::thread::sleep(slow);
+                done.send(i).unwrap();
+            });
+        }
+        let mut got: Vec<u32> = (0..40).map(|_| wait.recv_timeout(Duration::from_secs(10)).unwrap()).collect();
+        got.sort();
+        assert_eq!(got, (0..40).collect::<Vec<_>>());
+        assert!(began.elapsed() < 4 * slow, "{:?}", began.elapsed());
+        assert_eq!(threads.now().0, 40);
+        assert_eq!(threads.close(), 40);
+
+        // Never more than allowed; what is over is done when a thread is free.
+        let threads = Threads::new(4, Duration::from_millis(100));
+        let (done, wait) = mpsc::channel();
+        let began = std::time::Instant::now();
+        for i in 0..12u32 {
+            let done = done.clone();
+            threads.give(move || {
+                std::thread::sleep(slow);
+                done.send(i).unwrap();
+            });
+        }
+        assert_eq!((0..12).map(|_| wait.recv_timeout(Duration::from_secs(10)).unwrap()).count(), 12);
+        assert!(began.elapsed() >= 3 * slow - Duration::from_millis(20), "{:?}", began.elapsed());
+        assert_eq!(threads.now(), (4, 4));
+
+        // With nothing to do for their time, they go; and one comes
+        // back when there is something again.
+        std::thread::sleep(Duration::from_millis(400));
+        assert_eq!(threads.now(), (0, 4));
+        let (done, wait) = mpsc::channel();
+        threads.give(move || done.send(()).unwrap());
+        assert_eq!(wait.recv_timeout(Duration::from_secs(5)), Ok(()));
+        assert_eq!(threads.now().1, 5);
+
+        // Closing waits for what is in hand.
+        let finished = Arc::new(AtomicBool::new(false));
+        let flag = finished.clone();
+        threads.give(move || {
+            std::thread::sleep(slow);
+            flag.store(true, Ordering::SeqCst);
+        });
+        threads.close();
+        assert!(finished.load(Ordering::SeqCst));
+        assert_eq!(threads.now().0, 0);
     }
 
     /// More questions at once than it will hold: the ones over are told
