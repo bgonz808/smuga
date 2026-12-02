@@ -1821,3 +1821,95 @@ That is mended (stages counted from before the work was given; fifteen
 runs of fifteen pass; with the halving taken out it fails), and the
 whole of `each_fix_out.sh` has since run: 44 of 44 caught.
 
+## 2026-12-02, afternoon: where we and the public resolvers disagree
+
+`scripts/disagree.py` puts the same questions to the public resolvers
+(which of them set "authentic data") and to this resolver's listener
+with checking on (what a computer using it is given: the answer code,
+"authentic data", the reason), for names chosen from the root zone as
+IANA publishes it to cover every kind of signing there is: for 25 top
+zones of each (and all of the rarer ones), `nic.<zone>` and a name that
+is not there; and for sixty well-known names, MX, CAA and HTTPS, which
+most do not have. 444 questions. Nothing of the owner's is asked.
+
+| | First run | Last |
+|---|---|---|
+| Agree | 354 | 443 |
+| Refused here, answered there | 19 | 0 |
+| "Authentic data" here, from none of them | 71 | 0 |
+| The other way about | 0 | 1 (the resolvers themselves disagree; RFC 5155 9.2 is with us) |
+
+(The first runs went through `resolvelab ask ... check`, which checks
+the answer one resolver gave; the last through the listener, which is
+what is served. See "A second opinion" below for why that matters.)
+
+### Four faults, all mended
+
+1. **A denial through an alias was refused** (19). For `www.iana.org`
+   MX: an alias to `www.iana.org.cdn.cloudflare.net`, then the proof
+   that the target has no MX, in Cloudflare's zone. hickory checked the
+   proof against the name asked, found the SOA was for another zone, and
+   called it bogus; with NSEC3 it also took the alias's own signature
+   for the sign of a wildcard. RFC 6604, 3: the answer is about "the
+   final query cycle". Mended in hickory-net by rules (`rules.toml`,
+   applied by `scripts/vendor.py`): the proof is checked for the end of
+   the chain, with no answers. Not when anything in the answer was made
+   from a wildcard: then hickory's own way stands. Recordings
+   `alias-nodata-nsec`, `-nsec3`, `-wildcard`.
+2. **An alias with no proof about its target was vouched for.** Found
+   by reading hickory's open issue #4232 while looking for the first:
+   strip the proof out of that same answer and hickory calls it secure.
+   Here one lying resolver would have been enough: it and an honest one
+   disagree, the more cautious answer ("nothing of that kind") is
+   served, and it was called checked. Any CAA, HTTPS or TLSA record of an
+   alias's target could be hidden so. Mended by a rule: such an answer
+   needs the target's zone shown unsigned, or it is bogus. Test
+   `an_alias_is_no_proof_about_its_target`, on the three real
+   recordings with the proof taken out: signed without the rule (seen),
+   wrong with it.
+3. **"Authentic data" on proofs with opt-out** (71). Every one a name
+   that is not there under a top zone that proves with NSEC3 whose
+   Opt-Out flag is set. RFC 5155, 9.2: the AD bit "MUST NOT be set"
+   then. hickory called them secure. Mended by rules; recording
+   `opt-out-no-name` (`.it`). The rule's second arm (a name right under
+   the apex sent without the apex's record) was reached by no zone and
+   by no answer built from a real one, and stands on the RFC alone.
+4. **A second opinion.** DNS.SB, and Quad9 at times, send a "no such
+   record" through a wildcard without the record that proves the
+   wildcard has none (`www.nasa.gov` MX, CAA, HTTPS); Cloudflare sends
+   it. Refusing such an answer is right; but two resolvers had agreed,
+   the first to arrive was taken, and if it was the short one the name
+   was refused with the whole answer in hand. Now, when the answer
+   taken fails its check, the others that came are judged in turn, and
+   the first that holds is served and kept in its place
+   (`validate.rs`, `judged`). Nothing is taken on trust by it: each is
+   judged on its own. Test
+   `when_the_first_answer_fails_its_check_the_others_are_judged`.
+
+Each has an entry in `each_fix_out.sh` (48 now); the three on hickory
+change `rules.toml`, and the build unpacks hickory afresh without them.
+
+### hickory-net is no longer the crate as published
+
+Experiments 023, 024 and 025 now build with hickory-net 0.26.4 plus the
+ten rules in `rules.toml`, unpacked into `third_party/` by
+`scripts/vendor.py` (at the root of the repository; experiment 025's
+own copy, which did the same for hickory-proto, became it). The crate
+file is held to the SHA-256 in the lock files; what is unpacked is left
+alone when it is already exactly the crate and the rules, so that a
+test run does not build hickory again. Each lock file changed by two
+lines: hickory-net's source and checksum, now that it comes from a
+folder.
+
+### Kept outside the repository: what may go back upstream
+
+A folder `upstream-findings` beside this repository, so nothing there
+is ignored or committed here (the owner, 2026-12-02: "Any possible bug
+sightings, should be put in a folder we can service later that isn't
+directly in repo"). Each finding says whether it is sighted, validated,
+known upstream or offered, and what validation still lacks. Nothing
+goes upstream without the owner's word, finding by finding. Now there:
+the three hickory faults above (two not reported anywhere that could be
+found; the third is #4232), a fourth only sighted (a chain that cannot
+be fetched is called bogus, not indeterminate: `.kp`, whose servers
+were failing that day), and DNS.SB leaving the wildcard's proof out.

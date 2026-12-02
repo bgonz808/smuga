@@ -1,0 +1,322 @@
+# Changes made to hickory-net 0.26.4 after it is unpacked from the crate
+# cargo downloaded, by scripts/vendor.py (at the root of the repository).
+# Each rule names a file, the exact text to find (it must occur exactly
+# once) and what replaces it. Used by the builds of experiments 023, 024
+# and 025, which all build 023's resolver.
+
+crate = "hickory-net"
+version = "0.26.4"
+checksum = "ea9b43710d47761c90da994eeec7e1bee50095f2b4bcdfd42acd67ca5f814e47"
+
+[[rule]]
+name = "denial-through-an-alias"
+why = """
+Found 2026-12-02 by scripts/disagree.py: a question for a kind of record
+a name does not have, where the name is an alias (www.iana.org MX, which
+is a CNAME to www.iana.org.cdn.cloudflare.net), was refused as wrongly
+signed, while every resolver asked answered it and called it checked.
+19 of 180 such questions. Browsers ask for HTTPS records of every site,
+and many sites are aliases.
+
+The answer is the alias and then the proof that its target has no such
+record (SOA, NSEC or NSEC3, of the target's zone). hickory checked that
+proof against the name asked for, found the SOA was for another zone,
+and called the whole answer bogus. RFC 6604, 3: "The RCODE in the
+ultimate DNS response MUST BE set based on the final query cycle
+leading to that response": what is denied is the last name of the
+chain.
+
+With this rule the proof is checked for the last name of the chain,
+with the kind asked for, when: the answers begin with a chain of CNAME
+records at the name asked for; there is no record of the kind asked for
+at its last name; the question is not for CNAME or DS; and nothing in
+the answers was made from a wildcard (then hickory's own way stands,
+which refuses it, as it did before: the proof that the wildcard was
+rightly used would be for a name in the middle of the chain, and is
+not looked for). The records of the chain are checked as before.
+"""
+file = "src/dnssec/mod.rs"
+find = """
+        if !message.authorities.is_empty()
+            && message
+                .authorities
+                .iter()
+                .all(|x| x.proof == Proof::Insecure)
+        {
+            let search_start_name = match query.query_type {
+                RecordType::DS => query.name.base_name(),
+                _ => query.name.clone(),
+            };
+"""
+replace = """
+        // smuga (experiment 023, rules.toml): a denial reached through an
+        // alias is checked for the alias's last name. See
+        // `denied_through_an_alias`.
+        let through_an_alias = match must_validate_nsec {
+            false => denied_through_an_alias(&query, &message.answers),
+            true => None,
+        };
+        let denied = through_an_alias.as_ref().unwrap_or(&query);
+        // And the answers the denial is to be read with: none, when it is
+        // about the end of an alias chain. The chain's own records are at
+        // other names, and the NSEC3 check takes a signature among the
+        // answers for the sign of a wildcard (and then looks for a proof
+        // that a wildcard was rightly used); nothing in a chain taken here
+        // was made from a wildcard (`must_validate_nsec` is false).
+        let denied_answers: &[Record] = match through_an_alias {
+            Some(_) => &[],
+            None => &message.answers,
+        };
+
+        if !message.authorities.is_empty()
+            && message
+                .authorities
+                .iter()
+                .all(|x| x.proof == Proof::Insecure)
+        {
+            let search_start_name = match query.query_type {
+                RecordType::DS => query.name.base_name(),
+                _ => denied.name().clone(),
+            };
+"""
+
+[[rule]]
+name = "denial-through-an-alias, NSEC3"
+why = "The same, where the zone proves with NSEC3."
+file = "src/dnssec/mod.rs"
+find = """
+            (true, false, _) => verify_nsec3(
+                &query,
+                find_soa_name(&message),
+                message.response_code,
+                &message.answers,
+"""
+replace = """
+            (true, false, _) => verify_nsec3(
+                denied,
+                find_soa_name(&message),
+                message.response_code,
+                denied_answers,
+"""
+
+[[rule]]
+name = "denial-through-an-alias, NSEC"
+why = "The same, where the zone proves with NSEC."
+file = "src/dnssec/mod.rs"
+find = """
+            (false, true, _) => verify_nsec(
+                &query,
+                find_soa_name(&message),
+                message.response_code,
+                &message.answers,
+"""
+replace = """
+            (false, true, _) => verify_nsec(
+                denied,
+                find_soa_name(&message),
+                message.response_code,
+                denied_answers,
+"""
+
+[[rule]]
+name = "denial-through-an-alias, the function"
+why = "Which name a denial reached through an alias is about."
+file = "src/dnssec/mod.rs"
+find = """
+/// Find the SOA record, if present, in the response and return its name.
+"""
+replace = """
+/// smuga (experiment 023, rules.toml): the question a negative answer
+/// reached through an alias is about. When the answers begin with a chain
+/// of CNAME records at the name asked for, and hold no record of the kind
+/// asked for at the chain's last name, the denial that follows (SOA,
+/// NSEC, NSEC3) is for that last name and that kind (RFC 6604, 3). `None`
+/// if there is no such chain, and for a question for CNAME or DS. At most
+/// sixteen links are followed.
+fn denied_through_an_alias(query: &Query, answers: &[Record]) -> Option<Query> {
+    if matches!(query.query_type(), RecordType::CNAME | RecordType::DS) {
+        return None;
+    }
+    let mut name = query.name().clone();
+    for _ in 0..16 {
+        let next = answers.iter().find_map(|r| match &r.data {
+            RData::CNAME(target) if r.name == name => Some(target.0.clone()),
+            _ => None,
+        });
+        match next {
+            Some(target) if target != name => name = target,
+            _ => break,
+        }
+    }
+    if &name == query.name() || answers.iter().any(|r| r.name == name && r.record_type() == query.query_type()) {
+        return None;
+    }
+    let mut denied = query.clone();
+    denied.set_name(name);
+    Some(denied)
+}
+
+/// Find the SOA record, if present, in the response and return its name.
+"""
+
+[[rule]]
+name = "opt-out-is-not-proof, name error"
+why = """
+Found 2026-12-02 by scripts/disagree.py: for 71 names that are not there
+under top zones (zz9-no-such-name-check.it and the like), this resolver
+said "authentic data" and no resolver asked did. Every one was proved
+with NSEC3 whose Opt-Out flag is set; where it is not (.nl) or the zone
+uses NSEC (.se), the resolvers say "authentic data" too.
+
+RFC 5155, 9.2: "The AD bit, as defined by [RFC4035], MUST NOT be set
+when returning a response containing a closest (provable) encloser proof
+in which the NSEC3 RR that covers the "next closer" name has the Opt-Out
+bit set." An opt-out record does not say whether an unsigned delegation
+lies in its span (6: it "does not assert the existence or non-existence
+of the insecure delegations that it may cover").
+
+hickory called such a proof secure. With these rules it is insecure:
+the answer is given, as it is by every resolver, and not as checked.
+hickory's handling of DS questions under opt-out (8.6), which is how it
+learns that a child zone is unsigned, is left as it is.
+"""
+file = "src/dnssec/nsec3.rs"
+find = """
+        (Some(_), Some(_), Some(_)) => cx.proof(Proof::Secure, "direct proof"),
+"""
+replace = """
+        // smuga (experiment 023, rules.toml): RFC 5155, 9.2.
+        (Some(_), Some((_, next_closer_nsec3)), Some(_)) if next_closer_nsec3.nsec3_data.opt_out() => cx.proof(
+            Proof::Insecure,
+            "next closer name covered by an opt-out record (RFC 5155, 9.2)",
+        ),
+        (Some(_), Some(_), Some(_)) => cx.proof(Proof::Secure, "direct proof"),
+"""
+
+[[rule]]
+name = "opt-out-is-not-proof, name error under the apex"
+why = "The same, where the name's parent is the zone's apex (every name that is not there right under a top zone)."
+file = "src/dnssec/nsec3.rs"
+find = """
+            cx.proof(
+                Proof::Secure,
+                "no direct or wildcard proof, but parent name of query is zone apex",
+            )
+"""
+replace = """
+            // smuga (experiment 023, rules.toml): RFC 5155, 9.2.
+            if next_closer_nsec3.nsec3_data.opt_out() {
+                cx.proof(
+                    Proof::Insecure,
+                    "next closer name covered by an opt-out record (RFC 5155, 9.2)",
+                )
+            } else {
+                cx.proof(
+                    Proof::Secure,
+                    "no direct or wildcard proof, but parent name of query is zone apex",
+                )
+            }
+"""
+
+[[rule]]
+name = "opt-out-is-not-proof, wildcard answer"
+why = "The same, for an answer made from a wildcard (RFC 5155, 8.8 and 9.2; 12.2: a wildcard's expanded name is an unsigned name)."
+file = "src/dnssec/nsec3.rs"
+find = """
+                Some(_) => (Proof::Secure, "covering next closer record"),
+"""
+replace = """
+                // smuga (experiment 023, rules.toml): RFC 5155, 9.2.
+                Some(record) if record.nsec3_data.opt_out() => (
+                    Proof::Insecure,
+                    "next closer name covered by an opt-out record (RFC 5155, 9.2)",
+                ),
+                Some(_) => (Proof::Secure, "covering next closer record"),
+"""
+
+[[rule]]
+name = "opt-out-is-not-proof, wildcard no data"
+why = "The same, for a wildcard that has no record of the kind asked for (RFC 5155, 8.7 and 9.2)."
+file = "src/dnssec/nsec3.rs"
+find = """
+                (Some(_), Some(_), Some((_, wildcard)))
+                    if !wildcard.nsec3_data.type_set().contains(query_type)
+"""
+replace = """
+                // smuga (experiment 023, rules.toml): RFC 5155, 9.2.
+                (Some(_), Some((_, next_closer)), Some((_, wildcard)))
+                    if next_closer.nsec3_data.opt_out()
+                        && !wildcard.nsec3_data.type_set().contains(query_type)
+                        && !wildcard.nsec3_data.type_set().contains(RecordType::CNAME) =>
+                {
+                    (
+                        Proof::Insecure,
+                        "next closer name covered by an opt-out record (RFC 5155, 9.2)",
+                    )
+                }
+                (Some(_), Some(_), Some((_, wildcard)))
+                    if !wildcard.nsec3_data.type_set().contains(query_type)
+"""
+
+[[rule]]
+name = "denial-through-an-alias, no proof"
+why = """
+hickory's open issue #4232 (2026-11-29, "DNSSEC: NXDOMAIN/NODATA behind a
+signed CNAME is accepted as Secure without a denial proof"): when the
+answers hold a signed alias at the name asked for and nothing in them
+denies anything (no NSEC or NSEC3), hickory takes the alias for a
+positive answer and calls the whole secure. Whoever answers can then
+say, of any alias's target, that it has no such record (no CAA, no
+HTTPS, no TLSA) and be vouched for. Here, with one resolver lying and
+one honest, the two disagree, the more cautious answer ("nothing of that
+kind") is the one served, and it would have been called checked.
+
+With this rule, an answer that is a denial through an alias (as
+`denied_through_an_alias` finds it) is not a positive answer: it needs
+the target's zone to be shown unsigned, or it is bogus. The issue's
+own words for the fix: "require a valid denial at the end of the CNAME
+chain".
+"""
+file = "src/dnssec/mod.rs"
+find = """
+                if message.answers.iter().any(|record| {
+                    record.name == query.name
+                        && (record.record_type() == RecordType::CNAME
+                            || record.record_type() == query.query_type)
+                }) {
+                    return Ok(message);
+                }
+"""
+replace = """
+                // smuga (experiment 023, rules.toml): an alias with nothing
+                // of the kind asked for at its end is not a positive answer.
+                if through_an_alias.is_none()
+                    && message.answers.iter().any(|record| {
+                        record.name == query.name
+                            && (record.record_type() == RecordType::CNAME
+                                || record.record_type() == query.query_type)
+                    })
+                {
+                    return Ok(message);
+                }
+"""
+
+[[rule]]
+name = "denial-through-an-alias, no proof, the zone looked at"
+why = "The same: whether the target's zone, not the alias's, is unsigned."
+file = "src/dnssec/mod.rs"
+find = """
+                    .find_ds_records(
+                        match query.query_type() {
+                            RecordType::DS => query.name().base_name(),
+                            _ => query.name().clone(),
+                        },
+"""
+replace = """
+                    .find_ds_records(
+                        match query.query_type() {
+                            RecordType::DS => query.name().base_name(),
+                            _ => denied.name().clone(),
+                        },
+"""
+

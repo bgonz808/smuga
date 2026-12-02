@@ -13,6 +13,9 @@
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/../.." && pwd)"
+# hickory-net with experiment 023's rules (scripts/vendor.py, at the root
+# of the repository), before cargo looks at anything.
+python -I -B "$repo/scripts/vendor.py" "$here/../023-own-resolver/rules.toml"
 export CARGO_TARGET_DIR="$repo/target"
 triple=x86_64-pc-windows-msvc
 remap=""

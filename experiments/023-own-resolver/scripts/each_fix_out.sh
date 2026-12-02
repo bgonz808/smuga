@@ -127,6 +127,10 @@ out ask.rs 's/            self.askers.give(move || {/            std::thread::sp
 out cache.rs 's/            while others(self).iter().map(|(_, bytes, _)| bytes).sum::<usize>() + reply.len() > LONG_BYTES {/            while false {/' it_never_holds_more_bytes "long answers share a small room, and the soonest out of date goes for the newest"
 out threads.rs 's/        if waiting.jobs.len() >= most_waiting {/        if false {/' the_line_of_things "the line of things waiting has an end for what may be left undone"
 out threads.rs 's/            waiting.may_go = (idle - letting_go.kept).div_ceil(2);/            waiting.may_go = idle - letting_go.kept;/' after_a_burst "after a burst the threads go by halves, not all at once"
+out ../../rules.toml 's/^    if matches!(query.query_type(), RecordType::CNAME | RecordType::DS) {$/    if true {/' recorded_chains_check "a denial reached through an alias is checked for the alias's last name (hickory-net, rules.toml)"
+out ../../rules.toml 's/^        (Some(_), Some((_, next_closer_nsec3)), Some(_)) if next_closer_nsec3.nsec3_data.opt_out() => cx.proof($/        (Some(_), Some((_, next_closer_nsec3)), Some(_)) if false => cx.proof(/' recorded_chains_check "a name not there, proved with an opt-out record, is not called checked (RFC 5155, 9.2; rules.toml)"
+out ../../rules.toml 's/^                if through_an_alias.is_none()$/                if true/' an_alias_is_no_proof "an alias is no proof about its target: a denial through it needs a proof (hickory #4232; rules.toml)"
+out validate.rs 's/\.filter(|other| \*other != outcome\.reply);/.filter(|_| false);/' when_the_first_answer "when the answer taken fails its check, the others that came are judged"
 out cache.rs 's/ || c.kept.values().map(|k| k.reply.len()).sum::<usize>() + reply.len() > MOST_BYTES;/;/' it_never_holds_more_bytes "the memory holds no more bytes than it may"
 
 echo "caught: $caught; not caught or not made: $missed"

@@ -63,3 +63,5 @@ debug = "line-tables-only"
 [patch.crates-io]
 ring = { path = "../../024-native-checking/ring-by-windows" }
 hickory-proto = { path = "../../../third_party/hickory-proto-0.26.4" }
+# hickory-net with the rules of experiment 023's rules.toml, as there.
+hickory-net = { path = "../../../third_party/hickory-net-0.26.4" }

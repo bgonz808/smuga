@@ -258,6 +258,9 @@ pub(crate) struct Counts {
     /// drawn tighter, or are too tight, and what each range costs.
     pub(crate) from_resolvers: [OfASize; 6],
     pub(crate) from_memory: [OfASize; 6],
+    /// Answers judged good from another resolver after the one first
+    /// taken failed its check (validate.rs, `judged`).
+    pub(crate) second_opinions: u64,
     /// Answers whose signatures were checked afresh, and answers given
     /// on a verdict kept from an earlier check (validate.rs, `judged`).
     pub(crate) judged: u64,
@@ -604,6 +607,17 @@ impl Core {
     #[cfg(all(test, feature = "validate"))]
     pub(crate) fn forward(&self, by: Duration) {
         *self.ahead.lock().unwrap() += by;
+    }
+
+    /// Keep this answer for this question, in place of what is kept
+    /// (an answer that failed its check, when this one did not): its
+    /// stamp, to write the verdict against. Nothing if it is not kept.
+    #[cfg_attr(not(feature = "validate"), allow(dead_code))]
+    pub(crate) fn keep_instead(&self, q: &Question, reply: &[u8]) -> Option<Stamp> {
+        let read = wire::answer(reply)?;
+        let key = Key { name: q.name.clone(), kind: q.kind, class: q.class, signatures: q.wants_signatures, unchecked: q.unchecked };
+        let mark = self.cache.lock().unwrap().put_as(key, reply, read.kind, read.keep, self.now(), read.through_an_alias)?;
+        Some(Stamp { mark, vouched: None })
     }
 
     /// What the memory weighs (cache.rs, `weight`).

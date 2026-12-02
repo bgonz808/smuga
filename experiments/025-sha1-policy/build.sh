@@ -17,7 +17,10 @@ for pair in "$repo=smuga" "${CARGO_HOME:-$HOME/.cargo}=cargo" "${RUSTUP_HOME:-$H
 done
 paths=(--config "target.$triple.rustflags=[$remap]")
 std=(-Z build-std=std,panic_abort -Z build-std-features=optimize_for_size)
-python -I -B "$here/vendor.py"
+# hickory-proto with this experiment's rules, and hickory-net with
+# experiment 023's (scripts/vendor.py, at the root of the repository).
+python -I -B "$repo/scripts/vendor.py" "$here/rules.toml"
+python -I -B "$repo/scripts/vendor.py" "$here/../023-own-resolver/rules.toml"
 cd "$here/harness"
 case "${1:-}" in
 test) cargo test --locked --offline --target $triple -- "${@:2}" ;;

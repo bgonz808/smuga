@@ -270,19 +270,52 @@ pub(crate) fn judged(core: &Arc<Core>, asked: &[u8], q: &Question) -> Judgement 
         }
         None => {
             core.counts.lock().unwrap().judged += 1;
-            IN_HAND.set(Some((q.name.clone(), q.kind, outcome.reply.clone())));
-            let (verdict, why, good_for) = check_for(core, &q.name, q.kind);
-            IN_HAND.set(None);
-            let written = keep_the_verdict(core, &asking, &outcome, verdict, good_for);
+            let (verdict, why, good_for) = judge_this(core, q, &outcome.reply);
+            let written = keep_the_verdict(core, &asking, outcome.stamp, &outcome.reply, verdict, good_for);
             (verdict, why, written)
         }
+    };
+    // **A second opinion.** The answer taken (the first of those that
+    // agreed) failed its check, and others came with it: each is judged
+    // in the order it came, and the first whose signatures hold, or that
+    // is proved unsigned, is the one served, and kept in place of the
+    // first. Seen 2026-12-02: DNS.SB, and Quad9 at times, send a "no such
+    // record" through a wildcard without the record that proves the
+    // wildcard has none, while Cloudflare sends it; whichever came first
+    // decided, and the name was refused. Nothing is taken on trust by
+    // this: every answer is judged on its own, and what is served is the
+    // answer that was judged.
+    let mut judged_reply = outcome.reply.clone();
+    let (verdict, why, written) = match verdict {
+        Checked::Wrong | Checked::Unsettled => {
+            let others = outcome.said.iter().map(|s| wire::incoming(&s.reply, &s.read, &ours, &asking, 0)).filter(|other| *other != outcome.reply);
+            let mut found = None;
+            for (other, raw) in others.zip(outcome.said.iter().map(|s| &s.reply)) {
+                let (other_verdict, other_why, good_for) = judge_this(core, q, &other);
+                if matches!(other_verdict, Checked::Signed | Checked::Unsigned) {
+                    core.counts.lock().unwrap().second_opinions += 1;
+                    let stamp = core.keep_instead(&asking, raw);
+                    let written = keep_the_verdict(core, &asking, stamp, &other, other_verdict, good_for);
+                    found = Some((other_verdict, format!("{other_why}; from another resolver, the first having been {verdict:?}: {why}"), written, other));
+                    break;
+                }
+            }
+            match found {
+                Some((v, w, written, other)) => {
+                    judged_reply = other;
+                    (v, w, written)
+                }
+                None => (verdict, why, written),
+            }
+        }
+        _ => (verdict, why, written),
     };
     let words = format!("{verdict:?} ({why})");
     let made = match verdict.refused_for() {
         Some(reason) => Err(reason),
         // Judged and passed, and then not to be read: refused, as what
         // could not be settled.
-        None => match ready_for(&outcome.reply, q) {
+        None => match ready_for(&judged_reply, q) {
             Some(ready) => {
                 // Judged just now, and the verdict written down: the
                 // answer as this asker gets it is kept too, with the
@@ -356,20 +389,31 @@ fn ready_for(judged: &[u8], q: &Question) -> Option<Vec<u8>> {
 ///
 /// Gives back what was written and for how many seconds, or nothing if
 /// nothing was.
-fn keep_the_verdict(core: &Arc<Core>, asking: &Question, outcome: &Outcome, verdict: Checked, good_for: Option<u32>) -> Option<(Vouched, u32)> {
+fn keep_the_verdict(core: &Arc<Core>, asking: &Question, stamp: Option<crate::cache::Stamp>, reply: &[u8], verdict: Checked, good_for: Option<u32>) -> Option<(Vouched, u32)> {
     let how = match verdict {
         Checked::Signed => Vouched::Signed,
         Checked::Unsigned => Vouched::Unsigned,
         Checked::Wrong | Checked::Unsettled => return None,
     };
-    let (Some(stamp), Some(by_the_validator)) = (outcome.stamp, good_for) else { return None };
-    let by_the_signatures = match (wire::soonest_signature_end(&outcome.reply), how) {
+    let (Some(stamp), Some(by_the_validator)) = (stamp, good_for) else { return None };
+    let by_the_signatures = match (wire::soonest_signature_end(reply), how) {
         (Some(end), _) => (end as u64).saturating_sub(<Clock as Time>::current_time()).min(u32::MAX as u64) as u32,
         (None, Vouched::Signed) => return None,
         (None, Vouched::Unsigned) => u32::MAX,
     };
     let seconds = by_the_validator.min(by_the_signatures).saturating_sub(1);
     (seconds > 0 && core.vouch(asking, stamp.mark, how, Duration::from_secs(seconds as u64))).then_some((how, seconds))
+}
+
+/// Judge this answer to the asker's question: put in the validator's
+/// hand (`IN_HAND`), so that it is this answer and no other that is
+/// checked, with what the validator asks for on its own account above
+/// it.
+fn judge_this(core: &Arc<Core>, q: &Question, reply: &[u8]) -> (Checked, String, Option<u32>) {
+    IN_HAND.set(Some((q.name.clone(), q.kind, reply.to_vec())));
+    let judged = check_for(core, &q.name, q.kind);
+    IN_HAND.set(None);
+    judged
 }
 
 /// Ask for `name` and check what comes back. The words say why, for
@@ -771,6 +815,112 @@ mod tests {
         assert!(!shown.is_empty(), "no recording had an answer kept for longer than forty seconds with a signature of its own");
     }
 
+    /// **An alias is no proof about its target** (hickory's issue #4232,
+    /// on real records). The recorded answer for a name that is an alias,
+    /// asked for a kind its target does not have, with the proof about the
+    /// target taken out: the denial records alone, and the denial records
+    /// and the zone's SOA. What is left (the alias, and its signature) is
+    /// genuine and signed. Either way it is wrong, never signed: the
+    /// target may have such a record after all.
+    #[test]
+    fn an_alias_is_no_proof_about_its_target() {
+        for which in ["alias-nodata-nsec", "alias-nodata-nsec3", "alias-nodata-wildcard"] {
+            let r = recorded(RECORDED.iter().find(|(name, _)| *name == which).unwrap().1);
+            let top = (r.name.clone(), r.kind, true, true);
+            let message = Message::from_vec(&r.answers[&top]).unwrap();
+            let denial = |kind: RecordType| matches!(kind, RecordType::NSEC | RecordType::NSEC3);
+            let covers_denial = |x: &hickory_net::proto::rr::Record| match &x.data {
+                hickory_net::proto::rr::RData::DNSSEC(hickory_net::proto::dnssec::rdata::DNSSECRData::RRSIG(sig)) => denial(sig.input().type_covered),
+                _ => denial(x.record_type()),
+            };
+            for (what, keep_soa) in [("without the denial records", true), ("without them and the SOA", false)] {
+                let mut stripped = message.clone();
+                stripped.authorities.retain(|x| !covers_denial(x) && (keep_soa || x.record_type() != RecordType::SOA && !matches!(&x.data, hickory_net::proto::rr::RData::DNSSEC(hickory_net::proto::dnssec::rdata::DNSSECRData::RRSIG(sig)) if sig.input().type_covered == RecordType::SOA)));
+                assert!(stripped.authorities.len() < message.authorities.len(), "{which}: nothing was taken out");
+                let mut answers = r.answers.clone();
+                answers.insert(top.clone(), stripped.to_vec().unwrap());
+                assert_eq!(checked_from(&r, answers).0, Checked::Wrong, "{which}, {what}");
+            }
+        }
+    }
+
+    /// **A second opinion.** Two resolvers, which agree that the name
+    /// has no such record: the first to answer leaves out a record the
+    /// proof needs (as DNS.SB was seen to do), the second sends it whole.
+    /// The asker is given the whole answer, checked, and so is the next
+    /// asker, from memory; with both short of the record, it is refused.
+    #[test]
+    fn when_the_first_answer_fails_its_check_the_others_are_judged() {
+        let r = recorded(RECORDED.iter().find(|(name, _)| *name == "alias-nodata-wildcard").unwrap().1);
+        let top = (r.name.clone(), r.kind, true, true);
+        let whole = r.answers[&top].clone();
+        let mut message = Message::from_vec(&whole).unwrap();
+        let before = message.authorities.len();
+        message.authorities.retain(|x| !x.name.is_wildcard());
+        assert!(message.authorities.len() < before, "the recording has no wildcard's record to leave out");
+        let short = message.to_vec().unwrap();
+        let resolver = |answers: Answers, top_answer: Vec<u8>, wait: u64| -> crate::ask::Asker {
+            let top = top.clone();
+            Box::new(move |sent: &[u8]| {
+                let q = wire::question(sent).expect("a question");
+                let key = (q.name.clone(), q.kind, q.wants_signatures, q.unchecked);
+                std::thread::sleep(Duration::from_millis(wait));
+                if key == (top.0.clone(), top.1, true, true) {
+                    let mut reply = top_answer.clone();
+                    reply[..2].copy_from_slice(&sent[..2]);
+                    return Ok(reply);
+                }
+                answers.get(&key).cloned().ok_or_else(|| anyhow::anyhow!("nothing recorded"))
+            })
+        };
+        let mut asked = wire::make_question(&r.name, r.kind, false);
+        asked[3] |= 0x20;
+        let q = wire::question(&asked).unwrap();
+        let top = (r.name.clone(), r.kind, true, true);
+        for (both_short, expected) in [(false, true), (true, false)] {
+            let second = if both_short { short.clone() } else { whole.clone() };
+            let core = Core::of(vec![("short", resolver(r.answers.clone(), short.clone(), 0)), ("whole", resolver(r.answers.clone(), second, 40))]);
+            STOPPED_AT.set(r.time);
+            let (_, first, _, refused) = crate::serve::answered(&core, true, &asked, &q);
+            let (_, again, _, refused_again) = crate::serve::answered(&core, true, &asked, &q);
+            STOPPED_AT.set(0);
+            let given = |reply: &[u8], refused: bool| !refused && reply[3] & 0x0F == 0 && reply[3] & 0x20 != 0;
+            assert_eq!((given(&first, refused), given(&again, refused_again)), (expected, expected), "both short: {both_short}");
+            assert_eq!(core.counts.lock().unwrap().second_opinions, expected as u64, "both short: {both_short}");
+        }
+        let _ = top;
+    }
+
+    /// **A proof with a record missing is no proof.** A recorded answer
+    /// for a name that is not there, proved with NSEC3 whose Opt-Out flag
+    /// is set, with each of its NSEC3 records left out in turn (with its
+    /// signature; what is left is signed as it came): never called
+    /// signed. (Written to reach hickory's second way of proving such a
+    /// name, for a name right under the zone's apex sent without the
+    /// apex's own record, and its rule in rules.toml. It does not: with
+    /// the apex's record goes the proof about the wildcard, and every
+    /// case comes out wrong. No zone was seen to send the answer that
+    /// way takes; that rule stands on the RFC alone.)
+    #[test]
+    fn an_opt_out_proof_is_never_called_signed_with_any_of_its_records_left_out() {
+        let r = recorded(RECORDED.iter().find(|(name, _)| *name == "opt-out-no-name").unwrap().1);
+        let top = (r.name.clone(), r.kind, true, true);
+        let message = Message::from_vec(&r.answers[&top]).unwrap();
+        let owners: Vec<Name> = message.authorities.iter().filter(|x| x.record_type() == RecordType::NSEC3).map(|x| x.name.clone()).collect();
+        assert!(owners.len() >= 2, "{owners:?}");
+        let mut verdicts = Vec::new();
+        for owner in &owners {
+            let mut fewer = message.clone();
+            fewer.authorities.retain(|x| x.name != *owner);
+            let mut answers = r.answers.clone();
+            answers.insert(top.clone(), fewer.to_vec().unwrap());
+            let (verdict, _) = checked_from(&r, answers);
+            assert_ne!(verdict, Checked::Signed, "{owner} left out");
+            verdicts.push(verdict);
+        }
+        assert_eq!(verdicts.len(), owners.len());
+    }
+
     /// Asking ahead for what the checking will need: exactly the
     /// questions the validator was seen to ask (the recorded chains),
     /// about the name and the zones above it and nothing else; at once
@@ -810,12 +960,17 @@ mod tests {
         assert_eq!(seen.lock().unwrap().len(), 2 * expected.len());
         // What a recorded check really asked for beyond the answer
         // itself is what this asks for: no more, and (for a name that
-        // is there) no less.
+        // is there) no less. Except where the name is an alias: then
+        // the validator also wants the keys of the alias target's zones,
+        // which nobody can know before the answer is in. Not asked ahead
+        // (yet): those are still asked one after another (README,
+        // 2026-12-01, "the chain of keys asked for at once").
         for (which, text) in RECORDED {
             let r = recorded(text);
             let needed: std::collections::BTreeSet<(String, u16)> = r.answers.keys().filter(|(name, kind, _, _)| !(*name == r.name && *kind == r.kind)).map(|(name, kind, _, _)| (name.clone(), *kind)).collect();
             let ahead: std::collections::BTreeSet<(String, u16)> = chain_of(&r.name).into_iter().collect();
-            assert!(needed.is_subset(&ahead), "{which}: the validator asked for {:?}, which is not asked ahead", needed.difference(&ahead).collect::<Vec<_>>());
+            let through_an_alias = r.answers.get(&(r.name.clone(), r.kind, true, true)).is_some_and(|answer| records_of(answer).iter().any(|(_, kind, _)| *kind == 5));
+            assert!(needed.is_subset(&ahead) || through_an_alias, "{which}: the validator asked for {:?}, which is not asked ahead", needed.difference(&ahead).collect::<Vec<_>>());
             assert!(ahead.iter().all(|(zone, _)| zone.is_empty() || r.name == *zone || r.name.ends_with(&format!(".{zone}"))), "{which}: {ahead:?}");
         }
 
@@ -933,7 +1088,7 @@ mod tests {
     /// operators now use, where "not there" is said as "there, with
     /// nothing": RFC 9824); and names with nothing of the kind asked
     /// for, proved in the first two.
-    const RECORDED: [(&str, &str); 12] = [
+    const RECORDED: [(&str, &str); 17] = [
         ("cloudflare-a", include_str!("recorded/cloudflare-a.txt")),
         ("cloudflare-txt", include_str!("recorded/cloudflare-txt.txt")),
         ("ietf-a", include_str!("recorded/ietf-a.txt")),
@@ -949,6 +1104,22 @@ mod tests {
         // at once (debian.org): every set of records has two signatures
         // or three, and one that holds is enough (RFC 6840, 5.4).
         ("two-signatures-no-name", include_str!("recorded/two-signatures-no-name.txt")),
+        // A name that is an alias, asked for a kind its target does not
+        // have: the alias, then the proof of that for the target, in the
+        // target's zone. Refused as wrongly signed until 2026-12-02
+        // (hickory checked the proof for the name asked; rules.toml).
+        // With NSEC (Cloudflare's), with NSEC3, and with a wildcard at
+        // the target that has no such record.
+        ("alias-nodata-nsec", include_str!("recorded/alias-nodata-nsec.txt")),
+        ("alias-nodata-nsec3", include_str!("recorded/alias-nodata-nsec3.txt")),
+        ("alias-nodata-wildcard", include_str!("recorded/alias-nodata-wildcard.txt")),
+        // A name that is not there under a top zone that proves it with
+        // NSEC3 whose Opt-Out flag is set: an answer, but not a checked
+        // one (RFC 5155, 9.2). Called signed until 2026-12-02 (rules.toml).
+        ("opt-out-no-name", include_str!("recorded/opt-out-no-name.txt")),
+        // The same where the zone does not send the record of the closest
+        // encloser, the zone's apex (a second way through hickory's code).
+        ("opt-out-no-name-apex", include_str!("recorded/opt-out-no-name-apex.txt")),
     ];
 
     type Answers = std::collections::BTreeMap<(String, u16, bool, bool), Vec<u8>>;
@@ -959,16 +1130,22 @@ mod tests {
         name: String,
         kind: u16,
         answers: Answers,
+        /// What it was found to be when it was recorded: signed, or
+        /// proved to be unsigned (an answer that was wrongly signed or
+        /// could not be settled is not recorded).
+        verdict: Checked,
     }
 
     fn recorded(text: &str) -> Recorded {
-        let mut r = Recorded { time: 0, name: String::new(), kind: 0, answers: Answers::new() };
+        let mut r = Recorded { time: 0, name: String::new(), kind: 0, answers: Answers::new(), verdict: Checked::Unsettled };
         for line in text.lines().filter(|l| !l.starts_with('#') && !l.is_empty()) {
             let words: Vec<&str> = line.split(' ').collect();
             match words.as_slice() {
                 ["time", time] => r.time = time.parse().unwrap(),
                 ["asked", name, kind] => (r.name, r.kind) = (name.to_string(), kind.parse().unwrap()),
-                ["verdict", verdict] => assert_eq!(*verdict, "Signed", "recorded when it did not check"),
+                ["verdict", "Signed"] => r.verdict = Checked::Signed,
+                ["verdict", "Unsigned"] => r.verdict = Checked::Unsigned,
+                ["verdict", verdict] => panic!("recorded when it did not check: {verdict}"),
                 [name, kind, signatures, unchecked, hex] => {
                     let bytes = (0..hex.len() / 2).map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap()).collect();
                     let name = if *name == "." { String::new() } else { name.to_string() };
@@ -1104,10 +1281,10 @@ mod tests {
     fn recorded_chains_check_as_they_did() {
         for (which, text) in RECORDED {
             let r = recorded(text);
-            assert_eq!(checked_from(&r, r.answers.clone()), (Checked::Signed, 0), "{which}");
+            assert_eq!(checked_from(&r, r.answers.clone()), (r.verdict, 0), "{which}");
             // A day before they were signed, and a year after: not in date.
             for (when, what) in [(r.time - 40 * 86_400, "long before"), (r.time + 365 * 86_400, "a year after")] {
-                let moved = Recorded { time: when, name: r.name.clone(), kind: r.kind, answers: Answers::new() };
+                let moved = Recorded { time: when, name: r.name.clone(), kind: r.kind, answers: Answers::new(), verdict: r.verdict };
                 assert_eq!(checked_from(&moved, r.answers.clone()).0, Checked::Wrong, "{which}, {what}");
             }
         }

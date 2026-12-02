@@ -66,3 +66,10 @@ panic = "abort"
 [profile.dev]
 incremental = false
 debug = "line-tables-only"
+
+# hickory-net is not the crate as published but the crate with the rules
+# of experiment 023's rules.toml applied (one: a denial reached through
+# an alias is checked for the alias's last name), unpacked into
+# third_party/ by scripts/vendor.py, which build.sh runs first.
+[patch.crates-io]
+hickory-net = { path = "../../../third_party/hickory-net-0.26.4" }

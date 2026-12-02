@@ -14,6 +14,9 @@
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/../.." && pwd)"
+# hickory-net with the rules of rules.toml (see there), before cargo
+# looks at anything: the manifest names it by its folder.
+python -I -B "$repo/scripts/vendor.py" "$here/rules.toml"
 cd "$here/harness"
 export CARGO_TARGET_DIR="$repo/target"
 triple=x86_64-pc-windows-msvc

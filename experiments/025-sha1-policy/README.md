@@ -30,7 +30,9 @@ with an unsupported algorithm follows from that one answer: a parent's
 DS record naming such a key is passed over, a zone with no other kind
 of key is unsigned, a key of that kind is not used.
 
-`vendor.py` unpacks hickory-proto from the crate file in cargo's own
+`scripts/vendor.py` (at the root of the repository; this experiment's
+own until 2026-12-02, when experiment 023 needed the same for
+hickory-net) unpacks hickory-proto from the crate file in cargo's own
 cache, holds it to the SHA-256 the lock files record, applies the
 rule (its text must occur exactly once, or nothing is written) and
 puts the result in `third_party/`, afresh each time. `harness/` is
@@ -105,7 +107,7 @@ Yes, and there is a third position worth having beside the two:
   (experiment 024 kept it so). It is the crate, checked against its
   recorded hash, plus rules in a file of ours that can be read in a
   minute.
-- A new version of hickory means running `vendor.py check`: if the
+- A new version of hickory means running `scripts/vendor.py rules.toml check`: if the
   function has changed, the rule stops fitting and says so, and
   nothing is built on a guess.
 - Advisories against hickory-proto still apply to it and are still
@@ -121,3 +123,11 @@ Yes, and there is a third position worth having beside the two:
 ./build.sh test       unpack and patch, then 023's tests over it
 scripts/sha1.sh       the table above
 ```
+
+## 2026-12-02: hickory-net patched as well
+
+This build now also takes hickory-net with experiment 023's rules (a
+denial through an alias, an alias with no proof, opt-out; see 023's
+README, "where we and the public resolvers disagree"), so that what is
+measured here differs from 023 in the SHA-1 setting alone.
+
