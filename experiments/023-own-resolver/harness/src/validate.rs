@@ -288,13 +288,22 @@ pub(crate) fn judged(core: &Arc<Core>, asked: &[u8], q: &Question) -> Judgement 
     let mut judged_reply = outcome.reply.clone();
     let (verdict, why, written) = match verdict {
         Checked::Wrong | Checked::Unsettled => {
-            let others = outcome.said.iter().map(|s| wire::incoming(&s.reply, &s.read, &ours, &asking, 0)).filter(|other| *other != outcome.reply);
             let mut found = None;
-            for (other, raw) in others.zip(outcome.said.iter().map(|s| &s.reply)) {
+            // Each answer that came, taken whole: what is judged and what
+            // is kept are made from the one answer in the same step, so
+            // that they cannot come apart. (The first writing judged the
+            // answers from one list, filtered, and kept them from another,
+            // not filtered, and so kept the first answer, the one that had
+            // failed, with the next one's verdict on it.)
+            for said in &outcome.said {
+                let other = wire::incoming(&said.reply, &said.read, &ours, &asking, 0);
+                if other == outcome.reply {
+                    continue;
+                }
                 let (other_verdict, other_why, good_for) = judge_this(core, q, &other);
                 if matches!(other_verdict, Checked::Signed | Checked::Unsigned) {
                     core.counts.lock().unwrap().second_opinions += 1;
-                    let stamp = core.keep_instead(&asking, raw);
+                    let stamp = core.keep_instead(&asking, &said.reply);
                     let written = keep_the_verdict(core, &asking, stamp, &other, other_verdict, good_for);
                     found = Some((other_verdict, format!("{other_why}; from another resolver, the first having been {verdict:?}: {why}"), written, other));
                     break;
@@ -883,10 +892,28 @@ mod tests {
             STOPPED_AT.set(r.time);
             let (_, first, _, refused) = crate::serve::answered(&core, true, &asked, &q);
             let (_, again, _, refused_again) = crate::serve::answered(&core, true, &asked, &q);
+            // And an asker that wants the signatures and proofs: it is
+            // given what memory holds, so what memory holds can be seen.
+            // It must be the answer that was judged good, the whole one,
+            // with the record the short one lacks; not the short one with
+            // the whole one's verdict on it. (The first writing of this
+            // paired each answer judged with the wrong answer kept, and
+            // the test did not look: found by a review of the commit.)
+            let mut wants_proofs = wire::make_question(&r.name, r.kind, true);
+            wants_proofs[3] |= 0x20;
+            let (_, with_proofs, _, refused_proofs) = crate::serve::answered(&core, true, &wants_proofs, &wire::question(&wants_proofs).unwrap());
             STOPPED_AT.set(0);
             let given = |reply: &[u8], refused: bool| !refused && reply[3] & 0x0F == 0 && reply[3] & 0x20 != 0;
             assert_eq!((given(&first, refused), given(&again, refused_again)), (expected, expected), "both short: {both_short}");
             assert_eq!(core.counts.lock().unwrap().second_opinions, expected as u64, "both short: {both_short}");
+            let has_the_wildcards_record = |m: &[u8]| m.windows(2).any(|w| w == [1, b'*']);
+            assert!(has_the_wildcards_record(&whole) && !has_the_wildcards_record(&short));
+            if expected {
+                assert!(given(&with_proofs, refused_proofs), "both short: {both_short}");
+                assert!(has_the_wildcards_record(&with_proofs), "the answer given from memory is not the one that was judged good");
+            } else {
+                assert!(!given(&with_proofs, refused_proofs), "both short: {both_short}");
+            }
         }
         let _ = top;
     }

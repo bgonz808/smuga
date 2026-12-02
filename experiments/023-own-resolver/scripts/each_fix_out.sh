@@ -131,6 +131,7 @@ out ../../rules.toml 's/^    if matches!(query.query_type(), RecordType::CNAME |
 out ../../rules.toml 's/^        (Some(_), Some((_, next_closer_nsec3)), Some(_)) if next_closer_nsec3.nsec3_data.opt_out() => cx.proof($/        (Some(_), Some((_, next_closer_nsec3)), Some(_)) if false => cx.proof(/' recorded_chains_check "a name not there, proved with an opt-out record, is not called checked (RFC 5155, 9.2; rules.toml)"
 out ../../rules.toml 's/^                if through_an_alias.is_none()$/                if true/' an_alias_is_no_proof "an alias is no proof about its target: a denial through it needs a proof (hickory #4232; rules.toml)"
 out validate.rs 's/\.filter(|other| \*other != outcome\.reply);/.filter(|_| false);/' when_the_first_answer "when the answer taken fails its check, the others that came are judged"
+out validate.rs 's/core\.keep_instead(\&asking, \&said\.reply);/core.keep_instead(\&asking, \&outcome.said[0].reply);/' when_the_first_answer "the answer kept after a second opinion is the one that was judged, not the first"
 out cache.rs 's/ || c.kept.values().map(|k| k.reply.len()).sum::<usize>() + reply.len() > MOST_BYTES;/;/' it_never_holds_more_bytes "the memory holds no more bytes than it may"
 
 echo "caught: $caught; not caught or not made: $missed"
