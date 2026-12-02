@@ -1355,3 +1355,51 @@ script, which this project's rules refuse (`deny.toml` bans `cc`).
 What is worth doing is allocating less: copying an answer into a
 buffer that is kept costs 4 to 10 ns.
 
+### Does what is asked ahead pay off later
+
+The owner: "can that also help other lookups later too?" Twenty names
+asked for an address; then the same names for AAAA and HTTPS, as
+Windows and a browser ask; then twenty other names in the same zones.
+Three runs each way:
+
+| | Chain one after another | Chain at once |
+|---|---|---|
+| Answers from resolvers, all hundred questions | 488 | 650 |
+| Kept in memory | 244 | 324 |
+| First, an address: middle, nine in ten | 39 ms, 424 ms | 36 ms, 96 ms |
+| Then AAAA and HTTPS of the same | 7.3 ms, 34 ms | 6.3 ms, 11 ms |
+| Then other names in the same zones | 17.5 ms, 201 ms | 12.2 ms, 37 ms |
+| All hundred, one after another | 1,736 ms | 1,432 ms |
+
+It pays off in time, most of all at the slow end (three to five times
+shorter, for every part), and it is not paid back in questions: a
+third more throughout, since every new name brings its own two that an
+unsigned zone did not need.
+
+(The first writing of this measurement stood still: it read the
+resolver's log down a pipe and did not read it, and the lab's
+resolver, which writes a line for every question before going on,
+stopped answering when the pipe was full. A resolver for use must
+never wait on its own log.)
+
+### How long each kind is good for
+
+From the recorded answers, as the resolvers gave them (their own
+memory's remaining time, so at most what the zone set):
+
+| | Least | Middle | Most |
+|---|---|---|---|
+| An address | 1 min | 5 min | 1 h |
+| A zone's keys, below the top zones | 55 s | 1 min | 1 h |
+| Its parent's word for them (DS) | 56 s | 47 min | 10 h |
+| A top zone's keys | 31 min | 4 h | 4 h |
+| The root's word for a top zone (DS) | 7 h | 9 h | 11 h |
+| The root's keys | 3 h | 3 h | 9 h |
+
+What is at the top of every chain is good for fifty to a hundred
+times as long as the answers under it. The memory, when full, puts out
+whatever would go out of date soonest: so the top of the chain is the
+last to go, without anybody having meant it. A rule that went by what
+was used last would put it out first, since the validator, once it
+has checked a zone's keys, does not ask for them again.
+
