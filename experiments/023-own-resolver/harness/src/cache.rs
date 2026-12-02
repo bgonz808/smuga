@@ -33,6 +33,7 @@
 //! and is marked not to be asked for again until the wait is over.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::wire::Kind;
@@ -106,7 +107,14 @@ impl Key {
 }
 
 struct Kept {
-    reply: Vec<u8>,
+    /// The answer, written once when it is put and never changed: each
+    /// time it is looked up, the one copy is shared (a count goes up),
+    /// not copied. (Until 2026-12-02 each look made a copy of it: an
+    /// allocation and its bytes, for every answer given from memory.)
+    /// Whoever gives it to an asker writes their own copy then, with
+    /// the asker's number and the times counted down, which it must do
+    /// whatever this holds.
+    reply: Arc<[u8]>,
     since: Instant,
     until: Instant,
     /// Somebody is already asking again for this one.
@@ -163,16 +171,16 @@ pub(crate) struct Stamp {
 pub(crate) enum Had {
     /// Within its time: the answer, the seconds it has been kept, and
     /// its stamp.
-    Fresh(Vec<u8>, u32, Stamp),
+    Fresh(Arc<[u8]>, u32, Stamp),
     /// Past its time by so many seconds, and not yet by a day.
     /// `asking`: somebody was already asking again when this was looked
     /// up; if not, whoever gets this is the one to ask (`asked` when
     /// that is over). `quiet`: asking for it failed lately and is not
     /// to be tried again yet: this is the answer there is.
-    Past { reply: Vec<u8>, by: u64, asking: bool, quiet: bool },
+    Past { reply: Arc<[u8]>, by: u64, asking: bool, quiet: bool },
     /// Asking for this failed lately: the failure to give, without
     /// asking again.
-    Failed(Vec<u8>),
+    Failed(Arc<[u8]>),
 }
 
 #[derive(Default)]
@@ -202,7 +210,7 @@ impl Cache {
     /// The answer kept for this question, and for how many seconds it
     /// has been kept (to count its TTLs down by).
     #[cfg(test)]
-    pub(crate) fn get(&mut self, key: &Key, now: Instant) -> Option<(Vec<u8>, u32)> {
+    pub(crate) fn get(&mut self, key: &Key, now: Instant) -> Option<(Arc<[u8]>, u32)> {
         match self.look(key, now) {
             Some(Had::Fresh(reply, kept_for, _)) => Some((reply, kept_for)),
             _ => None,
@@ -286,7 +294,7 @@ impl Cache {
     /// answer, a failure, one past its time, one nobody has judged or
     /// whose verdict has run out) is nothing, and nothing is changed
     /// by the looking: what to do then is for the one who judges.
-    pub(crate) fn vouched_fresh(&mut self, key: &Key, now: Instant) -> Option<(Vec<u8>, u32, Stamp)> {
+    pub(crate) fn vouched_fresh(&mut self, key: &Key, now: Instant) -> Option<(Arc<[u8]>, u32, Stamp)> {
         let whole_name;
         let key = if self.kept.contains_key(key) {
             key
@@ -385,7 +393,7 @@ impl Cache {
             }
         }
         self.puts += 1;
-        self.kept.insert(key, Kept { reply: reply.to_vec(), since: now, until: now + Duration::from_secs(seconds as u64), asking: false, failures: 0, is_failure: false, quiet_until: None, mark: self.puts, vouched: None });
+        self.kept.insert(key, Kept { reply: Arc::from(reply), since: now, until: now + Duration::from_secs(seconds as u64), asking: false, failures: 0, is_failure: false, quiet_until: None, mark: self.puts, vouched: None });
         Some(self.puts)
     }
 
@@ -417,7 +425,7 @@ impl Cache {
             }
         }
         self.puts += 1;
-        self.kept.insert(key, Kept { reply: reply.to_vec(), since: now, until: now + wait_after(failures, nobody), asking: false, failures, is_failure: true, quiet_until: None, mark: self.puts, vouched: None });
+        self.kept.insert(key, Kept { reply: Arc::from(reply), since: now, until: now + wait_after(failures, nobody), asking: false, failures, is_failure: true, quiet_until: None, mark: self.puts, vouched: None });
     }
 
     /// Forget every failure, and every wait: the connection has changed,
@@ -520,7 +528,10 @@ mod tests {
     fn an_answer_is_kept_for_its_time_and_no_longer() {
         let (mut c, t) = (Cache::default(), Instant::now());
         c.put(key("a"), b"answer", Kind::Found, Some(60), t);
-        assert_eq!(c.get(&key("a"), t + Duration::from_secs(59)), Some((b"answer".to_vec(), 59)));
+        assert_eq!(c.get(&key("a"), t + Duration::from_secs(59)), Some((Arc::from(&b"answer"[..]), 59)));
+        // Looked up twice: the same bytes, shared, not two copies.
+        let (once, twice) = (c.get(&key("a"), t).unwrap().0, c.get(&key("a"), t).unwrap().0);
+        assert!(Arc::ptr_eq(&once, &twice));
         assert_eq!(c.get(&key("a"), t + Duration::from_secs(60)), None);
         c.asked(&key("a"));
         // Past its time it is still there, for a day, marked as such;
@@ -547,7 +558,7 @@ mod tests {
         c.put(key("gone"), b"no such name", Kind::NoName, Some(60), t);
         // Asked for its IPv6 address, its mail servers: the same answer.
         for kind in [1, 28, 15, 65] {
-            assert_eq!(c.get(&Key { kind, ..key("gone") }, t), Some((b"no such name".to_vec(), 0)), "kind {kind}");
+            assert_eq!(c.get(&Key { kind, ..key("gone") }, t), Some((Arc::from(&b"no such name"[..]), 0)), "kind {kind}");
         }
         assert_eq!(c.len(), 1);
         // An alias to a name that is not there: "no such name", with
@@ -690,7 +701,7 @@ mod tests {
         let after = |seconds: u64| t + Duration::from_secs(seconds);
         // A resolver said it could not say: five seconds without asking.
         c.fail(key("broken"), b"failed", false, t);
-        assert!(matches!(c.look(&key("broken"), after(4)), Some(Had::Failed(reply)) if reply == b"failed"));
+        assert!(matches!(c.look(&key("broken"), after(4)), Some(Had::Failed(reply)) if *reply == *b"failed"));
         assert!(c.look(&key("broken"), after(5)).is_none());
         // Again, and again: ten seconds, twenty, and never past five minutes.
         c.fail(key("broken"), b"failed", false, after(5));
@@ -724,7 +735,7 @@ mod tests {
         c.put(key("a"), b"answer", Kind::Found, Some(60), t);
         c.fail(key("a"), b"failed", true, after(70));
         // Still the answer, and marked: not to be asked for yet.
-        assert!(matches!(c.look(&key("a"), after(70)), Some(Had::Past { reply, quiet: true, asking: true, .. }) if reply == b"answer"));
+        assert!(matches!(c.look(&key("a"), after(70)), Some(Had::Past { reply, quiet: true, asking: true, .. }) if *reply == *b"answer"));
         // When the wait is over, the first to look is the one to ask.
         assert!(matches!(c.look(&key("a"), after(71)), Some(Had::Past { quiet: false, asking: false, .. })));
         // The caller says the connection changed: every wait is over.

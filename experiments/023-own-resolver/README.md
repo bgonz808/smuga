@@ -1913,3 +1913,42 @@ the three hickory faults above (two not reported anywhere that could be
 found; the third is #4232), a fourth only sighted (a chain that cannot
 be fetched is called bogus, not indeterminate: `.kp`, whose servers
 were failing that day), and DNS.SB leaving the wildcard's proof out.
+
+### What is kept is shared, not copied
+
+The owner: "do the Arc<[u8]> cache change too". An answer in memory is
+now written once (`Arc<[u8]>`, `cache.rs`) and handed out by raising a
+count; until now each look made a copy of it (an allocation and its
+bytes) on the way to the copy that is written for the asker, which must
+be made whatever the memory holds (the asker's number, the times counted
+down). `scripts/audit.py`, a remembered answer, two runs each:
+
+| | Before | After |
+|---|---|---|
+| Allocations, checking off | 14.4 | 13.4 |
+| Bytes through the allocator, checking off | 727 | 615 to 621 |
+| Allocations, checking on | 18.0 | 16.2 to 16.4 |
+| Bytes through the allocator, checking on | 1,595 | 1,254 to 1,289 |
+
+Time: no change that can be told from the computer's other work (40 to
+52 microseconds). What it is for is less copying of long answers, now
+that some are kept (up to 64 kB), and a plain statement that what is
+kept is not changed once kept. A test sees that two looks give the
+same bytes, not two copies.
+
+### A fault in the second opinion, found by a review of the commit
+
+As first committed (22ea7f8), the second opinion judged the other
+answers from one list, with the answer first taken filtered out, and
+took the bytes to keep from another list, not filtered. So the answer
+judged good was paired with the one before it: the first answer, which
+had failed, was kept in memory with the good one's verdict on it, and
+the next asker was given it as checked. A first resolver that lied,
+with an honest second one, would have had its answer vouched for from
+then on. The test did not see it: it looked at whether the second asker
+was told "checked", not at what it was given. Mended (`validate.rs`,
+`judged`: what is judged and what is kept are made from one answer in
+one step), and the test now asks a third time wanting the proofs, which
+shows what memory holds: the whole answer, the one that was judged. It
+failed on the code as committed (seen) and passes now; and
+`each_fix_out.sh` puts the mispairing back (49 entries).
