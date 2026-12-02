@@ -77,7 +77,7 @@ out ask.rs 's/if q.ours { q.kind } else { wire::A }/q.kind/' what_is_local "a na
 # The listener (serve.rs; RFC 5625, 6891, 9210).
 out serve.rs 's/let refused = |code| wire::refusal(packet, code).map_or(Taken::Nothing, Taken::Refused);/let refused = |_code: u8| Taken::Nothing;/' rfc5625_6_3 "an error answer in place of silence"
 out serve.rs 's/Some(q) if q.version != 0 => Taken::Refused(wire::bad_version(packet, \&q)),/Some(q) if false \&\& q.version != 0 => Taken::Refused(wire::bad_version(packet, \&q)),/' rfc5625_4_4_2 "bad version"
-out serve.rs 's/if !address.ip().is_loopback() {/if false \&\& !address.ip().is_loopback() {/' rfc5625_6_2 "this computer's own address and no other"
+out serve.rs 's/    address.ip().is_loopback()$/    true/' rfc5625_6_2 "this computer's own address and no other"
 out serve.rs 's/            if now >= most {/            if false \&\& now >= most {/' past_its_limit "the limit on questions in hand"
 out serve.rs 's/            if now >= most {/            if false \&\& now >= most {/' rfc7766_and_rfc9210 "the limit on connections"
 out wire.rs 's/    if packet.len() < 12 || packet\[2\] \& 0x80 != 0 {/    if packet.len() < 12 {/' an_answer_is_never_answered "an answer is never answered"

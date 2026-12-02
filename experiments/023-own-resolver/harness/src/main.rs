@@ -155,6 +155,13 @@ fn serve(at: &str, seconds: &str, resolvers: &str, check: bool) -> Result<()> {
     if check && !cfg!(feature = "validate") {
         bail!("this program was built without the validator (feature `validate`)");
     }
+    // Refused before a socket is opened: opening one on an address
+    // that can be reached from outside is itself what makes Windows'
+    // firewall ask the person at the computer.
+    let address: std::net::SocketAddr = at.parse().with_context(|| format!("{at}: an address and a port, as 127.0.0.1:53535"))?;
+    if !serve::this_computers_own(address) {
+        bail!("{at}: this listens on this computer's own address and no other (127.0.0.1, ::1)");
+    }
     let udp = UdpSocket::bind(at).with_context(|| format!("listening at {at} (UDP)"))?;
     let tcp = std::net::TcpListener::bind(at).with_context(|| format!("listening at {at} (TCP)"))?;
     let seconds: u64 = seconds.parse().context("seconds")?;

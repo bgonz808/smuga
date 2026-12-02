@@ -230,6 +230,15 @@ impl Serving {
     }
 }
 
+/// Is this one of this computer's own addresses, which nothing outside
+/// it can reach (127.0.0.0/8, ::1)? The only kind this listens on
+/// (RFC 5625, 6.2; RFC 5358). Asked before a socket is opened, where
+/// the address comes from a person (`main.rs`), and again of the
+/// sockets handed to `run`.
+pub(crate) fn this_computers_own(address: std::net::SocketAddr) -> bool {
+    address.ip().is_loopback()
+}
+
 /// Answer questions arriving at these two sockets until `stop` is set.
 /// The sockets must be on a loopback address.
 ///
@@ -246,7 +255,7 @@ impl Serving {
 pub(crate) fn run(core: Arc<Core>, udp: UdpSocket, tcp: TcpListener, check: bool, stop: Arc<AtomicBool>, limits: Limits, say: bool) -> Result<Arc<Tally>> {
     let (udp_at, tcp_at) = (udp.local_addr()?, tcp.local_addr()?);
     for (what, address) in [("UDP", udp_at), ("TCP", tcp_at)] {
-        if !address.ip().is_loopback() {
+        if !this_computers_own(address) {
             bail!("{what} socket at {address}: this listens on this computer's own address and no other");
         }
     }
@@ -849,20 +858,30 @@ mod tests {
     /// RFC 5625, 6.2: a proxy "SHOULD NOT, by default, be accessible
     /// from the WAN". Ours cannot be made to listen anywhere but on
     /// this computer's own address.
+    ///
+    /// By the rule alone, with addresses written out: this test used to
+    /// open sockets on "every address" to see them refused, and merely
+    /// opening one makes Windows' firewall ask the person at the
+    /// computer whether to let the program be reached from outside.
+    /// It asked the owner three times on 2026-12-01, for three builds
+    /// of these tests, and each "yes" left a rule behind. A test must
+    /// not do that.
     #[test]
     fn rfc5625_6_2_it_listens_on_this_computers_own_address_and_no_other() {
-        let core = Core::of(Vec::new());
-        for everywhere in ["0.0.0.0:0", "[::]:0"] {
-            let (Ok(udp), Ok(tcp)) = (UdpSocket::bind(everywhere), TcpListener::bind("127.0.0.1:0")) else { continue };
-            let refused = run(core.clone(), udp, tcp, false, Arc::new(AtomicBool::new(true)), Limits::default(), false);
-            assert!(refused.is_err(), "it agreed to listen at {everywhere}");
+        let own = |address: &str| this_computers_own(address.parse().unwrap());
+        for address in ["127.0.0.1:53", "127.0.0.53:53", "127.255.255.254:5353", "[::1]:53"] {
+            assert!(own(address), "{address}");
         }
-        let (udp, tcp) = (UdpSocket::bind("127.0.0.1:0").unwrap(), TcpListener::bind("0.0.0.0:0").unwrap());
-        assert!(run(core.clone(), udp, tcp, false, Arc::new(AtomicBool::new(true)), Limits::default(), false).is_err());
-        // The IPv6 loopback address is this computer's own too.
-        if let (Ok(udp), Ok(tcp)) = (UdpSocket::bind("[::1]:0"), TcpListener::bind("[::1]:0")) {
-            assert!(run(core, udp, tcp, false, Arc::new(AtomicBool::new(true)), Limits::default(), false).is_ok());
+        // Every address, in both families; a private one; a public one;
+        // the link's own; an IPv4 loopback written as IPv6.
+        for address in ["0.0.0.0:53", "[::]:53", "192.168.1.10:53", "10.0.0.1:53", "198.51.100.7:53", "169.254.1.1:53", "[fe80::1]:53", "[2001:db8::1]:53", "[::ffff:127.0.0.1]:53"] {
+            assert!(!own(address), "{address}");
         }
+        // And the two sockets a listener is given are both held to it:
+        // the made-up resolvers' own listener is on such an address.
+        let lab = Lab::new();
+        assert!(this_computers_own(lab.at));
+        lab.stop();
     }
 
     /// RFC 7766: several questions over one connection, each answered;
