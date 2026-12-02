@@ -76,6 +76,57 @@ pub(crate) fn soonest_signature_end(m: &[u8]) -> Option<u32> {
     soonest
 }
 
+thread_local! {
+    /// The buffer this thread wrote the last answer it sent in, given
+    /// back once sent (`give_back`), to write the next one in: so that
+    /// writing an answer for an asker allocates nothing once the thread
+    /// has written one. (Each answer used to be a buffer of its own,
+    /// allocated and freed: the owner, 2026-12-02, "add per-thread send
+    /// buffers too".)
+    static SPARE: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// The most a buffer kept for the next answer may hold: the longest DNS
+/// message there can be, and a little. One grown past this by
+/// something else is let go, not kept.
+const SPARE_MOST: usize = 65_535 + 64;
+
+/// A buffer to write an answer in: this thread's spare, empty, or a new
+/// one if the thread has none (it is in use, or never was given back).
+fn buffer(capacity: usize) -> Vec<u8> {
+    let mut out = SPARE.with_borrow_mut(std::mem::take);
+    out.clear();
+    out.reserve(capacity);
+    out
+}
+
+/// An answer sent: its buffer, to write this thread's next answer in.
+/// Its bytes are cleared first (the owner, 2026-12-02: what is let go
+/// is wiped, now), so that nothing of one answer stays in memory to the
+/// next beyond the moment it is sent. Of two, the larger is kept.
+pub(crate) fn give_back(mut sent: Vec<u8>) {
+    if sent.capacity() > SPARE_MOST {
+        return;
+    }
+    wipe(&mut sent);
+    sent.clear();
+    SPARE.with_borrow_mut(|spare| {
+        if spare.capacity() < sent.capacity() {
+            *spare = sent;
+        }
+    });
+}
+
+/// Every byte of this, set to nothing, in a way the compiler may not
+/// leave out for its never being read again.
+pub(crate) fn wipe(bytes: &mut [u8]) {
+    for byte in bytes.iter_mut() {
+        // SAFETY: a valid, aligned, exclusive reference to one byte.
+        unsafe { std::ptr::write_volatile(byte, 0) };
+    }
+    std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
+}
+
 /// Past a name, compressed or not. Not followed: only stepped over.
 fn skip_name(m: &[u8], mut at: usize) -> Option<usize> {
     loop {
@@ -411,7 +462,8 @@ pub(crate) fn answers(reply: &[u8], read: &Answer, sent: &[u8], q: &Question) ->
 /// EDNS record taken off if the asker sent none, and cut to "ask again
 /// by TCP" (TC) if it is longer than the asker can take.
 pub(crate) fn incoming(reply: &[u8], read: &Answer, asked: &[u8], q: &Question, kept_for: u32) -> Vec<u8> {
-    let mut out = reply.to_vec();
+    let mut out = buffer(reply.len() + 64);
+    out.extend_from_slice(reply);
     out[0] = asked[0];
     out[1] = asked[1];
     if q.verbatim {
@@ -1093,4 +1145,35 @@ mod tests {
         assert_eq!(answer(&f).unwrap().kind, Kind::Failed);
         assert_eq!(answer(&f).unwrap().keep, None);
     }
+    /// The buffer an answer was written in, once sent and given back, is
+    /// wiped (every byte the answer had) and used for the next answer,
+    /// which then has nothing of the last.
+    #[test]
+    fn a_buffer_given_back_is_wiped_and_used_again() {
+        let mut asked = make_question("secret.example", A, false);
+        asked[0] = 0x42;
+        let q = question(&asked).unwrap();
+        let mut reply = asked[..q.end].to_vec();
+        reply[2] |= 0x80;
+        reply[10..12].fill(0);
+        let read = answer(&reply).unwrap();
+        let first = incoming(&reply, &read, &asked, &q, 0);
+        let (at, length) = (first.as_ptr(), first.len());
+        assert!(first.windows(6).any(|w| w == b"secret"));
+        give_back(first);
+        // SAFETY: the buffer is the thread's spare, alive and not in use;
+        // its first `length` bytes were written (by the answer, then by
+        // the wiping), so reading them reads initialised memory.
+        let after = unsafe { std::slice::from_raw_parts(at, length) }.to_vec();
+        assert!(after.iter().all(|&b| b == 0), "{after:x?}");
+        let other = make_question("other.example", A, false);
+        let q2 = question(&other).unwrap();
+        let mut reply2 = other[..q2.end].to_vec();
+        reply2[2] |= 0x80;
+        reply2[10..12].fill(0);
+        let second = incoming(&reply2, &answer(&reply2).unwrap(), &other, &q2, 0);
+        assert_eq!(second.as_ptr(), at, "the same buffer, used again");
+        assert!(!second.windows(6).any(|w| w == b"secret"));
+    }
+
 }

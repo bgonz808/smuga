@@ -1980,3 +1980,29 @@ bit of everything signed, one at a time, let 52 changes through of
 Run again: 411,545 changes, 409,169 called wrong, 2,376 could not be
 settled, 0 let through; 1,423 left alone as the same records read
 another way. `each_fix_out.sh`: 50 of 50 caught.
+
+### A buffer for answers, kept by each thread; and case
+
+The owner: "add per-thread send buffers too", and "aren't there case
+encoded information leaks? are we safe against those?"
+
+- Each thread now writes the answers it sends in a buffer of its own,
+  given back once sent and used for the next (`wire.rs`, `buffer` and
+  `give_back`), and the listener no longer makes a copy of each reply.
+  Given back, a buffer is wiped first (every byte the answer had), so
+  nothing of one answer stays in memory beyond its sending (the
+  owner's decision of 2026-12-02: what is let go is wiped). A
+  remembered answer: 13.4 allocations to 11.4 with checking off (about
+  618 bytes through the allocator to 405), 16.3 to 14.1 with it on
+  (about 1,270 to 1,042). Time unchanged. Test
+  `a_buffer_given_back_is_wiped_and_used_again`.
+- Case. Questions leave in lower case (and with number 0, our own EDNS
+  record, nothing of the asker's), so an asker's spelling never reaches
+  a resolver, as a mark or as bits carried. Each asker is given back
+  its own spelling, and only its own: test
+  `one_askers_spelling_of_a_name_never_reaches_another`, with resolvers
+  that copy the question's spelling into their records, as some do; it
+  fails when the lowering is taken out (seen). A resolver can still
+  choose the case of names in its answers (signatures do not see case:
+  RFC 4034, 6.2), which tells it nothing and gives it nothing it could
+  not do with the answer itself. 52 entries in `each_fix_out.sh`.

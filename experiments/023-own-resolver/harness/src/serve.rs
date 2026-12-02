@@ -135,8 +135,10 @@ pub(crate) fn answered(core: &Arc<Core>, check: bool, asked: &[u8], q: &Question
     // `judged_before`). Anything else is judged now.
     let before = if to_check { core.judged_before(asked, q) } else { None };
     let (outcome, mut reply, note, refused, holds) = match before {
-        Some((outcome, holds)) => {
-            let reply = outcome.reply.clone();
+        Some((mut outcome, holds)) => {
+            // The reply is taken from the outcome, not copied: nothing
+            // reads it there afterwards (the log reads what was said).
+            let reply = std::mem::take(&mut outcome.reply);
             (outcome, reply, String::from(" checked here: as judged when this answer was put in memory"), false, holds)
         }
         None => {
@@ -144,8 +146,8 @@ pub(crate) fn answered(core: &Arc<Core>, check: bool, asked: &[u8], q: &Question
             match judged {
                 Some(j) => (j.outcome, j.reply, format!(" checked here: {}", j.words), j.refused, j.holds),
                 None => {
-                    let outcome = core.resolve(asked, q);
-                    let reply = outcome.reply.clone();
+                    let mut outcome = core.resolve(asked, q);
+                    let reply = std::mem::take(&mut outcome.reply);
                     (outcome, reply, String::new(), false, false)
                 }
             }
@@ -246,7 +248,9 @@ impl Serving {
             // starts being sense. Closed.
             let Some(reply) = self.reply_to(&asked, true, "tcp") else { return };
             let Ok(length) = u16::try_from(reply.len()) else { return };
-            if stream.write_all(&length.to_be_bytes()).and_then(|_| stream.write_all(&reply)).is_err() {
+            let sent = stream.write_all(&length.to_be_bytes()).and_then(|_| stream.write_all(&reply));
+            wire::give_back(reply);
+            if sent.is_err() {
                 return;
             }
         }
@@ -367,6 +371,7 @@ pub(crate) fn run(core: Arc<Core>, udp: UdpSocket, tcp: TcpListener, check: bool
             let _held = held;
             if let Some(reply) = serving.reply_to(&asked, false, "udp") {
                 let _ = udp.send_to(&reply, who);
+                wire::give_back(reply);
             }
         });
     }
@@ -842,6 +847,41 @@ mod tests {
         assert_eq!(code_of(&lab.asked(&question(0x6003, RD, "after.example", 1, 1, &[], 0))), 0);
         let tally = lab.stop();
         assert_eq!((tally.unanswerable.load(Ordering::SeqCst), tally.refused.load(Ordering::SeqCst)), (6, 0));
+    }
+
+    /// **One asker's spelling never reaches another.** Asker A spells a
+    /// name `ExAmPlE.CoM`; asker B then asks `example.COM`, and is
+    /// answered from memory. A is given back its own spelling, B its
+    /// own, and nothing of A's. The resolvers here write each record's
+    /// name out in full, copied from the question they were asked (some
+    /// do), so that if A's spelling had gone to them it would be in
+    /// what is kept, and so in B's answer. (Case is a channel: a mark
+    /// for tracking, or a way to carry bits. The owner, 2026-12-02:
+    /// "aren't there case encoded information leaks?")
+    #[test]
+    fn one_askers_spelling_of_a_name_never_reaches_another() {
+        fn reply(sent: &[u8]) -> Result<Vec<u8>> {
+            let q = wire::question(sent).unwrap();
+            let mut m = sent[..q.end].to_vec();
+            m[2] = 0x81;
+            m[3] = 0x80;
+            m[6..12].copy_from_slice(&[0, 1, 0, 0, 0, 0]);
+            m.extend_from_slice(&sent[12..q.end - 4]);
+            m.extend_from_slice(&[0, 1, 0, 1, 0, 0, 0, 60, 0, 4, 192, 0, 2, 9]);
+            Ok(m)
+        }
+        let core = Core::of(vec![("one", Box::new(reply) as Asker), ("two", Box::new(reply) as Asker)]);
+        let ask = |name: &str| {
+            let asked = wire::make_question(name, 1, false);
+            answered(&core, false, &asked, &wire::question(&asked).unwrap())
+        };
+        let contains = |m: &[u8], text: &[u8]| m.windows(text.len()).any(|w| w == text);
+        let (_, first, _, _) = ask("ExAmPlE.CoM");
+        assert!(contains(&first, b"ExAmPlE") && contains(&first, b"CoM"));
+        let (outcome, second, _, _) = ask("example.COM");
+        assert_eq!(outcome.how, crate::ask::How::Memory);
+        assert!(contains(&second, b"COM") && !contains(&second, b"ExAmPlE") && !contains(&second, b"CoM"), "{second:x?}");
+        assert_eq!(wire::answer(&second).unwrap().addresses, vec![std::net::IpAddr::from([192, 0, 2, 9])]);
     }
 
     /// RFC 5625, 6.1: answers are "directed to the correct client".

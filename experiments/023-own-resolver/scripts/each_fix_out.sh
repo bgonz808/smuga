@@ -132,6 +132,8 @@ out ../../rules.toml 's/^        (Some(_), Some((_, next_closer_nsec3)), Some(_)
 out ../../rules.toml 's/^                if through_an_alias.is_none()$/                if true/' an_alias_is_no_proof "an alias is no proof about its target: a denial through it needs a proof (hickory #4232; rules.toml)"
 out validate.rs 's/            for said in \&outcome\.said {/            for said in outcome.said.iter().take(0) {/' when_the_first_answer "when the answer taken fails its check, the others that came are judged"
 out validate.rs 's/            let verdict = if a_record_failed || words\.contains("Bogus")/            let verdict = if words.contains("Bogus")/' a_record_that_fails "a record that fails among those that prove a name is not there makes the answer wrong"
+out wire.rs 's/    out.extend(m\[12..q.end - 4\].iter().map(u8::to_ascii_lowercase));/    out.extend_from_slice(\&m[12..q.end - 4]);/' one_askers_spelling "questions go out in lower case: one asker's spelling never reaches another"
+out wire.rs 's/^    wipe(\&mut sent);$//' a_buffer_given_back "a buffer given back is wiped before it is used again"
 out validate.rs 's/core\.keep_instead(\&asking, \&said\.reply);/core.keep_instead(\&asking, \&outcome.said[0].reply);/' when_the_first_answer "the answer kept after a second opinion is the one that was judged, not the first"
 out cache.rs 's/ || c.kept.values().map(|k| k.reply.len()).sum::<usize>() + reply.len() > MOST_BYTES;/;/' it_never_holds_more_bytes "the memory holds no more bytes than it may"
 
