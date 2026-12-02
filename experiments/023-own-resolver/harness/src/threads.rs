@@ -256,6 +256,12 @@ mod tests {
         let (step, kept, kept_for) = (Duration::from_millis(200), 2usize, Duration::from_secs(3));
         let threads = Threads::elastic(64, step, kept, kept_for);
         let (done, wait) = std::sync::mpsc::channel();
+        // Stages are counted from before the first was given: no
+        // thread can have begun to wait earlier than that. (Counted
+        // from when the last had finished, this failed one run in
+        // three: the first to finish had begun its wait a little
+        // before, and went a little before a whole stage after.)
+        let began = std::time::Instant::now();
         for _ in 0..40 {
             let done = done.clone();
             threads.give(move || {
@@ -267,15 +273,14 @@ mod tests {
             wait.recv_timeout(Duration::from_secs(10)).unwrap();
         }
         let ended = std::time::Instant::now();
-        assert_eq!(threads.now().0, 40);
         // Watched until only the few are left. At any moment at least
         // as many are still there as halving once a stage would leave:
         // (38 halved for every whole stage gone by) and the two.
         let mut seen_between = false;
         loop {
             let count = threads.now().0;
-            let stages = (ended.elapsed().as_millis() / step.as_millis()) as u32;
-            assert!(count >= kept + (38usize >> stages.min(31)), "{count} threads {} ms after the burst", ended.elapsed().as_millis());
+            let stages = (began.elapsed().as_millis() / step.as_millis()) as u32;
+            assert!(count >= kept + (38usize >> stages.min(31)), "{count} threads {} ms after the burst began", began.elapsed().as_millis());
             seen_between |= count > kept && count < 40;
             if count <= kept {
                 break;

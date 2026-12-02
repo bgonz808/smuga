@@ -1812,3 +1812,12 @@ Not bounded by us: what Windows holds for its HTTPS (1.2 to 2 MB a
 resolver, and its own threads), and how much one thread's stack comes
 to (about 0.15 MB each as measured).
 
+A correction to the commit that brought this in (138d6df): it was made
+while `each_fix_out.sh` had stopped at its first step, the tests as
+they stand, because the test of letting threads go by halves had
+failed (about one run in three: it counted its stages from when the
+last thread finished, not from before the first could begin to wait).
+That is mended (stages counted from before the work was given; fifteen
+runs of fifteen pass; with the halving taken out it fails), and the
+whole of `each_fix_out.sh` has since run: 44 of 44 caught.
+
