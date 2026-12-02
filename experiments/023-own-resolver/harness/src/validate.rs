@@ -148,13 +148,14 @@ pub(crate) fn chain_of(name: &str) -> Vec<(String, u16)> {
 /// would not have been asked. A name that stays on this computer or
 /// its network is never asked about at all.
 ///
-/// The threads are handed back for a test to wait on; `judged` lets
-/// them go.
-pub(crate) fn chain_at_once(core: &Arc<Core>, name: &str) -> Vec<std::thread::JoinHandle<()>> {
+/// Each is given to the threads kept for asking ahead (ask.rs,
+/// `fetch_ahead`): so many at once and no more, the rest in their
+/// turn. Says how many were given.
+pub(crate) fn chain_at_once(core: &Arc<Core>, name: &str) -> usize {
     if wire::kept_here(name, wire::A) {
-        return Vec::new();
+        return 0;
     }
-    let mut asking = Vec::new();
+    let mut asking = 0;
     for (zone, kind) in chain_of(name) {
         let mut asked = wire::make_question(&zone, kind, true);
         asked[3] |= 0x10;
@@ -164,10 +165,8 @@ pub(crate) fn chain_at_once(core: &Arc<Core>, name: &str) -> Vec<std::thread::Jo
         if core.settled(&q) {
             continue;
         }
-        let core = core.clone();
-        asking.push(std::thread::spawn(move || {
-            core.resolve(&asked, &q);
-        }));
+        core.fetch_ahead(asked, q);
+        asking += 1;
     }
     asking
 }
@@ -397,20 +396,46 @@ pub(crate) fn check_for(core: &Arc<Core>, name: &str, kind: u16) -> (Checked, St
     let mut answers = validator.lookup(Query::query(name, RecordType::from(kind)), options);
     match wait(answers.next()) {
         Some(Ok(response)) => {
-            let proofs: Vec<Proof> = response.answers.iter().chain(response.authorities.iter()).map(|r| r.proof).collect();
+            // Judged on the records that say something, not on the
+            // signatures over them. A set of records with more than one
+            // signature (a zone signed with two algorithms, or changing
+            // its key) is good if any one of them holds: "a resolver
+            // SHOULD accept any valid RRSIG as sufficient, and only
+            // determine that an RRset is Bogus if all RRSIGs fail
+            // validation" (RFC 6840, 5.4). The validator says so of the
+            // set, and leaves the signatures it did not need marked as
+            // not determined. Until 2026-12-02 those marks were counted,
+            // and every name that is not there under debian.org (signed
+            // with two algorithms) was refused as not settled.
+            let said = || response.answers.iter().chain(response.authorities.iter());
+            let of_the_records: Vec<Proof> = said().filter(|r| r.record_type() != RecordType::RRSIG).map(|r| r.proof).collect();
+            let proofs: Vec<Proof> = if of_the_records.is_empty() { said().map(|r| r.proof).collect() } else { of_the_records };
             let all = |p: Proof| !proofs.is_empty() && proofs.iter().all(|&q| q == p);
             let any = |p: Proof| proofs.iter().any(|&q| q == p);
-            let verdict = if any(Proof::Bogus) {
-                Checked::Wrong
-            } else if all(Proof::Secure) {
+            // A signature that does not hold, on anything: wrong, unless
+            // every set of records is secure all the same (then it was a
+            // spare signature, and another one held).
+            let a_signature_fails = said().any(|r| r.proof == Proof::Bogus);
+            let verdict = if all(Proof::Secure) {
                 Checked::Signed
+            } else if a_signature_fails {
+                Checked::Wrong
             } else if any(Proof::Insecure) && !any(Proof::Indeterminate) {
                 Checked::Unsigned
             } else {
                 Checked::Unsettled
             };
             let good_for = response.answers.iter().chain(response.authorities.iter()).map(|r| r.ttl).min();
-            (verdict, format!("{} records, {:?}", proofs.len(), response.response_code), good_for)
+            // Which records were found how: when it is neither one thing
+            // nor the other, this is what says where it stuck.
+            let how_many = |p: Proof| proofs.iter().filter(|&&q| q == p).count();
+            let mixed = if all(Proof::Secure) || all(Proof::Insecure) {
+                String::new()
+            } else {
+                let stuck: Vec<String> = said().filter(|r| r.proof != Proof::Secure && r.record_type() != RecordType::RRSIG).map(|r| format!("{} {} {:?}", r.name, r.record_type(), r.proof)).collect();
+                format!(" ({} secure, {} insecure, {} bogus, {} indeterminate; not secure: {})", how_many(Proof::Secure), how_many(Proof::Insecure), how_many(Proof::Bogus), how_many(Proof::Indeterminate), stuck.join("; "))
+            };
+            (verdict, format!("{} records{mixed}, {:?}", proofs.len(), response.response_code), good_for)
         }
         Some(Err(error)) => {
             let words = error.to_string();
@@ -743,7 +768,10 @@ mod tests {
     /// here, by any way in.
     #[test]
     fn the_chain_is_asked_for_at_once_and_gives_nothing_new_away() {
-        let asked_of = |core: &Arc<Core>, name: &str| chain_at_once(core, name).into_iter().for_each(|thread| thread.join().unwrap());
+        let asked_of = |core: &Arc<Core>, name: &str| {
+            chain_at_once(core, name);
+            core.fetched();
+        };
         // Two resolvers that write down every question and give an
         // answer that is kept: one record, good for five minutes.
         // (`watched` says "no such name" with nothing to keep it by.)
@@ -795,18 +823,19 @@ mod tests {
         let long = (0..34).map(|i| format!("p{i}")).collect::<Vec<_>>().join(".") + ".example";
         assert_eq!(chain_of(&long).len(), 1 + 2 * CHAIN_AHEAD);
 
-        // At once: seven questions of resolvers that take 60 ms each
-        // are over in about 60 ms, not 420.
+        // At once: seven questions of resolvers that take 250 ms each
+        // are over in about 250 ms, not 1,750. (Wide apart, so that a
+        // computer busy with something else does not blur the two.)
         let slow = || -> crate::ask::Asker {
             Box::new(|sent: &[u8]| {
-                std::thread::sleep(std::time::Duration::from_millis(60));
+                std::thread::sleep(std::time::Duration::from_millis(250));
                 Ok(wire::no_name(sent, &wire::question(sent).unwrap()))
             })
         };
         let core = Core::of(vec![("one", slow()), ("two", slow())]);
         let began = std::time::Instant::now();
         asked_of(&core, "www.example.net");
-        assert!(began.elapsed() < std::time::Duration::from_millis(300), "{:?}", began.elapsed());
+        assert!(began.elapsed() < std::time::Duration::from_millis(1100), "{:?}", began.elapsed());
 
         // Names that stay here: nothing is asked, by the function
         // itself or by the whole way in with checking on.
@@ -894,7 +923,7 @@ mod tests {
     /// operators now use, where "not there" is said as "there, with
     /// nothing": RFC 9824); and names with nothing of the kind asked
     /// for, proved in the first two.
-    const RECORDED: [(&str, &str); 11] = [
+    const RECORDED: [(&str, &str); 12] = [
         ("cloudflare-a", include_str!("recorded/cloudflare-a.txt")),
         ("cloudflare-txt", include_str!("recorded/cloudflare-txt.txt")),
         ("ietf-a", include_str!("recorded/ietf-a.txt")),
@@ -906,6 +935,10 @@ mod tests {
         ("nsec3-no-name", include_str!("recorded/nsec3-no-name.txt")),
         ("nsec-nothing", include_str!("recorded/nsec-nothing.txt")),
         ("nsec3-nothing", include_str!("recorded/nsec3-nothing.txt")),
+        // A name that is not there, in a zone signed with two algorithms
+        // at once (debian.org): every set of records has two signatures
+        // or three, and one that holds is enough (RFC 6840, 5.4).
+        ("two-signatures-no-name", include_str!("recorded/two-signatures-no-name.txt")),
     ];
 
     type Answers = std::collections::BTreeMap<(String, u16, bool, bool), Vec<u8>>;

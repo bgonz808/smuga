@@ -15,9 +15,9 @@ use anyhow::{bail, Result};
 use windows_sys::Win32::Foundation::{GetLastError, LocalFree};
 use windows_sys::Win32::Networking::WinHttp::{
     WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest, WinHttpQueryHeaders, WinHttpQueryOption, WinHttpReadData,
-    WinHttpReceiveResponse, WinHttpSendRequest, WinHttpSetOption, WinHttpSetTimeouts, WINHTTP_OPTION_ENABLE_HTTP_PROTOCOL,
-    WINHTTP_OPTION_HTTP_PROTOCOL_REQUIRED, WINHTTP_OPTION_HTTP_PROTOCOL_USED, WINHTTP_OPTION_SERVER_CERT_CHAIN_CONTEXT, WINHTTP_PROTOCOL_FLAG_HTTP2,
-    WINHTTP_PROTOCOL_FLAG_HTTP3,
+    WinHttpReceiveResponse, WinHttpSendRequest, WinHttpSetOption, WinHttpSetTimeouts, WINHTTP_HTTP2_RECEIVE_WINDOW, WINHTTP_OPTION_ENABLE_HTTP_PROTOCOL,
+    WINHTTP_OPTION_HTTP2_RECEIVE_WINDOW, WINHTTP_OPTION_HTTP_PROTOCOL_REQUIRED, WINHTTP_OPTION_HTTP_PROTOCOL_USED, WINHTTP_OPTION_MAX_CONNS_PER_SERVER,
+    WINHTTP_OPTION_MAX_RESPONSE_HEADER_SIZE, WINHTTP_OPTION_SERVER_CERT_CHAIN_CONTEXT, WINHTTP_PROTOCOL_FLAG_HTTP2, WINHTTP_PROTOCOL_FLAG_HTTP3,
 };
 use windows_sys::Win32::Security::Cryptography::{
     BCryptHash, CertFreeCertificateChain, CertVerifyCertificateChainPolicy, CryptEncodeObjectEx, BCRYPT_SHA256_ALG_HANDLE,
@@ -292,7 +292,10 @@ pub(crate) fn get(ask: &Ask) -> Result<Reply> {
 /// the same server goes over one that is still open: no new TCP and TLS
 /// (or QUIC) to set up. Nothing but the tests keeps one yet (measured
 /// 2026-11-30, see the README: what a kept connection saves).
-pub(crate) struct Session(Handle);
+///
+/// With it, the longest reply it will take: `MAX_REPLY` unless told
+/// less (`taking_no_more_than`).
+pub(crate) struct Session(Handle, usize);
 
 impl Session {
     /// `protocols`: the HTTP versions offered besides 1.1
@@ -326,7 +329,44 @@ impl Session {
                 check(offered, "offering the HTTP versions")?;
                 check(WinHttpSetOption(session.0, WINHTTP_OPTION_HTTP_PROTOCOL_REQUIRED, (&1u32 as *const u32).cast(), 4), "refusing other HTTP versions")?;
             }
-            Ok(Self(session))
+            Ok(Self(session, MAX_REPLY))
+        }
+    }
+
+    /// The same session, taking replies no longer than this (and never
+    /// longer than `MAX_REPLY`). For talk whose replies have a longest
+    /// length of their own: a DNS message is at most 65,535 bytes, by
+    /// the two bytes its length is written in, so a resolver's reply
+    /// that goes on past that is not one, and reading stops there.
+    #[allow(dead_code)]
+    pub(crate) fn taking_no_more_than(mut self, bytes: usize) -> Self {
+        self.1 = bytes.min(MAX_REPLY);
+        self
+    }
+
+    /// Tell Windows what this session will never need, so that it need
+    /// not provide for more: so many connections to one server at the
+    /// most (unsaid: any number), so many bytes of headers in a reply
+    /// (unsaid: 64 KB), and so many bytes for one HTTP/2 stream to send
+    /// before it must be told to go on. Each is a wish: an older
+    /// Windows may not know one, and then it is as if nothing was said.
+    /// Gives back which were taken. A limit of nothing is not said at
+    /// all (and is given back as taken).
+    #[allow(dead_code)]
+    pub(crate) fn told_its_limits(&self, connections: u32, header_bytes: u32, stream_bytes: u32) -> [(&'static str, bool); 3] {
+        let window = WINHTTP_HTTP2_RECEIVE_WINDOW { ulStreamWindow: stream_bytes, ulStreamWindowUpdateDelta: stream_bytes / 2 };
+        // SAFETY: the session handle is open for as long as `self`
+        // lives; each pointer is to a value on this stack, of the
+        // length given with it, read by Windows during the call.
+        unsafe {
+            [
+                ("connections to one server", connections == 0 || WinHttpSetOption(self.0 .0, WINHTTP_OPTION_MAX_CONNS_PER_SERVER, (&connections as *const u32).cast(), 4) != 0),
+                ("bytes of headers", header_bytes == 0 || WinHttpSetOption(self.0 .0, WINHTTP_OPTION_MAX_RESPONSE_HEADER_SIZE, (&header_bytes as *const u32).cast(), 4) != 0),
+                (
+                    "bytes for an HTTP/2 stream",
+                    stream_bytes == 0 || WinHttpSetOption(self.0 .0, WINHTTP_OPTION_HTTP2_RECEIVE_WINDOW, (&window as *const WINHTTP_HTTP2_RECEIVE_WINDOW).cast(), std::mem::size_of::<WINHTTP_HTTP2_RECEIVE_WINDOW>() as u32) != 0,
+                ),
+            ]
         }
     }
 
@@ -431,8 +471,8 @@ impl Session {
                     return Ok(Reply { date, body, trust, http });
                 }
                 body.extend_from_slice(&chunk[..read as usize]);
-                if body.len() > MAX_REPLY {
-                    bail!("the reply was longer than {MAX_REPLY} bytes");
+                if body.len() > self.1 {
+                    bail!("the reply was longer than {} bytes", self.1);
                 }
             }
         }

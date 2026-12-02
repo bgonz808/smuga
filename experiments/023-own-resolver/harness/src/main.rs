@@ -35,6 +35,7 @@ mod probe;
 mod serve;
 mod show;
 mod signals;
+mod threads;
 #[cfg(feature = "validate")]
 mod validate;
 mod wire;
@@ -289,13 +290,21 @@ fn serve(at: &str, seconds: &str, resolvers: &str, check: bool) -> Result<()> {
     }
     let (kept, served, missed, crowded_out) = core.memory();
     println!("  memory: {kept} kept; served {served}, not there {missed}, put out while still good {crowded_out} (counts our own questions too)");
+    for (what, sizes) in [("from resolvers", &c.from_resolvers), ("given from memory", &c.from_memory)] {
+        println!("  answers {what}, by size:");
+        for (most, of) in ask::SIZES.iter().zip(sizes.iter()).filter(|(_, of)| of.answers > 0) {
+            println!("    up to {most:>5} bytes: {:>6} answers, {:>9} bytes in all, {} each on average", of.answers, of.bytes, ms(of.ns / of.answers));
+        }
+    }
+    println!("  answers too long to keep (over {} bytes; given to the asker all the same): {}", cache::LONGEST_KEPT, core.too_long());
     let (_, answers, names, longest) = core.weight();
     let each = cache::Cache::fixed_cost();
     println!(
-        "  what is kept weighs: {answers} bytes of answers (the longest {longest}), {names} of names, {each} more for each: {} bytes in all, {} to an answer; room for {} answers",
+        "  what is kept weighs: {answers} bytes of answers (the longest {longest}), {names} of names, {each} more for each: {} bytes in all, {} to an answer; room for {} answers and {} bytes of them",
         answers + names + kept * each,
         (answers + names + kept * each).checked_div(kept).unwrap_or(0),
-        cache::MOST
+        cache::MOST,
+        cache::MOST_BYTES
     );
     Ok(())
 }

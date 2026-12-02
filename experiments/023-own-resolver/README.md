@@ -1510,3 +1510,189 @@ keeping an answer in memory in a form that needs no reading before it
 is sent, which is a change to the code every answer passes through
 (`wire::incoming`) and is not made here.
 
+## 2026-12-02, later: what a connection weighs, a burst, and a zone signed twice
+
+### What Windows' HTTPS holds for each resolver
+
+The same work with one, two and three resolvers, checking off, memory
+the process alone holds:
+
+| | One | Two | Three |
+|---|---|---|---|
+| At rest, nothing asked | 1.5 MB | 1.4 MB | 1.5 MB |
+| After the first question | 2.6 MB | 2.9 MB | 4.3 MB |
+| After sixty names | 2.9 MB | 4.0 MB | 6.3 MB |
+| After 4,000 more, and twenty seconds at rest | 2.9 MB | 4.1 MB | 5.8 MB |
+| Threads, handles | 16, 251 | 15, 262 | 19, 273 |
+
+Of that, 0.04 MB went through Rust's allocator. So a connection kept
+to a resolver costs 1.2 to 2 MB of memory that is Windows' own (its
+HTTPS, its TLS, HTTP/2's buffers) with five or so of its threads, and
+it is not given back while the connection is kept. What inside WinHTTP
+it is was not looked into: that needs Windows' own heap tools. The
+rest of the "memory in use" figure (13 MB) is Windows' libraries
+mapped into the process (kernelbase, combase, crypt32, winhttp and
+the tables for sorting text), which every process that uses them
+shares.
+
+### A hundred new names at once
+
+| | Checking off | Checking on |
+|---|---|---|
+| Threads before, at the most, a second after | 18, 291, 105 | 40, 817, 139 |
+| Memory of its own before, at the most, after | 4.0, 31.6, 15.3 MB | 12.8, 81.0, 28.5 MB |
+| All answered within | 158 ms | 299 ms |
+
+**Not bounded, and it must be.** The threads that answer are kept and
+counted (`Threads`, 256 at most), but each of them starts a thread
+for every resolver it asks, and with checking on a thread for each of
+up to thirteen questions about the chain, each of which starts its
+own for every resolver. Nothing caps the product. A page that names a
+few hundred hosts would do this. To be mended: the asking, and the
+asking ahead, given to a set of threads of a fixed size with a line
+to wait in.
+
+### A zone signed with two algorithms was refused (mended)
+
+In that burst ten of the hundred names came back "could not say":
+every one under debian.org. Not the load: asked alone they failed the
+same way. debian.org is signed with two algorithms at once (8 and 13),
+so every set of records has two signatures or three. The validator
+checks the set by one and leaves the others marked "not determined";
+this program counted any such mark as "could not be settled" and
+refused the answer. For names that exist the marks did not appear, so
+it showed only for names that are not there and kinds a name does not
+have: a failure in place of "no such name" for every such question
+under a zone signed that way, or in the middle of changing its key.
+
+RFC 6840, 5.4: "a resolver SHOULD accept any valid RRSIG as
+sufficient, and only determine that an RRset is Bogus if all RRSIGs
+fail validation", and of the stricter way, that it "is also
+vulnerable to malicious insertion of gibberish signatures".
+
+**The rule now** (`validate.rs`, `check_for`): the verdict is reached
+on the records that say something, not on the signatures over them.
+All of those secure: signed, whatever is said of a spare signature.
+Otherwise, a signature anywhere that does not hold: wrong (as
+before; the first writing of the new rule left this out, and a test
+of long standing caught it: a spoiled address was still refused, but
+as "not settled" where it had been "wrongly signed"). The answer for
+a name that is not there under debian.org is recorded
+(`recorded/two-signatures-no-name.txt`) and checked with the rest;
+with the old rule put back that check fails (seen; 39 in
+`each_fix_out.sh` now).
+
+Unbound gave "no such name" for such names; so did every resolver we
+ask. This was ours alone.
+
+Also found: two of the newer tests measured time too closely and
+failed when the computer was busy with something else (another
+project's build). They now leave room, without losing what they
+show.
+
+The check of every bit of everything signed was run again over all
+twelve recordings with the new rule (half an hour): 277,086 changes of
+one bit, 275,693 called wrong, 1,393 not settled, none let through.
+
+## 2026-12-02, afternoon: sizes, limits, and threads for asking
+
+The owner: "lets have counters for the size case buckets so we'd know
+where to tune if ever, counts, and time spent"; "Hint at the obvious
+hard limits for now and see if things improve?"; "HTTPS also yes drop
+the size to 64K as well (or would it be 64k + fudge?)"; and of a
+bounded set of threads for asking, "Does it speed things up for us in
+any way or is it strictly to flow control?"
+
+### How long answers are
+
+1,129 answers as resolvers gave them, signatures and all (about a
+hundred questions with everything the validator asked for them, and
+ten text records chosen for being long):
+
+| | Middle | 99 in 100 | Longest |
+|---|---|---|---|
+| Addresses (A, AAAA) | 172, 201 | 796, 359 | 796 |
+| The parent's word for a zone's keys (DS) | 367 | 1,179 | 1,325 |
+| A zone's keys (DNSKEY) | 1,139 | 1,171 | 1,972 |
+| Text (TXT) | 1,842 | 6,307 | 6,307 |
+| All | 313 | 1,179 | 6,307 |
+
+69.7 per cent within 512 bytes, 99.4 within 1,232, 99.6 within 2,048,
+99.8 within 4,096. The long ones are the text records of a few large
+companies. The protocol's own limit is 65,535.
+
+### What is bounded now
+
+| | Was | Is |
+|---|---|---|
+| An answer kept in memory | any length | 4,096 bytes at most; a longer one is given to the asker and not kept (`LONGEST_KEPT`) |
+| All answers kept | 4,096 of any length (268 MB if all were the longest) | 4,096, and 2 MB of them (`MOST_BYTES`) |
+| A resolver's reply over HTTPS | 1 MB | 65,535 bytes, exactly: a DNS message's length is written in two bytes, the body of the reply is the message and nothing else, and headers are counted apart |
+| Connections Windows keeps to one resolver | any number | 2 |
+| Headers taken in a resolver's reply | 64 kB | 16 kB |
+| Threads asking resolvers | one started for every asking | 16 kept for each resolver, the rest of the askings in their turn |
+| Threads asking ahead, or again behind an old answer | one started for each | 32 kept |
+
+The counts by size are in what the resolver says of itself when it
+stops (`main.rs`; `ask.rs`, `OfASize`): for answers from resolvers
+and for answers given from memory, in six ranges, how many, their
+bytes, and the time each took on average; and how many answers were
+too long to keep.
+
+### Telling Windows the limits changed nothing in memory
+
+Three were tried: connections to a server, bytes of headers, and the
+bytes an HTTP/2 stream may send before it is told to go on. With all
+three, three resolvers and the same work: 7.4 MB held by the process;
+with none, 7.2. No difference that can be measured. The first two are
+kept, as limits and not as savings.
+
+The third has a trap. Set to 65,535 (the longest DNS message, the
+natural thing to say), Windows takes it without complaint and every
+request after that fails. 65,536 and more work. It is not said unless
+asked for (`RESOLVELAB_HINTS`).
+
+### Threads for asking: quicker, and bounded
+
+The same hundred new names at once as this morning:
+
+| | Checking off, before | now | Checking on, before | now |
+|---|---|---|---|---|
+| Threads at the most | 291 | 167 | 817 | 204 |
+| Memory of its own at the most | 31.6 MB | 23.4 MB | 81.0 MB | 34.5 MB |
+| All answered within | 158 ms | 71 ms | 299 ms | 155 ms |
+
+Of the 204, a hundred are the ones each holding one of the hundred
+questions. By how many threads ask (all resolvers together, checking
+on): 6, 783 ms and 21 MB; 12, 516 ms and 25 MB; 24, 220 ms and 28 MB;
+48 (as built), 155 ms and 35 MB; 96, 107 ms and 43 MB. So it is both:
+most of the time two or three threads are used again where thirty-odd
+were started for every new name, and in a burst the rest wait their
+turn, which turned out quicker than starting eight hundred threads.
+
+A new name, from the audit:
+
+| | Checking off, before | now | Checking on, before | now |
+|---|---|---|---|---|
+| Page faults | 63 | 35 | 377 to 422 | 106 |
+| Allocations | 123 | 118 | 1,546 | 1,508 |
+
+Processor time for a new name is too coarse a measure to call (7 to
+14 ms before, 11 now). A remembered answer is as it was: 36 to 37
+microseconds, 14 to 17 allocations, checking on or off. Twenty new
+names one after another, the same hour: 26 ms in the middle with the
+chain asked at once, 34 with it asked in turn.
+
+What it costs: the threads that asked stay for thirty seconds in case
+they are wanted again, so just after sixty new names the process
+holds 17 MB where it held 13 to 16, with 72 threads. Each kept thread
+is about 0.15 MB. Time spent waiting for a thread counts against the
+two seconds a question may take: a burst too large for the threads
+would have its last questions fail, in place of the process growing
+without limit.
+
+Two sets of threads and not one, on purpose: an asking ahead is a
+whole question, which waits for askings of resolvers. If both drew on
+the same threads, the ones waiting could hold every thread that the
+things they wait for need.
+

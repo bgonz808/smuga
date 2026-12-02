@@ -48,6 +48,20 @@ pub(crate) const LONGEST_NO: u32 = 300;
 /// hundred different names in an hour and a validator for a few
 /// hundred zone keys; `crowded_out` says if it is ever too few.
 pub(crate) const MOST: usize = 4096;
+
+/// The longest answer that is kept. A longer one is passed on to the
+/// asker like any other and asked for again the next time: of 1,129
+/// answers measured on 2026-12-02 (README), 99.8 per cent were within
+/// this, and the rest were the text records of a few large companies
+/// (the longest 6,307 bytes; the protocol allows 65,535). Without a
+/// limit, 4,096 places could hold 268 MB.
+pub(crate) const LONGEST_KEPT: usize = 4096;
+
+/// The most bytes of answers kept, whatever their number: 2 MB, which
+/// is 4,096 answers of the 500 bytes that answers with their
+/// signatures come to on average. With `MOST` and `LONGEST_KEPT`, what
+/// the memory of answers can ever hold is known beforehand.
+pub(crate) const MOST_BYTES: usize = 2 * 1024 * 1024;
 /// How long past its time an answer may still be given when nobody
 /// can be asked: a day (RFC 8767, 5: "one to three days").
 pub(crate) const PAST_LONGEST: u64 = 86_400;
@@ -159,6 +173,8 @@ pub(crate) struct Cache {
     pub(crate) failures_served: u64,
     /// How many answers were ever put: the next one's mark.
     puts: u64,
+    /// Answers not kept because they were longer than `LONGEST_KEPT`.
+    pub(crate) too_long: u64,
 }
 
 /// The kind a "no such name" is kept under: no kind at all.
@@ -310,22 +326,30 @@ impl Cache {
             Some(s) if s > 0 => s.min(most),
             _ => return None,
         };
+        if reply.len() > LONGEST_KEPT {
+            self.too_long += 1;
+            return None;
+        }
         let key = if kind == Kind::NoName && !through_an_alias { Key { kind: ANY_KIND, ..key } } else { key };
-        if self.kept.len() >= MOST && !self.kept.contains_key(&key) {
+        // Full by number, or by bytes (counted afresh each time, which
+        // is a walk over all of it: only when an answer is put, which
+        // follows a trip to a resolver, and it cannot come to disagree
+        // with what is there as a running total could).
+        let full = |c: &Self| c.kept.len() >= MOST || c.kept.values().map(|k| k.reply.len()).sum::<usize>() + reply.len() > MOST_BYTES;
+        if !self.kept.contains_key(&key) && full(self) {
             // Room: what is out of date goes; if nothing is, whatever
-            // would have gone soonest.
+            // would have gone soonest, one after another until there is.
             self.kept.retain(|_, k| now < k.until);
-            if self.kept.len() >= MOST {
+            while full(self) {
                 // Not the top of a chain, while there is anything
                 // else to put out. (Going by what is out of date
                 // soonest keeps it in any case, as it is good for
                 // the longest; said here so that it stays true under
                 // whatever rule comes after this one.)
                 let goes = |top: bool| self.kept.iter().filter(|(key, _)| key.top_of_a_chain() == top).min_by_key(|(_, k)| k.until).map(|(key, _)| key.clone());
-                if let Some(soonest) = goes(false).or_else(|| goes(true)) {
-                    self.kept.remove(&soonest);
-                    self.crowded_out += 1;
-                }
+                let Some(soonest) = goes(false).or_else(|| goes(true)) else { break };
+                self.kept.remove(&soonest);
+                self.crowded_out += 1;
             }
         }
         self.puts += 1;
@@ -554,6 +578,42 @@ mod tests {
             assert!(c.get(top, t).is_some(), "{top:?}");
         }
         assert!(c.get(&of_a_zone("example.com", 48), t).is_none(), "a zone's keys lower down go like anything else");
+    }
+
+    /// Bounded in bytes as well as in number, and an answer longer
+    /// than is worth keeping is not kept at all (it is still given to
+    /// whoever asked: that is not this module's business).
+    #[test]
+    fn it_never_holds_more_bytes_than_it_may_and_keeps_nothing_too_long() {
+        let (mut c, t) = (Cache::default(), Instant::now());
+        // As long as may be kept: kept. One byte longer: not.
+        assert!(c.put_as(key("longest"), &vec![7u8; LONGEST_KEPT], Kind::Found, Some(60), t, false).is_some());
+        assert!(c.put_as(key("too-long"), &vec![7u8; LONGEST_KEPT + 1], Kind::Found, Some(60), t, false).is_none());
+        assert!(c.get(&key("too-long"), t).is_none());
+        assert_eq!((c.len(), c.too_long), (1, 1));
+
+        // Long answers until the bytes would be more than there is
+        // room for: far fewer than `MOST` of them, and each one more
+        // puts out the one that would have gone soonest.
+        let fit = MOST_BYTES / LONGEST_KEPT;
+        assert!(fit < MOST / 2);
+        for i in 0..fit + 5 {
+            c.put_as(key(&format!("long{i}")), &vec![1u8; LONGEST_KEPT], Kind::Found, Some(100 + i as u32), t, false);
+            assert!(c.weight().1 <= MOST_BYTES, "after {i}: {} bytes", c.weight().1);
+        }
+        assert_eq!((c.len(), c.crowded_out), (fit, 6));
+        assert!(c.get(&key("longest"), t).is_none() && c.get(&key("long0"), t).is_none());
+        assert!(c.get(&key(&format!("long{}", fit + 4)), t).is_some());
+
+        // One long answer makes room among many short ones by putting
+        // out as many as it takes.
+        let (mut c, t) = (Cache::default(), Instant::now());
+        for i in 0..MOST - 1 {
+            c.put_as(key(&format!("n{i}")), &vec![2u8; MOST_BYTES / MOST], Kind::Found, Some(100 + (i % 500) as u32), t, false);
+        }
+        c.put_as(key("big"), &vec![3u8; LONGEST_KEPT], Kind::Found, Some(60), t, false);
+        assert!(c.weight().1 <= MOST_BYTES && c.len() < MOST - 1, "{} bytes in {}", c.weight().1, c.len());
+        assert!(c.get(&key("big"), t).is_some());
     }
 
     #[test]

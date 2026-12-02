@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use anyhow::{bail, Result};
 
 use crate::cache::{Cache, Had, Key, Stamp, Vouched};
+use crate::threads::{Threads, IDLE_THREAD};
 use crate::hist::Hist;
 use crate::http;
 use crate::wire::{self, Answer, Kind, Question};
@@ -67,6 +68,28 @@ impl Kept {
     }
 }
 
+/// The longest a DNS message can be: its length is written in two
+/// bytes (RFC 1035, 4.2.2). Exactly that, with nothing added: over
+/// HTTPS the body of a reply is the message and nothing else (RFC
+/// 8484, 4.2.1), and the headers are counted apart.
+const LONGEST_MESSAGE: usize = 65_535;
+
+/// Connections kept to one resolver at the most. HTTP/2 carries many
+/// questions down one; a second is room for one that has gone bad.
+const CONNECTIONS_TO_A_RESOLVER: u32 = 2;
+
+/// Bytes one HTTP/2 stream may send before it is told to go on: the
+/// least Windows will work with. One byte less (65,535, the longest
+/// DNS message, which was the first thing tried) and Windows takes the
+/// setting without complaint and then every request fails (seen
+/// 2026-12-02). A hint is not always "as if nothing was said".
+/// RESOLVELAB_WINDOW sets another, to measure with.
+const STREAM_WINDOW: u32 = 65_536;
+
+/// Bytes of headers taken in a resolver's reply. They send a few
+/// hundred; Windows allows 64 KB unless told.
+const HEADER_BYTES: u32 = 16 * 1024;
+
 /// One of the resolvers on offer, asked over HTTPS: its word, and the
 /// asking.
 pub(crate) fn over_https(word: &str) -> Result<(&'static str, Asker)> {
@@ -74,7 +97,28 @@ pub(crate) fn over_https(word: &str) -> Result<(&'static str, Asker)> {
         bail!("no resolver called {word}: one of cloudflare, quad9, dnssb");
     };
     // HTTP/2 offered (1); HTTP/3 is left for a measurement of its own.
-    let session = Kept(http::Session::open(false, WAIT.as_millis() as i32, 1, false)?);
+    // A DNS message is at most 65,535 bytes: nothing longer is read.
+    let session = http::Session::open(false, WAIT.as_millis() as i32, 1, false)?.taking_no_more_than(LONGEST_MESSAGE);
+    // What Windows is told this session will never need (README,
+    // 2026-12-02). RESOLVELAB_NO_HINTS leaves it unsaid, to measure
+    // the difference.
+    if std::env::var_os("RESOLVELAB_NO_HINTS").is_none() {
+        // RESOLVELAB_HINTS names which to say (of: connections, headers,
+        // window), for telling their effects apart.
+        // The window is not said unless asked for: measured, none of
+        // the three changes what Windows holds for a connection (7.4 MB
+        // with all of them, 7.2 without, three resolvers), so the two
+        // that are said are said as limits and not as savings, and the
+        // one with a trap in it (`STREAM_WINDOW`) is left alone.
+        let said = std::env::var("RESOLVELAB_HINTS").unwrap_or_else(|_| "connections,headers".into());
+        let only = |word: &str, limit: u32| if said.split(',').any(|w| w.trim() == word) { limit } else { 0 };
+        for (what, taken) in session.told_its_limits(only("connections", CONNECTIONS_TO_A_RESOLVER), only("headers", HEADER_BYTES), only("window", std::env::var("RESOLVELAB_WINDOW").ok().and_then(|w| w.parse().ok()).unwrap_or(STREAM_WINDOW))) {
+            if !taken {
+                eprintln!("{}: this Windows did not take the limit on {what}", resolver.word);
+            }
+        }
+    }
+    let session = Kept(session);
     Ok((
         resolver.word,
         Box::new(move |question: &[u8]| {
@@ -180,8 +224,37 @@ impl Drop for Flying<'_> {
     }
 }
 
+/// The sizes answers are counted by: up to what a plain UDP answer
+/// may be (512), what this resolver says it takes (1,232), 2 kB, what
+/// is kept in memory (4,096), 16 kB, and the longest there can be.
+pub(crate) const SIZES: [usize; 6] = [512, 1232, 2048, 4096, 16384, 65535];
+
+/// Answers of one range of sizes: how many, their bytes, and the time
+/// they took (for answers from resolvers, from asking to having the
+/// answer; for answers from memory, the whole of answering).
+#[derive(Default, Clone, Copy)]
+pub(crate) struct OfASize {
+    pub(crate) answers: u64,
+    pub(crate) bytes: u64,
+    pub(crate) ns: u64,
+}
+
+impl OfASize {
+    fn note(all: &mut [OfASize; 6], bytes: usize, ns: u64) {
+        let which = SIZES.iter().position(|&most| bytes <= most).unwrap_or(SIZES.len() - 1);
+        all[which].answers += 1;
+        all[which].bytes += bytes as u64;
+        all[which].ns += ns;
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Counts {
+    /// By size (`SIZES`): every answer a resolver gave, and every
+    /// answer given from memory. To see where the limits could be
+    /// drawn tighter, or are too tight, and what each range costs.
+    pub(crate) from_resolvers: [OfASize; 6],
+    pub(crate) from_memory: [OfASize; 6],
     /// Answers whose signatures were checked afresh, and answers given
     /// on a verdict kept from an earlier check (validate.rs, `judged`).
     pub(crate) judged: u64,
@@ -248,6 +321,29 @@ pub(crate) struct Core {
     /// switches it on when it checks.
     #[cfg_attr(not(feature = "validate"), allow(dead_code))]
     pub(crate) chain_at_once: std::sync::atomic::AtomicBool,
+    /// The threads that ask resolvers: each asking of one resolver is
+    /// one thing for one of them to do, and waits on nothing but the
+    /// resolver. So many and no more (`ASKING_A_RESOLVER` for each
+    /// resolver): what is over waits its turn.
+    askers: Threads,
+    /// The threads that ask ahead, or again behind an answer given
+    /// past its time: each of those is a whole question, which itself
+    /// waits on the askers. Apart from them, so that nothing that
+    /// waits on the askers can take the askers' own threads.
+    fetchers: Threads,
+}
+
+/// Threads for asking, to each resolver. With HTTP/2 that many
+/// questions are on their way down one connection at once.
+/// RESOLVELAB_ASKING sets the number for all resolvers together, to
+/// measure with.
+const ASKING_A_RESOLVER: usize = 16;
+
+/// Threads for asking ahead and behind. RESOLVELAB_AHEAD sets it.
+const FETCHING: usize = 32;
+
+fn sized(variable: &str, unless_said: usize) -> usize {
+    std::env::var(variable).ok().and_then(|said| said.parse().ok()).filter(|&n| n > 0).unwrap_or(unless_said)
 }
 
 impl Core {
@@ -258,8 +354,14 @@ impl Core {
 
     /// With resolvers given as they are.
     pub(crate) fn of(asked: Vec<(&'static str, Asker)>) -> Arc<Self> {
+        let asking = sized("RESOLVELAB_ASKING", ASKING_A_RESOLVER * asked.len().max(1));
+        Self::of_sized(asked, asking, sized("RESOLVELAB_AHEAD", FETCHING))
+    }
+
+    /// The same, with so many threads for asking and for asking ahead.
+    pub(crate) fn of_sized(asked: Vec<(&'static str, Asker)>, asking: usize, fetching: usize) -> Arc<Self> {
         let counts = Counts { each: asked.iter().map(|_| Default::default()).collect(), ..Default::default() };
-        Arc::new(Self { asked, cache: Mutex::new(Cache::default()), counts: Mutex::new(counts), ahead: Mutex::new(Duration::ZERO), kept: Default::default(), flights: Default::default(), chain_at_once: Default::default() })
+        Arc::new(Self { askers: Threads::new(asking, IDLE_THREAD), fetchers: Threads::new(fetching, IDLE_THREAD), asked, cache: Mutex::new(Cache::default()), counts: Mutex::new(counts), ahead: Mutex::new(Duration::ZERO), kept: Default::default(), flights: Default::default(), chain_at_once: Default::default() })
     }
 
     pub(crate) fn words(&self) -> Vec<&'static str> {
@@ -270,6 +372,11 @@ impl Core {
     pub(crate) fn memory(&self) -> (usize, u64, u64, u64) {
         let c = self.cache.lock().unwrap();
         (c.len(), c.served, c.missed, c.crowded_out)
+    }
+
+    /// Answers not kept because they were too long to be worth it.
+    pub(crate) fn too_long(&self) -> u64 {
+        self.cache.lock().unwrap().too_long
     }
 
     /// The connection has changed: what failed may not fail now.
@@ -326,7 +433,7 @@ impl Core {
                     if !asking {
                         let (core, asked, q, key) = (self.clone(), asked.to_vec(), q.clone(), key.clone());
                         self.counts.lock().unwrap().asked_behind += 1;
-                        std::thread::spawn(move || {
+                        self.fetchers.give(move || {
                             core.ask_once_for_all(&asked, &q, key.clone(), true, now);
                             core.cache.lock().unwrap().asked(&key);
                         });
@@ -467,6 +574,22 @@ impl Core {
         }
     }
 
+    /// Ask this ahead of need, on one of the threads kept for it; if
+    /// they are all busy, when one is free.
+    #[cfg_attr(not(feature = "validate"), allow(dead_code))]
+    pub(crate) fn fetch_ahead(self: &Arc<Self>, asked: Vec<u8>, q: Question) {
+        let core = self.clone();
+        self.fetchers.give(move || {
+            core.resolve(&asked, &q);
+        });
+    }
+
+    /// Wait until everything asked ahead has been asked: for a test.
+    #[cfg(all(test, feature = "validate"))]
+    pub(crate) fn fetched(&self) {
+        self.fetchers.quiet();
+    }
+
     /// The clock moved on, for a test that cannot wait.
     #[cfg(all(test, feature = "validate"))]
     pub(crate) fn forward(&self, by: Duration) {
@@ -492,6 +615,7 @@ impl Core {
         c.questions += 1;
         c.how[how as usize] += 1;
         c.took[how as usize].note(ns);
+        OfASize::note(&mut c.from_memory, reply.len(), ns);
         Outcome { how, reply, kind, said: Vec::new(), ns, raw: None, stamp: None }
     }
 
@@ -503,7 +627,7 @@ impl Core {
         let (tell, told) = mpsc::channel();
         for who in 0..self.asked.len() {
             let (core, question, tell) = (self.clone(), question.clone(), tell.clone());
-            std::thread::spawn(move || {
+            self.askers.give(move || {
                 let began = Instant::now();
                 let reply = core.one(who, &question);
                 let _ = tell.send((who, reply, began.elapsed().as_nanos() as u64));
@@ -602,6 +726,9 @@ impl Core {
         };
         if said.iter().any(|s| s.read.addresses.iter().any(not_public)) {
             c.private_answers += 1;
+        }
+        for s in &said {
+            OfASize::note(&mut c.from_resolvers, s.reply.len(), s.ns);
         }
         for (i, s) in said.iter().enumerate() {
             let each = &mut c.each[s.who];
@@ -1153,5 +1280,33 @@ mod tests {
         assert_eq!((alias.how, alias.kind), (How::Agreed, Kind::Found));
         assert_eq!(seen.lock().unwrap().len(), 4);
     }
-}
 
+    /// Asking is done by a set of threads of a fixed size. Twenty
+    /// different names asked for in the same moment, of two resolvers
+    /// that each take a while: never more askings on their way at once
+    /// than there are threads for it, and every one of the twenty is
+    /// answered all the same, in its turn.
+    #[test]
+    fn no_more_are_asked_at_once_than_there_are_threads_for_and_all_are_answered() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let (now, most) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+        let slow = |now: Arc<AtomicUsize>, most: Arc<AtomicUsize>| -> Asker {
+            Box::new(move |sent: &[u8]| {
+                most.fetch_max(now.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+                std::thread::sleep(Duration::from_millis(30));
+                now.fetch_sub(1, Ordering::SeqCst);
+                Ok(found(sent, [192, 0, 2, 1]))
+            })
+        };
+        let core = Core::of_sized(vec![("one", slow(now.clone(), most.clone())), ("two", slow(now.clone(), most.clone()))], 4, 2);
+        let asking: Vec<_> = (0..20)
+            .map(|i| {
+                let core = core.clone();
+                std::thread::spawn(move || ask(&core, &format!("name{i}.example")).kind)
+            })
+            .collect();
+        let kinds: Vec<Kind> = asking.into_iter().map(|thread| thread.join().unwrap()).collect();
+        assert!(kinds.iter().all(|kind| *kind == Kind::Found), "{kinds:?}");
+        assert_eq!(most.load(Ordering::SeqCst), 4, "forty askings, four threads for them");
+    }
+}
