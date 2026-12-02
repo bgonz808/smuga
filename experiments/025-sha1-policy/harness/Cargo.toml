@@ -22,6 +22,9 @@ path = "../../023-own-resolver/harness/src/main.rs"
 default = ["validate", "patched-hickory"]
 patched-hickory = []
 validate = ["dep:hickory-net", "dep:futures-util", "dep:futures-io", "dep:async-trait", "dep:tracing"]
+# Experiment 023's measuring build (every allocation counted); named
+# here because the sources are shared, so that it is a feature known.
+count = []
 
 # As experiment 023's, line for line.
 [dependencies]
@@ -41,6 +44,9 @@ windows-sys = { version = "0.61", features = [
   "Win32_NetworkManagement_Ndis",
   "Win32_Networking_WinSock",
   "Win32_System_IO",
+  # Told before the computer sleeps (power.rs).
+  "Win32_System_Power",
+  "Win32_UI_WindowsAndMessaging",
 ] }
 
 [profile.release]

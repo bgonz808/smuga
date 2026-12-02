@@ -4,9 +4,10 @@ Fits under: [DNS](dns.md), [protection settings](protection-settings.md).
 Measurements: `experiments/023-own-resolver` (README, 2026-12-01 and
 2026-12-02), `scripts/audit.py` there.
 
-Status: analysis, for decisions. The lab resolver has both memories as
-described; nothing here is in the product yet. Where a figure was
-measured it says so; where it is reasoned, it says that.
+Status: analysis, with the owner's decisions of 2026-12-02 ("1 yes, 2
+one day, 3 yes 15 min, 4 now") made in the lab resolver; nothing here is
+in the product yet. Where a figure was measured it says so; where it is
+reasoned, it says that.
 
 ## Purpose
 
@@ -23,10 +24,11 @@ trade one against another.
 | Holds | Whole answers from the resolvers, as they came, per question; a verdict on each that was checked; failures, for a while | Each set of records it has checked, taken apart, with its verdict: zones' keys and their parents' word for them, and the records of answers checked |
 | Keyed by | The question (name, kind, class, how it was asked) | The question and the exact records and signatures (not their TTLs) |
 | Bounds | 4,096 answers and 2 MB of them; one answer 4,096 bytes, longer ones in 128 kB of their own | 256 sets (hickory's default was 1,048,576) |
-| Kept for | Its TTL, at most an hour (five minutes for "no such name"); a verdict no longer than its signatures; past its time up to a day, for serving stale; a failure 5 s, doubling to 300 s | A good verdict: its TTL, cut to its signatures' end (the root's keys: up to two days). A bad one: at most 60 s (`BOGUS_CACHE_TTL`) |
+| Kept for | Its TTL, at most a quarter of an hour until its signatures are found to hold, then at most an hour (zones' keys and their parents' word: their TTL, at most an hour); five minutes for "no such name"; a verdict no longer than its signatures; past its time up to a day, for serving stale; a failure 5 s, doubling to 300 s | A good verdict: its TTL, cut to its signatures' end (the root's keys: up to two days). A bad one: at most 60 s (`BOGUS_CACHE_TTL`) |
 | Put out | When full, what would be out of date soonest, the tops of chains last | The least lately used |
-| Emptied | When the program says the world changed (the tunnel up or down) | **Never**, while the resolver lives (see "Findings") |
-| Size (measured) | 112 bytes of keeping plus the name and the answer; 2 MB at the most | About 1.5 kB a set; 0.4 MB at the most with 256 |
+| Emptied | When the program says the world changed (the tunnel up or down), and when Windows says the computer is about to suspend (see "Sleep") | With ours: the validator is replaced by a new one (until 2026-12-02, never) |
+| Wiped when let go | The answer and the name it is kept under, by whoever lets go of it last | No: hickory's, short of a rule on its crate |
+| Size (measured) | 152 bytes a slot (with half the slots empty when full: "The table") plus the name and the answer; 2 MB of answers at the most | About 1.5 kB a set; 0.4 MB at the most with 256 |
 
 ## Security
 
@@ -42,15 +44,13 @@ trade one against another.
 - *An unsigned name.* Nothing proves anything. Two resolvers must agree
   on the kind of answer, but not on the addresses (they differ for
   every content network). One lying resolver whose answer arrives first
-  is served, and **kept for up to the hour**, and served again for up to
-  a day past that if the resolvers cannot be reached. The memory
-  lengthens a lie's life to its TTL cap.
-- *Defences in place:* the rebinding guard (no address of this computer
-  or its network for a public name; written, to be applied); emptying
-  on tunnel change; the TTL caps.
-- *Lever:* a shorter cap for answers that are not signed (say 5 to 15
-  minutes in place of an hour) shortens a lie's life, for more questions
-  asked. Not measured.
+  is served, and kept for up to **a quarter of an hour** (the owner,
+  2026-12-02; it was the hour), and served again for up to a day past
+  that if the resolvers cannot be reached. The memory lengthens a lie's
+  life to that cap.
+- *Defences in place:* the quarter-hour cap; the rebinding guard (no
+  address of this computer or its network for a public name; written,
+  to be applied); emptying on tunnel change and before sleep.
 
 **Failures remembered.** A resolver's failure is kept 5 s, doubling to
 300 s, and hickory keeps a bad verdict up to 60 s. Both stop a broken
@@ -105,10 +105,13 @@ Levers, from cheap to dear:
 - *Answers.* A remembered answer: 36 to 52 microseconds through the
   listener, against tens of milliseconds to a resolver (measured). In
   every run so far nothing still good was put out to make room; 4,096
-  has not been the limit. The counters being added (2026-12-02) say
-  when it is: "ghost hits" (a question whose answer was put out while
-  still good, asked again), hits and misses by kind, the life left in
-  what is put out, and the time spent making room.
+  has not been the limit. The counters (2026-12-02, printed at the end
+  of `serve`) say when it is: "ghost hits" (a question whose answer was
+  put out while still good, asked again: what more room would have
+  bought), given and not there by kind (answers, zones' keys, tops of
+  chains), given past their time, the life left in what is put out,
+  the time spent making room, the most held, the table's slots, and
+  what the answers would take in blocks of fixed sizes.
 - *The validator's memory.* What it saves is the checking of each zone's
   keys and their parent's word, wanted for every new name under them.
   Measured: with room for 16 sets some were checked twice (6 per cent
@@ -122,24 +125,88 @@ Levers, from cheap to dear:
 
 ## Findings (2026-12-02)
 
-- **The validator's memory is never emptied.** The lab keeps one
-  validator for the resolver's life (`core.kept`, set once). When the
-  world changes, our memory can be emptied and the validator's cannot.
-  It holds the records of answers checked, so the names looked up stay
-  there until put out by others. To mend: a validator that can be
-  replaced, and replaced whenever the memory of answers is emptied.
-- **The 2 MB counts answers only.** Names, keeping and the validator's
-  sets are not in it. One setting for the resolver's memory, divided
-  between the two and counting everything, would make it mean what it
-  says.
+- **The validator's memory was never emptied.** Mended: the validator
+  is held where it can be replaced (`core.kept`), and
+  `Core::forget_everything` empties our memory and drops the validator
+  together; the next check makes a new one. Test
+  `forgetting_empties_both_memories`.
+- **An asker was told to keep an answer longer than it is kept here.**
+  The TTLs given were the resolvers', counted down, never cut to our
+  own cap: with a TTL of a day, Windows' DNS cache (downstream of this
+  resolver) would keep for a day what this one keeps for a quarter of
+  an hour (and, before that decision, for an hour), and a lie would
+  live there that long. Mended: an asker is never told more than what
+  is left of the answer's time here (`wire::Age`): a new answer, the
+  quarter of an hour (five minutes for "no such name"); from memory,
+  what is left, up to the hour for one found signed. The validator's
+  own questions keep the TTLs as they came, so that it can say how
+  long an answer is good for (`Question::judging`). Tests
+  `no_asker_is_told_to_keep_an_answer_longer_than_it_is_kept_here`
+  (through the listener) and
+  `a_signed_answer_is_kept_its_hour_and_no_asker_is_told_longer`
+  (checked, from a recording). What is left: an answer past its time,
+  given at once while it is asked for again (up to an hour past), goes
+  out once more with 30 seconds and the word that it is stale (RFC 8767,
+  RFC 8914 code 3); the next asker gets the new one.
+- **The 2 MB counts answers only.** Names, the table and the
+  validator's sets are not in it. Open. The table alone, full, is about
+  as large again as the answers ("The table").
 
-## Decisions for the owner
+## Sleep
 
-1. Empty both memories on sleep and hibernation (recommended), and on
-   screen lock (an option, off)?
-2. The stale window: a day (RFC 8767's low end), or shorter for
-   privacy?
-3. A shorter cap for answers that are not signed, against a lie's life
-   in memory?
-4. Clear answers when they are let go (small cost), now or with the
-   arena?
+`power.rs` (lab): `PowerRegisterSuspendResumeNotification`, and on
+`PBT_APMSUSPEND` both memories are emptied. Microsoft: the callback's
+type is one of "PBT_APMSUSPEND, PBT_APMRESUMESUSPEND, and
+PBT_APMRESUMEAUTOMATIC"; "the system allows approximately two seconds"
+(emptying takes well under a millisecond).
+
+**Not known: whether it is sent on this computer.** Its sleep states are
+Modern Standby (S0 low-power idle) and hibernation; it has no S3
+(`powercfg /a`). Microsoft's pages say "The system suspends desktop
+applications" in Modern Standby and that subscribers are notified on
+entering its low-power phase, but not that `PBT_APMSUSPEND` is what
+they are told, nor whether it is sent before hibernation. To find out:
+`resolvelab power <seconds>` writes each event with the time, and a
+line every ten seconds (a gap is the program suspended); sleep and
+hibernate the computer while it runs. The product, a service, is told
+through its own handler of service controls, a different path to test
+the same way.
+
+## The table (measured 2026-12-02)
+
+The memory is a standard-library map, which is hashbrown's: a table of
+more than 8 slots is filled to 7 in 8, and slots come in powers of two
+(hashbrown 0.17.1, `bucket_mask_to_capacity`; a test holds the map to
+it). So 4,096 answers take **8,192 slots**, half of them empty: at 152
+bytes a slot, 1.25 MB, beside at most 2 MB of answers. 3,584 answers
+would take 4,096 slots (0.62 MB). A table of small slots (the key and
+a number) pointing into a list of entries would cut it further; the
+arena with size classes is the step after.
+
+Making room walks the whole memory, under its lock. A new answer when
+full: 7.9 µs at 1,000 answers, 37 µs at 4,096, 226 µs at 16,384, 1.9 ms
+at 100,000 (`what_making_room_costs_by_size`). At 4,096 that follows a
+trip to a resolver of tens of milliseconds; past that it needs a queue
+by time and a running count of bytes.
+
+## Decisions (the owner, 2026-12-02)
+
+1. **Empty both memories on sleep and hibernation: yes.** Done in the
+   lab (above), pending the test on this computer. Screen lock: not
+   taken up.
+2. **The stale window: a day.** Unchanged.
+3. **Answers not known to be signed: a quarter of an hour at most.**
+   `LONGEST_UNCHECKED`. One found signed keeps its TTL, up to the hour;
+   zones' keys and their parents' word are exempt (checked each time
+   they are used). Test `what_is_not_known_to_be_signed_is_kept_a_quarter_of_an_hour`.
+4. **Wipe what is let go: now.** Each answer (`Shared`) and each name
+   (`Name`) is wiped by its last holder, and so is the buffer each
+   thread writes answers to askers in, when given back. Not wiped: the
+   passing copies while a question is answered (the question as it
+   arrives, the question sent on, the resolvers' replies as they
+   arrive, the HTTPS library's buffers) and the validator's records.
+
+Asked with these: whether to keep the memories across sleep, encrypted
+with a key in the system's keychain, in place of emptying them. Not
+taken: what is saved is the first lookups after waking (tens of
+milliseconds each), and the disk is BitLocker's.

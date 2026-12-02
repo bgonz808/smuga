@@ -135,7 +135,16 @@ out validate.rs 's/            let verdict = if a_record_failed || words\.contai
 out wire.rs 's/    out.extend(m\[12..q.end - 4\].iter().map(u8::to_ascii_lowercase));/    out.extend_from_slice(\&m[12..q.end - 4]);/' one_askers_spelling "questions go out in lower case: one asker's spelling never reaches another"
 out wire.rs 's/^    wipe(\&mut sent);$//' a_buffer_given_back "a buffer given back is wiped before it is used again"
 out validate.rs 's/core\.keep_instead(\&asking, \&said\.reply);/core.keep_instead(\&asking, \&outcome.said[0].reply);/' when_the_first_answer "the answer kept after a second opinion is the one that was judged, not the first"
-out cache.rs 's/ || c.kept.values().map(|k| k.reply.len()).sum::<usize>() + reply.len() > MOST_BYTES;/;/' it_never_holds_more_bytes "the memory holds no more bytes than it may"
+out cache.rs 's/ || c.kept.values().map(|k| k.reply.len()).sum::<usize>() + reply.len() > c.most_bytes;/;/' it_never_holds_more_bytes "the memory holds no more bytes than it may"
+out cache.rs 's/        Kind::Found => LONGEST_UNCHECKED,/        Kind::Found => LONGEST,/' what_is_not_known_to_be_signed "an answer nobody has found signed is kept a quarter of an hour at most"
+out cache.rs 's/^                    kept.until = kept.until.max(until.min(kept.signed_until));$//' what_is_not_known_to_be_signed "one found signed is kept for its TTL, up to the hour"
+out cache.rs 's/^        self.wipe_if_last();$//' what_is_let_go_is_wiped "an answer let go is wiped by its last holder"
+out cache.rs 's/^        crate::wire::wipe(unsafe { self.0.as_bytes_mut() });$//' what_is_let_go_is_wiped "a name let go is wiped"
+out ask.rs 's/^        \*self.kept.lock().unwrap() = None;$//' forgetting_empties_both "forgetting replaces the validator, and what it has checked"
+out power.rs 's/^        core.forget_everything();$//' the_computer_about_to_sleep "told the computer is about to sleep, both memories are emptied"
+out cache.rs 's/^                self.sizing.ghost_hits += 1;$//' what_was_put_out_while_still_good "a question for what was put out while still good is counted"
+out wire.rs 's/.saturating_sub(age.kept_for).min(most);/.saturating_sub(age.kept_for);/' no_asker_is_told "no asker is told to keep an answer longer than it is kept here"
+out validate.rs 's/^    asking.judging = true;$//' a_signed_answer_is_kept_its_hour "the validator is given the TTLs as they came, so that a signed answer is kept its hour"
 
 echo "caught: $caught; not caught or not made: $missed"
 [ "$missed" -eq 0 ]

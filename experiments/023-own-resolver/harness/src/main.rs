@@ -17,6 +17,11 @@
 //!   resolvelab probe <address:port>
 //!       Put some forty questions to whatever resolver listens there
 //!       (this one, or any other), and write down what comes back.
+//!   resolvelab power <seconds>
+//!       Write down each power event Windows reports for so long, and
+//!       a line every ten seconds (a gap in those is the program
+//!       suspended): for seeing whether the memories would be emptied
+//!       before this computer sleeps or hibernates.
 //!   resolvelab signals [walks] [file]
 //!       What the router says its outer address is, and the first
 //!       routers on the way out. No address is written.
@@ -31,6 +36,7 @@ mod http;
 mod ask;
 mod cache;
 mod hist;
+mod power;
 mod probe;
 mod serve;
 mod show;
@@ -117,6 +123,7 @@ fn main() {
         ["ask", resolvers, name, rest @ ..] => ask_once(resolvers, name, rest),
         ["serve", at, seconds, resolvers, rest @ ..] => serve(at, seconds, resolvers, rest.contains(&"check")),
         ["probe", at] => probe::run(at),
+        ["power", seconds] => power_watch(seconds),
         ["signals", rest @ ..] => signals(rest),
         #[cfg(feature = "validate")]
         ["record", resolver, file, name, kind] => kind_number(kind).and_then(|kind| validate::record(resolver, file, name, kind)),
@@ -236,6 +243,24 @@ fn ahead_of_need(core: &Arc<Core>) {
 #[cfg(not(feature = "validate"))]
 fn ahead_of_need(_: &Arc<Core>) {}
 
+/// `resolvelab power`: see the top of this file.
+fn power_watch(seconds: &str) -> Result<()> {
+    let seconds: u64 = seconds.parse().context("seconds")?;
+    // A resolver with nobody to ask: only its memories are wanted.
+    let core = Core::of(Vec::new());
+    power::SAY_EVENTS.store(true, std::sync::atomic::Ordering::SeqCst);
+    let watch = power::PowerWatch::start(&core).context("Windows would not say when the computer is about to sleep")?;
+    let began = std::time::Instant::now();
+    println!("{} watching for {seconds} s (times: seconds since 1970)", power::clock());
+    while began.elapsed().as_secs() < seconds {
+        std::thread::sleep(Duration::from_secs(10));
+        println!("{} still here", power::clock());
+    }
+    drop(watch);
+    println!("{} done; emptied for the computer's sleep: {}", power::clock(), power::EMPTIED_FOR_SLEEP.load(std::sync::atomic::Ordering::SeqCst));
+    Ok(())
+}
+
 fn serve(at: &str, seconds: &str, resolvers: &str, check: bool) -> Result<()> {
     let core = Core::new(resolvers)?;
     if check && !cfg!(feature = "validate") {
@@ -264,6 +289,11 @@ fn serve(at: &str, seconds: &str, resolvers: &str, check: bool) -> Result<()> {
     }
     #[cfg(feature = "count")]
     counted::say_while_running(&core, &stop);
+    // Both memories emptied before the computer sleeps (power.rs).
+    let power = power::PowerWatch::start(&core);
+    if power.is_none() {
+        println!("Windows would not say when the computer is about to sleep: the memories are not emptied then");
+    }
     let tally = serve::run(core.clone(), udp, tcp, check, stop, serve::Limits::default(), true)?;
     let of = |count: &std::sync::atomic::AtomicU64| count.load(std::sync::atomic::Ordering::SeqCst);
     let c = core.counts.lock().unwrap();
@@ -302,6 +332,20 @@ fn serve(at: &str, seconds: &str, resolvers: &str, check: bool) -> Result<()> {
         cache::LONGEST_KEPT,
         cache::LONG_BYTES
     );
+    let (s, keeping) = core.sizing();
+    println!("  memory, by kind (answers, zones' keys, tops of chains): given {:?}, not there {:?}; given past their time {}", s.served_by, s.missed_by, s.stale_given);
+    println!(
+        "  memory, room: put out while still good {} (life left {} s in all, {} s at the most); asked for again after that (would have been given had there been room): {}; making room took {} in all, {} at the most",
+        s.crowded_out, s.life_left_seconds, s.life_left_most, s.ghost_hits, ms(s.making_room_ns), ms(s.making_room_most_ns)
+    );
+    println!("  memory, the most held at once: {} answers, {} bytes of them; keeping them costs {} bytes besides; emptied for the computer's sleep: {}", s.most_held, s.most_bytes_held, keeping, power::EMPTIED_FOR_SLEEP.load(std::sync::atomic::Ordering::SeqCst));
+    let (slots, filled, slot_bytes) = core.slots();
+    println!("  memory, its table: {slots} slots of {slot_bytes} bytes, {filled} filled");
+    let blocks = core.in_blocks();
+    if let Some((_, _, answers)) = blocks.first().filter(|(_, _, answers)| *answers > 0) {
+        let said: Vec<String> = blocks.iter().map(|(way, bytes, _)| format!("{way}: {bytes} ({:+.0}%)", (*bytes as f64 / *answers as f64 - 1.0) * 100.0)).collect();
+        println!("  these {answers} bytes of answers, in blocks of fixed sizes: {}", said.join("; "));
+    }
     let (_, answers, names, longest) = core.weight();
     let each = cache::Cache::fixed_cost();
     println!(

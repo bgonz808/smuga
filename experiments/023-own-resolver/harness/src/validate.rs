@@ -80,8 +80,16 @@ fn validator(core: &Arc<Core>) -> DnssecDnsHandle<Ours> {
     if std::env::var_os("RESOLVELAB_FRESH_VALIDATOR").is_some() {
         return new();
     }
-    // A copy shares what the first has checked.
-    core.kept.get_or_init(|| Box::new(new())).downcast_ref::<DnssecDnsHandle<Ours>>().expect("only the validator is ever kept there").clone()
+    // A copy shares what the first has checked; when both memories are
+    // emptied (`Core::forget_everything`) the next one wanted is new.
+    let mut kept = core.kept.lock().unwrap();
+    if let Some(validator) = kept.as_ref().and_then(|kept| kept.downcast_ref::<DnssecDnsHandle<Ours>>()) {
+        return validator.clone();
+    }
+    let validator = new();
+    *kept = Some(Box::new(validator.clone()));
+    core.validators_made.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    validator
 }
 
 impl DnsHandle for Ours {
@@ -250,6 +258,7 @@ pub(crate) fn judged(core: &Arc<Core>, asked: &[u8], q: &Question) -> Judgement 
     ours[3] |= 0x10;
     let mut asking = wire::question(&ours).expect("a question of our own making");
     asking.roomy = true;
+    asking.judging = true;
     // A name not asked for before: what the checking will need is asked
     // for now, beside the question itself, and not one after another.
     if core.chain_at_once.load(std::sync::atomic::Ordering::Relaxed) && !core.settled(&asking) {
@@ -296,7 +305,7 @@ pub(crate) fn judged(core: &Arc<Core>, asked: &[u8], q: &Question) -> Judgement 
             // not filtered, and so kept the first answer, the one that had
             // failed, with the next one's verdict on it.)
             for said in &outcome.said {
-                let other = wire::incoming(&said.reply, &said.read, &ours, &asking, 0);
+                let other = wire::incoming(&said.reply, &said.read, &ours, &asking, wire::Age::fresh(asking.kind, said.read.kind));
                 if other == outcome.reply {
                     continue;
                 }
@@ -332,7 +341,7 @@ pub(crate) fn judged(core: &Arc<Core>, asked: &[u8], q: &Question) -> Judgement 
                 if let Some((how, seconds)) = written {
                     core.keep_judged(q, &ready, how, Duration::from_secs(seconds as u64));
                 }
-                wire::answer(&ready).map(|read| wire::incoming(&ready, &read, asked, q, 0)).ok_or(wire::NOT_SETTLED)
+                wire::answer(&ready).map(|read| wire::incoming(&ready, &read, asked, q, wire::Age::fresh(q.kind, read.kind))).ok_or(wire::NOT_SETTLED)
             }
             None => Err(wire::NOT_SETTLED),
         },
@@ -353,7 +362,7 @@ pub(crate) fn judged(core: &Arc<Core>, asked: &[u8], q: &Question) -> Judgement 
 fn for_the_asker(judged: &[u8], asked: &[u8], q: &Question) -> Option<Vec<u8>> {
     let bytes = ready_for(judged, q)?;
     let read = wire::answer(&bytes)?;
-    Some(wire::incoming(&bytes, &read, asked, q, 0))
+    Some(wire::incoming(&bytes, &read, asked, q, wire::Age::fresh(q.kind, read.kind)))
 }
 
 /// The first half of that: the records for checking taken out (unless
@@ -926,6 +935,57 @@ mod tests {
             }
         }
         let _ = top;
+    }
+
+    /// **A signed answer is kept its hour, and no asker is told to keep
+    /// it longer than that.** The records say an hour, and their
+    /// signature's own TTL says so too. New, the asker is told a
+    /// quarter of an hour: the memory took it before anything was known
+    /// of its signatures. From memory, a thousand seconds on, what is
+    /// left of the hour the signature earned it. The validator must be
+    /// given the TTLs as they came for that (`Question::judging`): given
+    /// the asker's, a quarter of an hour, it could say the answer is
+    /// good for no longer.
+    #[test]
+    fn a_signed_answer_is_kept_its_hour_and_no_asker_is_told_longer() {
+        let r = recorded(RECORDED.iter().find(|(which, _)| *which == "ed25519-a").unwrap().1);
+        let (answers, unanswered) = (Arc::new(r.answers.clone()), Arc::new(std::sync::atomic::AtomicUsize::new(0)));
+        let core = Core::of(vec![("one", replaying(&answers, &unanswered)), ("two", replaying(&answers, &unanswered))]);
+        let asked = wire::make_question(&r.name, r.kind, false);
+        let q = wire::question(&asked).unwrap();
+        STOPPED_AT.set(r.time);
+        let (_, first, _, refused) = crate::serve::answered(&core, true, &asked, &q);
+        assert!(!refused);
+        assert_eq!(wire::answer(&first).unwrap().keep, Some(900));
+        core.later(Duration::from_secs(1000));
+        STOPPED_AT.set(r.time + 1000);
+        let (outcome, later, _, refused) = crate::serve::answered(&core, true, &asked, &q);
+        STOPPED_AT.set(0);
+        assert_eq!((outcome.how, refused), (crate::ask::How::Memory, false));
+        let keep = wire::answer(&later).unwrap().keep.unwrap();
+        assert!((2590..=2600).contains(&keep), "told to keep it {keep} s");
+    }
+
+    /// **Forgetting forgets both memories.** After a name is checked, the
+    /// memory of answers holds it and the validator has checked its
+    /// chain; after `forget_everything`, the memory is empty and the next
+    /// check is made by a new validator, with nothing of the old one's.
+    #[test]
+    fn forgetting_empties_both_memories() {
+        let r = recorded(RECORDED[0].1);
+        let (answers, unanswered) = (Arc::new(r.answers.clone()), Arc::new(std::sync::atomic::AtomicUsize::new(0)));
+        let core = Core::of(vec![("one", replaying(&answers, &unanswered)), ("two", replaying(&answers, &unanswered))]);
+        STOPPED_AT.set(r.time);
+        assert_eq!(check(&core, &r.name, r.kind).0, Checked::Signed);
+        let made = || core.validators_made.load(std::sync::atomic::Ordering::SeqCst);
+        assert_eq!((made(), core.memory().0 > 0), (1, true));
+        assert_eq!(check(&core, &r.name, r.kind).0, Checked::Signed);
+        assert_eq!(made(), 1, "the same validator, while nothing is forgotten");
+        core.forget_everything();
+        assert_eq!(core.memory().0, 0);
+        assert_eq!(check(&core, &r.name, r.kind).0, Checked::Signed);
+        STOPPED_AT.set(0);
+        assert_eq!(made(), 2, "a new validator after forgetting");
     }
 
     /// **A record that fails, among those that prove a name is not

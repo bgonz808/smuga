@@ -2006,3 +2006,138 @@ encoded information leaks? are we safe against those?"
   choose the case of names in its answers (signatures do not see case:
   RFC 4034, 6.2), which tells it nothing and gives it nothing it could
   not do with the answer itself. 52 entries in `each_fix_out.sh`.
+
+### The owner's four decisions, the counters, and what an asker is told
+
+The owner, 2026-12-02, on the four decisions in
+`docs/dev/design/dns-caches.md`: "1 yes, 2 one day, 3 yes 15 min, 4
+now". That note has the reasoning; this is what was done.
+
+1. **Both memories emptied before the computer sleeps.**
+   `Core::forget_everything` empties the memory of answers and drops
+   the validator, so the next check makes a new one. Until now the
+   validator's memory was never emptied: it was set once, for the
+   resolver's life. `power.rs` asks Windows to say when the computer is
+   about to suspend (`PowerRegisterSuspendResumeNotification`), and on
+   `PBT_APMSUSPEND` empties both. Tests:
+   `forgetting_empties_both_memories` (a new validator after, nothing
+   remembered), `the_computer_about_to_sleep_empties_the_memories` (and
+   waking changes nothing), `windows_is_asked_and_the_resolver_given_back`.
+   **Not yet known: whether Windows sends it on this computer.** Its
+   sleep states are Modern Standby and hibernation; it has no S3
+   (`powercfg /a`). Microsoft's pages say desktop programs are
+   suspended in Modern Standby, and do not say that `PBT_APMSUSPEND` is
+   sent before either. `resolvelab power <seconds>` writes down every
+   power event with the time, and a line every ten seconds (a gap in
+   those is the program suspended): run it, sleep the computer, wake
+   it, hibernate it, wake it, and read what it wrote.
+2. **The stale window: a day.** Unchanged.
+3. **An answer nobody has found signed is kept a quarter of an hour at
+   most** (`LONGEST_UNCHECKED`, 900 s; it was the hour). Found signed,
+   it is kept for its TTL up to the hour, as long as the verdict
+   stands (`vouch`). Zones' keys and their parents' word keep their
+   TTL up to the hour: they are checked each time they are used. One
+   rule for both the memory and what an asker is told
+   (`longest_unchecked`). Test
+   `what_is_not_known_to_be_signed_is_kept_a_quarter_of_an_hour`.
+4. **What is let go is wiped.** Each answer in memory (`Shared`) and
+   each name it is kept under (`Name`) is wiped, every byte, by
+   whoever lets go of it last: put out for room, put again in its
+   place, out of date, the memory emptied, or the asker that still held
+   it when it was put out. Test `what_is_let_go_is_wiped`. The first
+   writing of its check on names counted the times a name was let go,
+   not the times it was wiped: `each_fix_out.sh` took the wipe out and
+   the test still passed. It now counts a wipe only if every byte reads
+   nothing after it. Not wiped: the passing copies while a question is
+   answered, and the validator's records (hickory's).
+
+**What an asker is told (a finding).** The TTLs an asker was given were
+the resolvers', counted down by the time kept, and never cut to the
+time this resolver keeps the answer. A resolver that says a day was
+passed on as a day: Windows' own DNS cache, downstream of this one,
+would keep for a day what this one keeps for a quarter of an hour (and
+before decision 3, for an hour), and the cap on a lie's life would hold
+here and nowhere after. Now an asker is never told more than what is
+left of the answer's time here (`wire::Age`): new, the quarter of an
+hour (five minutes for "no such name"); from memory, what is left, up
+to the hour for an answer found signed. The validator's own questions
+keep the TTLs as they came (`Question::judging`), or it could not say a
+signed answer is good for its hour. Tests
+`no_asker_is_told_to_keep_an_answer_longer_than_it_is_kept_here`
+(through the listener: a day becomes 900, then about 300 from memory
+ten minutes on, and 300 for "no such name") and
+`a_signed_answer_is_kept_its_hour_and_no_asker_is_told_longer` (checked,
+the ed25519 recording: 900 new, about 2,599 from memory a thousand
+seconds on). Each fails with its part taken out. What is left: an
+answer up to an hour past its time is given at once while it is asked
+for again, once, with 30 seconds and the word that it is stale (RFC
+8914, 4.4).
+
+**The counters** (at the end of `serve`; the owner: "Build the
+additional counters so you have actionable feedback"):
+
+- given from memory and not there, by kind: answers, zones' keys and
+  their parents' word, the tops of chains;
+- given past their time;
+- put out while still good, with the life they had left (in all, and
+  the most);
+- **ghost hits**: questions for an answer put out while still good,
+  which more room would have answered (the hashes of the last `MOST`
+  put out are remembered, with a key of the memory's own, and emptied
+  with it);
+- the time spent making room (in all, and the most);
+- the most answers held at once, and the most bytes;
+- the table's slots and what keeping costs besides the answers;
+- what the answers held would take in blocks of fixed sizes.
+
+**First readings** (`serve ... check` for 25 seconds, with `probe`
+against it: 232 answers held, 60,180 bytes of them):
+
+- Given from memory: 2,048 answers, 62 zones' keys and parents' word,
+  79 tops of chains; not there: 96, 100 and 13. Nothing put out while
+  still good and no ghost hits: 4,096 was not the limit.
+- The table: 512 slots of 152 bytes for 232 answers. Keeping them cost
+  85,241 bytes besides the 60,180 of the answers.
+- The same answers in blocks of fixed sizes, against their own 60,180
+  bytes:
+
+  | Blocks | Bytes | More |
+  |---|---|---|
+  | one size, 4,096 (fixed slots) | 950,272 | +1,479% |
+  | powers of two | 89,728 | +49% |
+  | steps of 256 | 90,368 | +50% |
+  | steps of 64 | 67,136 | +12% |
+  | four to each power of two | 65,280 | +8% |
+  | steps of 16 | 61,792 | +3% |
+
+  Fixed slots of the longest answer kept would cost sixteen times the
+  answers. Answers are small (259 bytes on average here) and spread
+  out, so coarse classes waste half. Four classes to each doubling, or
+  steps of 64, come within about a tenth. One run's names only: the
+  counters print this at the end of every `serve`, for a longer
+  reading.
+
+**The table, measured.** The memory is the standard library's map,
+which is hashbrown's: a table of more than 8 slots is filled to 7 in 8
+at most, and slots come in powers of two (hashbrown 0.17.1,
+`bucket_mask_to_capacity`; test
+`the_slots_are_counted_as_the_map_has_them`, which holds the map to
+it). So 4,096 answers take 8,192 slots, half of them empty: 1.25 MB at
+152 bytes a slot, beside at most 2 MB of answers. 3,584 answers (7 in 8
+of 4,096) would take 4,096 slots, 0.62 MB. For tuning `MOST`: 3,584,
+7,168 and 14,336 are the counts that fill their tables; one more
+doubles the table.
+
+**Making room** (`what_making_room_costs_by_size`, release build, one
+run). It walks the whole memory, under its lock:
+
+| Room for | A new answer when full | Making room, at the most |
+|---|---|---|
+| 1,000 | 7.9 µs | 21 µs |
+| 4,096 | 37 µs | 49 µs |
+| 16,384 | 226 µs | 371 µs |
+| 100,000 | 1.9 ms | 2.1 ms |
+
+At 4,096 it follows a trip to the resolvers of tens of milliseconds and
+is fine. Room for many more needs a queue by time and a running count
+of bytes first.

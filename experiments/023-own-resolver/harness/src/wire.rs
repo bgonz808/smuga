@@ -184,6 +184,12 @@ pub(crate) struct Question {
     /// from anybody else is a private name of one part being asked
     /// about, and stays here (ask.rs, `resolve`).
     pub(crate) ours: bool,
+    /// Asked by this program to judge the answer (validate.rs,
+    /// `judged`), not to give it to anybody as it is: the answer keeps
+    /// its TTLs as they came (counted down), for the validator to say
+    /// how long it is good for. The asker's answer is made from it
+    /// afterwards, and that one is held to `Age`.
+    pub(crate) judging: bool,
 }
 
 /// The one question of an ordinary query; `None` for anything else
@@ -265,6 +271,7 @@ pub(crate) fn question(m: &[u8]) -> Option<Question> {
         plain: extra == 0,
         roomy: false,
         ours: false,
+        judging: false,
     })
 }
 
@@ -457,11 +464,39 @@ pub(crate) fn answers(reply: &[u8], read: &Answer, sent: &[u8], q: &Question) ->
     u16_at(reply, 4) == Some(1) && reply.get(12..read.question_end).is_some_and(|theirs| sent.get(12..q.end).is_some_and(|ours| theirs.eq_ignore_ascii_case(ours)))
 }
 
+/// How long an answer has been kept, and how much longer it is kept as
+/// good: an asker is never told to keep it longer than that. Before
+/// 2026-12-02 an asker was given the TTLs as they came, counted down,
+/// so that what is downstream of this resolver (Windows' own DNS cache,
+/// a browser's) could keep for a day what this one keeps for a quarter
+/// of an hour, and the owner's cap on how long a lie lives in memory
+/// (cache.rs, `LONGEST_UNCHECKED`) would hold here and nowhere after.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Age {
+    pub(crate) kept_for: u32,
+    pub(crate) left: u32,
+}
+
+impl Age {
+    /// An answer just come from the resolvers: kept for nothing yet, and
+    /// good for as long as the memory keeps a new one of its kind.
+    pub(crate) fn fresh(kind: u16, said: Kind) -> Self {
+        Self { kept_for: 0, left: crate::cache::longest_unchecked(kind, said) }
+    }
+
+    /// For the tests: an answer whose TTLs are only to be counted down.
+    #[cfg(test)]
+    pub(crate) fn kept(kept_for: u32) -> Self {
+        Self { kept_for, left: u32::MAX }
+    }
+}
+
 /// The answer as it goes back to the asker: under the asker's own
-/// number, its TTLs counted down by the seconds it has been kept, our
-/// EDNS record taken off if the asker sent none, and cut to "ask again
-/// by TCP" (TC) if it is longer than the asker can take.
-pub(crate) fn incoming(reply: &[u8], read: &Answer, asked: &[u8], q: &Question, kept_for: u32) -> Vec<u8> {
+/// number, its TTLs counted down by the seconds it has been kept and
+/// never above what is left of its time (`Age`), our EDNS record taken
+/// off if the asker sent none, and cut to "ask again by TCP" (TC) if it
+/// is longer than the asker can take.
+pub(crate) fn incoming(reply: &[u8], read: &Answer, asked: &[u8], q: &Question, age: Age) -> Vec<u8> {
     let mut out = buffer(reply.len() + 64);
     out.extend_from_slice(reply);
     out[0] = asked[0];
@@ -487,8 +522,12 @@ pub(crate) fn incoming(reply: &[u8], read: &Answer, asked: &[u8], q: &Question, 
     if read.question_end == q.end && q.end <= out.len() && q.end <= asked.len() {
         out[12..q.end].copy_from_slice(&asked[12..q.end]);
     }
+    // Our own questions (the validator's, and those whose answers are
+    // to be judged) keep their TTLs as they came; an asker's never go
+    // past what is left of the answer's time here.
+    let most = if q.ours || q.judging { u32::MAX } else { age.left };
     for &at in &read.ttls {
-        let ttl = u32_at(&out, at).unwrap_or(0).saturating_sub(kept_for);
+        let ttl = u32_at(&out, at).unwrap_or(0).saturating_sub(age.kept_for).min(most);
         out[at..at + 4].copy_from_slice(&ttl.to_be_bytes());
     }
     if q.edns.is_none() {
@@ -898,14 +937,21 @@ mod tests {
         assert_eq!(read.keep, Some(300));
         assert_eq!(read.addresses, vec![IpAddr::V4(Ipv4Addr::new(192, 0, 2, 7))]);
         // Kept for 100 seconds: the asker's number, 200 seconds left.
-        let back = incoming(&reply, &read, &asked, &q, 100);
+        let back = incoming(&reply, &read, &asked, &q, Age::kept(100));
         assert_eq!(&back[..2], &asked[..2]);
+        assert_eq!(answer(&back).unwrap().keep, Some(200));
+        // Kept as good 50 seconds more: told 50, not 200.
+        let back = incoming(&reply, &read, &asked, &q, Age { kept_for: 100, left: 50 });
+        assert_eq!(answer(&back).unwrap().keep, Some(50));
+        // Unless it is for judging, which needs the TTLs as they came.
+        let judging = Question { judging: true, ..q.clone() };
+        let back = incoming(&reply, &read, &asked, &judging, Age { kept_for: 100, left: 50 });
         assert_eq!(answer(&back).unwrap().keep, Some(200));
         // An asker without EDNS gets none back.
         let mut bare = asked[..asked.len() - 11].to_vec();
         bare[11] = 0;
         let q = question(&bare).unwrap();
-        let back = incoming(&reply, &read, &bare, &q, 0);
+        let back = incoming(&reply, &read, &bare, &q, Age::kept(0));
         assert_eq!(u16_at(&back, 10), Some(0));
         assert!(answer(&back).unwrap().edns.is_none());
     }
@@ -1110,7 +1156,7 @@ mod tests {
             }
             if let Some(a) = answer(&m) {
                 // At most our own EDNS record longer than it came.
-                let back = incoming(&m, &a, &asked, &q, 7);
+                let back = incoming(&m, &a, &asked, &q, Age::kept(7));
                 assert!(back.len() <= m.len() + 11);
                 let _ = answers(&m, &a, &asked, &q);
                 let bare = without_padding(m.clone(), &a);
@@ -1157,7 +1203,7 @@ mod tests {
         reply[2] |= 0x80;
         reply[10..12].fill(0);
         let read = answer(&reply).unwrap();
-        let first = incoming(&reply, &read, &asked, &q, 0);
+        let first = incoming(&reply, &read, &asked, &q, Age::kept(0));
         let (at, length) = (first.as_ptr(), first.len());
         assert!(first.windows(6).any(|w| w == b"secret"));
         give_back(first);
@@ -1171,7 +1217,7 @@ mod tests {
         let mut reply2 = other[..q2.end].to_vec();
         reply2[2] |= 0x80;
         reply2[10..12].fill(0);
-        let second = incoming(&reply2, &answer(&reply2).unwrap(), &other, &q2, 0);
+        let second = incoming(&reply2, &answer(&reply2).unwrap(), &other, &q2, Age::kept(0));
         assert_eq!(second.as_ptr(), at, "the same buffer, used again");
         assert!(!second.windows(6).any(|w| w == b"secret"));
     }

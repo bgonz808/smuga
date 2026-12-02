@@ -47,6 +47,9 @@ windows-sys = { version = "0.61", features = [
   "Win32_NetworkManagement_Ndis",
   "Win32_Networking_WinSock",
   "Win32_System_IO",
+  # Told before the computer sleeps (power.rs).
+  "Win32_System_Power",
+  "Win32_UI_WindowsAndMessaging",
 ] }
 
 # As the product's (experiment 021), so that sizes compare.

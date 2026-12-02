@@ -32,11 +32,12 @@
 //! past its time: that answer stays, to be given instead (RFC 8767),
 //! and is marked not to be asked for again until the wait is over.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::hash::BuildHasher;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crate::wire::Kind;
+use crate::wire::{Age, Kind};
 
 /// However long a record says: a name's owner can move it, and we
 /// would rather ask a resolver hourly than serve yesterday's address.
@@ -81,12 +82,170 @@ pub(crate) const MOST_BYTES: usize = 2 * 1024 * 1024;
 /// can be asked: a day (RFC 8767, 5: "one to three days").
 pub(crate) const PAST_LONGEST: u64 = 86_400;
 
+/// How long an answer that is not known to be signed is kept as good,
+/// whatever its TTL says: a quarter of an hour (the owner, 2026-12-02,
+/// "yes 15 min"). One resolver that lies about a name no signature
+/// covers is believed, at worst, for this long, and not for the hour.
+/// An answer whose signatures were checked and hold is kept for its
+/// TTL up to `LONGEST` (`vouch`). Not for zones' keys and their
+/// parents' word for them, which are checked every time they are used.
+pub(crate) const LONGEST_UNCHECKED: u32 = 900;
+
+/// The longest a new answer is kept as good before anything is known of
+/// its signatures, by the kind of record asked for (`kind`) and what the
+/// answer says: and so the most an asker is told to keep one that has
+/// just come (wire.rs, `Age`). One rule for both, here.
+pub(crate) fn longest_unchecked(kind: u16, said: Kind) -> u32 {
+    match said {
+        Kind::Found if matches!(kind, 43 | 48) => LONGEST,
+        Kind::Found => LONGEST_UNCHECKED,
+        Kind::Nothing | Kind::NoName => LONGEST_NO,
+        Kind::Failed => 0,
+    }
+}
+
+/// How long this has been kept, and how much longer it is kept as good.
+fn age_of(kept: &Kept, until: Instant, now: Instant) -> Age {
+    Age { kept_for: now.duration_since(kept.since).as_secs() as u32, left: until.saturating_duration_since(now).as_secs() as u32 }
+}
+
+/// An answer as the memory keeps it: one copy, shared by whoever holds
+/// it, never changed, and wiped (every byte set to nothing) by whoever
+/// lets go of it last, so that an answer put out of memory does not
+/// linger in memory that is free (the owner, 2026-12-02: wipe what is
+/// let go, "now").
+#[derive(Clone)]
+pub(crate) struct Shared(Arc<[u8]>);
+
+impl Shared {
+    fn of(bytes: &[u8]) -> Self {
+        Self(Arc::from(bytes))
+    }
+
+    /// Wipe the bytes if this is the last holder (nobody else can be
+    /// reading them); otherwise leave them to whoever is last.
+    fn wipe_if_last(&mut self) -> bool {
+        match Arc::get_mut(&mut self.0) {
+            Some(bytes) => {
+                crate::wire::wipe(bytes);
+                // Counted only if it is so: every byte nothing.
+                #[cfg(test)]
+                if bytes.iter().all(|&b| b == 0) {
+                    tests::ANSWERS_WIPED.set(tests::ANSWERS_WIPED.get() + 1);
+                }
+                true
+            }
+            None => false,
+        }
+    }
+}
+
+impl Drop for Shared {
+    fn drop(&mut self) {
+        self.wipe_if_last();
+    }
+}
+
+/// Two answers are the same if their bytes are.
+impl PartialEq for Shared {
+    fn eq(&self, other: &Self) -> bool {
+        *self.0 == *other.0
+    }
+}
+
+impl std::fmt::Debug for Shared {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} bytes", self.0.len())
+    }
+}
+
+/// A name as the memory keeps it: wiped when let go, as the answers
+/// are (`Shared`). The name is the most private part of what is kept,
+/// and the key it is in is kept as long as its answer.
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub(crate) struct Name(String);
+
+impl Name {
+    pub(crate) fn capacity(&self) -> usize {
+        self.0.capacity()
+    }
+}
+
+impl From<&str> for Name {
+    fn from(name: &str) -> Self {
+        Self(name.to_owned())
+    }
+}
+
+impl std::ops::Deref for Name {
+    type Target = str;
+    fn deref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for Name {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl Drop for Name {
+    fn drop(&mut self) {
+        // SAFETY: bytes of nothing are a valid string, and this one is
+        // not read again.
+        crate::wire::wipe(unsafe { self.0.as_bytes_mut() });
+        // Counted only if it is so: every byte nothing.
+        #[cfg(test)]
+        if self.0.bytes().all(|b| b == 0) {
+            tests::NAMES_WIPED.set(tests::NAMES_WIPED.get() + 1);
+        }
+    }
+}
+
+impl std::ops::Deref for Shared {
+    type Target = [u8];
+    fn deref(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+/// What the counters of the memory say, for deciding its size (README,
+/// 2026-12-02: "Build the additional counters so you have actionable
+/// feedback").
+#[derive(Clone, Copy, Default, Debug)]
+pub(crate) struct Sizing {
+    /// Given from memory, and asked for and not there, for answers,
+    /// for zones' keys and their parents' word, and for the tops of
+    /// chains (`Key::class`).
+    pub(crate) served_by: [u64; 3],
+    pub(crate) missed_by: [u64; 3],
+    /// Answers given past their time (serving stale).
+    pub(crate) stale_given: u64,
+    /// Asked for again after being put out to make room while still
+    /// good: each would have been given from memory had there been
+    /// more room. The measure of what more room would buy.
+    pub(crate) ghost_hits: u64,
+    /// Put out while still good, and how long they had left: in all,
+    /// and the most.
+    pub(crate) crowded_out: u64,
+    pub(crate) life_left_seconds: u64,
+    pub(crate) life_left_most: u64,
+    /// The time spent making room, in all and at the most, in
+    /// nanoseconds.
+    pub(crate) making_room_ns: u64,
+    pub(crate) making_room_most_ns: u64,
+    /// The most answers held at once, and the most bytes of them.
+    pub(crate) most_held: usize,
+    pub(crate) most_bytes_held: usize,
+}
+
 /// A question, as far as answers to it are the same: the name in lower
 /// case, what was asked of it, and whether signatures were wanted (an
 /// answer with them is not the answer without).
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub(crate) struct Key {
-    pub(crate) name: String,
+    pub(crate) name: Name,
     pub(crate) kind: u16,
     pub(crate) class: u16,
     pub(crate) signatures: bool,
@@ -104,6 +263,18 @@ impl Key {
     fn top_of_a_chain(&self) -> bool {
         matches!(self.kind, 43 | 48) && !self.name.contains('.')
     }
+
+    /// For the counters: 0 an answer, 1 a zone's keys or its parent's
+    /// word for them, 2 the top of a chain.
+    fn class(&self) -> usize {
+        if self.top_of_a_chain() {
+            2
+        } else if matches!(self.kind, 43 | 48) {
+            1
+        } else {
+            0
+        }
+    }
 }
 
 struct Kept {
@@ -114,9 +285,13 @@ struct Kept {
     /// Whoever gives it to an asker writes their own copy then, with
     /// the asker's number and the times counted down, which it must do
     /// whatever this holds.
-    reply: Arc<[u8]>,
+    reply: Shared,
     since: Instant,
     until: Instant,
+    /// How long it may be kept as good if its signatures are found to
+    /// hold: its TTL, up to `LONGEST`. Until then `until` is no later
+    /// than `LONGEST_UNCHECKED` from its putting.
+    signed_until: Instant,
     /// Somebody is already asking again for this one.
     asking: bool,
     /// How many times running asking for this has failed. On an entry
@@ -171,21 +346,31 @@ pub(crate) struct Stamp {
 pub(crate) enum Had {
     /// Within its time: the answer, the seconds it has been kept, and
     /// its stamp.
-    Fresh(Arc<[u8]>, u32, Stamp),
+    Fresh(Shared, Age, Stamp),
     /// Past its time by so many seconds, and not yet by a day.
     /// `asking`: somebody was already asking again when this was looked
     /// up; if not, whoever gets this is the one to ask (`asked` when
     /// that is over). `quiet`: asking for it failed lately and is not
     /// to be tried again yet: this is the answer there is.
-    Past { reply: Arc<[u8]>, by: u64, asking: bool, quiet: bool },
+    Past { reply: Shared, by: u64, asking: bool, quiet: bool },
     /// Asking for this failed lately: the failure to give, without
     /// asking again.
-    Failed(Arc<[u8]>),
+    Failed(Shared),
 }
 
-#[derive(Default)]
 pub(crate) struct Cache {
     kept: HashMap<Key, Kept>,
+    /// Room: answers, and bytes of them (`MOST`, `MOST_BYTES`, unless
+    /// made otherwise: `with_room`).
+    most: usize,
+    most_bytes: usize,
+    /// The counters for sizing (`Sizing`), and what the ghost hits are
+    /// counted against: the keys (hashed, with a key of this memory's
+    /// own) of answers put out while still good, the latest `most`.
+    sizing: Sizing,
+    ghosts: HashSet<u64>,
+    ghost_order: VecDeque<u64>,
+    hashing: std::collections::hash_map::RandomState,
     pub(crate) served: u64,
     pub(crate) missed: u64,
     /// Put out to make room while still good: if this is not nothing,
@@ -206,13 +391,131 @@ pub(crate) struct Cache {
 /// The kind a "no such name" is kept under: no kind at all.
 const ANY_KIND: u16 = 0;
 
+/// How many slots a table that can hold `capacity` has. The standard
+/// library's map is hashbrown's (0.17.1, its Cargo.lock), which fills a
+/// table of more than 8 slots to 7 in 8 of them, and one of up to 8 to
+/// all but one (`bucket_mask_to_capacity`, read 2026-12-02); slots come
+/// in powers of two. So 4,096 answers take 8,192 slots, and 3,584 take
+/// 4,096.
+fn slots_for(capacity: usize) -> usize {
+    match capacity {
+        0 => 0,
+        c if c < 8 => c + 1,
+        c => c / 7 * 8,
+    }
+}
+
+impl Default for Cache {
+    fn default() -> Self {
+        Self::with_room(MOST, MOST_BYTES)
+    }
+}
+
 impl Cache {
+    /// A memory with room for so many answers and so many bytes of
+    /// them.
+    pub(crate) fn with_room(most: usize, most_bytes: usize) -> Self {
+        Self {
+            kept: HashMap::new(),
+            most,
+            most_bytes,
+            sizing: Sizing::default(),
+            ghosts: HashSet::new(),
+            ghost_order: VecDeque::new(),
+            hashing: Default::default(),
+            served: 0,
+            missed: 0,
+            crowded_out: 0,
+            failures_served: 0,
+            puts: 0,
+            long_kept: 0,
+            long_put_out: 0,
+            too_long: 0,
+        }
+    }
+
+    /// What the counters say.
+    pub(crate) fn sizing(&self) -> Sizing {
+        Sizing { crowded_out: self.crowded_out, ..self.sizing }
+    }
+
+    /// Put out to make room while still good: remembered (as a hash)
+    /// for counting ghost hits, and how much life it had left.
+    fn crowded(&mut self, key: &Key, until: Instant, now: Instant) {
+        self.crowded_out += 1;
+        let left = until.saturating_duration_since(now).as_secs();
+        self.sizing.life_left_seconds += left;
+        self.sizing.life_left_most = self.sizing.life_left_most.max(left);
+        let hash = self.hashing.hash_one(key);
+        if self.ghosts.insert(hash) {
+            self.ghost_order.push_back(hash);
+        }
+        while self.ghost_order.len() > self.most {
+            if let Some(oldest) = self.ghost_order.pop_front() {
+                self.ghosts.remove(&oldest);
+            }
+        }
+    }
+
+    /// Not there: was it put out to make room while still good?
+    fn missed_for(&mut self, asked: &Key) {
+        self.missed += 1;
+        self.sizing.missed_by[asked.class()] += 1;
+        let whole_name = Key { kind: ANY_KIND, ..asked.clone() };
+        for key in [asked, &whole_name] {
+            let hash = self.hashing.hash_one(key);
+            if self.ghosts.remove(&hash) {
+                self.sizing.ghost_hits += 1;
+                break;
+            }
+        }
+    }
+
+    /// What keeping what is kept costs besides the answers themselves:
+    /// the table's slots (with the room it has not filled yet), the
+    /// names, and each answer's count of holders. Bytes asked of the
+    /// allocator; its own headers and rounding are not in it.
+    pub(crate) fn keeping(&self) -> usize {
+        let table = slots_for(self.kept.capacity()) * (std::mem::size_of::<(Key, Kept)>() + 1) + 16;
+        let names = self.kept.keys().map(|key| key.name.capacity()).sum::<usize>();
+        let counts = self.kept.len() * 2 * std::mem::size_of::<usize>();
+        let ghosts = slots_for(self.ghosts.capacity()) * 9 + self.ghost_order.capacity() * 8;
+        table + names + counts + ghosts
+    }
+
+    /// The slots of the table, laid out: how many there are, how many
+    /// are filled, and the bytes of each.
+    pub(crate) fn slots(&self) -> (usize, usize, usize) {
+        (slots_for(self.kept.capacity()), self.kept.len(), std::mem::size_of::<(Key, Kept)>())
+    }
+
+    /// What the answers kept now would take in blocks of fixed sizes,
+    /// by each way of choosing the sizes: the bytes of the blocks, and
+    /// the bytes of the answers. (An answer longer than `LONGEST_KEPT`
+    /// is in a room of its own, in a block of its own length.)
+    pub(crate) fn in_blocks(&self) -> Vec<(&'static str, usize, usize)> {
+        let lengths: Vec<usize> = self.kept.values().map(|k| k.reply.len()).collect();
+        let ways: [(&'static str, fn(usize) -> usize); 6] = [
+            ("one size, 4096", |n| if n <= LONGEST_KEPT { LONGEST_KEPT } else { n }),
+            ("powers of two", |n| n.next_power_of_two()),
+            ("four to each power of two", |n| {
+                let step = (n.next_power_of_two() / 8).max(16);
+                n.div_ceil(step) * step
+            }),
+            ("steps of 256", |n| n.div_ceil(256) * 256),
+            ("steps of 64", |n| n.div_ceil(64) * 64),
+            ("steps of 16", |n| n.div_ceil(16) * 16),
+        ];
+        let answers = lengths.iter().sum();
+        ways.iter().map(|(said, block)| (*said, lengths.iter().map(|&n| block(n)).sum(), answers)).collect()
+    }
+
     /// The answer kept for this question, and for how many seconds it
     /// has been kept (to count its TTLs down by).
     #[cfg(test)]
-    pub(crate) fn get(&mut self, key: &Key, now: Instant) -> Option<(Arc<[u8]>, u32)> {
+    pub(crate) fn get(&mut self, key: &Key, now: Instant) -> Option<(Shared, u32)> {
         match self.look(key, now) {
-            Some(Had::Fresh(reply, kept_for, _)) => Some((reply, kept_for)),
+            Some(Had::Fresh(reply, age, _)) => Some((reply, age.kept_for)),
             _ => None,
         }
     }
@@ -229,6 +532,7 @@ impl Cache {
 
     /// What is kept for this question: within its time, or past it.
     pub(crate) fn look(&mut self, key: &Key, now: Instant) -> Option<Had> {
+        let asked = key;
         // Under the question itself, or under the name as one that is
         // not there (a second key, made only when the first finds
         // nothing: it costs an allocation).
@@ -247,26 +551,28 @@ impl Cache {
             // A failure whose wait is over: as if nothing were kept. It
             // stays, so that the next failure waits longer.
             Some(k) if k.is_failure && now < k.until + Duration::from_secs(2 * AFTER_A_REFUSAL.1) => {
-                self.missed += 1;
+                self.missed_for(asked);
                 None
             }
             Some(k) if !k.is_failure && now < k.until => {
                 self.served += 1;
+                self.sizing.served_by[asked.class()] += 1;
                 let vouched = k.vouched.filter(|(_, until)| now < *until).map(|(how, _)| how);
-                Some(Had::Fresh(k.reply.clone(), now.duration_since(k.since).as_secs() as u32, Stamp { mark: k.mark, vouched }))
+                Some(Had::Fresh(k.reply.clone(), age_of(k, k.until, now), Stamp { mark: k.mark, vouched }))
             }
             Some(k) if !k.is_failure && now < k.until + Duration::from_secs(PAST_LONGEST) => {
                 let quiet = k.quiet_until.is_some_and(|until| now < until);
                 let asking = if quiet { true } else { std::mem::replace(&mut k.asking, true) };
+                self.sizing.stale_given += 1;
                 Some(Had::Past { reply: k.reply.clone(), by: now.duration_since(k.until).as_secs(), asking, quiet })
             }
             Some(_) => {
                 self.kept.remove(key);
-                self.missed += 1;
+                self.missed_for(asked);
                 None
             }
             None => {
-                self.missed += 1;
+                self.missed_for(asked);
                 None
             }
         }
@@ -294,7 +600,8 @@ impl Cache {
     /// answer, a failure, one past its time, one nobody has judged or
     /// whose verdict has run out) is nothing, and nothing is changed
     /// by the looking: what to do then is for the one who judges.
-    pub(crate) fn vouched_fresh(&mut self, key: &Key, now: Instant) -> Option<(Arc<[u8]>, u32, Stamp)> {
+    pub(crate) fn vouched_fresh(&mut self, key: &Key, now: Instant) -> Option<(Shared, Age, Stamp)> {
+        let class = key.class();
         let whole_name;
         let key = if self.kept.contains_key(key) {
             key
@@ -308,7 +615,10 @@ impl Cache {
             return None;
         }
         self.served += 1;
-        Some((kept.reply.clone(), now.duration_since(kept.since).as_secs() as u32, Stamp { mark: kept.mark, vouched: Some(how) }))
+        self.sizing.served_by[class] += 1;
+        // Given with its verdict: not to be kept by the asker past the
+        // verdict either.
+        Some((kept.reply.clone(), age_of(kept, kept.until.min(stands_until), now), Stamp { mark: kept.mark, vouched: Some(how) }))
     }
 
     /// Write down what the checker of signatures made of the answer
@@ -325,6 +635,12 @@ impl Cache {
         let key = if self.kept.contains_key(key) { key } else { &whole_name };
         match self.kept.get_mut(key) {
             Some(kept) if !kept.is_failure && kept.mark == mark => {
+                // Its signatures hold: kept as good for its TTL (up to an
+                // hour), not the quarter of an hour of an answer nobody
+                // has checked, as long as the verdict stands.
+                if how == Vouched::Signed {
+                    kept.until = kept.until.max(until.min(kept.signed_until));
+                }
                 // (The lesser of the two is belt and braces: an answer
                 // past its own time is not given with a stamp at all.)
                 kept.vouched = Some((how, until.min(kept.until)));
@@ -348,10 +664,14 @@ impl Cache {
             Kind::Nothing | Kind::NoName => LONGEST_NO,
             Kind::Failed => return None,
         };
-        let seconds = match seconds {
+        let signed_seconds = match seconds {
             Some(s) if s > 0 => s.min(most),
             _ => return None,
         };
+        // Zones' keys and their parents' word are checked whenever they
+        // are used; anything else is believed for a quarter of an hour
+        // at most until its signatures are found to hold.
+        let seconds = signed_seconds.min(longest_unchecked(key.kind, kind));
         let key = if kind == Kind::NoName && !through_an_alias { Key { kind: ANY_KIND, ..key } } else { key };
         if reply.len() > LONGEST_KEPT {
             // A long answer: into the room that long answers share,
@@ -375,7 +695,8 @@ impl Cache {
         // is a walk over all of it: only when an answer is put, which
         // follows a trip to a resolver, and it cannot come to disagree
         // with what is there as a running total could).
-        let full = |c: &Self| c.kept.len() >= MOST || c.kept.values().map(|k| k.reply.len()).sum::<usize>() + reply.len() > MOST_BYTES;
+        let full = |c: &Self| c.kept.len() >= c.most || c.kept.values().map(|k| k.reply.len()).sum::<usize>() + reply.len() > c.most_bytes;
+        let making_room = Instant::now();
         if !self.kept.contains_key(&key) && full(self) {
             // Room: what is out of date goes; if nothing is, whatever
             // would have gone soonest, one after another until there is.
@@ -388,12 +709,33 @@ impl Cache {
                 // whatever rule comes after this one.)
                 let goes = |top: bool| self.kept.iter().filter(|(key, _)| key.top_of_a_chain() == top).min_by_key(|(_, k)| k.until).map(|(key, _)| key.clone());
                 let Some(soonest) = goes(false).or_else(|| goes(true)) else { break };
-                self.kept.remove(&soonest);
-                self.crowded_out += 1;
+                if let Some(gone) = self.kept.remove(&soonest) {
+                    self.crowded(&soonest, gone.until, now);
+                }
             }
+            let took = making_room.elapsed().as_nanos() as u64;
+            self.sizing.making_room_ns += took;
+            self.sizing.making_room_most_ns = self.sizing.making_room_most_ns.max(took);
         }
         self.puts += 1;
-        self.kept.insert(key, Kept { reply: Arc::from(reply), since: now, until: now + Duration::from_secs(seconds as u64), asking: false, failures: 0, is_failure: false, quiet_until: None, mark: self.puts, vouched: None });
+        self.kept.insert(
+            key,
+            Kept {
+                reply: Shared::of(reply),
+                since: now,
+                until: now + Duration::from_secs(seconds as u64),
+                signed_until: now + Duration::from_secs(signed_seconds as u64),
+                asking: false,
+                failures: 0,
+                is_failure: false,
+                quiet_until: None,
+                mark: self.puts,
+                vouched: None,
+            },
+        );
+        self.sizing.most_held = self.sizing.most_held.max(self.kept.len());
+        let bytes = self.kept.values().map(|k| k.reply.len()).sum::<usize>();
+        self.sizing.most_bytes_held = self.sizing.most_bytes_held.max(bytes);
         Some(self.puts)
     }
 
@@ -416,16 +758,17 @@ impl Cache {
             Some(k) if k.is_failure => k.failures.saturating_add(1),
             _ => 1,
         };
-        if self.kept.len() >= MOST && !self.kept.contains_key(&key) {
+        if self.kept.len() >= self.most && !self.kept.contains_key(&key) {
             // No room is made for a failure by putting out an answer: a
             // flood of names that fail must not empty the memory.
             self.kept.retain(|_, k| now < k.until);
-            if self.kept.len() >= MOST {
+            if self.kept.len() >= self.most {
                 return;
             }
         }
         self.puts += 1;
-        self.kept.insert(key, Kept { reply: Arc::from(reply), since: now, until: now + wait_after(failures, nobody), asking: false, failures, is_failure: true, quiet_until: None, mark: self.puts, vouched: None });
+        let until = now + wait_after(failures, nobody);
+        self.kept.insert(key, Kept { reply: Shared::of(reply), since: now, until, signed_until: until, asking: false, failures, is_failure: true, quiet_until: None, mark: self.puts, vouched: None });
     }
 
     /// Forget every failure, and every wait: the connection has changed,
@@ -459,10 +802,14 @@ impl Cache {
         std::mem::size_of::<Key>() + std::mem::size_of::<Kept>()
     }
 
-    /// Forget everything: the answers were for a world that has changed.
-    #[allow(dead_code)]
+    /// Forget everything: the answers were for a world that has
+    /// changed, or the computer is about to sleep (and what is in memory
+    /// may be written to its disk). Each answer is wiped as it goes
+    /// (`Shared`); so are the ghosts' hashes.
     pub(crate) fn empty(&mut self) {
         self.kept.clear();
+        self.ghosts.clear();
+        self.ghost_order.clear();
     }
 }
 
@@ -520,6 +867,140 @@ mod tests {
         assert!(matches!(c.look(&other_kind, later(1)), Some(Had::Fresh(_, _, Stamp { vouched: Some(Vouched::Signed), .. }))));
     }
 
+    /// An answer nobody has found signed is good for a quarter of an
+    /// hour, whatever its TTL; found signed, for its TTL up to the hour;
+    /// zones' keys for their TTL. (The owner, 2026-12-02.)
+    #[test]
+    fn what_is_not_known_to_be_signed_is_kept_a_quarter_of_an_hour() {
+        let t = Instant::now();
+        let at = |s: u64| t + Duration::from_secs(s);
+        let mut c = Cache::default();
+        let mark = c.put_as(key("a"), b"answer", Kind::Found, Some(3600), t, false).unwrap();
+        assert!(c.get(&key("a"), at(899)).is_some());
+        assert!(c.get(&key("a"), at(900)).is_none());
+        // Found signed: its hour, as long as the verdict stands.
+        assert!(c.vouch(&key("a"), mark, Vouched::Signed, at(3000)));
+        let given = c.sizing().served_by[0];
+        assert!(c.vouched_fresh(&key("a"), at(2000)).is_some());
+        assert_eq!(c.sizing().served_by[0], given + 1, "given with its verdict: counted by kind");
+        assert!(c.get(&key("a"), at(2999)).is_some());
+        assert!(c.get(&key("a"), at(3000)).is_none());
+        // Found unsigned: the quarter of an hour still.
+        let mark = c.put_as(key("b"), b"answer", Kind::Found, Some(3600), t, false).unwrap();
+        assert!(c.vouch(&key("b"), mark, Vouched::Unsigned, at(3000)));
+        assert!(c.get(&key("b"), at(900)).is_none());
+        // A zone's keys: its TTL, up to the hour.
+        let keys = Key { kind: 48, ..key("example") };
+        c.put_as(keys.clone(), b"keys", Kind::Found, Some(3600), t, false);
+        assert!(c.get(&keys, at(3599)).is_some());
+    }
+
+    /// Asked for again after being put out to make room while still
+    /// good: a ghost hit, counted once; and what life it had left.
+    #[test]
+    fn what_was_put_out_while_still_good_is_counted_when_asked_for_again() {
+        let t = Instant::now();
+        let mut c = Cache::with_room(2, 1 << 20);
+        c.put(key("a"), b"x", Kind::Found, Some(100), t);
+        c.put(key("b"), b"x", Kind::Found, Some(200), t);
+        c.put(key("c"), b"x", Kind::Found, Some(300), t);
+        let s = c.sizing();
+        assert_eq!((s.crowded_out, s.life_left_seconds, s.most_held), (1, 100, 2));
+        assert!(c.get(&key("a"), t).is_none());
+        assert!(c.get(&key("a"), t).is_none());
+        assert!(c.get(&key("never"), t).is_none());
+        let s = c.sizing();
+        assert_eq!((s.ghost_hits, s.missed_by[0]), (1, 3));
+        // Emptied: nothing remembered of what was put out either.
+        c.put(key("d"), b"x", Kind::Found, Some(300), t);
+        c.empty();
+        assert!(c.get(&key("b"), t).is_none());
+        assert_eq!(c.sizing().ghost_hits, 1);
+    }
+
+    /// The last to let go of an answer wipes it; one who is not last
+    /// does not (somebody may still be reading it).
+    #[test]
+    fn an_answer_is_wiped_by_whoever_lets_go_of_it_last() {
+        let mut first = Shared::of(b"secret.example");
+        let second = first.clone();
+        assert!(!first.wipe_if_last());
+        assert_eq!(&*second, b"secret.example");
+        drop(second);
+        assert!(first.wipe_if_last());
+        assert!(first.iter().all(|&b| b == 0));
+    }
+
+    /// What making room costs, by how much room there is: an ignored
+    /// test, for measuring (`cargo test -- --ignored --nocapture`).
+    #[test]
+    #[ignore]
+    fn what_making_room_costs_by_size() {
+        for most in [1_000usize, 4_096, 16_384, 100_000] {
+            let t = Instant::now();
+            let mut c = Cache::with_room(most, usize::MAX);
+            for i in 0..most {
+                c.put(key(&format!("name{i}.example")), &[1u8; 300], Kind::Found, Some(600 + (i % 900) as u32), t);
+            }
+            let began = Instant::now();
+            let tries = 200;
+            for i in 0..tries {
+                c.put(key(&format!("more{i}.example")), &[1u8; 300], Kind::Found, Some(600), t);
+            }
+            let s = c.sizing();
+            println!("room for {most:>7}: a new answer when full takes {:>9.1} us on average (making room {:.1} us at the most); keeping {:.1} MB besides {:.1} MB of answers", began.elapsed().as_secs_f64() * 1e6 / tries as f64, s.making_room_most_ns as f64 / 1e3, c.keeping() as f64 / 1e6, c.weight().1 as f64 / 1e6);
+        }
+    }
+
+    thread_local! {
+        /// Answers and names wiped on this thread (each test has its own).
+        pub(super) static ANSWERS_WIPED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+        pub(super) static NAMES_WIPED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    /// Whatever way an answer leaves the memory (put out for room, put
+    /// again in its place, out of date, the memory emptied), it is
+    /// wiped, by the memory or by whoever still holds it when they let
+    /// go; and a name let go is wiped. (The owner, 2026-12-02: wipe what
+    /// is let go, "now".)
+    #[test]
+    fn what_is_let_go_is_wiped() {
+        let t = Instant::now();
+        let mut c = Cache::with_room(1, 1 << 20);
+        c.put(key("a"), b"one", Kind::Found, Some(100), t);
+        let before = ANSWERS_WIPED.get();
+        let wiped = || ANSWERS_WIPED.get() - before;
+        c.put(key("b"), b"two", Kind::Found, Some(100), t);
+        assert_eq!(wiped(), 1, "put out for room");
+        c.put(key("b"), b"three", Kind::Found, Some(100), t);
+        assert_eq!(wiped(), 2, "put again in its place");
+        let held = c.get(&key("b"), t).unwrap().0;
+        c.empty();
+        assert_eq!((wiped(), &*held), (2, &b"three"[..]), "not while somebody holds it");
+        drop(held);
+        assert_eq!(wiped(), 3, "by the last to hold it");
+        c.put(key("c"), b"four", Kind::Found, Some(1), t);
+        c.put(key("d"), b"five", Kind::Found, Some(100), t + Duration::from_secs(2));
+        assert_eq!(wiped(), 4, "out of date");
+        let names = NAMES_WIPED.get();
+        drop(Name::from("secret.example"));
+        assert_eq!(NAMES_WIPED.get(), names + 1, "a name");
+    }
+
+    /// The table's slots, as hashbrown lays them out: checked against
+    /// the map itself, so that a change in the standard library shows.
+    #[test]
+    fn the_slots_are_counted_as_the_map_has_them() {
+        let mut c = Cache::with_room(1 << 20, usize::MAX);
+        let t = Instant::now();
+        for (i, slots) in [(1, 4), (3, 4), (4, 8), (7, 8), (8, 16), (14, 16), (15, 32), (3584, 4096), (3585, 8192)] {
+            while c.len() < i {
+                c.put(key(&format!("n{}", c.len())), b"x", Kind::Found, Some(100), t);
+            }
+            assert_eq!(c.slots().0, slots, "{i} held");
+        }
+    }
+
     fn key(name: &str) -> Key {
         Key { name: name.into(), kind: 1, class: 1, signatures: false, unchecked: false }
     }
@@ -528,10 +1009,10 @@ mod tests {
     fn an_answer_is_kept_for_its_time_and_no_longer() {
         let (mut c, t) = (Cache::default(), Instant::now());
         c.put(key("a"), b"answer", Kind::Found, Some(60), t);
-        assert_eq!(c.get(&key("a"), t + Duration::from_secs(59)), Some((Arc::from(&b"answer"[..]), 59)));
+        assert_eq!(c.get(&key("a"), t + Duration::from_secs(59)).map(|(r, k)| (r.to_vec(), k)), Some((b"answer".to_vec(), 59)));
         // Looked up twice: the same bytes, shared, not two copies.
         let (once, twice) = (c.get(&key("a"), t).unwrap().0, c.get(&key("a"), t).unwrap().0);
-        assert!(Arc::ptr_eq(&once, &twice));
+        assert!(Arc::ptr_eq(&once.0, &twice.0));
         assert_eq!(c.get(&key("a"), t + Duration::from_secs(60)), None);
         c.asked(&key("a"));
         // Past its time it is still there, for a day, marked as such;
@@ -558,7 +1039,7 @@ mod tests {
         c.put(key("gone"), b"no such name", Kind::NoName, Some(60), t);
         // Asked for its IPv6 address, its mail servers: the same answer.
         for kind in [1, 28, 15, 65] {
-            assert_eq!(c.get(&Key { kind, ..key("gone") }, t), Some((Arc::from(&b"no such name"[..]), 0)), "kind {kind}");
+            assert_eq!(c.get(&Key { kind, ..key("gone") }, t).map(|(r, k)| (r.to_vec(), k)), Some((b"no such name".to_vec(), 0)), "kind {kind}");
         }
         assert_eq!(c.len(), 1);
         // An alias to a name that is not there: "no such name", with
@@ -578,11 +1059,16 @@ mod tests {
     #[test]
     fn the_limits_hold() {
         let (mut c, t) = (Cache::default(), Instant::now());
-        // A day is cut to an hour; a missing name's hour to five minutes.
-        c.put(key("long"), b"x", Kind::Found, Some(86_400), t);
-        c.put(key("none"), b"x", Kind::NoName, Some(3600), t);
+        // A day is cut to a quarter of an hour for an answer nobody has
+        // found signed, and to an hour for one that was; a missing
+        // name's hour to five minutes.
+        let mark = c.put_as(key("long"), b"x", Kind::Found, Some(86_400), t, false).unwrap();
+        assert!(c.get(&key("long"), t + Duration::from_secs(899)).is_some());
+        assert!(c.get(&key("long"), t + Duration::from_secs(900)).is_none());
+        c.vouch(&key("long"), mark, Vouched::Signed, t + Duration::from_secs(86_400));
         assert!(c.get(&key("long"), t + Duration::from_secs(3599)).is_some());
         assert!(c.get(&key("long"), t + Duration::from_secs(3600)).is_none());
+        c.put(key("none"), b"x", Kind::NoName, Some(3600), t);
         assert!(c.get(&key("none"), t + Duration::from_secs(299)).is_some());
         assert!(c.get(&key("none"), t + Duration::from_secs(300)).is_none());
         // Not kept this way: a failure (which has `fail`), a TTL of

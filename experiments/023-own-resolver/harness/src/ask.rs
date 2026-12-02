@@ -313,7 +313,11 @@ pub(crate) struct Core {
     /// knows nothing about: the one it keeps for as long as this
     /// resolver lives, with what it has already checked.
     #[cfg_attr(not(feature = "validate"), allow(dead_code))]
-    pub(crate) kept: std::sync::OnceLock<Box<dyn std::any::Any + Send + Sync>>,
+    pub(crate) kept: Mutex<Option<Box<dyn std::any::Any + Send + Sync>>>,
+    /// How many validators were made: one, and one more each time
+    /// both memories are emptied (`forget_everything`).
+    #[cfg_attr(not(feature = "validate"), allow(dead_code))]
+    pub(crate) validators_made: std::sync::atomic::AtomicU64,
     /// The questions being asked of the resolvers at this moment. A
     /// second question for the same thing waits for the first one's
     /// answer and does not ask again. (Measured without this,
@@ -372,7 +376,7 @@ impl Core {
     /// The same, with so many threads for asking and for asking ahead.
     pub(crate) fn of_sized(asked: Vec<(&'static str, Asker)>, asking: usize, fetching: usize) -> Arc<Self> {
         let counts = Counts { each: asked.iter().map(|_| Default::default()).collect(), ..Default::default() };
-        Arc::new(Self { askers: Threads::elastic(asking, idle_time(), asked.len(), KEPT_QUIET), fetchers: Threads::elastic(fetching, idle_time(), 1, KEPT_QUIET), asked, cache: Mutex::new(Cache::default()), counts: Mutex::new(counts), ahead: Mutex::new(Duration::ZERO), kept: Default::default(), flights: Default::default(), chain_at_once: Default::default() })
+        Arc::new(Self { askers: Threads::elastic(asking, idle_time(), asked.len(), KEPT_QUIET), fetchers: Threads::elastic(fetching, idle_time(), 1, KEPT_QUIET), asked, cache: Mutex::new(Cache::default()), counts: Mutex::new(counts), ahead: Mutex::new(Duration::ZERO), kept: Default::default(), validators_made: Default::default(), flights: Default::default(), chain_at_once: Default::default() })
     }
 
     pub(crate) fn words(&self) -> Vec<&'static str> {
@@ -419,16 +423,16 @@ impl Core {
         if q.name.split('.').any(|label| label.starts_with("xn--")) {
             self.counts.lock().unwrap().international += 1;
         }
-        let key = Key { name: q.name.clone(), kind: q.kind, class: q.class, signatures: q.wants_signatures, unchecked: q.unchecked };
+        let key = Key { name: q.name.as_str().into(), kind: q.kind, class: q.class, signatures: q.wants_signatures, unchecked: q.unchecked };
         let ordinary = q.plain || q.edns.is_some();
         let now = self.now();
         let mut past = None;
         if ordinary {
             let had = self.cache.lock().unwrap().look(&key, now);
             match had {
-                Some(Had::Fresh(reply, kept_for, stamp)) => {
+                Some(Had::Fresh(reply, age, stamp)) => {
                     if let Some(read) = wire::answer(&reply) {
-                        let mut outcome = self.from_memory(How::Memory, wire::incoming(&reply, &read, asked, q, kept_for), read.kind, started);
+                        let mut outcome = self.from_memory(How::Memory, wire::incoming(&reply, &read, asked, q, age), read.kind, started);
                         outcome.stamp = Some(stamp);
                         return outcome;
                     }
@@ -437,7 +441,7 @@ impl Core {
                 // and nobody asked.
                 Some(Had::Failed(reply)) => {
                     let out = match wire::answer(&reply) {
-                        Some(read) => wire::incoming(&reply, &read, asked, q, 0),
+                        Some(read) => wire::incoming(&reply, &read, asked, q, wire::Age::fresh(q.kind, read.kind)),
                         None => wire::failed(asked, q),
                     };
                     return self.from_memory(How::FailedLately, out, Kind::Failed, started);
@@ -474,7 +478,7 @@ impl Core {
     /// An answer given past its time: thirty seconds to keep it, and
     /// (to an asker that can read it) the word that it is stale.
     fn past_its_time(&self, reply: &[u8], read: &Answer, asked: &[u8], q: &Question) -> Vec<u8> {
-        let mut out = wire::incoming(reply, read, asked, q, 0);
+        let mut out = wire::incoming(reply, read, asked, q, wire::Age::fresh(q.kind, read.kind));
         wire::ttls_to(&mut out, read, PAST_TTL);
         wire::with_reason(out, q, if read.kind == Kind::NoName { wire::STALE_NO_NAME } else { wire::STALE })
     }
@@ -517,7 +521,7 @@ impl Core {
         let ns = started.elapsed().as_nanos() as u64;
         let read = landed.raw.as_deref().and_then(|raw| wire::answer(raw).map(|read| (raw, read)));
         let (how, reply, kind) = match read {
-            Some((raw, read)) => (How::Shared, wire::incoming(raw, &read, asked, q, 0), read.kind),
+            Some((raw, read)) => (How::Shared, wire::incoming(raw, &read, asked, q, wire::Age::fresh(q.kind, read.kind)), read.kind),
             // Nobody answered the one who asked: nobody answered us.
             None => (How::Nobody, wire::failed_because(asked, q, wire::NOBODY_ANSWERED), Kind::Failed),
         };
@@ -538,7 +542,7 @@ impl Core {
     /// judged, and never for longer than the answer is kept as good).
     #[cfg_attr(not(feature = "validate"), allow(dead_code))]
     pub(crate) fn vouch(&self, q: &Question, mark: u64, how: Vouched, good_for: Duration) -> bool {
-        let key = Key { name: q.name.clone(), kind: q.kind, class: q.class, signatures: q.wants_signatures, unchecked: q.unchecked };
+        let key = Key { name: q.name.as_str().into(), kind: q.kind, class: q.class, signatures: q.wants_signatures, unchecked: q.unchecked };
         self.cache.lock().unwrap().vouch(&key, mark, how, self.now() + good_for)
     }
 
@@ -557,11 +561,11 @@ impl Core {
         if q.wants_signatures || q.unchecked || q.verbatim || q.class != 1 {
             return None;
         }
-        let key = Key { name: q.name.clone(), kind: q.kind, class: q.class, signatures: false, unchecked: false };
-        let (reply, kept_for, stamp) = self.cache.lock().unwrap().vouched_fresh(&key, self.now())?;
+        let key = Key { name: q.name.as_str().into(), kind: q.kind, class: q.class, signatures: false, unchecked: false };
+        let (reply, age, stamp) = self.cache.lock().unwrap().vouched_fresh(&key, self.now())?;
         let how = stamp.vouched?;
         let read = wire::answer(&reply)?;
-        let mut outcome = self.from_memory(How::Memory, wire::incoming(&reply, &read, asked, q, kept_for), read.kind, started);
+        let mut outcome = self.from_memory(How::Memory, wire::incoming(&reply, &read, asked, q, age), read.kind, started);
         outcome.stamp = Some(stamp);
         self.counts.lock().unwrap().judged_before += 1;
         Some((outcome, how == Vouched::Signed))
@@ -579,7 +583,7 @@ impl Core {
             return;
         }
         let Some(read) = wire::answer(ready) else { return };
-        let key = Key { name: q.name.clone(), kind: q.kind, class: q.class, signatures: false, unchecked: false };
+        let key = Key { name: q.name.as_str().into(), kind: q.kind, class: q.class, signatures: false, unchecked: false };
         let now = self.now();
         let mut cache = self.cache.lock().unwrap();
         if let Some(mark) = cache.put_as(key.clone(), ready, read.kind, read.keep, now, read.through_an_alias) {
@@ -615,9 +619,38 @@ impl Core {
     #[cfg_attr(not(feature = "validate"), allow(dead_code))]
     pub(crate) fn keep_instead(&self, q: &Question, reply: &[u8]) -> Option<Stamp> {
         let read = wire::answer(reply)?;
-        let key = Key { name: q.name.clone(), kind: q.kind, class: q.class, signatures: q.wants_signatures, unchecked: q.unchecked };
+        let key = Key { name: q.name.as_str().into(), kind: q.kind, class: q.class, signatures: q.wants_signatures, unchecked: q.unchecked };
         let mark = self.cache.lock().unwrap().put_as(key, reply, read.kind, read.keep, self.now(), read.through_an_alias)?;
         Some(Stamp { mark, vouched: None })
+    }
+
+    /// Forget all that both memories hold: the answers (each wiped as
+    /// it goes), and the validator with all it has checked (a new one
+    /// is made when next wanted). When the computer is about to sleep
+    /// or hibernate (what is in memory may then be written to disk:
+    /// the owner, 2026-12-02, "1 yes"), and whenever the world changes
+    /// (the tunnel up or down). Until 2026-12-02 the validator's memory
+    /// was never emptied (docs/dev/design/dns-caches.md).
+    pub(crate) fn forget_everything(&self) {
+        self.cache.lock().unwrap().empty();
+        *self.kept.lock().unwrap() = None;
+    }
+
+    /// What the memory's counters say (cache.rs, `Sizing`), and what
+    /// keeping it costs besides the answers.
+    pub(crate) fn sizing(&self) -> (crate::cache::Sizing, usize) {
+        let c = self.cache.lock().unwrap();
+        (c.sizing(), c.keeping())
+    }
+
+    /// The memory's table (cache.rs, `slots`), and what its answers
+    /// would take in blocks of fixed sizes (`in_blocks`).
+    pub(crate) fn slots(&self) -> (usize, usize, usize) {
+        self.cache.lock().unwrap().slots()
+    }
+
+    pub(crate) fn in_blocks(&self) -> Vec<(&'static str, usize, usize)> {
+        self.cache.lock().unwrap().in_blocks()
     }
 
     /// What the memory weighs (cache.rs, `weight`).
@@ -629,7 +662,7 @@ impl Core {
     /// asked. Counts nothing.
     #[cfg_attr(not(feature = "validate"), allow(dead_code))]
     pub(crate) fn settled(&self, q: &Question) -> bool {
-        let key = Key { name: q.name.clone(), kind: q.kind, class: q.class, signatures: q.wants_signatures, unchecked: q.unchecked };
+        let key = Key { name: q.name.as_str().into(), kind: q.kind, class: q.class, signatures: q.wants_signatures, unchecked: q.unchecked };
         self.cache.lock().unwrap().settled(&key, self.now())
     }
 
@@ -718,7 +751,7 @@ impl Core {
                 } else if ordinary && how == How::Agreed {
                     put_as = self.cache.lock().unwrap().put_as(key, &s.reply, s.read.kind, s.read.keep, now, s.read.through_an_alias);
                 }
-                (wire::incoming(&s.reply, &s.read, asked, q, 0), s.read.kind)
+                (wire::incoming(&s.reply, &s.read, asked, q, wire::Age::fresh(q.kind, s.read.kind)), s.read.kind)
             }
             None => {
                 if ordinary {
@@ -910,7 +943,7 @@ mod tests {
     }
 
     impl Core {
-        fn later(&self, by: Duration) {
+        pub(crate) fn later(&self, by: Duration) {
             *self.ahead.lock().unwrap() += by;
         }
     }
@@ -942,8 +975,50 @@ mod tests {
         }
         assert_eq!(ASKED.load(Ordering::SeqCst), 2);
         let next = ask(&core, "example.com");
-        assert_eq!((next.how, ttl_in(&next)), (How::Memory, Some(60)));
+        // Its minute, less the moment since it was put (whole seconds,
+        // rounded down: an asker is never told a moment too long).
+        assert!(next.how == How::Memory && matches!(ttl_in(&next), Some(59 | 60)), "{:?} {:?}", next.how, ttl_in(&next));
         assert_eq!(core.counts.lock().unwrap().asked_behind, 1);
+    }
+
+    /// **No asker is told to keep an answer longer than it is kept
+    /// here.** The resolvers say a day, for an address and for "no such
+    /// name". Through the listener: new, the asker is told a quarter of
+    /// an hour (as long as the memory keeps an answer nobody has found
+    /// signed); ten minutes on, from memory, what is left of it; "no
+    /// such name", five minutes. Before 2026-12-02 the asker was told
+    /// the day: Windows' own cache, downstream, would have kept for a
+    /// day what this one keeps for a quarter of an hour.
+    #[test]
+    fn no_asker_is_told_to_keep_an_answer_longer_than_it_is_kept_here() {
+        fn a_day(sent: &[u8]) -> Result<Vec<u8>> {
+            let q = wire::question(sent).unwrap();
+            let mut m = sent[..q.end].to_vec();
+            m[2] = 0x81;
+            if q.name.starts_with("gone.") {
+                // "No such name", with the zone's SOA: a day, and a day
+                // as its least.
+                m[3] = 0x83;
+                m[6..12].copy_from_slice(&[0, 0, 0, 1, 0, 0]);
+                m.extend_from_slice(&[0xc0, 12, 0, 6, 0, 1, 0, 1, 0x51, 0x80, 0, 24, 0xc0, 12, 0xc0, 12, 0, 0, 0, 1, 0, 0, 0x0e, 0x10, 0, 0, 0x07, 0x08, 0, 0x09, 0x3a, 0x80, 0, 1, 0x51, 0x80]);
+            } else {
+                m[3] = 0x80;
+                m[6..12].copy_from_slice(&[0, 1, 0, 0, 0, 0]);
+                m.extend_from_slice(&[0xc0, 12, 0, 1, 0, 1, 0, 1, 0x51, 0x80, 0, 4, 192, 0, 2, 9]);
+            }
+            Ok(m)
+        }
+        let core = Core::of(vec![("a", says(a_day)), ("b", says(a_day))]);
+        let through = |name: &str| {
+            let asked = wire::make_question(name, wire::A, false);
+            let (outcome, reply, _, _) = crate::serve::answered(&core, false, &asked, &wire::question(&asked).unwrap());
+            (outcome.how, wire::answer(&reply).unwrap().keep)
+        };
+        assert_eq!(through("example.com"), (How::Agreed, Some(900)));
+        assert_eq!(through("gone.example"), (How::Agreed, Some(300)));
+        core.later(Duration::from_secs(600));
+        let (how, keep) = through("example.com");
+        assert!(how == How::Memory && matches!(keep, Some(299 | 300)), "{how:?} {keep:?}");
     }
 
     #[test]
