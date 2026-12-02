@@ -2,6 +2,7 @@
 
     python -I -B scripts/rfc_ingest.py index            fetch the index, rewrite rfcs/*.tsv, say what changed
     python -I -B scripts/rfc_ingest.py index --from F   the same from a copy of rfc-index.xml already on disk
+    python -I -B scripts/rfc_ingest.py index --check    write nothing; fail if anything changed (the daily watch)
     python -I -B scripts/rfc_ingest.py text 5625 8906   fetch those RFCs' text into the cache, print the paths
     python -I -B scripts/rfc_ingest.py text --ours      the same for every RFC the ledger says binds us
     python -I -B scripts/rfc_ingest.py errata 5625      print the reported errata of an RFC
@@ -31,7 +32,9 @@ every RFC is in one file, https://www.rfc-editor.org/errata.json.
   numbers `rfc_ledger.py` names (`BELOW`): number, status, year,
   replaced by, title.
 - `rfcs/source.txt`: when the index was read and what the server said
-  of its age.
+  of its age, with the tag it gave that copy (its ETag). `--check`
+  sends the tag back: if the index is still that copy the server says
+  so in a few bytes and nothing is fetched (it is 14 MB unpacked).
 
 **What it says.** Against the files as they were: RFCs that are new,
 RFCs whose status changed, RFCs replaced since, and, loudest, any of
@@ -155,22 +158,40 @@ def what_changed(before: dict[int, list[str]], after: list[tuple], ours: set[int
             said.append(f"{mark}status: RFC {number} was {old[1].lower()}, is {status.lower()}: {title}")
         if old[4] != replaced and replaced:
             said.append(f"{mark}replaced: RFC {number} by {replaced}: {title}")
+        if len(row) > 6 and old[5] != row[5] and row[5]:
+            said.append(f"{mark}updated: RFC {number} is now updated by {row[5]} (was: {old[5] or 'by none'}): {title}")
     for number in sorted(set(before) - {row[0] for row in after}):
         said.append(f"  gone from the list: RFC {number} {before[number][-1]}")
     return said
 
 
+def tag_of_the_copy_we_have() -> str:
+    """The ETag the server gave the index the list was last written from, if it was written down."""
+    source = RFCS / "source.txt"
+    if source.exists():
+        for line in source.read_text(encoding="utf-8").splitlines():
+            if line.startswith("ETag: "):
+                return line[len("ETag: ") :].strip()
+    return ""
+
+
 def index(args: argparse.Namespace) -> None:
     ledger = ledger_module()
     below = {number for number, _, _ in ledger.BELOW}
+    tag = ""
     if args.source:
         xml, age = pathlib.Path(args.source).read_bytes(), f"read from {args.source}"
     else:
         with client() as http:
-            reply = http.get(f"{EDITOR}/rfc-index.xml")
+            known = tag_of_the_copy_we_have() if args.check else ""
+            reply = http.get(f"{EDITOR}/rfc-index.xml", headers={"If-None-Match": known} if known else {})
+            if reply.status_code == 304:
+                print("the index is still the copy the list was written from (the server says so): nothing changed")
+                return
             reply.raise_for_status()
             xml = reply.content
             age = f"Last-Modified: {reply.headers.get('last-modified', 'not said')}; {reply.http_version}"
+            tag = reply.headers.get("etag", "")
     about_dns, carried_by = read_index(xml, below)
     if len(about_dns) < 300:
         sys.exit(f"only {len(about_dns)} RFCs about the DNS in what was read: not the index, or cut short")
@@ -186,11 +207,26 @@ def index(args: argparse.Namespace) -> None:
             before[int(fields[0])] = fields
     changes = what_changed(before, about_dns, set(ledger.OURS)) if before else []
 
+    if args.check:
+        # Nothing is written. What carries the DNS is compared whole.
+        carried = RFCS / "below.tsv"
+        was = set(carried.read_text(encoding="utf-8").splitlines()) if carried.exists() else set()
+        for line in as_tsv(carried_by).splitlines():
+            if line not in was:
+                changes.append(f"  ** CARRIES THE DNS ** changed or new: {line}")
+        if changes:
+            print(f"{len(changes)} changes since the list was last written:")
+            print("\n".join(changes))
+            print("to take them in: run `rfc_ingest.py index`, sort what is new in rfc_ledger.py, run it, commit")
+            sys.exit(1)
+        print(f"{len(about_dns)} RFCs about the DNS, {len(carried_by)} that carry it: nothing changed since the list was last written")
+        return
+
     RFCS.mkdir(exist_ok=True)
     target.write_text(as_tsv(about_dns), encoding="utf-8", newline="\n")
     (RFCS / "below.tsv").write_text(as_tsv(carried_by), encoding="utf-8", newline="\n")
     today = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
-    (RFCS / "source.txt").write_text(f"{EDITOR}/rfc-index.xml\nread {today} (UTC)\n{age}\n", encoding="utf-8", newline="\n")
+    (RFCS / "source.txt").write_text(f"{EDITOR}/rfc-index.xml\nread {today} (UTC)\n{age}\n" + (f"ETag: {tag}\n" if tag else ""), encoding="utf-8", newline="\n")
 
     current = sum(1 for row in about_dns if not row[4])
     print(f"{len(about_dns)} RFCs about the DNS ({current} not replaced); {len(carried_by)} of {len(below)} named as carrying it")
@@ -322,6 +358,7 @@ def main() -> None:
     actions = parser.add_subparsers(dest="action", required=True)
     one = actions.add_parser("index", help="fetch the index and rewrite rfcs/*.tsv")
     one.add_argument("--from", dest="source", help="a copy of rfc-index.xml already on disk")
+    one.add_argument("--check", action="store_true", help="write nothing; exit 1 if anything changed since the list was written")
     one.set_defaults(run=index)
     two = actions.add_parser("text", help="fetch the text of RFCs into the cache")
     two.add_argument("numbers", nargs="*")

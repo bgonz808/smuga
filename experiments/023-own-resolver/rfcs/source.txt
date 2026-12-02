@@ -1,3 +1,4 @@
 https://www.rfc-editor.org/rfc-index.xml
 read 2026-12-02 (UTC)
 Last-Modified: not said; HTTP/2
+ETag: "f998132a7589e20764b0ccd4856208a8-2"

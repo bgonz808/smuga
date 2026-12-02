@@ -1,0 +1,58 @@
+# Daily: has something changed in the world that this program's DNS
+# rests on? Two questions, each a script a person can run by hand, and
+# each fails only when the answer is yes:
+#
+#   - Has IANA listed a key for the DNS root that the resolver does not
+#     hold? (experiments/023-own-resolver/scripts/root_keys.py)
+#   - Is there a new RFC about the DNS, or has one we are bound by been
+#     replaced or updated? (scripts/rfc_ingest.py index --check)
+#
+# Light on purpose: no compiler, no crates, nothing built. One request
+# to IANA (a file of under a kilobyte) and one to the RFC Editor, which
+# is asked "only if it has changed" and most days answers in a few
+# bytes. Kept apart from checks.yml so that a daily timer does not also
+# run the Windows build.
+#
+# A failure is how the owner hears of it; what to do then is in each
+# script's own words.
+name: watches
+
+on:
+  schedule:
+    # 06:40 UTC, off the hour: GitHub's timers are busiest on it.
+    - cron: "40 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: watches
+  cancel-in-progress: true
+
+jobs:
+  watches:
+    name: the root's keys, and the RFCs
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      LAB: experiments/023-own-resolver
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The three packages the scripts need and what those need, each
+      # held to the hash written down when it was chosen
+      # (scripts/watch-requirements.txt, made by `uv pip compile
+      # --generate-hashes`), ready-built wheels only: nothing from the
+      # package index runs a build script here.
+      - name: what the scripts need
+        run: |
+          python3 -m venv "$RUNNER_TEMP/watch"
+          "$RUNNER_TEMP/watch/bin/pip" install --quiet --disable-pip-version-check --require-hashes --only-binary :all: -r "$LAB/scripts/watch-requirements.txt"
+      - name: the root's keys
+        run: '"$RUNNER_TEMP/watch/bin/python" -I -B "$LAB/scripts/root_keys.py" --recorded'
+      - name: the RFCs
+        # Asked even if the first has something to say.
+        if: success() || failure()
+        run: '"$RUNNER_TEMP/watch/bin/python" -I -B "$LAB/scripts/rfc_ingest.py" index --check'
