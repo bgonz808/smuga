@@ -29,6 +29,8 @@ pub(crate) const NOT_SETTLED: u16 = 5;
 pub(crate) const WRONGLY_SIGNED: u16 = 6;
 pub(crate) const STALE_NO_NAME: u16 = 19;
 pub(crate) const NOBODY_ANSWERED: u16 = 23;
+/// "The requested operation or query is not supported" (RFC 8914, 4.22).
+pub(crate) const NOT_SUPPORTED: u16 = 21;
 /// Answer codes (RFC 1035, 4.1.1; RFC 6891, 9).
 pub(crate) const FORMAT_ERROR: u8 = 1;
 pub(crate) const NOT_IMPLEMENTED: u8 = 4;
@@ -650,6 +652,34 @@ pub(crate) fn failed_because(asked: &[u8], q: &Question, reason: u16) -> Vec<u8>
 /// read one. `incoming` takes it off for an asker who cannot.
 pub(crate) fn failed_to_keep(asked: &[u8], q: &Question, reason: u16) -> Vec<u8> {
     made_here(asked, q, 2, Some(reason), true)
+}
+
+/// Whether a question asks for something that is not a kind of record
+/// a zone holds under a name and signs as a set: signatures by
+/// themselves (RRSIG, 46), the hashed proofs that a name is absent
+/// (NSEC3, 50: they live under names of their own), and the kinds that
+/// exist only in questions (249 to 255: the keys and signatures of a
+/// message, the transfer of a zone, the two mail kinds, "any").
+///
+/// No answer to such a question can be held to a signature as the
+/// answer to it, and hickory's validator calls whatever comes back
+/// wrongly signed. Seen 2026-12-01 beside Unbound, which answered
+/// "any kind" for a name that is signed well: ours said "server
+/// failure: wrongly signed", which accused somebody of a forgery that
+/// was not there.
+pub(crate) fn not_a_record(kind: u16) -> bool {
+    matches!(kind, 46 | 50 | 249..=255)
+}
+
+/// To a question of such a kind while signatures are being checked:
+/// "not implemented" (RFC 1035, 4.1.1: "does not support the requested
+/// kind of query") and the reason, "not supported", made here. Nobody
+/// is asked. RFC 8482, 4.1, lets whoever answers "decline to provide a
+/// conventional ANY response". The other honest way, passing on what a
+/// resolver said without checking it, would let through the one thing
+/// checking is for.
+pub(crate) fn not_supported(asked: &[u8], q: &Question) -> Vec<u8> {
+    made_here(asked, q, NOT_IMPLEMENTED, Some(NOT_SUPPORTED), q.edns.is_some())
 }
 
 /// To a question in a version of EDNS that does not exist: "bad

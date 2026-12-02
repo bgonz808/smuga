@@ -113,6 +113,7 @@ out serve.rs 's/        let told = if holds \&\& asked_to_be_told { 0x20 } else 
 out serve.rs 's/    let to_check = check \&\& !q.unchecked \&\&/    let to_check = check \&\&/' the_two_flags "an asker that will check for itself is given the records unjudged"
 out wire.rs 's/    if under("localhost") \&\& q.class == 1 {/    if false \&\& under("localhost") \&\& q.class == 1 {/' names_that_stay_here "localhost is the loopback address"
 out wire.rs 's/    if under("resolver.arpa") || under("localhost") {/    if false {/' names_that_stay_here "resolver.arpa is there, with nothing"
+out serve.rs 's/    if to_check \&\& wire::not_a_record(q.kind) {/    if false \&\& to_check \&\& wire::not_a_record(q.kind) {/' what_is_no_kind_of_record "a question for no kind of record is declined here, not asked and not called wrongly signed"
 
 echo "caught: $caught; not caught or not made: $missed"
 [ "$missed" -eq 0 ]

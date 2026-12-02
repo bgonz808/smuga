@@ -475,6 +475,49 @@ mod tests {
         (Core::of(vec![("one", watcher(seen.clone())), ("two", watcher(seen.clone()))]), seen)
     }
 
+    /// What is asked for and is no kind of record ("any", signatures by
+    /// themselves, the transfer of a zone and the like), while
+    /// signatures are checked: declined here as "not implemented, not
+    /// supported", never as "wrongly signed", and no resolver is asked.
+    /// An asker that set "checking disabled", or a program not asked to
+    /// check, sends the question on as any other. A name that stays
+    /// here is still answered as one.
+    #[test]
+    fn what_is_no_kind_of_record_is_declined_here_and_nobody_is_accused() {
+        let (core, seen) = watched();
+        for kind in [46u16, 50, 249, 250, 251, 252, 253, 254, 255] {
+            for signatures in [false, true] {
+                let asked = wire::make_question("example.com", kind, signatures);
+                let q = wire::question(&asked).expect("a question");
+                let (outcome, reply, _, refused) = crate::serve::answered(&core, true, &asked, &q);
+                assert_eq!(reply[3] & 0x0F, wire::NOT_IMPLEMENTED, "kind {kind}");
+                assert_eq!(wire::reasons(&reply), vec![wire::NOT_SUPPORTED], "kind {kind}");
+                assert_eq!((outcome.how, refused), (crate::ask::How::Here, false), "kind {kind}");
+                // The asker's own number and question, and no records.
+                assert_eq!((&reply[..2], &reply[12..q.end]), (&asked[..2], &asked[12..q.end]), "kind {kind}");
+                assert_eq!(&reply[4..10], &[0, 1, 0, 0, 0, 0], "kind {kind}");
+            }
+        }
+        assert!(seen.lock().unwrap().is_empty(), "a resolver was asked: {:?}", seen.lock().unwrap());
+
+        // A name that stays here: "no such name", as for any other kind.
+        let asked = wire::make_question("printer.local", 255, false);
+        let (_, reply, _, _) = crate::serve::answered(&core, true, &asked, &wire::question(&asked).unwrap());
+        assert_eq!(reply[3] & 0x0F, 3);
+        assert!(seen.lock().unwrap().is_empty());
+
+        // "Checking disabled" by the asker, and a program not asked to
+        // check: the question goes to the resolvers.
+        let mut asked = wire::make_question("example.com", 255, false);
+        asked[3] |= 0x10;
+        crate::serve::answered(&core, true, &asked, &wire::question(&asked).unwrap());
+        assert_eq!(seen.lock().unwrap().last(), Some(&("example.com".to_string(), 255)));
+        let before = seen.lock().unwrap().len();
+        let asked = wire::make_question("example.org", 255, false);
+        crate::serve::answered(&core, false, &asked, &wire::question(&asked).unwrap());
+        assert!(seen.lock().unwrap().len() > before);
+    }
+
     /// Names that belong to this computer or its network, in every
     /// spelling and asked for in every way, with the checking of
     /// signatures on: not one question may reach a resolver. This is

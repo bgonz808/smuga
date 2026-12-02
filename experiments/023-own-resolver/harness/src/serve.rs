@@ -119,7 +119,14 @@ pub(crate) struct Tally {
 /// asker set it.
 pub(crate) fn answered(core: &Arc<Core>, check: bool, asked: &[u8], q: &Question) -> (Outcome, Vec<u8>, String, bool) {
     let to_check = check && !q.unchecked && !q.verbatim && q.class == 1 && !wire::kept_here(&q.name, wire::A);
-    let judged = if to_check { crate::judged(core, asked, q) } else { None };
+    if to_check && wire::not_a_record(q.kind) {
+        // Nothing that could come back can be checked as the answer to
+        // this (wire.rs, `not_a_record`): said so here, and not asked.
+        let reply = wire::not_supported(asked, q);
+        let outcome = Outcome { how: crate::ask::How::Here, reply: reply.clone(), kind: wire::Kind::Failed, said: Vec::new(), ns: 0, raw: None };
+        return (outcome, reply, " not a kind of record: nothing to check, so not asked".into(), false);
+    }
+    let judged =if to_check { crate::judged(core, asked, q) } else { None };
     let (outcome, mut reply, note, refused, holds) = match judged {
         Some(j) => (j.outcome, j.reply, format!(" checked here: {}", j.words), j.refused, j.holds),
         None => {

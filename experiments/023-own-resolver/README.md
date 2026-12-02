@@ -995,3 +995,172 @@ Not in the plan: RFC 5011 as written. Its waiting time is counted in
 days of watching, which suits a resolver that is always on and not a
 laptop.
 
+## 2026-12-01, night: was the list complete; what else leaves the machine
+
+### The chains of everything already in the list
+
+The owner: "did we need to ingest all the other previously ingested
+but with their chains? In case the work earlier was incomplete?" The
+text of all 114 RFCs in `RFCS.md` (92 that bind us, 22 that carry the
+DNS) was fetched and read for what each cites, and the index for what
+each replaces and updates. 633 different RFCs are cited; 428 of them
+are not in our list. None of the 428 is about how names are asked for
+or answered. They are the words every RFC begins with (2119, 8174),
+the protocols underneath (TLS, TCP, HTTP, IPv6, their older versions),
+the registries of addresses, encodings and ciphers. So the first
+sorting, by working group and by title, missed nothing of its own
+subject. What the pass does turn up worth knowing for the next
+question is about addresses and privacy, not names: 7721, 7824 and
+4941 (what a computer's address and its DHCP requests give away).
+
+### What else leaves the machine
+
+In the recording of the virtual machine (972 packets), beside our
+HTTPS to the resolvers:
+
+- LLMNR: the marker, and **the computer's own name**, asked for by
+  Windows itself;
+- mDNS: the marker under `.local`; a browser's own search for devices
+  to cast to; and a real device on the network answering it, which
+  means multicast from the network the host is on reaches the guest;
+- NetBIOS names: the marker;
+- plain HTTP (port 80) to public addresses, four packets (in the
+  resolver's list at the time: a certificate-status host of
+  Microsoft's, and its update and telemetry hosts by HTTPS).
+
+What the product's kill switch does with these, read in experiment
+021's `service/src/wfp.rs` and not yet seen on a wire: while it is
+engaged everything is blocked on every adapter but loopback, the
+tunnel's adapter, the VPN server's own address, DHCP with IPv6's
+discovery of neighbours and routers, and DNS to named resolvers
+through the tunnel alone. So on the ordinary network LLMNR, mDNS and
+NetBIOS are stopped. **On the tunnel's adapter nothing is stopped**,
+and whether Windows sends those calls into the tunnel (where the VPN
+provider would read the names) is not known: it needs a recording on
+a real connection. While not connected nothing of ours is in the way,
+and Windows behaves as Windows does.
+
+Other ways a name or the computer's identity gets out that are known
+of and were not exercised in that run, to be gone through one by one:
+DHCP (the request carries the computer's name; permitted, since the
+machine needs an address); a browser's own encrypted DNS (it goes
+round any resolver of ours, though through the tunnel); resolvers
+that a network names for IPv6 by router advertisement; the search for
+a proxy (WPAD) by DHCP and by LLMNR; Windows' connectivity test (a
+DNS question and a plain HTTP request to Microsoft); the time service;
+discovery of devices (SSDP, WS-Discovery) and file sharing's own
+names; certificate-status requests in plain HTTP.
+
+### How much SHA-1 there is, and what it risks
+
+From the root zone itself (read 2026-12-01, serial 2026120102): of
+1,435 top zones 1,349 are signed, and **three** of those with a SHA-1
+algorithm and no other (`gd`, `la` and Laos's name in its own script).
+Among second-level names the registry of `.nl` reports 0.15 per cent
+of its signed names on a SHA-1 algorithm (SIDN; found by search, the
+date of the figure not given). No measure of our own.
+
+What the choice means in those terms: the RFC's way makes everything
+under those three top zones unsigned to us, including names there that
+are themselves signed well, because the chain passes through the top
+zone. hickory's way keeps checking them.
+
+The risk on the other side, as those who worked it out in 2020 put it
+(Tony Finch at Cambridge, and APNIC's write-up, after the first
+"chosen-prefix" collision on SHA-1, which cost some tens of thousands
+of dollars of rented machines): a signature can be forged in a zone
+where the attacker can get records of his own choosing signed, as in
+a zone many parties share. A zone that signs only its own data was
+judged not at immediate risk. So counting SHA-1 is a risk in shared
+zones signed with it, and no risk elsewhere; not counting it gives up
+the protection of every name under those zones.
+
+### How often the root's key changes, and a watch on it
+
+`scripts/root_keys.py` asks IANA's list (RFC 9718) which of the
+root's keys are in force and holds them against the two compiled into
+hickory, by tag and by digest. Today: IANA lists three keys; 19036
+retired on 2019-01-11; 20326 good since 2017-02-02; 38696 good since
+2024-07-18; we hold both that are good, and their digests are IANA's.
+So three keys in sixteen years, and the newest was on IANA's list more
+than two years before it was seen signing (today). The script exits
+with an error the day IANA lists a key the program does not hold:
+that is the day a release is owed, with a year or more to make it.
+
+### Beside Unbound and dnscrypt-proxy
+
+`scripts/vm-baseline-lab.ps1`, in the virtual machine (2026-12-01,
+with the owner's leave; both downloaded inside the guest and held to
+their makers' SHA-256). Ours with checking on and Windows'
+cryptography (experiment 024); Unbound 1.26.2 checking signatures and
+forwarding by TLS to Cloudflare and Quad9; dnscrypt-proxy 2.1.21 with
+its example settings as they come. `resolvelab probe` put the same 36
+questions to each. Where they differ:
+
+| Question | Ours | Unbound | dnscrypt-proxy |
+|---|---|---|---|
+| An operation that is not a question (status, update) | not implemented | not implemented | **answered as if it were a question** |
+| No question in it; two counted and one there; two EDNS records | format error | format error | no answer |
+| EDNS in a version that does not exist | bad version | bad version | answered |
+| An asker with no EDNS | none back | none back | an EDNS record back all the same |
+| A long answer to an asker who takes 512 bytes | cut short, come back by TCP | the same | **1,187 bytes sent** |
+| An answer sent as if it were a question | no answer | no answer | **answered** |
+| Any kind (255) | **server failure, "wrongly signed"** (wrong: see below) | 3 records | 3 records |
+| A name signed wrongly on purpose | refused, with the reason (6) | refused, no reason | refused, no reason |
+| `localhost` | the loopback address | the same | no such name |
+| `probe.local` | no such name | server failure | no such name |
+| `_dns.resolver.arpa` | there, with nothing | no such name | no such name |
+| The keys of a top zone (`org`) | **no such name** (ours keeps one-part names here) | 5 records, checked | 5 records, checked |
+| The class Chaos | passed on | answered | no such name |
+
+Everything else came out the same from all three. The measures:
+
+| | Ours | Unbound | dnscrypt-proxy |
+|---|---|---|---|
+| Twenty names from nothing, middle | 50 ms | 117 ms | 268 ms |
+| The same again, middle | 0.79 ms | 0.33 ms | 0.39 ms |
+| Memory of its own after that | 5.6 MB | 5.9 MB | 67 MB |
+| Programs and libraries on disk | 0.6 MB | 69 MB | 12 MB |
+| Packets on the wire for the whole set | 2,667 (591 kB) | 786 (255 kB) | 5,817 (2.3 MB, most of it fetching and trying its list of servers) |
+| Plain DNS sent | none | none | two names, to find its lists |
+
+What this says of ours:
+
+- **One real fault, mended.** To "any kind", and to the other
+  questions that are for no kind of record (signatures by themselves,
+  46; hashed proofs, 50; 249 to 255), hickory's validator says
+  "wrongly signed" of whatever comes back, and ours passed that on as
+  a refusal with the reason "wrongly signed": an accusation of forgery
+  where there was none. With checking on, such a question is now
+  declined here ("not implemented", reason "not supported", RFC 8914
+  code 21) and nobody is asked. RFC 8482, 4.1: whoever answers "MAY
+  decline to provide a conventional ANY response". The other way,
+  passing on what a resolver said unchecked, was not taken: it would
+  let through the one thing checking is for. An asker that sets
+  "checking disabled" still has its question sent on. Test
+  `what_is_no_kind_of_record_is_declined_here_and_nobody_is_accused`,
+  which fails with the fix out (seen), and is in `each_fix_out.sh`
+  (30 there now). Seen live afterwards.
+- **A remembered answer is twice as slow as theirs** (0.79 ms against
+  0.33). Inside, finding it takes microseconds; `ask ... check` shows
+  the checking of a remembered answer over again at 0.16 to 0.66 ms.
+  So the cost is that every answer is judged afresh, remembered or
+  not. Keeping the verdict with the answer it was reached on would
+  remove it. Not done.
+- **Three times the packets.** Each question goes to two resolvers at
+  once, and the keys and proofs are asked for as questions of their
+  own; Unbound sends each once down one connection. The price of
+  asking two and believing neither.
+- **`org`'s keys.** Both others answer; ours does not, since a name of
+  one part is taken for a computer's name on the local network. Open
+  (see the decisions).
+- dnscrypt-proxy with its example settings is the loosest of the
+  three as a proxy (it answers what is not a question, and overruns
+  an asker's 512 bytes). Not a mark against its privacy, which was not
+  measured here.
+
+Also in that recording: while ours ran, Windows in the guest asked
+its own resolver (the virtual network's, by plain DNS) for a
+telemetry host of Microsoft's. Nothing of ours: the run does not
+point Windows at the resolver under test.
+
