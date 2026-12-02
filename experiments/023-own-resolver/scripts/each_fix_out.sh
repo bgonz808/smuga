@@ -124,7 +124,9 @@ out ask.rs 's/            cache.vouch(\&key, mark, how, now + good_for);/       
 out cache.rs 's/filter(|(key, _)| key.top_of_a_chain() == top)/filter(|_| !top)/' the_top_of_every_chain "the top of every chain is the last thing put out to make room"
 out validate.rs 's/            let proofs: Vec<Proof> = if of_the_records.is_empty() { said().map(|r| r.proof).collect() } else { of_the_records };/            let proofs: Vec<Proof> = said().map(|r| r.proof).collect();/' recorded_chains_check "a set of records with a spare signature is judged by the signature that holds"
 out ask.rs 's/            self.askers.give(move || {/            std::thread::spawn(move || {/' no_more_are_asked "asking is done by a set of threads of a fixed size"
-out cache.rs 's/        if reply.len() > LONGEST_KEPT {/        if false \&\& reply.len() > LONGEST_KEPT {/' it_never_holds_more_bytes "an answer too long to be worth keeping is not kept"
+out cache.rs 's/            while others(self).iter().map(|(_, bytes, _)| bytes).sum::<usize>() + reply.len() > LONG_BYTES {/            while false {/' it_never_holds_more_bytes "long answers share a small room, and the soonest out of date goes for the newest"
+out threads.rs 's/        if waiting.jobs.len() >= most_waiting {/        if false {/' the_line_of_things "the line of things waiting has an end for what may be left undone"
+out threads.rs 's/            waiting.may_go = (idle - letting_go.kept).div_ceil(2);/            waiting.may_go = idle - letting_go.kept;/' after_a_burst "after a burst the threads go by halves, not all at once"
 out cache.rs 's/ || c.kept.values().map(|k| k.reply.len()).sum::<usize>() + reply.len() > MOST_BYTES;/;/' it_never_holds_more_bytes "the memory holds no more bytes than it may"
 
 echo "caught: $caught; not caught or not made: $missed"

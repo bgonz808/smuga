@@ -49,13 +49,27 @@ pub(crate) const LONGEST_NO: u32 = 300;
 /// hundred zone keys; `crowded_out` says if it is ever too few.
 pub(crate) const MOST: usize = 4096;
 
-/// The longest answer that is kept. A longer one is passed on to the
-/// asker like any other and asked for again the next time: of 1,129
-/// answers measured on 2026-12-02 (README), 99.8 per cent were within
-/// this, and the rest were the text records of a few large companies
-/// (the longest 6,307 bytes; the protocol allows 65,535). Without a
-/// limit, 4,096 places could hold 268 MB.
+/// The longest answer that is kept like any other. Of 1,129 answers
+/// measured on 2026-12-02 (README), 99.8 per cent were within this,
+/// and the rest were the text records of a few large companies (the
+/// longest 6,307 bytes; the protocol allows 65,535). A longer one is
+/// kept too, but in a small room that all such answers share
+/// (`LONG_BYTES`), so that one of them cannot put out a hundred
+/// ordinary answers to make room for itself.
+///
+/// Why 4,096 and not 1,232, within which 99.4 per cent fell: what
+/// lies between the two is not a scattering. It is the keys of
+/// particular zones (europa.eu's are 1,972 bytes) and the parent's
+/// word for them, wanted again for every name under those zones. And
+/// since an answer takes the room of its own length and no more, a
+/// lower limit would save nothing.
 pub(crate) const LONGEST_KEPT: usize = 4096;
+
+/// The room for answers longer than that, all of them together: two
+/// of the longest there can be, or twenty of the longest seen. When it
+/// is full, the one that would be out of date soonest goes for the
+/// new one.
+pub(crate) const LONG_BYTES: usize = 128 * 1024;
 
 /// The most bytes of answers kept, whatever their number: 2 MB, which
 /// is 4,096 answers of the 500 bytes that answers with their
@@ -173,7 +187,11 @@ pub(crate) struct Cache {
     pub(crate) failures_served: u64,
     /// How many answers were ever put: the next one's mark.
     puts: u64,
-    /// Answers not kept because they were longer than `LONGEST_KEPT`.
+    /// Answers longer than `LONGEST_KEPT`: kept in the room set aside
+    /// for them; put out of it for another; and not kept at all, being
+    /// longer than the room itself.
+    pub(crate) long_kept: u64,
+    pub(crate) long_put_out: u64,
     pub(crate) too_long: u64,
 }
 
@@ -326,11 +344,25 @@ impl Cache {
             Some(s) if s > 0 => s.min(most),
             _ => return None,
         };
-        if reply.len() > LONGEST_KEPT {
-            self.too_long += 1;
-            return None;
-        }
         let key = if kind == Kind::NoName && !through_an_alias { Key { kind: ANY_KIND, ..key } } else { key };
+        if reply.len() > LONGEST_KEPT {
+            // A long answer: into the room that long answers share,
+            // the soonest out of date among them making way for it.
+            // (One longer than the room is not kept, and puts nothing
+            // out: the first writing of this emptied the room for it
+            // before finding that it would not fit, which a test saw.)
+            if reply.len() > LONG_BYTES {
+                self.too_long += 1;
+                return None;
+            }
+            let others = |c: &Self| c.kept.iter().filter(|(k, v)| v.reply.len() > LONGEST_KEPT && **k != key).map(|(k, v)| (k.clone(), v.reply.len(), v.until)).collect::<Vec<_>>();
+            while others(self).iter().map(|(_, bytes, _)| bytes).sum::<usize>() + reply.len() > LONG_BYTES {
+                let Some((soonest, _, _)) = others(self).into_iter().min_by_key(|(_, _, until)| *until) else { break };
+                self.kept.remove(&soonest);
+                self.long_put_out += 1;
+            }
+            self.long_kept += 1;
+        }
         // Full by number, or by bytes (counted afresh each time, which
         // is a walk over all of it: only when an answer is put, which
         // follows a trip to a resolver, and it cannot come to disagree
@@ -586,11 +618,33 @@ mod tests {
     #[test]
     fn it_never_holds_more_bytes_than_it_may_and_keeps_nothing_too_long() {
         let (mut c, t) = (Cache::default(), Instant::now());
-        // As long as may be kept: kept. One byte longer: not.
+        // Longer than an ordinary answer may be: kept all the same, in
+        // the room such answers share. Longer than that room: not.
         assert!(c.put_as(key("longest"), &vec![7u8; LONGEST_KEPT], Kind::Found, Some(60), t, false).is_some());
-        assert!(c.put_as(key("too-long"), &vec![7u8; LONGEST_KEPT + 1], Kind::Found, Some(60), t, false).is_none());
-        assert!(c.get(&key("too-long"), t).is_none());
-        assert_eq!((c.len(), c.too_long), (1, 1));
+        assert!(c.put_as(key("long"), &vec![7u8; LONGEST_KEPT + 1], Kind::Found, Some(60), t, false).is_some());
+        assert!(c.put_as(key("too-long"), &vec![7u8; LONG_BYTES + 1], Kind::Found, Some(60), t, false).is_none());
+        assert!(c.get(&key("long"), t).is_some() && c.get(&key("too-long"), t).is_none());
+        assert_eq!((c.len(), c.long_kept, c.too_long), (2, 1, 1));
+
+        // Long answers one after another, among a hundred ordinary
+        // ones: the long ones never hold more than their room, the
+        // newest is always there, the soonest out of date has gone for
+        // it, and not one ordinary answer was put out for them.
+        let (mut c, t) = (Cache::default(), Instant::now());
+        for i in 0..100 {
+            c.put_as(key(&format!("ordinary{i}")), &[1u8; 300], Kind::Found, Some(30), t, false);
+        }
+        let long_now = |c: &Cache| c.kept.values().filter(|k| k.reply.len() > LONGEST_KEPT).map(|k| k.reply.len()).sum::<usize>();
+        for i in 0..60 {
+            assert!(c.put_as(key(&format!("text{i}")), &vec![2u8; 6000], Kind::Found, Some(100 + i as u32), t, false).is_some());
+            assert!(long_now(&c) <= LONG_BYTES, "after {i}: {}", long_now(&c));
+        }
+        let fit = LONG_BYTES / 6000;
+        assert_eq!((c.len(), c.long_put_out, c.crowded_out), (100 + fit, 60 - fit as u64, 0));
+        assert!(c.get(&key("text59"), t).is_some() && c.get(&key("text0"), t).is_none());
+        assert!((0..100).all(|i| c.get(&key(&format!("ordinary{i}")), t).is_some()));
+        let (mut c, t) = (Cache::default(), Instant::now());
+        c.put_as(key("longest"), &vec![7u8; LONGEST_KEPT], Kind::Found, Some(60), t, false);
 
         // Long answers until the bytes would be more than there is
         // room for: far fewer than `MOST` of them, and each one more

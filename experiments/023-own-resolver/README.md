@@ -1696,3 +1696,119 @@ whole question, which waits for askings of resolvers. If both drew on
 the same threads, the ones waiting could hold every thread that the
 things they wait for need.
 
+## 2026-12-02, evening: the settings in between
+
+The owner: "can we find any more bounds to add? sounds like we didn't
+try any in between options? Also would we wish to still cache the
+large answers, but just up to a smaller amt? Also 4k slot vs 1k slot
+size?" and, while it was being done: "lower memory and reuse can
+coexist via elasticity. bursts need not contract immediately, but
+reasonably."
+
+### What the validator itself remembers: 16,384 sets to 256
+
+Sixty new names with checking on, by how many checked sets hickory
+may keep (`CHECKED_KEPT`):
+
+| Sets | Held through the allocator afterwards | Allocations for a new name |
+|---|---|---|
+| 16 | 0.35 MB | 1,576 |
+| 128 | 0.54 MB | 1,494 |
+| 1,024 | 0.93 MB | 1,487 |
+| 16,384 (as it was) | 0.93 MB | 1,488 |
+
+A set weighs about 1.5 kB, so 16,384 could come to 24 MB. With 128
+or more nothing is checked twice; with 16 a little is. Set to 256:
+0.4 MB at the most. (Times were not usable that hour: another
+project's build had the processors.)
+
+### What Windows holds for a connection, by kind and number
+
+Three resolvers, the same work, memory of the process's own:
+
+| | After 4,000 questions |
+|---|---|
+| HTTP/2, two connections to a resolver (as built) | 7.7 MB |
+| HTTP/2, one connection | 8.8 MB |
+| HTTP/1.1 only, two connections | 6.6 MB |
+| HTTP/1.1 only, six connections | 7.3 MB |
+
+Run to run this moves by half a megabyte or more, so: the number of
+connections makes no difference, and HTTP/1.1 may save a megabyte in
+seven. Not taken: over HTTP/1.1 a connection carries one question at
+a time, and the asking ahead and every burst would wait in line for
+two connections.
+
+### Long answers: a room of their own
+
+An answer longer than 4,096 bytes was given to the asker and not
+kept. Now it is kept, in 128 kB that all such answers share
+(`LONG_BYTES`: two of the longest there can be, twenty of the longest
+seen), the soonest out of date going for the newest. An ordinary
+answer is never put out for one. The test put sixty answers of 6,000
+bytes among a hundred ordinary ones: never more than the room, the
+newest always there, every ordinary one still there. (The first
+writing emptied the room for an answer longer than the room itself
+before finding that it would not fit. The test saw it.)
+
+### 4,096 or 1,232 for an ordinary answer
+
+99.8 per cent of answers fall within the first and 99.4 within the
+second. Nothing would be saved by the lower: an answer takes the room
+of its own length, and the whole is bounded at 2 MB whatever the
+longest. And what lies between the two is not a scattering of odd
+answers. Of the five measured there, two were the keys of a zone
+(europa.eu, 1,972 bytes) and a parent's word for a zone's keys (1,325
+bytes): the top of chains, wanted for every name under them. A limit
+at 1,232 would have asked for them again each time. It would matter
+only if every place were of one fixed size, when 4,096 places of
+4,096 bytes are 16 MB and of 1,232 bytes 5 MB, three quarters of
+either empty (the middle answer is 313 bytes). That is why places are
+not of a fixed size.
+
+### Threads let go by halves
+
+Kept threads all waited the same time (thirty seconds, then five)
+and went together. Now a set of threads grows at once and shrinks by
+stages (`threads.rs`): of the idle threads beyond a few that are
+kept, half may go every two seconds; the few stay for a minute of
+quiet. After a hundred new names at once, checking on:
+
+| Seconds after | 0 | 1 | 2 | 4 | 6 | 10 | 16 | 30 |
+|---|---|---|---|---|---|---|---|---|
+| Threads | 201 | 201 | 112 | 72 | 52 | 35 | 26 | 24 |
+| Memory of its own, MB | 32.8 | 29.0 | 22.5 | 19.5 | 18.1 | 16.9 | 15.2 | 15.2 |
+
+(Before the burst: 53 threads, 8.6 MB. Of the 24 at the end about
+nineteen are Windows' own for its HTTPS.) Kept through a quiet time:
+one thread that answers, one for each resolver, one that asks ahead.
+
+### One more line with an end
+
+Askings ahead that wait for a thread: 256 at the most
+(`AHEAD_WAITING`). Past that they are not taken, and nothing is lost:
+the validator asks for what it needs when it comes to need it.
+
+### What is bounded, all of it
+
+| | Bound |
+|---|---|
+| A question taken | 4,096 bytes; a name 255, by the protocol |
+| Questions in hand | 256; over that, "could not say" at once |
+| Connections by TCP | 32, each idle for 5 s at most |
+| Threads that answer | 256 |
+| Threads that ask resolvers | 16 for each resolver |
+| Threads that ask ahead; askings ahead waiting | 32; 256 |
+| Time for one question | 2 s |
+| A resolver's reply | 65,535 bytes; headers 16 kB |
+| Connections to a resolver | 2 |
+| Answers kept | 4,096, and 2 MB of them |
+| An ordinary answer kept; long ones together | 4,096 bytes; 128 kB |
+| How long an answer is kept | an hour; five minutes if "no"; a day past its time |
+| Checked sets the validator keeps | 256 |
+| Work the validator does for one answer | hickory's own limits (signatures tried, keys with one tag, rounds of hashing) |
+
+Not bounded by us: what Windows holds for its HTTPS (1.2 to 2 MB a
+resolver, and its own threads), and how much one thread's stack comes
+to (about 0.15 MB each as measured).
+

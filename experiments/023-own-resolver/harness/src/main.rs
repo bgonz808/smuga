@@ -296,7 +296,12 @@ fn serve(at: &str, seconds: &str, resolvers: &str, check: bool) -> Result<()> {
             println!("    up to {most:>5} bytes: {:>6} answers, {:>9} bytes in all, {} each on average", of.answers, of.bytes, ms(of.ns / of.answers));
         }
     }
-    println!("  answers too long to keep (over {} bytes; given to the asker all the same): {}", cache::LONGEST_KEPT, core.too_long());
+    let (long_kept, long_put_out, too_long) = core.long_answers();
+    println!(
+        "  answers longer than {} bytes: {long_kept} kept in the room set aside for them ({} bytes), {long_put_out} put out of it for another, {too_long} too long for it (all given to the asker all the same)",
+        cache::LONGEST_KEPT,
+        cache::LONG_BYTES
+    );
     let (_, answers, names, longest) = core.weight();
     let each = cache::Cache::fixed_cost();
     println!(

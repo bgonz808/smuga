@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use anyhow::{bail, Result};
 
 use crate::cache::{Cache, Had, Key, Stamp, Vouched};
-use crate::threads::{Threads, IDLE_THREAD};
+use crate::threads::{idle_time, Threads, KEPT_QUIET};
 use crate::hist::Hist;
 use crate::http;
 use crate::wire::{self, Answer, Kind, Question};
@@ -98,7 +98,10 @@ pub(crate) fn over_https(word: &str) -> Result<(&'static str, Asker)> {
     };
     // HTTP/2 offered (1); HTTP/3 is left for a measurement of its own.
     // A DNS message is at most 65,535 bytes: nothing longer is read.
-    let session = http::Session::open(false, WAIT.as_millis() as i32, 1, false)?.taking_no_more_than(LONGEST_MESSAGE);
+    // HTTP/2 offered, unless RESOLVELAB_HTTP1 is set (to measure what
+    // Windows holds for a connection of each kind).
+    let offered = if std::env::var_os("RESOLVELAB_HTTP1").is_some() { 0 } else { 1 };
+    let session = http::Session::open(false, WAIT.as_millis() as i32, offered, false)?.taking_no_more_than(LONGEST_MESSAGE);
     // What Windows is told this session will never need (README,
     // 2026-12-02). RESOLVELAB_NO_HINTS leaves it unsaid, to measure
     // the difference.
@@ -112,7 +115,7 @@ pub(crate) fn over_https(word: &str) -> Result<(&'static str, Asker)> {
         // one with a trap in it (`STREAM_WINDOW`) is left alone.
         let said = std::env::var("RESOLVELAB_HINTS").unwrap_or_else(|_| "connections,headers".into());
         let only = |word: &str, limit: u32| if said.split(',').any(|w| w.trim() == word) { limit } else { 0 };
-        for (what, taken) in session.told_its_limits(only("connections", CONNECTIONS_TO_A_RESOLVER), only("headers", HEADER_BYTES), only("window", std::env::var("RESOLVELAB_WINDOW").ok().and_then(|w| w.parse().ok()).unwrap_or(STREAM_WINDOW))) {
+        for (what, taken) in session.told_its_limits(only("connections", std::env::var("RESOLVELAB_CONNECTIONS").ok().and_then(|n| n.parse().ok()).unwrap_or(CONNECTIONS_TO_A_RESOLVER)), only("headers", HEADER_BYTES), only("window", std::env::var("RESOLVELAB_WINDOW").ok().and_then(|w| w.parse().ok()).unwrap_or(STREAM_WINDOW))) {
             if !taken {
                 eprintln!("{}: this Windows did not take the limit on {what}", resolver.word);
             }
@@ -342,6 +345,11 @@ const ASKING_A_RESOLVER: usize = 16;
 /// Threads for asking ahead and behind. RESOLVELAB_AHEAD sets it.
 const FETCHING: usize = 32;
 
+/// Askings ahead that may wait for one of those threads. Past this
+/// they are not taken: nothing is lost by it, since the validator asks
+/// for what it needs itself when it comes to need it.
+const AHEAD_WAITING: usize = 256;
+
 fn sized(variable: &str, unless_said: usize) -> usize {
     std::env::var(variable).ok().and_then(|said| said.parse().ok()).filter(|&n| n > 0).unwrap_or(unless_said)
 }
@@ -361,7 +369,7 @@ impl Core {
     /// The same, with so many threads for asking and for asking ahead.
     pub(crate) fn of_sized(asked: Vec<(&'static str, Asker)>, asking: usize, fetching: usize) -> Arc<Self> {
         let counts = Counts { each: asked.iter().map(|_| Default::default()).collect(), ..Default::default() };
-        Arc::new(Self { askers: Threads::new(asking, IDLE_THREAD), fetchers: Threads::new(fetching, IDLE_THREAD), asked, cache: Mutex::new(Cache::default()), counts: Mutex::new(counts), ahead: Mutex::new(Duration::ZERO), kept: Default::default(), flights: Default::default(), chain_at_once: Default::default() })
+        Arc::new(Self { askers: Threads::elastic(asking, idle_time(), asked.len(), KEPT_QUIET), fetchers: Threads::elastic(fetching, idle_time(), 1, KEPT_QUIET), asked, cache: Mutex::new(Cache::default()), counts: Mutex::new(counts), ahead: Mutex::new(Duration::ZERO), kept: Default::default(), flights: Default::default(), chain_at_once: Default::default() })
     }
 
     pub(crate) fn words(&self) -> Vec<&'static str> {
@@ -374,9 +382,11 @@ impl Core {
         (c.len(), c.served, c.missed, c.crowded_out)
     }
 
-    /// Answers not kept because they were too long to be worth it.
-    pub(crate) fn too_long(&self) -> u64 {
-        self.cache.lock().unwrap().too_long
+    /// Answers longer than an ordinary one may be: kept in the room
+    /// set aside for them, put out of it for another, and not kept.
+    pub(crate) fn long_answers(&self) -> (u64, u64, u64) {
+        let c = self.cache.lock().unwrap();
+        (c.long_kept, c.long_put_out, c.too_long)
     }
 
     /// The connection has changed: what failed may not fail now.
@@ -577,11 +587,11 @@ impl Core {
     /// Ask this ahead of need, on one of the threads kept for it; if
     /// they are all busy, when one is free.
     #[cfg_attr(not(feature = "validate"), allow(dead_code))]
-    pub(crate) fn fetch_ahead(self: &Arc<Self>, asked: Vec<u8>, q: Question) {
+    pub(crate) fn fetch_ahead(self: &Arc<Self>, asked: Vec<u8>, q: Question) -> bool {
         let core = self.clone();
-        self.fetchers.give(move || {
+        self.fetchers.give_if_room(AHEAD_WAITING, move || {
             core.resolve(&asked, &q);
-        });
+        })
     }
 
     /// Wait until everything asked ahead has been asked: for a test.

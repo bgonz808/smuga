@@ -53,7 +53,16 @@ pub(crate) struct Ours(pub(crate) Weak<Core>);
 /// own default is 1,048,576, sized for a resolver serving the public;
 /// this serves one computer, and what it keeps is so many answers
 /// (cache.rs, `MOST`), each of a few sets.
-const CHECKED_KEPT: usize = 4 * crate::cache::MOST;
+///
+/// 256 (it was 16,384 until 2026-12-02, set by a guess). A set weighs
+/// about 1.5 kB as hickory keeps it, so 16,384 could come to 24 MB.
+/// Measured with sixty new names: with room for 16 sets, 6 per cent
+/// more allocations for a new name (sets checked over again); with
+/// 128, 1,024 or 16,384 no difference at all, since what is wanted
+/// again is the top of every chain and the zones lately asked about.
+/// What a remembered answer needs is kept with the answer (cache.rs,
+/// `vouch`), not here.
+const CHECKED_KEPT: usize = 256;
 
 /// The validator for this resolver: one, made when first wanted, so
 /// that what it has checked (the root's keys, a top zone's keys) is
@@ -65,7 +74,9 @@ fn validator(core: &Arc<Core>) -> DnssecDnsHandle<Ours> {
     // a setting, where hickory has been given one (experiment 025).
     #[cfg(feature = "patched-hickory")]
     hickory_net::proto::dnssec::Algorithm::trust_sha1(std::env::var_os("RESOLVELAB_TRUST_SHA1").is_some());
-    let new = || DnssecDnsHandle::new(Ours(Arc::downgrade(core))).validation_cache_size(CHECKED_KEPT);
+    // RESOLVELAB_CHECKED sets another size, to measure with.
+    let kept = std::env::var("RESOLVELAB_CHECKED").ok().and_then(|n| n.parse().ok()).unwrap_or(CHECKED_KEPT);
+    let new = || DnssecDnsHandle::new(Ours(Arc::downgrade(core))).validation_cache_size(kept);
     if std::env::var_os("RESOLVELAB_FRESH_VALIDATOR").is_some() {
         return new();
     }
@@ -165,8 +176,7 @@ pub(crate) fn chain_at_once(core: &Arc<Core>, name: &str) -> usize {
         if core.settled(&q) {
             continue;
         }
-        core.fetch_ahead(asked, q);
-        asking += 1;
+        asking += core.fetch_ahead(asked, q) as usize;
     }
     asking
 }

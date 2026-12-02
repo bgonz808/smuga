@@ -36,7 +36,7 @@ use std::time::Duration;
 use anyhow::{bail, Context, Result};
 
 use crate::ask::{Core, Outcome};
-use crate::threads::{Threads, IDLE_THREAD};
+use crate::threads::{idle_time, Threads, KEPT_QUIET};
 use crate::wire::{self, Question};
 
 /// What a packet is to us.
@@ -335,7 +335,7 @@ pub(crate) fn run(core: Arc<Core>, udp: UdpSocket, tcp: TcpListener, check: bool
 
     // As many threads as there may be questions in hand, so that none
     // waits for a thread while another waits for a resolver.
-    let threads = Threads::new(limits.in_hand, IDLE_THREAD);
+    let threads = Threads::elastic(limits.in_hand, idle_time(), 1, KEPT_QUIET);
     loop {
         // A question fits in a few hundred bytes; room for the longest
         // name with every option there is.
