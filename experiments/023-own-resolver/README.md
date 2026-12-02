@@ -1952,3 +1952,31 @@ one step), and the test now asks a third time wanting the proofs, which
 shows what memory holds: the whole answer, the one that was judged. It
 failed on the code as committed (seen) and passes now; and
 `each_fix_out.sh` puts the mispairing back (49 entries).
+
+### The test of every bit, over the seventeen recordings
+
+After the rules and the second opinion, the test that changes every
+bit of everything signed, one at a time, let 52 changes through of
+411,909. None was a hole in the checking; one was a hole in ours:
+
+- 51 were the case of a letter in an alias's target
+  (`www.iana.org` CNAME to `Www.iana.org...`). The target is signed in
+  lower case whatever its spelling (RFC 4034, 6.2, 3, which lists
+  CNAME), so it is the same answer, rightly called signed. The test
+  knew this for signers' names and the SOA's, and now for aliases.
+- 1 was the low byte of a compression pointer inside an SOA, which led
+  to the same name another way: the same records, read back. The test
+  now leaves alone any change that reads back as the same records.
+- Looking into that one showed a real hole, though not that one: since
+  the opt-out rules, hickory reports many proofs that a name is not
+  there as insecure, by an error that says "Insecure" and nothing of
+  the records with it, and this program read only those words. A
+  forged NSEC3 record slipped in beside a genuine opt-out proof was
+  called unsigned. Now any record in such an answer whose signature
+  fails makes it wrong (`check_for`; test
+  `a_record_that_fails_in_an_insecure_denial_makes_it_wrong`, which
+  without it says unsigned).
+
+Run again: 411,545 changes, 409,169 called wrong, 2,376 could not be
+settled, 0 let through; 1,423 left alone as the same records read
+another way. `each_fix_out.sh`: 50 of 50 caught.

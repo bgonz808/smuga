@@ -502,8 +502,18 @@ pub(crate) fn check_for(core: &Arc<Core>, name: &str, kind: u16) -> (Checked, St
         }
         Some(Err(error)) => {
             let words = error.to_string();
+            // A record in the answer whose signature fails makes it wrong,
+            // whatever hickory made of the proof that something is not
+            // there: its error for a proof it calls insecure says
+            // "Insecure" and nothing of the records with it, and since
+            // the opt-out rules (rules.toml) such errors are common. Test:
+            // `a_record_that_fails_in_an_insecure_denial_makes_it_wrong`.
+            let a_record_failed = match &error {
+                NetError::Dns(hickory_net::DnsError::Nsec { response, .. }) => response.answers.iter().chain(response.authorities.iter()).any(|r| r.proof == Proof::Bogus),
+                _ => false,
+            };
             // hickory reports a proof that failed as an error naming it.
-            let verdict = if words.contains("Bogus") || words.contains("bogus") {
+            let verdict = if a_record_failed || words.contains("Bogus") || words.contains("bogus") {
                 Checked::Wrong
             } else if words.contains("Insecure") || words.contains("insecure") {
                 Checked::Unsigned
@@ -918,6 +928,31 @@ mod tests {
         let _ = top;
     }
 
+    /// **A record that fails, among those that prove a name is not
+    /// there, makes the answer wrong**, even where the proof is one the
+    /// rules call insecure (opt-out). A recorded opt-out answer with one
+    /// more NSEC3 record slipped in (a copy of one of its own under
+    /// another name, with the copy's signature, which therefore fails):
+    /// wrong, not unsigned. Without the check in `check_for` it was
+    /// called unsigned (seen).
+    #[test]
+    fn a_record_that_fails_in_an_insecure_denial_makes_it_wrong() {
+        let r = recorded(RECORDED.iter().find(|(name, _)| *name == "opt-out-no-name").unwrap().1);
+        let top = (r.name.clone(), r.kind, true, true);
+        let mut message = Message::from_vec(&r.answers[&top]).unwrap();
+        let owner = message.authorities.iter().find(|x| x.record_type() == RecordType::NSEC3).unwrap().name.clone();
+        let other = Name::from_ascii(format!("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.{}", owner.base_name())).unwrap();
+        let copies: Vec<_> = message.authorities.iter().filter(|x| x.name == owner).cloned().map(|mut x| {
+            x.name = other.clone();
+            x
+        }).collect();
+        assert_eq!(copies.len(), 2, "the NSEC3 record and its signature");
+        message.authorities.extend(copies);
+        let mut answers = r.answers.clone();
+        answers.insert(top.clone(), message.to_vec().unwrap());
+        assert_eq!(checked_from(&r, answers).0, Checked::Wrong);
+    }
+
     /// **A proof with a record missing is no proof.** A recorded answer
     /// for a name that is not there, proved with NSEC3 whose Opt-Out flag
     /// is set, with each of its NSEC3 records left out in turn (with its
@@ -1324,13 +1359,20 @@ mod tests {
     /// those letters changes nothing that was signed. (Found by the
     /// test of every bit: `com` spelt `Com` as the signer of
     /// cloudflare.com's DS record, and the name still called signed.
-    /// Rightly: it is the same name.)
+    /// Rightly: it is the same name.) And the target of an alias: CNAME
+    /// is in the same list (RFC 4034, 6.2, 3: "all uppercase US-ASCII
+    /// letters in the DNS names contained within the RDATA are replaced
+    /// by the corresponding lowercase"). Found the same way, 2026-12-02:
+    /// the first recordings with an alias in them, `www.iana.org`'s
+    /// target spelt `Www.iana.org...`, still called signed. (Not NSEC:
+    /// RFC 6840, 5.1, takes it off that list.)
     fn letters_of_names(m: &[u8]) -> Vec<usize> {
         let mut letters = Vec::new();
         for (_, kind, data) in records_of(m) {
             let (mut at, names) = match kind {
                 46 => (data.start + 18, 1),
                 6 => (data.start, 2),
+                5 => (data.start, 1),
                 _ => continue,
             };
             for _ in 0..names {
@@ -1350,7 +1392,8 @@ mod tests {
         tried: usize,
         /// By verdict (`Checked as usize`).
         verdicts: [usize; 4],
-        /// Left alone: only the case of a letter in a name.
+        /// Left alone: only the case of a letter in a name, or anything
+        /// else that reads back as the same records.
         only_case: usize,
         /// Changes after which the name was not refused: each a hole,
         /// or a kind of change that rightly makes no difference and is
@@ -1384,7 +1427,13 @@ mod tests {
             seed
         };
         let mut t = Tampering::default();
+        // RESOLVELAB_TAMPER_ONLY: these recordings only (by name, with
+        // commas between), to look into one without waiting for all.
+        let only = std::env::var("RESOLVELAB_TAMPER_ONLY").ok();
         for (which, text) in RECORDED {
+            if only.as_deref().is_some_and(|only| !only.split(',').any(|name| name == which)) {
+                continue;
+            }
             let r = recorded(text);
             for (key, answer) in &r.answers {
                 let places: Vec<usize> = signed_bytes(answer, key.1 == 48 && every_key_vouched_for(&r.answers, &key.0)).into_iter().flatten().collect();
@@ -1402,6 +1451,19 @@ mod tests {
                     }
                     let mut answers = r.answers.clone();
                     answers.get_mut(key).unwrap()[at] ^= 1 << bit;
+                    // A change that reads back as the very same records is
+                    // no change: another pointer to the same name, or the
+                    // case of a letter where names are compared without
+                    // it. (Found 2026-12-02: in `opt-out-no-name`, the low
+                    // byte of a pointer inside the SOA's data, which led
+                    // to the same name another way, and the SOA rightly
+                    // still called signed.)
+                    if let (Ok(before), Ok(after)) = (Message::from_vec(answer), Message::from_vec(&answers[key])) {
+                        if before.answers == after.answers && before.authorities == after.authorities && before.additionals == after.additionals {
+                            t.only_case += 1;
+                            continue;
+                        }
+                    }
                     let (verdict, _) = checked_from(&r, answers);
                     t.tried += 1;
                     t.verdicts[verdict as usize] += 1;
