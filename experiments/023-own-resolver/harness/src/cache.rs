@@ -132,6 +132,16 @@ impl Cache {
         }
     }
 
+    /// Whether this question would be answered now without asking
+    /// anybody: an answer within its time is kept, or a failure that is
+    /// still being waited out. Counts nothing and changes nothing: for
+    /// deciding whether to ask ahead of need (validate.rs).
+    #[cfg_attr(not(feature = "validate"), allow(dead_code))]
+    pub(crate) fn settled(&self, key: &Key, now: Instant) -> bool {
+        let whole_name = Key { kind: ANY_KIND, ..key.clone() };
+        [key, &whole_name].into_iter().filter_map(|k| self.kept.get(k)).any(|kept| now < kept.until)
+    }
+
     /// What is kept for this question: within its time, or past it.
     pub(crate) fn look(&mut self, key: &Key, now: Instant) -> Option<Had> {
         // Under the question itself, or under the name as one that is

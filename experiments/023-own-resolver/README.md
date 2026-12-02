@@ -1175,3 +1175,54 @@ its own resolver (the virtual network's, by plain DNS) for a
 telemetry host of Microsoft's. Nothing of ours: the run does not
 point Windows at the resolver under test.
 
+## 2026-12-01, late: the chain of keys asked for at once
+
+What checking costs a name not seen before (twenty of them, one after
+another, through the listener): 20 things asked of the resolvers with
+checking off, 143 with it on, 8 ms in the middle against 59. The
+validator asks for each zone's keys and its parent's word for them one
+after another, each waiting on the one before.
+
+**Built:** when a name is asked for that is not in memory, the
+questions the validator goes on to ask (as the recorded chains show
+them: the root's keys, and for the name and each zone above it the
+keys and the parent's word) are put at once, each on a thread, into
+the resolver's memory (`validate.rs`, `chain_at_once`). The validator
+finds them there, or finds them on their way and waits for that one
+asking. It gives away nothing new: the same questions to the same
+resolvers about the name and the zones above it. A name that stays
+here is never asked about; with that guard out the test saw `nas`
+reach a resolver. Test `the_chain_is_asked_for_at_once_and_gives_
+nothing_new_away`; in `each_fix_out.sh` (31 there now).
+
+Also built, and measured as worth nothing: the root's keys and those
+of twelve top zones fetched at the start and looked at again every
+five minutes (`main.rs`, `WARM`).
+
+Measured (four runs of each, taken in turn; `RESOLVELAB_CHAIN_IN_TURN`
+and `RESOLVELAB_START_COLD` are the settings):
+
+| | Middle | Nine in ten | Slowest | All twenty | Answers from resolvers | Kept |
+|---|---|---|---|---|---|---|
+| One after another, nothing warm (as before) | 49 ms | 173 ms | 425 ms | 1,333 ms | 286 | 143 |
+| At once, nothing warm | 37 ms | 116 ms | 133 ms | 971 ms | 372 | 186 |
+| At once, twelve zones warm | 36 ms | 117 ms | 170 ms | 934 ms | 376 | 188 |
+
+- At once: a quarter off the middle, a third off the slow end, and the
+  worst case of 425 ms gone. Less than hoped for (10 to 20 ms was the
+  guess): names that are aliases lead into other zones (a content
+  network's), whose chains are not known until the answer is in and
+  are still walked one after another. Asking for those at once when
+  the answer arrives is the next step.
+- It costs 30 per cent more questions, not "a few": for a name in a
+  zone that is not signed (14 of the 20) the validator stops at the
+  first zone whose parent says so, and what was asked ahead below that
+  was not needed. Each is kept, so memory holds 30 per cent more for
+  such names.
+- Warming top zones adds nothing that can be measured once the chain
+  is asked for at once: their keys come back in the same trip as the
+  rest. So neither a longer list, nor one learned from use, nor every
+  top zone (about 2,800 questions at each start and two thirds of the
+  memory's 4,096 places) would buy anything. A candidate for taking
+  out again.
+

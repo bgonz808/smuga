@@ -114,6 +114,7 @@ out serve.rs 's/    let to_check = check \&\& !q.unchecked \&\&/    let to_check
 out wire.rs 's/    if under("localhost") \&\& q.class == 1 {/    if false \&\& under("localhost") \&\& q.class == 1 {/' names_that_stay_here "localhost is the loopback address"
 out wire.rs 's/    if under("resolver.arpa") || under("localhost") {/    if false {/' names_that_stay_here "resolver.arpa is there, with nothing"
 out serve.rs 's/    if to_check \&\& wire::not_a_record(q.kind) {/    if false \&\& to_check \&\& wire::not_a_record(q.kind) {/' what_is_no_kind_of_record "a question for no kind of record is declined here, not asked and not called wrongly signed"
+out validate.rs 's/^    if wire::kept_here(name, wire::A) {$/    if false \&\& wire::kept_here(name, wire::A) {/' the_chain_is "asking ahead for a name's chain of keys never asks about a name that stays here"
 
 echo "caught: $caught; not caught or not made: $missed"
 [ "$missed" -eq 0 ]

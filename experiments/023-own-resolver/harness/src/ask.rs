@@ -232,6 +232,13 @@ pub(crate) struct Core {
     /// 2026-12-01: forty questions at once made 424 askings for 208
     /// different things.)
     flights: Mutex<HashMap<Key, Arc<Flight>>>,
+    /// Whether the questions the checker of signatures will go on to
+    /// ask about a name are put all at once when the name is first
+    /// asked for, and not one after another as it comes to need them
+    /// (validate.rs, `chain_at_once`). Off unless switched on: `serve`
+    /// switches it on when it checks.
+    #[cfg_attr(not(feature = "validate"), allow(dead_code))]
+    pub(crate) chain_at_once: std::sync::atomic::AtomicBool,
 }
 
 impl Core {
@@ -243,7 +250,7 @@ impl Core {
     /// With resolvers given as they are.
     pub(crate) fn of(asked: Vec<(&'static str, Asker)>) -> Arc<Self> {
         let counts = Counts { each: asked.iter().map(|_| Default::default()).collect(), ..Default::default() };
-        Arc::new(Self { asked, cache: Mutex::new(Cache::default()), counts: Mutex::new(counts), ahead: Mutex::new(Duration::ZERO), kept: Default::default(), flights: Default::default() })
+        Arc::new(Self { asked, cache: Mutex::new(Cache::default()), counts: Mutex::new(counts), ahead: Mutex::new(Duration::ZERO), kept: Default::default(), flights: Default::default(), chain_at_once: Default::default() })
     }
 
     pub(crate) fn words(&self) -> Vec<&'static str> {
@@ -392,6 +399,14 @@ impl Core {
 
     fn now(&self) -> Instant {
         Instant::now() + *self.ahead.lock().unwrap()
+    }
+
+    /// Whether this question would be answered now from memory, nobody
+    /// asked. Counts nothing.
+    #[cfg_attr(not(feature = "validate"), allow(dead_code))]
+    pub(crate) fn settled(&self, q: &Question) -> bool {
+        let key = Key { name: q.name.clone(), kind: q.kind, class: q.class, signatures: q.wants_signatures, unchecked: q.unchecked };
+        self.cache.lock().unwrap().settled(&key, self.now())
     }
 
     fn from_memory(&self, how: How, reply: Vec<u8>, kind: Kind, started: Instant) -> Outcome {

@@ -108,6 +108,69 @@ impl DnsHandle for Ours {
     }
 }
 
+/// The most zones above a name whose keys are asked for ahead of
+/// need. Six covers every ordinary name whole; a name of thirty parts
+/// (an IPv6 address written backwards) does not start sixty threads.
+const CHAIN_AHEAD: usize = 6;
+
+/// The questions the validator goes on to ask when it checks an answer
+/// for this name, as it was seen to ask them (`recorded/*.txt`): the
+/// root's keys, and for the name and each zone it may lie in, that
+/// zone's keys (DNSKEY, 48) and the parent's word for them (DS, 43).
+/// From the root downwards, `CHAIN_AHEAD` zones at most.
+pub(crate) fn chain_of(name: &str) -> Vec<(String, u16)> {
+    let parts: Vec<&str> = name.trim_end_matches('.').split('.').filter(|part| !part.is_empty()).collect();
+    // The root first: its name has no parts.
+    let mut chain = vec![(String::new(), 48)];
+    for from in (0..parts.len()).rev().take(CHAIN_AHEAD) {
+        let zone = parts[from..].join(".").to_ascii_lowercase();
+        chain.push((zone.clone(), 48));
+        chain.push((zone, 43));
+    }
+    chain
+}
+
+/// Put those questions now, each on a thread of its own, into the
+/// resolver's memory, where the validator then finds the answers (or
+/// finds the question already on its way and waits for that one:
+/// `Core::flights`). What is in memory already is not asked for.
+///
+/// Why: the validator asks them one after another, each waiting on the
+/// one before, and a name not seen before then costs six or seven
+/// trips to a resolver in a row (measured 2026-12-01: twenty new names
+/// took 59 ms in the middle with checking on, 8 ms with it off).
+///
+/// What it gives away: nothing new. These are the questions the
+/// validator would put anyway, to the same resolvers, about the name
+/// asked for and the zones above it, and no other name. For a name
+/// that turns out not to exist, two of them (the name's own keys)
+/// would not have been asked. A name that stays on this computer or
+/// its network is never asked about at all.
+///
+/// The threads are handed back for a test to wait on; `judged` lets
+/// them go.
+pub(crate) fn chain_at_once(core: &Arc<Core>, name: &str) -> Vec<std::thread::JoinHandle<()>> {
+    if wire::kept_here(name, wire::A) {
+        return Vec::new();
+    }
+    let mut asking = Vec::new();
+    for (zone, kind) in chain_of(name) {
+        let mut asked = wire::make_question(&zone, kind, true);
+        asked[3] |= 0x10;
+        let Some(mut q) = wire::question(&asked) else { continue };
+        q.roomy = true;
+        q.ours = true;
+        if core.settled(&q) {
+            continue;
+        }
+        let core = core.clone();
+        asking.push(std::thread::spawn(move || {
+            core.resolve(&asked, &q);
+        }));
+    }
+    asking
+}
+
 /// What the check came to.
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub(crate) enum Checked {
@@ -177,6 +240,11 @@ pub(crate) fn judged(core: &Arc<Core>, asked: &[u8], q: &Question) -> Judgement 
     ours[3] |= 0x10;
     let mut asking = wire::question(&ours).expect("a question of our own making");
     asking.roomy = true;
+    // A name not asked for before: what the checking will need is asked
+    // for now, beside the question itself, and not one after another.
+    if core.chain_at_once.load(std::sync::atomic::Ordering::Relaxed) && !core.settled(&asking) {
+        chain_at_once(core, &q.name);
+    }
     let outcome = core.resolve(&ours, &asking);
     if outcome.kind == wire::Kind::Failed {
         // The resolvers could not say: so say we, in their words.
@@ -516,6 +584,102 @@ mod tests {
         let asked = wire::make_question("example.org", 255, false);
         crate::serve::answered(&core, false, &asked, &wire::question(&asked).unwrap());
         assert!(seen.lock().unwrap().len() > before);
+    }
+
+    /// Asking ahead for what the checking will need: exactly the
+    /// questions the validator was seen to ask (the recorded chains),
+    /// about the name and the zones above it and nothing else; at once
+    /// and not in a row; nothing twice; and never for a name that stays
+    /// here, by any way in.
+    #[test]
+    fn the_chain_is_asked_for_at_once_and_gives_nothing_new_away() {
+        let asked_of = |core: &Arc<Core>, name: &str| chain_at_once(core, name).into_iter().for_each(|thread| thread.join().unwrap());
+        // Two resolvers that write down every question and give an
+        // answer that is kept: one record, good for five minutes.
+        // (`watched` says "no such name" with nothing to keep it by.)
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let keeping = |seen: Arc<std::sync::Mutex<Vec<(String, u16)>>>| -> crate::ask::Asker {
+            Box::new(move |sent: &[u8]| {
+                let q = wire::question(sent).expect("what we send is a question");
+                seen.lock().unwrap().push((q.name.clone(), q.kind));
+                let mut reply = sent[..q.end].to_vec();
+                reply[2..12].copy_from_slice(&[0x81, 0x80, 0, 1, 0, 1, 0, 0, 0, 0]);
+                reply.extend_from_slice(&[0xC0, 12]);
+                reply.extend_from_slice(&q.kind.to_be_bytes());
+                reply.extend_from_slice(&[0, 1, 0, 0, 1, 44, 0, 4, 1, 2, 3, 4]);
+                Ok(reply)
+            })
+        };
+        let core = Core::of(vec![("one", keeping(seen.clone())), ("two", keeping(seen.clone()))]);
+        asked_of(&core, "www.Example.com");
+        let mut put: Vec<(String, u16)> = seen.lock().unwrap().clone();
+        put.sort();
+        put.dedup();
+        let mut expected: Vec<(String, u16)> = [("", 48), ("com", 43), ("com", 48), ("example.com", 43), ("example.com", 48), ("www.example.com", 43), ("www.example.com", 48)].map(|(name, kind)| (name.to_string(), kind)).to_vec();
+        expected.sort();
+        assert_eq!(put, expected);
+        // Each of the two resolvers was asked each thing once.
+        assert_eq!(seen.lock().unwrap().len(), 2 * expected.len());
+        // What a recorded check really asked for beyond the answer
+        // itself is what this asks for: no more, and (for a name that
+        // is there) no less.
+        for (which, text) in RECORDED {
+            let r = recorded(text);
+            let needed: std::collections::BTreeSet<(String, u16)> = r.answers.keys().filter(|(name, kind, _, _)| !(*name == r.name && *kind == r.kind)).map(|(name, kind, _, _)| (name.clone(), *kind)).collect();
+            let ahead: std::collections::BTreeSet<(String, u16)> = chain_of(&r.name).into_iter().collect();
+            assert!(needed.is_subset(&ahead), "{which}: the validator asked for {:?}, which is not asked ahead", needed.difference(&ahead).collect::<Vec<_>>());
+            assert!(ahead.iter().all(|(zone, _)| zone.is_empty() || r.name == *zone || r.name.ends_with(&format!(".{zone}"))), "{which}: {ahead:?}");
+        }
+
+        // Again, and a neighbour: what is in memory is not asked for.
+        seen.lock().unwrap().clear();
+        asked_of(&core, "www.example.com");
+        assert!(seen.lock().unwrap().is_empty(), "{:?}", seen.lock().unwrap());
+        asked_of(&core, "mail.example.com");
+        let mut put: Vec<(String, u16)> = seen.lock().unwrap().clone();
+        put.sort();
+        put.dedup();
+        assert_eq!(put, vec![("mail.example.com".to_string(), 43), ("mail.example.com".to_string(), 48)]);
+
+        // A name of very many parts: a bounded number of questions.
+        let long = (0..34).map(|i| format!("p{i}")).collect::<Vec<_>>().join(".") + ".example";
+        assert_eq!(chain_of(&long).len(), 1 + 2 * CHAIN_AHEAD);
+
+        // At once: seven questions of resolvers that take 60 ms each
+        // are over in about 60 ms, not 420.
+        let slow = || -> crate::ask::Asker {
+            Box::new(|sent: &[u8]| {
+                std::thread::sleep(std::time::Duration::from_millis(60));
+                Ok(wire::no_name(sent, &wire::question(sent).unwrap()))
+            })
+        };
+        let core = Core::of(vec![("one", slow()), ("two", slow())]);
+        let began = std::time::Instant::now();
+        asked_of(&core, "www.example.net");
+        assert!(began.elapsed() < std::time::Duration::from_millis(300), "{:?}", began.elapsed());
+
+        // Names that stay here: nothing is asked, by the function
+        // itself or by the whole way in with checking on.
+        let (core, seen) = watched();
+        core.chain_at_once.store(true, std::sync::atomic::Ordering::Relaxed);
+        for name in ["nas", "printer.local", "wpad", "tv.home.arpa", "localhost", "1.0.0.10.in-addr.arpa", "example.alt"] {
+            asked_of(&core, name);
+            for kind in [1u16, 28, 43, 48] {
+                let asked = wire::make_question(name, kind, false);
+                crate::serve::answered(&core, true, &asked, &wire::question(&asked).unwrap());
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        assert!(seen.lock().unwrap().is_empty(), "{:?}", seen.lock().unwrap());
+
+        // And through the whole way in, for a name that does leave: the
+        // chain is asked for, about that name and its parents alone.
+        let asked = wire::make_question("shop.example.org", 1, false);
+        crate::serve::answered(&core, true, &asked, &wire::question(&asked).unwrap());
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        let put = seen.lock().unwrap().clone();
+        assert!(put.contains(&("org".to_string(), 43)) && put.contains(&("shop.example.org".to_string(), 1)), "{put:?}");
+        assert!(put.iter().all(|(name, _)| name.is_empty() || "shop.example.org" == name || "shop.example.org".ends_with(&format!(".{name}"))), "{put:?}");
     }
 
     /// Names that belong to this computer or its network, in every

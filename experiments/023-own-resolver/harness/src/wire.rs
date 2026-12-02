@@ -188,7 +188,8 @@ pub(crate) fn question(m: &[u8]) -> Option<Question> {
 /// A question made here (for `ask`, and the tests).
 pub(crate) fn make_question(name: &str, kind: u16, signatures: bool) -> Vec<u8> {
     let mut m = vec![0x12, 0x34, 0x01, 0x00, 0, 1, 0, 0, 0, 0, 0, 1];
-    for label in name.trim_end_matches('.').split('.') {
+    // The root's own name has no parts: nothing before the end mark.
+    for label in name.trim_end_matches('.').split('.').filter(|label| !label.is_empty()) {
         m.push(label.len() as u8);
         m.extend_from_slice(label.as_bytes());
     }
