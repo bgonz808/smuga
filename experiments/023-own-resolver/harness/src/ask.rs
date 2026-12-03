@@ -96,11 +96,17 @@ pub(crate) fn over_https(word: &str) -> Result<(&'static str, Asker)> {
     let Some(resolver) = OFFERED.iter().find(|r| r.word == word) else {
         bail!("no resolver called {word}: one of cloudflare, quad9, dnssb");
     };
-    // HTTP/2 offered (1); HTTP/3 is left for a measurement of its own.
+    // HTTP/2 offered (1), unless RESOLVELAB_HTTP1 is set (to measure what
+    // Windows holds for a connection of each kind), or RESOLVELAB_HTTP3,
+    // which offers HTTP/3 as well (1 | 2: Windows takes 3 where it can).
     // A DNS message is at most 65,535 bytes: nothing longer is read.
-    // HTTP/2 offered, unless RESOLVELAB_HTTP1 is set (to measure what
-    // Windows holds for a connection of each kind).
-    let offered = if std::env::var_os("RESOLVELAB_HTTP1").is_some() { 0 } else { 1 };
+    let offered = if std::env::var_os("RESOLVELAB_HTTP1").is_some() {
+        0
+    } else if std::env::var_os("RESOLVELAB_HTTP3").is_some() {
+        1 | 2
+    } else {
+        1
+    };
     let session = http::Session::open(false, WAIT.as_millis() as i32, offered, false)?.taking_no_more_than(LONGEST_MESSAGE);
     // What Windows is told this session will never need (README,
     // 2026-12-02). RESOLVELAB_NO_HINTS leaves it unsaid, to measure
@@ -135,10 +141,16 @@ pub(crate) fn over_https(word: &str) -> Result<(&'static str, Asker)> {
                 accept: Some(KIND),
                 body: Some((KIND, question)),
             })?;
+            if let Some(count) = HTTP_USED.get(reply.http as usize - 1) {
+                count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
             Ok(reply.body)
         }),
     ))
 }
+
+/// Replies by the version of HTTP Windows used for them: 1.1, 2, 3.
+pub(crate) static HTTP_USED: [std::sync::atomic::AtomicU64; 3] = [const { std::sync::atomic::AtomicU64::new(0) }; 3];
 
 /// What one resolver said to one question.
 pub(crate) struct Said {

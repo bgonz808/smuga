@@ -325,6 +325,8 @@ fn serve(at: &str, seconds: &str, resolvers: &str, check: bool) -> Result<()> {
     println!("  answers with a private address for a public name: {}; questions for names in international form (xn--): {}", c.private_answers, c.international);
     println!("  refused here as wrongly signed: {}", of(&tally.wrongly_signed));
     println!("  refused for giving a public name an address of this computer or its network: {}", c.rebinding_refused);
+    let used = |i: usize| ask::HTTP_USED[i].load(std::sync::atomic::Ordering::Relaxed);
+    println!("  replies by HTTP version: 1.1 {}, 2 {}, 3 {}", used(0), used(1), used(2));
     println!("  signatures checked afresh: {}; answers given on a verdict kept from an earlier check: {}; taken from another resolver when the first failed its check: {}", c.judged, c.judged_before, c.second_opinions);
     println!("  threads started for the questions that came by UDP: {}", of(&tally.threads_started));
     println!("  from the first answer to the decision, when two agreed: {}", middle(&c.waited));

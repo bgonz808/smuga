@@ -2534,3 +2534,42 @@ fetching included; 64 us again from memory) and wrote 38696 down.
 
 The whole of `each_fix_out.sh` afterwards: 98 entries, 98 caught. Tests:
 111 with the validator, 76 without.
+
+## 2026-12-02, night: HTTP/3 in the resolver, measured
+
+The owner asked about UDP, DoQ, DoT and DoH, and the order to try them
+in (answered in `docs/dev/design/dns.md`, "Our own resolver's order":
+DoH over HTTP/3, then over HTTP/2). The resolver offered HTTP/2 only.
+`RESOLVELAB_HTTP3` now offers HTTP/3 too (Windows takes it where it
+can), and `serve` counts its replies by the HTTP version Windows
+actually used: with it set, 609 to 624 replies by HTTP/3 and none by 2
+in every run; without it, all by 2.
+
+**Time: no difference that the network does not drown.** `burst.py`,
+four times each, taking turns: forty new names at once took 224 ms to
+1.59 s with HTTP/2 and 233 ms to 2.42 s with HTTP/3; the slowest run of
+each came in the same minutes. `audit.py`, twice each: the middle new
+name 8.5 and 6.1 ms (HTTP/2) against 6.8 and 5.3 (HTTP/3) with checking
+off, 39.8 and 25.0 against 37.8 and 23.4 with it on; a remembered answer
+the same.
+
+**Memory of the process's own: less with HTTP/3.** `audit.py` (the
+counting build, Windows' usual heap), twice each:
+
+| Private memory | HTTP/2 | HTTP/3 |
+|---|---|---|
+| Checking off, at rest after the work | 7.65, 6.26 MB | 5.09, 5.19 MB |
+| Checking on, after forty new names | 17.52, 17.57 MB | 15.27, 16.20 MB |
+| Checking on, at rest after | 15.01, 15.15 MB | 14.05, 13.89 MB |
+
+Handles fewer with HTTP/3 (245 against 285 at rest, checking off);
+threads a few more. Not established: where QUIC keeps its state. Some
+of it may be in Windows' kernel, outside the process, where TCP and
+TLS through WinHTTP keep theirs in it; so this says the process is
+lighter, not that the computer is.
+
+**Not yet the default.** With both offered, Windows used HTTP/3 from the
+first request (as in experiment 021), by means it does not document;
+what it does on a network that drops UDP to port 443 is not known. To
+be tried in the virtual machine (a firewall rule in the guest, gone
+with its checkpoint) before HTTP/3 is offered by default.
