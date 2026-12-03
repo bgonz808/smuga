@@ -49,8 +49,9 @@ trade one against another.
   that if the resolvers cannot be reached. The memory lengthens a lie's
   life to that cap.
 - *Defences in place:* the quarter-hour cap; the rebinding guard (no
-  address of this computer or its network for a public name; written,
-  to be applied); emptying on tunnel change and before sleep.
+  address of this computer or its network for a public name; on by
+  default in the lab since 2026-12-02, commit 2556c58); emptying on
+  tunnel change and before sleep.
 
 **Failures remembered.** A resolver's failure is kept 5 s, doubling to
 300 s, and hickory keeps a bad verdict up to 60 s. Both stop a broken

@@ -326,6 +326,27 @@ Found by running it, or known and not built:
   reading of answers was tested with damaged messages, not through a
   connection.
 
+**Where each stands on 2026-12-02** (the list above is as it was
+written on 2026-11-30):
+
+- Threads: kept and used again ("Threads kept", "Threads for asking:
+  quicker, and bounded"). Waiting on both sockets, woken by Windows, is
+  still for the service.
+- Names that must stay here: answered here as missing, the same
+  evening ("Added the same evening"; `wire.rs`, tests in `ask.rs` and
+  `validate.rs`).
+- Rebinding: refused, on by default ("No address of this computer or
+  its network for a public name").
+- Asking twice: gone. The name is asked once, with its signatures, and
+  the asker is given the answer that was judged ("What is served is
+  what was judged").
+- A resolver that keeps giving unusable answers: **still counted and
+  still asked.**
+- "ANY": declined here, nobody asked ("not implemented", RFC 8482 4.1).
+- Past its time: served for a day ("Later still: answers past their
+  time").
+- A hostile resolver over HTTPS: **still not done.**
+
 ## Added the same evening
 
 After the owner's questions on the first results (2026-11-30). The

@@ -4768,6 +4768,18 @@ the same questions, the same broken zones, and a resolver of our
 making that answers wrongly on purpose. Not done; fetching those
 programs has not been asked for.
 
+**Since then (2026-12-02; the table is as written on 2026-11-30).** In
+experiment 023, not yet here: names never to be sent out are answered
+there as missing (6761 and the rest, and `wpad`); "ANY" is declined
+there and nobody asked (8482, 4.1); a kept answer is served for up to a
+day past its time when nobody answers (8767); nothing of the asker's
+EDNS goes on, its subnet included (7871): questions leave with our own
+record only; and it gives reasons of its own (8914: 3 stale, 15
+blocked, 21 not supported). Measured beside Unbound and dnscrypt-proxy
+in the virtual machine (023's README, "Beside Unbound and
+dnscrypt-proxy"). Still not done: a resolver that answers wrongly on
+purpose, over HTTPS.
+
 ### The first public router as the sign of a move; our name to Nord alone; edition 2024
 
 2026-11-30, after experiment 023. **Built, tests pass (66 in the
