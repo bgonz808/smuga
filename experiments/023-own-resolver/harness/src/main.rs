@@ -36,6 +36,8 @@ mod http;
 mod ask;
 mod cache;
 mod hist;
+#[cfg(feature = "validate")]
+mod iana;
 mod power;
 mod probe;
 #[cfg(feature = "validate")]

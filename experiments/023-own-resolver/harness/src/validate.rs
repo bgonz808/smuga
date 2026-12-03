@@ -148,6 +148,13 @@ pub(crate) struct Roots {
     /// How many times the root's key set was asked for because it was
     /// due (and not because the validator wanted it).
     pub(crate) asked_when_due: u64,
+    /// When IANA's file may be fetched next (once a day at most).
+    pub(crate) next_iana: u64,
+    /// How many keys were learnt from IANA's file.
+    pub(crate) learnt_from_iana: u64,
+    /// How IANA's file and its signature are fetched: over HTTPS
+    /// (`fetch_ianas_file`), or in a test from what is recorded.
+    pub(crate) fetch_iana: fn(&Arc<Core>) -> Result<(Vec<u8>, Vec<u8>), String>,
 }
 
 impl Roots {
@@ -164,7 +171,7 @@ impl Roots {
             }
             None => crate::roots::RootKeys::built_in(),
         };
-        Self { keys, file, next_look: 0, asked_when_due: 0 }
+        Self { keys, file, next_look: 0, asked_when_due: 0, next_iana: 0, learnt_from_iana: 0, fetch_iana: fetch_ianas_file }
     }
 
     /// Written to a file beside it, then put in its place: never half
@@ -205,7 +212,7 @@ fn wall_clock() -> u64 {
 /// key trusted anew, or one revoked), both memories are emptied, so that
 /// nothing checked with the keys as they were is used again, and the
 /// next check makes a validator with the keys as they are.
-fn looked_at_the_roots_keys(core: &Core, reply: &[u8]) -> crate::roots::Seen {
+fn looked_at_the_roots_keys(core: &Arc<Core>, reply: &[u8]) -> crate::roots::Seen {
     let Ok(answer) = Message::from_vec(reply) else { return crate::roots::Seen::default() };
     let now = wall_clock();
     let seen = with_roots(core, |roots| {
@@ -221,7 +228,83 @@ fn looked_at_the_roots_keys(core: &Core, reply: &[u8]) -> crate::roots::Seen {
     if seen.trusted_changed {
         core.forget_everything();
     }
+    // A set that nothing held can check: learnt anew from IANA's file.
+    if seen.set && !seen.checked {
+        learn_from_iana_if_due(core, &answer, now);
+    }
     seen
+}
+
+/// When no key held checks the root's key set: IANA's file and its
+/// signature fetched (once a day at most), believed only if ICANN's
+/// signature holds over it (and, fetched for real, only over HTTPS whose
+/// certificate holds), and the keys it vouches for that sign the set
+/// taken on (iana.rs). Then written down, both memories emptied, and
+/// said. In the service this would be a task of its own; here the
+/// question that found the set waits for it, once a day at most.
+fn learn_from_iana_if_due(core: &Arc<Core>, answer: &Message, now: u64) -> bool {
+    let (due, fetch) = with_roots(core, |roots| {
+        let due = now >= roots.next_iana;
+        if due {
+            roots.next_iana = now + 86_400;
+        }
+        (due, roots.fetch_iana)
+    });
+    if !due {
+        return false;
+    }
+    let (xml, p7s) = match fetch(core) {
+        Ok(fetched) => fetched,
+        Err(why) => {
+            eprintln!("IANA's file of the root's keys could not be fetched: {why}");
+            return false;
+        }
+    };
+    if let Err(why) = crate::iana::signed_by_icann(&xml, &p7s, &crate::iana::ICANN_ROOTS) {
+        eprintln!("IANA's file of the root's keys is not believed: {why}");
+        return false;
+    }
+    let Some(file) = std::str::from_utf8(&xml).ok().and_then(crate::iana::read) else {
+        eprintln!("IANA's file of the root's keys cannot be read");
+        return false;
+    };
+    let learnt = with_roots(core, |roots| {
+        let learnt = crate::iana::learn(&mut roots.keys, &file, answer, now);
+        if !learnt.is_empty() {
+            roots.learnt_from_iana += learnt.len() as u64;
+            roots.write();
+        }
+        learnt
+    });
+    if learnt.is_empty() {
+        return false;
+    }
+    eprintln!("the root's keys learnt anew from IANA's file, signed by ICANN: {learnt:?}");
+    core.forget_everything();
+    true
+}
+
+/// IANA's file and its signature, over HTTPS (the certificate of
+/// data.iana.org checked by Windows, a root added on this computer
+/// refused). Its address is asked for without checking: when this is
+/// needed, nothing signed can be checked, and iana.org is signed; what
+/// is believed rests on HTTPS and ICANN's signature, not on the address.
+fn fetch_ianas_file(core: &Arc<Core>) -> Result<(Vec<u8>, Vec<u8>), String> {
+    let asked = wire::make_question(crate::iana::HOST, wire::A, false);
+    let q = wire::question(&asked).ok_or("not a question")?;
+    let outcome = core.resolve(&asked, &q);
+    let address = wire::answer(&outcome.reply)
+        .and_then(|read| read.addresses.into_iter().find_map(|a| match a {
+            std::net::IpAddr::V4(v4) => Some(v4),
+            std::net::IpAddr::V6(_) => None,
+        }))
+        .ok_or("no address for data.iana.org")?;
+    let get = |path: &str| {
+        crate::http::get(&crate::http::Ask { host: crate::iana::HOST, path, address: Some(address), timeout_ms: 10_000, user_proxy: false, authorities: &[], accept: None, body: None })
+            .map(|reply| reply.body)
+            .map_err(|e| e.to_string())
+    };
+    Ok((get(crate::iana::FILE)?, get(crate::iana::SIGNATURE)?))
 }
 
 /// RFC 5011, 2.3: the root's key set asked for "no less often than" its
@@ -1147,6 +1230,70 @@ mod tests {
         });
         let (verdict, _) = checked_holding(&|h| h.tag() == Some(20326), 0);
         assert!(matches!(verdict, Checked::Wrong | Checked::Unsettled), "{verdict:?}");
+    }
+
+    thread_local! {
+        /// How many times IANA's file was fetched, on this thread.
+        static FETCHED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    /// IANA's file and its signature as recorded on 2026-12-02.
+    fn fetched_as_recorded(_: &Arc<Core>) -> Result<(Vec<u8>, Vec<u8>), String> {
+        FETCHED.set(FETCHED.get() + 1);
+        Ok((include_bytes!("recorded/iana/root-anchors.xml").to_vec(), include_bytes!("recorded/iana/root-anchors.p7s").to_vec()))
+    }
+
+    /// The same with one space more in the file: every key in it as it
+    /// was, and ICANN's signature no longer over it.
+    fn fetched_and_changed(core: &Arc<Core>) -> Result<(Vec<u8>, Vec<u8>), String> {
+        let (xml, p7s) = fetched_as_recorded(core)?;
+        Ok((String::from_utf8(xml).unwrap().replacen("<Zone>.</Zone>", "<Zone>.</Zone> ", 1).into_bytes(), p7s))
+    }
+
+    /// **A copy that can no longer check the root's key set learns its
+    /// keys from IANA's file** (iana.rs; the owner's choice of
+    /// 2026-12-02). Held: 20326 alone, which the root's set lists but no
+    /// longer signs with. The file as recorded: 38696 learnt, and the
+    /// name signed. The file one space off: not believed, nothing learnt,
+    /// the name not signed, and not fetched again the same day. Learnt on
+    /// the way to a validator already made: that validator is let go.
+    #[test]
+    fn a_copy_that_cannot_check_the_roots_set_learns_its_keys_from_ianas_file() {
+        use crate::roots::State;
+        let r = recorded(RECORDED.iter().find(|(which, _)| *which == "ietf-a").unwrap().1);
+        let holding_20326 = |fetch: fn(&Arc<Core>) -> Result<(Vec<u8>, Vec<u8>), String>| {
+            let (answers, unanswered) = (Arc::new(r.answers.clone()), Arc::new(std::sync::atomic::AtomicUsize::new(0)));
+            let core = Core::of(vec![("one", replaying(&answers, &unanswered)), ("two", replaying(&answers, &unanswered))]);
+            with_roots(&core, |roots| {
+                roots.keys.held.retain(|h| h.tag() == Some(20326));
+                roots.fetch_iana = fetch;
+            });
+            core
+        };
+        STOPPED_AT.set(r.time);
+        FETCHED.set(0);
+        let core = holding_20326(fetched_as_recorded);
+        assert_eq!(check(&core, &r.name, r.kind).0, Checked::Signed);
+        assert_eq!(FETCHED.get(), 1);
+        with_roots(&core, |roots| {
+            assert_eq!(roots.learnt_from_iana, 1);
+            assert!(roots.keys.held.iter().any(|h| h.tag() == Some(38696) && h.state == State::Trusted));
+        });
+
+        FETCHED.set(0);
+        let core = holding_20326(fetched_and_changed);
+        assert!(matches!(check(&core, &r.name, r.kind).0, Checked::Wrong | Checked::Unsettled));
+        with_roots(&core, |roots| assert_eq!(roots.learnt_from_iana, 0));
+        assert_eq!(FETCHED.get(), 1);
+        check(&core, &r.name, r.kind);
+        assert_eq!(FETCHED.get(), 1, "once a day at most");
+
+        let core = holding_20326(fetched_as_recorded);
+        let _ = validator(&core);
+        assert!(core.kept.lock().unwrap().is_some());
+        looked_at_the_roots_keys(&core, &r.answers[&(String::new(), 48, true, true)]);
+        STOPPED_AT.set(0);
+        assert!(core.kept.lock().unwrap().is_none(), "keys learnt: the validator made with the old ones is let go");
     }
 
     /// **The root's key set is asked for when due, and no sooner** (RFC

@@ -2450,3 +2450,87 @@ owner: "need we have another ingest and spider out from the 5011 and
 related") added 5652 (CMS, the form of the signature on IANA's file)
 and 9001 (TLS inside QUIC, for DoH over HTTP/3); the index read again
 had no new RFC about the DNS.
+
+## 2026-12-02, night: when nothing held can check the root's keys, IANA's file (RFC 9718)
+
+The owner's choice: IANA's file, believed only if both its HTTPS
+certificate and ICANN's signature on it hold; a key from it taken only
+if it signs the root's set; and the user told. For a copy that was not
+run or updated through a whole change of the root's keys, or whose
+every key was revoked: without this it refuses everything signed until
+it is updated.
+
+### ICANN's authorities, built in, from two sources
+
+RFC 9718, 3.2: the signature chains to an authority of ICANN's, which
+one must have "received ... in a trusted out-of-band fashion". IANA
+publishes two (`icannbundle.pem`): ICANN Root CA (2009 to 2029, which
+signs the file today, through a certificate "DNSSEC Trust Anchor
+Verification" good to March 2029) and ICANN Root CA v2 (2025 to 2045).
+Both fetched from data.iana.org over HTTPS on 2026-12-02 and compared
+with the copies built into Unbound's `unbound-anchor` (its source on
+GitHub, read the same day): byte for byte the same. Built in as DER
+(`src/icann/`); a test holds their SHA-256 (`aee89906...603d`,
+`d8eee1b7...bfc3`).
+
+### What was built (`iana.rs`; `validate.rs`, `learn_from_iana_if_due`)
+
+- When a root key set comes that no key held signs in date, IANA's
+  file and its signature are fetched, once a day at most.
+- data.iana.org's address is asked for without checking. When this is
+  needed nothing signed can be checked, and iana.org is signed: through
+  the product's own resolver, the name could not be looked up at the
+  moment it is needed. What is believed rests on HTTPS and ICANN's
+  signature, not on the address. (Found in the designing, not by a test.)
+- HTTPS: Windows' check of data.iana.org's certificate, a root added on
+  this computer refused (`http.rs`, as for Nord's API).
+- ICANN's signature: Windows' own cryptography. The detached CMS
+  signature checked over the file (`CryptVerifyDetachedMessageSignature`),
+  then the signer's chain built by an engine whose only roots are
+  ICANN's two ("exclusive root"), with the certificates the signature
+  carries and nothing fetched, the base policy, and the chain's top
+  compared byte for byte with ours. Revocation not looked at.
+- The file read (a small reader of its few elements); a digest used only
+  between its dates (4.1.1), only where a key it gives is the one
+  digested (4.1.2), only SHA-256, and a key taken only if its digest is
+  one the file gives for now and it signs the root's set itself, in
+  date. Then written down, both memories emptied, and said ("the root's
+  keys learnt anew from IANA's file, signed by ICANN: [38696]").
+
+### Tests, and each taken out
+
+The file and its signature as published (`src/recorded/iana/`), and the
+root's real set recorded with `ietf-a`.
+
+- The signature, by Windows, as OpenSSL says (`openssl cms -verify`,
+  run first): the file as published holds; one hex digit changed does
+  not; nor with the v2 root alone (today's chains to the first); nor
+  with no root of ICANN's (no root of this computer's may stand in);
+  nor with the signature damaged.
+- The file read, its dates in seconds; another zone, or a number that
+  is not one, refused.
+- Holding 20326 alone, which the real set lists but no longer signs
+  with: 38696 learnt, not 20326; then the set is checked. Not yet valid,
+  no longer valid, another digest (with and without a key given), a key
+  given that is not the one digested, the set out of date: nothing.
+- Through the validator: the name signed, 38696 learnt; the file one
+  space off (every key in it as it was, ICANN's signature no longer
+  over it): nothing learnt, the name not signed, not fetched again that
+  day; learnt on the way to a validator already made: it is let go.
+
+Nine entries in `each_fix_out.sh`. Not caught at first: the comparing
+of digests, which the check that a key given is the one digested covered
+for in the test; a case where the file gives no key now shows it alone.
+The chain policy and the comparing of the chain's top cover for each
+other: taken out together, caught.
+
+**Live**: a keys file holding only 20326; `resolvelab ask cloudflare,quad9
+www.ietf.org A check` fetched IANA's file over HTTPS, found ICANN's
+signature good, learnt 38696, checked the name as signed in 220 ms (the
+fetching included; 64 us again from memory) and wrote 38696 down.
+
+`RFCS.md`: 9718 kept, 5652 kept; nothing that binds us is "not kept"
+(31 kept, 32 partly).
+
+The whole of `each_fix_out.sh` afterwards: 98 entries, 98 caught. Tests:
+111 with the validator, 76 without.
