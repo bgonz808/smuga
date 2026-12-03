@@ -7,7 +7,7 @@ broken resolver, I think we'd need to field ALL RFCs relating to DNS
 and the like? Also any RFCs relating to how DNS is transported or any
 of the other lower layers that can impact it."
 
-The RFC Editor's index (read 2026-12-02 (UTC)) has 453 RFCs about the DNS and
+The RFC Editor's index (read 2026-12-03 (UTC)) has 453 RFCs about the DNS and
 names; 84 have been replaced by later ones, leaving 369. Each of those
 is in exactly one place below. The script stops if one is not.
 
@@ -16,7 +16,7 @@ is in exactly one place below. The script stops if one is not.
   check signatures). Each has a standing and how it is known:
   30 kept, 31 partly, 2 not kept, 1 otherwise, 6 not examined, 22 not used.
 - **277 do not**, sorted by why not.
-- **22 more** are about what the DNS is carried by.
+- **24 more** are about what the DNS is carried by.
 
 "Kept" means a test or a run shows it. "Not examined" means nobody
 has read the RFC against the code: it is the honest standing of most
@@ -186,8 +186,10 @@ belongs above.
 | 9113 | HTTP/2 | not examined | HTTP/2: WinHTTP's. Many questions share one connection; how many at once it allows was not measured. |
 | 9114 | HTTP/3 | not used | HTTP/3. |
 | 9000 | QUIC: A UDP-Based Multiplexed and Secure Transport | not used | QUIC. |
+| 9001 | Using TLS to Secure QUIC | not used | TLS inside QUIC: what DoH over HTTP/3 would use (WinHTTP's and Windows', as for HTTP/2's TLS). Added 2026-12-02 from the chain of RFC 9250. |
 | 9846 | The Transport Layer Security (TLS) Protocol Version 1.3 | not examined | TLS 1.3 (replaces RFC 8446): Windows' (SChannel). Which version and ciphers are actually agreed with each resolver was not recorded. |
 | 9325 | Recommendations for Secure Use of Transport Layer Security (TLS) and Datagram Transport Layer Security (DTLS) | not examined | Recommendations for using TLS safely: Windows' defaults, not checked against it. |
+| 5652 | Cryptographic Message Syntax (CMS) | not used | CMS, the form of the signature beside IANA's file of the root's keys (RFC 9718). To be checked with Windows' own cryptography when the root's keys must be learnt anew (owner, 2026-12-02: the file believed only if both its HTTPS certificate and ICANN's signature hold). Added 2026-12-02 from the chain of RFC 9718. |
 | 5280 | Internet X.509 Public Key Infrastructure Certificate and Certificate Revocation List (CRL) Profile | kept | Certificates: checked by Windows, and experiment 021 pins which authorities may vouch for a pinned host. |
 | 9525 | Service Identity in TLS | not examined | That the certificate is for the name asked for: Windows'. |
 | 6960 | X.509 Internet Public Key Infrastructure Online Certificate Status Protocol - OCSP | not examined | Whether a certificate has been revoked: Windows' policy, not looked at. |
@@ -199,7 +201,7 @@ belongs above.
 | 1123 | Requirements for Internet Hosts - Application and Support | not examined | What every host's resolver must do (section 6.1): try TCP after a cut answer, keep answers, time out. Written for the asker's side, which is Windows'. |
 | 8305 | Happy Eyeballs Version 2: Better Connectivity Using Concurrency | not used | Trying IPv6 and IPv4 together and taking the first: the resolvers are reached by whatever WinHTTP picks. |
 | 6724 | Default Address Selection for Internet Protocol Version 6 (IPv6) | not examined | Which of several addresses to use: Windows'. It decides whether an answer's IPv6 or IPv4 address is tried first, whatever order we give them in. |
-| 6890 | Special-Purpose IP Address Registries | partly | The registries of addresses that are not public: our 'private address for a public name' count knows the private IPv4 and IPv6 ranges; not checked against the whole registry. |
+| 6890 | Special-Purpose IP Address Registries | partly | The registries of addresses that are not public: the rebinding guard (`wire::not_public`, refusing them for public names since 2026-12-02) and its count know the private, shared, loopback, link-local and unique-local ranges; not checked against the whole registry. |
 | 7050 | Discovery of the IPv6 Prefix Used for IPv6 Address Synthesis | not examined | Finding out that the network translates IPv6 to IPv4: see RFC 8880 above. |
 | 4861 | Neighbor Discovery for IP version 6 (IPv6) | not examined | IPv6 neighbour discovery, by which a router can name a resolver: Windows'. See RFC 9463 above. |
 | 2131 | Dynamic Host Configuration Protocol | not examined | DHCP, by which a network names its resolver: Windows'. The product's concern is that the name it gives does not replace ours while connected. |

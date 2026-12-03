@@ -3,6 +3,7 @@
 2131	DRAFT STANDARD	1997		Dynamic Host Configuration Protocol
 4861	DRAFT STANDARD	2007		Neighbor Discovery for IP version 6 (IPv6)
 5280	PROPOSED STANDARD	2008		Internet X.509 Public Key Infrastructure Certificate and Certificate Revocation List (CRL) Profile
+5652	INTERNET STANDARD	2009		Cryptographic Message Syntax (CMS)
 6724	PROPOSED STANDARD	2012		Default Address Selection for Internet Protocol Version 6 (IPv6)
 6890	BEST CURRENT PRACTICE	2013		Special-Purpose IP Address Registries
 6960	PROPOSED STANDARD	2013		X.509 Internet Public Key Infrastructure Online Certificate Status Protocol - OCSP
@@ -13,6 +14,7 @@
 8484	PROPOSED STANDARD	2018		DNS Queries over HTTPS (DoH)
 8900	BEST CURRENT PRACTICE	2020		IP Fragmentation Considered Fragile
 9000	PROPOSED STANDARD	2021		QUIC: A UDP-Based Multiplexed and Secure Transport
+9001	PROPOSED STANDARD	2021		Using TLS to Secure QUIC
 9110	INTERNET STANDARD	2022		HTTP Semantics
 9111	INTERNET STANDARD	2022		HTTP Caching
 9113	PROPOSED STANDARD	2022		HTTP/2
