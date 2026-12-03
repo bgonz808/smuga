@@ -2640,3 +2640,99 @@ each build and of both as the script runs them, found none. The
 script did not say which test: it now prints the name and the panic of
 any test that fails in its first run. Not mended; to be caught by name
 the next time.
+
+## 2026-12-03: a resolver that misbehaves on purpose, in the virtual machine
+
+The owner: "oooh fun how to test?", then Python's standard library and
+`h2`, a lab-only switch, and now.
+
+### How
+
+- `scripts/hostile_doh.py`: a DoH server (HTTP/2 by `h2`, or HTTP/1.1)
+  that answers each question one way: well; never; one byte a second;
+  with a body without end; with a gzip bomb (100 MB of zeros in 100 kB);
+  with a redirect; with a web page; about another name; with a private
+  address; with a TTL of 68 years; truncated; with 2,000 addresses; too
+  long for DNS; "no such name" for everything.
+- `scripts/hostile_drive.py`: the asker, through the resolver's listener.
+- `scripts/vm-hostile-lab.ps1`: in the clean virtual machine, put back
+  after from a checkpoint. Python 3.14.10's embeddable package (every
+  program and library in it signed by the Python Software Foundation,
+  checked by Windows; `python314.dll` the same as this computer's
+  install), `h2` 4.4.1, `hpack` 4.2.0, `hyperframe` 6.1.0 (each as PyPI
+  lists it, by SHA-256).
+- **The switch.** Our HTTPS refuses a chain to a root of the computer's
+  own as interception, so a test authority in the guest is refused. The
+  lab build for this test (`./build.sh hostile`, feature `hostile-lab`)
+  lets through a chain holding one key, given when it is built
+  (`RESOLVELAB_HOSTILE_KEY`), and has a resolver `hostile`. In every
+  other build the function is a constant `false` (shared/http.rs,
+  `hostile_lab`; a test holds it off), and experiment 021's `check.sh
+  deps` fails if any manifest of the product names the feature. Two
+  test authorities in the guest, made for seven days and never
+  committed: the first's key pinned into that build, the second's not.
+
+### What happened (checking on throughout; 2026-12-03, one run)
+
+| The server | What the asker got | Notes |
+|---|---|---|
+| Under the second authority (interception) | SERVFAIL, reason 23, every name | **but each question reached the server first** (below) |
+| Well, alone | SERVFAIL, reason 6, every name | it cannot sign: nothing can be proved, signed or unsigned |
+| Never answers; one byte a second | SERVFAIL, reason 23, at 2.0 s | the wait for a resolver; HTTP/2 and 1.1 alike |
+| Body without end; gzip bomb | SERVFAIL, reason 23, in 5 to 155 ms | cut at the most a DNS message can be; HTTP/2 and 1.1 alike |
+| Redirect; web page; another name; too long | SERVFAIL, reason 23 | not followed; counted unusable; not the question; cut |
+| Private address; TTL of 68 years; truncated; no such name | SERVFAIL, reason 6 | refused as wrongly signed |
+| 2,000 addresses | SERVFAIL, reason 6 | **18.4 MB** for the moment, against about 8.5 otherwise |
+
+The resolver's own memory stayed at 7.4 to 11.8 MB in every other run.
+
+**Beside Cloudflare** (`hostile,cloudflare`):
+
+| The liar | What the asker got |
+|---|---|
+| A made-up address for every name | SERVFAIL (reason 6) for the four names, REFUSED for 7 of 10 new ones |
+| A private address; "no such name" | SERVFAIL (reason 6), every name |
+| Never answers | **no answer at all within 8 s, every question**, while Cloudflare answered all 96 asked of it in about 13 ms |
+
+### Findings
+
+1. **A question reaches an intercepting server before it is refused.**
+   The refusal comes after the reply (`http.rs`: `trust_of` after
+   `WinHttpReceiveResponse`), so the request has gone: the server's log
+   shows each padded question (128 bytes) arriving. Whoever intercepts
+   HTTPS on the computer with a root of its own learns every name, and
+   only cannot answer. The product's requests take the same way: what
+   they say is the path and filters asked of Nord's API (no credential
+   is sent over HTTPS: the WireGuard key is not fetched that way). The
+   mend is to look at the certificate after the handshake and before
+   the request goes (WinHTTP tells a program at that point; its
+   callback `WINHTTP_CALLBACK_STATUS_SENDING_REQUEST`), in the product's
+   own code: for the owner.
+2. **A fast liar beside an honest resolver spoils every signed name.**
+   "Taken from another resolver when the first failed its check": 0.
+   The second opinion covers the answer to the asker's question; the
+   validator's own questions (the zones' keys and their parents' word)
+   take what the resolvers say together, and where they differ the
+   most cautious wins, a denial before an answer. The liar's bare
+   "nothing" for a DS record beats Cloudflare's records, and nothing
+   signed can be proved. It fails closed: refused, never believed.
+3. **One resolver that does not answer, beside one that does, stalls
+   everything.** An answer is believed when two agree (`ENOUGH`); short
+   of that the full wait (2 s) is waited, the lone answer given, and not
+   kept. Each of the validator's questions about a name then costs 2 s,
+   one after another, and no asker waited long enough. This is not a
+   liar's doing alone: a resolver that is down does it, wherever two
+   are asked. With three, the other two agree and nobody waits.
+4. **Long answers cost memory for a moment** (18.4 MB with 2,000
+   addresses in each answer).
+5. **A firewall rule for our program did not stop HTTP/3.** With UDP to
+   port 443 shut for `resolvelab.exe` in the guest, 118 replies of 118
+   still came by HTTP/3. So the QUIC packets are not sent as our
+   program: Windows sends them itself, it seems, which would also be why
+   our process held less memory with HTTP/3. Which process sends them is
+   not yet seen. For the product it matters: the kill switch's permits
+   name programs, and the service's HTTP/3 would not be the service's.
+   The fallback (HTTP/3 shut, HTTP/2 used) was not tested by this, and
+   wants a rule for every program.
+
+HTTP/3 with UDP open: 118 replies by HTTP/3, names found in 24 to 277 ms.

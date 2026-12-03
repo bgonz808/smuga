@@ -15,6 +15,13 @@ path = "src/main.rs"
 [features]
 # Check DNSSEC here, with hickory's validator over our own asking.
 # Without it nothing of hickory's or ring's is compiled in.
+# Only for the test of a hostile resolver in the virtual machine
+# (`./build.sh hostile`; the owner, 2026-12-03: "lab-only switch"): the
+# resolver `hostile`, and a chain under the test authority whose key is
+# given when building (RESOLVELAB_HOSTILE_KEY) let through, where every
+# other build refuses it as interception (shared/http.rs, `hostile_lab`).
+# No manifest of the product declares this (021's check.sh says so).
+hostile-lab = []
 validate = ["dep:hickory-net", "dep:futures-util", "dep:futures-io", "dep:async-trait", "dep:tracing"]
 # Only experiment 025 switches this on: its hickory-proto is the crate
 # with a rule applied that adds the function this asks for. Switched on

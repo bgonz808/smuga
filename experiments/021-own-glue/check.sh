@@ -34,6 +34,14 @@ deps() {
     cargo deny check
     # --locked: against the reviews already imported, fetching nothing.
     cargo vet --locked
+    # Experiment 023's hostile-resolver test lets a test authority's
+    # chain through when built with the feature `hostile-lab`
+    # (shared/http.rs, `hostile_lab`). No manifest of the product may
+    # declare it, so that no build of the product can turn it on.
+    if grep -n 'hostile-lab' "$here"/harness/Cargo.toml "$here"/harness/*/Cargo.toml; then
+        echo "a manifest of the product declares the hostile-resolver test's feature" >&2
+        exit 1
+    fi
 }
 programs() {
     local python

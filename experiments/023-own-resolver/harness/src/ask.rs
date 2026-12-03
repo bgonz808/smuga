@@ -32,6 +32,15 @@ pub(crate) const OFFERED: [Resolver; 3] = [
     Resolver { word: "dnssb", host: "doh.dns.sb", address: Ipv4Addr::new(185, 222, 222, 222), path: "/dns-query" },
 ];
 
+/// The hostile-resolver test's resolver (`./build.sh hostile`, the
+/// feature `hostile-lab`): a server of ours that misbehaves on purpose,
+/// on the virtual machine's own address, under the name its test
+/// certificate is for (scripts/hostile_doh.py). Only in that build.
+#[cfg(feature = "hostile-lab")]
+const HOSTILE: [Resolver; 1] = [Resolver { word: "hostile", host: "hostile.test", address: Ipv4Addr::new(127, 0, 0, 1), path: "/dns-query" }];
+#[cfg(not(feature = "hostile-lab"))]
+const HOSTILE: [Resolver; 0] = [];
+
 /// How many must say the same kind of thing before it is believed
 /// without waiting for the rest.
 const ENOUGH: usize = 2;
@@ -93,7 +102,7 @@ const HEADER_BYTES: u32 = 16 * 1024;
 /// One of the resolvers on offer, asked over HTTPS: its word, and the
 /// asking.
 pub(crate) fn over_https(word: &str) -> Result<(&'static str, Asker)> {
-    let Some(resolver) = OFFERED.iter().find(|r| r.word == word) else {
+    let Some(resolver) = OFFERED.iter().chain(HOSTILE.iter()).find(|r| r.word == word) else {
         bail!("no resolver called {word}: one of cloudflare, quad9, dnssb");
     };
     // HTTP/2 offered (1), unless RESOLVELAB_HTTP1 is set (to measure what

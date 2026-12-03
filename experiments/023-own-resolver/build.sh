@@ -13,6 +13,7 @@
 #   ./build.sh fetch    download the crates in the lock file
 #   ./build.sh count    for measuring: every allocation counted
 #   ./build.sh segment-heap   the same, with Windows' segment heap asked for
+#   ./build.sh hostile  the test of a hostile resolver only (scripts/vm-hostile-lab.ps1)
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/../.." && pwd)"
@@ -61,6 +62,21 @@ segment-heap)
     mkdir -p "$here/built/segment-heap"
     cp "$CARGO_TARGET_DIR/$triple/release/resolvelab.exe" "$here/built/segment-heap/"
     ls -l "$here/built/segment-heap/resolvelab.exe"
+    ;;
+hostile)
+    # For the test of a hostile resolver in the virtual machine only
+    # (scripts/vm-hostile-lab.ps1): the validator's build, with the
+    # resolver `hostile` and the test authority's chain let through
+    # (feature `hostile-lab`). The authority's key is given here, never
+    # written into the repository: RESOLVELAB_HOSTILE_KEY, 64 hex digits.
+    if ! [[ "${RESOLVELAB_HOSTILE_KEY:-}" =~ ^[0-9a-f]{64}$ ]]; then
+        echo "RESOLVELAB_HOSTILE_KEY: the test authority's key, 64 hex digits" >&2
+        exit 2
+    fi
+    cargo build "${paths[@]}" "${std[@]}" --locked --offline --release --target $triple --features validate,hostile-lab
+    mkdir -p "$here/built/hostile"
+    cp "$CARGO_TARGET_DIR/$triple/release/resolvelab.exe" "$here/built/hostile/"
+    ls -l "$here/built/hostile/resolvelab.exe"
     ;;
 count)
     # For measuring only: the validator's build with every allocation

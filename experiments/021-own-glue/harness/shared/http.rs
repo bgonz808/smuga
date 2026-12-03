@@ -165,7 +165,7 @@ pub(crate) enum Trust {
 /// each SubjectPublicKeyInfo) and whether Windows says its root is one
 /// of the public programme's.
 pub(crate) fn judge(keys: &[[u8; 32]], public_root: bool, pinned: &[[u8; 32]]) -> Trust {
-    if !public_root {
+    if !public_root && !hostile_lab(keys) {
         // Even with a pinned key in it: a chain that ends in a root of
         // this computer's own is not the one Nord's server presents.
         Trust::Local
@@ -173,6 +173,26 @@ pub(crate) fn judge(keys: &[[u8; 32]], public_root: bool, pinned: &[[u8; 32]]) -
         Trust::Pinned
     } else {
         Trust::Public
+    }
+}
+
+/// Experiment 023's test of a hostile resolver, and nothing else (the
+/// owner, 2026-12-03: "lab-only switch"). A chain to a root of this
+/// computer's own is refused as interception; that test needs a server
+/// of ours, under a test authority installed in a virtual machine, to
+/// be let through. True only when both hold: the Cargo feature
+/// `hostile-lab` is on, which only experiment 023's manifest declares
+/// (its `./build.sh hostile`), and the test authority's key (SHA-256 of
+/// its SubjectPublicKeyInfo) was given when it was built, as
+/// `RESOLVELAB_HOSTILE_KEY`; and then only for a chain holding that
+/// key. In every other build it is `false`, whatever the environment:
+/// no manifest of the product declares the feature (`check.sh deps`
+/// says so), and a test below holds it off.
+#[allow(unexpected_cfgs)]
+fn hostile_lab(keys: &[[u8; 32]]) -> bool {
+    match option_env!("RESOLVELAB_HOSTILE_KEY") {
+        Some(key) if cfg!(feature = "hostile-lab") && key.len() == 64 => keys.contains(&hex32(key)),
+        _ => false,
     }
 }
 
@@ -1124,6 +1144,24 @@ mod tests {
         assert_eq!(judge(&[], true, &NORD_API_AUTHORITIES), Trust::Public);
         assert_eq!(NORD_API_AUTHORITIES[0][0], 0x6b);
         assert_eq!(NORD_API_AUTHORITIES[1][31], 0xd4);
+    }
+
+    /// **The hostile-resolver test's switch is off** in every build but
+    /// the one made for it (experiment 023, `./build.sh hostile`): a
+    /// chain to a root of this computer's own is refused, whatever keys
+    /// it holds, the key that build is given among them.
+    #[test]
+    #[allow(unexpected_cfgs)]
+    fn the_hostile_lab_switch_is_off_unless_built_for_it() {
+        if cfg!(feature = "hostile-lab") {
+            return;
+        }
+        let any_key = [7u8; 32];
+        let given = option_env!("RESOLVELAB_HOSTILE_KEY").filter(|k| k.len() == 64).map(hex32);
+        for keys in [vec![any_key], given.into_iter().collect()] {
+            assert!(!hostile_lab(&keys));
+            assert_eq!(judge(&keys, false, &[]), Trust::Local);
+        }
     }
 
     /// Against the real services, so not part of the ordinary run:
