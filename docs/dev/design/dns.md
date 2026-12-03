@@ -63,6 +63,7 @@ over QUIC, so the encrypted option means DoH.
 | Plain DNS | 53, UDP and TCP | No | Can be read and altered by anyone on the path |
 | DNS over TLS (DoT) | 853, TCP | Yes | Its own port, so easy for a network to block |
 | DNS over HTTPS (DoH) | 443, TCP | Yes | Looks like web traffic |
+| DoH over HTTP/3 | 443, UDP (QUIC) | Yes | Web traffic as browsers send it; a network can block UDP 443 without breaking the web, since browsers fall back to TCP |
 | DNS over QUIC (DoQ) | 853, UDP | Yes | Newer; fewer resolvers and clients support it |
 
 Inside the tunnel the path is already encrypted as far as the provider, so
@@ -74,6 +75,35 @@ DNS settings; only DoH can be set per adapter through the call we use;
 DoQ is not offered at all. A user who wants DoQ can run their own local
 forwarder and point DNS at it: DNS on loopback is permitted, and the
 forwarder's traffic goes through the tunnel.
+
+**Our own resolver's order** (experiment 023; the owner asked
+2026-12-02 whether to use UDP where it is not blocked, and about DoQ):
+
+1. DoH over HTTP/3, then 2. DoH over HTTP/2 when UDP 443 is blocked.
+   Both are Windows' own HTTP client (WinHTTP) and TLS: nothing added
+   to the program. HTTP/3 worked through WinHTTP to all five resolvers
+   tried, with a flag and nothing else (experiment 021, 2026-11-30). Its
+   gains are QUIC's: one lost packet does not hold up the other
+   questions on the connection (the reason RFC 9250 gives for DoQ), and
+   one trip fewer to open a connection. Not yet measured in the
+   resolver itself, which offers HTTP/2 only.
+3. Never plain DNS to a public resolver, not even where it is not
+   blocked: every network on the way can read and change it, inside the
+   tunnel too once past the provider's server. DNSSEC catches changes to
+   signed names only, and hides nothing. On speed it buys little: on a
+   connection kept open a DoH question costs one trip, as plain DNS does
+   (Cloudflare 4-11 ms against 4-6, Quad9 2-3 against 3; experiment 021,
+   2026-11-30). The difference is the first question after Windows has
+   closed an idle connection (one to two minutes): 10 to 30 ms more to a
+   near resolver.
+4. Not DoT or DoQ: no quicker than DoH on the same transport once
+   connected; port 853 is easy to block; and WinHTTP speaks neither, so
+   each would bring its own TLS or QUIC code.
+
+Port 443 cannot be blocked without breaking the web, but the well-known
+resolvers' addresses can be, and some networks do. Inside the tunnel the
+local network sees only WireGuard; outside it, a list that includes
+less known resolvers helps.
 
 Encrypted DNS started by other programs (a browser's own DoH, for
 example) is ordinary traffic to our rules: inside the tunnel when it is

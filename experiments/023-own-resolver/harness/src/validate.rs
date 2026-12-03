@@ -76,7 +76,9 @@ fn validator(core: &Arc<Core>) -> DnssecDnsHandle<Ours> {
     hickory_net::proto::dnssec::Algorithm::trust_sha1(std::env::var_os("RESOLVELAB_TRUST_SHA1").is_some());
     // RESOLVELAB_CHECKED sets another size, to measure with.
     let kept = std::env::var("RESOLVELAB_CHECKED").ok().and_then(|n| n.parse().ok()).unwrap_or(CHECKED_KEPT);
-    let new = || DnssecDnsHandle::new(Ours(Arc::downgrade(core))).validation_cache_size(kept);
+    // Trusting the root's keys held (roots.rs): those built in, or what
+    // was learnt and written down since.
+    let new = || DnssecDnsHandle::with_trust_anchor(Ours(Arc::downgrade(core)), Arc::new(with_roots(core, |roots| roots.keys.trusted()))).validation_cache_size(kept);
     if std::env::var_os("RESOLVELAB_FRESH_VALIDATOR").is_some() {
         return new();
     }
@@ -119,6 +121,11 @@ impl DnsHandle for Ours {
                 return DnsResponse::from_buffer(answer).map_err(|e| NetError::from(e.to_string()));
             }
             let outcome = core.resolve(&asked, &q);
+            // The root's key set, on its way to the validator: looked at
+            // for keys new and revoked (roots.rs, RFC 5011).
+            if q.name.is_empty() && q.kind == 48 && q.class == 1 {
+                looked_at_the_roots_keys(&core, &outcome.reply);
+            }
             if std::env::var_os("RESOLVELAB_TRACE").is_some() {
                 eprintln!("  validator asks {} type {} (edns {:?}, plain {}): {:?} {:?}, {} bytes, reads as {:?}", q.name, q.kind, q.edns, q.plain, outcome.how, outcome.kind, outcome.reply.len(), DnsResponse::from_buffer(outcome.reply.clone()).map(|r| (r.answers.len(), r.authorities.len())).map_err(|e| e.to_string()));
             }
@@ -126,6 +133,123 @@ impl DnsHandle for Ours {
         })();
         stream::once(future::ready(result))
     }
+}
+
+/// The root's keys as held, and where they are written down.
+pub(crate) struct Roots {
+    pub(crate) keys: crate::roots::RootKeys,
+    /// RESOLVELAB_ROOT_KEYS: the file. Without it, what is learnt lasts
+    /// as long as the program. (The product's is in its own folder, which
+    /// only the system may write.)
+    pub(crate) file: Option<std::path::PathBuf>,
+    /// When the root's key set is to be asked for next, if nothing has
+    /// looked at it before then (`look_at_the_roots_keys_if_due`).
+    pub(crate) next_look: u64,
+    /// How many times the root's key set was asked for because it was
+    /// due (and not because the validator wanted it).
+    pub(crate) asked_when_due: u64,
+}
+
+impl Roots {
+    fn load() -> Self {
+        let file = std::env::var_os("RESOLVELAB_ROOT_KEYS").map(std::path::PathBuf::from);
+        let read = file.as_ref().and_then(|f| std::fs::read_to_string(f).ok()).map(|text| crate::roots::RootKeys::read(&text));
+        let keys = match read {
+            Some(Some(keys)) => keys,
+            Some(None) => {
+                // Written over at the next change: what it said (a key
+                // revoked, a key waiting) is lost, and said so.
+                eprintln!("the file of the root's keys cannot be read; starting from the keys built in");
+                crate::roots::RootKeys::built_in()
+            }
+            None => crate::roots::RootKeys::built_in(),
+        };
+        Self { keys, file, next_look: 0, asked_when_due: 0 }
+    }
+
+    /// Written to a file beside it, then put in its place: never half
+    /// written.
+    fn write(&self) {
+        let Some(file) = &self.file else { return };
+        let beside = file.with_extension("new");
+        if std::fs::write(&beside, self.keys.written()).and_then(|()| std::fs::rename(&beside, file)).is_err() {
+            eprintln!("the root's keys could not be written down");
+        }
+    }
+}
+
+/// The root's keys as held by this resolver, loaded when first wanted.
+pub(crate) fn with_roots<T>(core: &Core, f: impl FnOnce(&mut Roots) -> T) -> T {
+    let mut slot = core.roots.lock().unwrap();
+    if slot.as_ref().and_then(|held| held.downcast_ref::<Roots>()).is_none() {
+        *slot = Some(Box::new(Roots::load()));
+    }
+    f(slot.as_mut().and_then(|held| held.downcast_mut::<Roots>()).expect("put there just now"))
+}
+
+/// The time by the computer's clock, in seconds since 1970; in a test,
+/// the time it was stopped at.
+fn wall_clock() -> u64 {
+    #[cfg(test)]
+    {
+        let stopped = tests::STOPPED_AT.get();
+        if stopped != 0 {
+            return stopped;
+        }
+    }
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+/// An answer for the root's key set, looked at (roots.rs, `observe`).
+/// What changed is written down; when which keys are trusted changed (a
+/// key trusted anew, or one revoked), both memories are emptied, so that
+/// nothing checked with the keys as they were is used again, and the
+/// next check makes a validator with the keys as they are.
+fn looked_at_the_roots_keys(core: &Core, reply: &[u8]) -> crate::roots::Seen {
+    let Ok(answer) = Message::from_vec(reply) else { return crate::roots::Seen::default() };
+    let now = wall_clock();
+    let seen = with_roots(core, |roots| {
+        let seen = roots.keys.observe(&answer, now);
+        if seen.changed {
+            roots.write();
+        }
+        if seen.checked {
+            roots.next_look = now + seen.look_again_in;
+        }
+        seen
+    });
+    if seen.trusted_changed {
+        core.forget_everything();
+    }
+    seen
+}
+
+/// RFC 5011, 2.3: the root's key set asked for "no less often than" its
+/// query interval while the program is in use, whether or not the
+/// validator has wanted it; when that fails, again after an hour ("no
+/// more often than once an hour"). Usually answered from memory, where
+/// asking ahead (`chain_at_once`) has put it.
+fn look_at_the_roots_keys_if_due(core: &Arc<Core>) {
+    let now = wall_clock();
+    let due = with_roots(core, |roots| {
+        let due = now >= roots.next_look;
+        if due {
+            // Nobody else asks meanwhile; put later if it holds.
+            roots.next_look = now + crate::roots::HOUR;
+            roots.asked_when_due += 1;
+        }
+        due
+    });
+    if !due {
+        return;
+    }
+    let mut asked = wire::make_question("", 48, true);
+    asked[3] |= 0x10;
+    let Some(mut q) = wire::question(&asked) else { return };
+    q.roomy = true;
+    q.ours = true;
+    let outcome = core.resolve(&asked, &q);
+    looked_at_the_roots_keys(core, &outcome.reply);
 }
 
 /// The most zones above a name whose keys are asked for ahead of
@@ -461,6 +585,7 @@ pub(crate) fn check_for(core: &Arc<Core>, name: &str, kind: u16) -> (Checked, St
     if wire::kept_here(&name.to_ascii().trim_end_matches('.').to_ascii_lowercase(), wire::A) {
         return (Checked::Unsigned, "answered here: not a name of the public DNS".into(), None);
     }
+    look_at_the_roots_keys_if_due(core);
     let validator = validator(core);
     let mut options = DnsRequestOptions::default();
     options.use_edns = true;
@@ -982,6 +1107,125 @@ mod tests {
         let proofs = proofs_of_cnames(&r, answers.clone());
         assert!(proofs.len() == 2 && proofs.iter().all(|(_, proof)| *proof == Proof::Bogus), "a second CNAME beside the one the DNAME makes: {proofs:?}");
         assert_eq!(checked_from(&r, answers).0, Checked::Wrong, "a second CNAME beside the one the DNAME makes");
+    }
+
+    /// **The validator trusts the root's keys held, and no others; and
+    /// the root's key set is looked at on its way to it** (roots.rs).
+    /// The recorded chain of `ietf-a`: with the keys built in, signed,
+    /// and both keys seen at the time of the recording. Holding only the
+    /// older key (20326, which the root's set still lists but no longer
+    /// signs with), nothing signed holds: a copy never told of the newer
+    /// key, the case IANA's file is for.
+    #[test]
+    fn the_validator_trusts_the_root_keys_held_and_looks_at_the_roots_set() {
+        let r = recorded(RECORDED.iter().find(|(which, _)| *which == "ietf-a").unwrap().1);
+        let checked_holding = |keep: &dyn Fn(&crate::roots::Held) -> bool, next_look: u64| {
+            let (answers, unanswered) = (Arc::new(r.answers.clone()), Arc::new(std::sync::atomic::AtomicUsize::new(0)));
+            let core = Core::of(vec![("one", replaying(&answers, &unanswered)), ("two", replaying(&answers, &unanswered))]);
+            with_roots(&core, |roots| {
+                roots.keys.held.retain(|h| keep(h));
+                roots.next_look = next_look;
+            });
+            STOPPED_AT.set(r.time);
+            let (verdict, _) = check(&core, &r.name, r.kind);
+            STOPPED_AT.set(0);
+            (verdict, core)
+        };
+        // Due at once: asked for because it was due, and seen.
+        let (verdict, core) = checked_holding(&|_| true, 0);
+        assert_eq!(verdict, Checked::Signed);
+        with_roots(&core, |roots| {
+            assert_eq!(roots.asked_when_due, 1);
+            assert_eq!(roots.keys.held.len(), 2);
+            assert!(roots.keys.held.iter().all(|h| h.last_seen == r.time), "{:?}", roots.keys.held.iter().map(|h| h.last_seen).collect::<Vec<_>>());
+        });
+        // Not due: seen all the same, on its way to the validator.
+        let (_, core) = checked_holding(&|_| true, u64::MAX);
+        with_roots(&core, |roots| {
+            assert_eq!(roots.asked_when_due, 0);
+            assert!(roots.keys.held.iter().all(|h| h.last_seen == r.time), "seen on its way to the validator: {:?}", roots.keys.held.iter().map(|h| h.last_seen).collect::<Vec<_>>());
+        });
+        let (verdict, _) = checked_holding(&|h| h.tag() == Some(20326), 0);
+        assert!(matches!(verdict, Checked::Wrong | Checked::Unsettled), "{verdict:?}");
+    }
+
+    /// **The root's key set is asked for when due, and no sooner** (RFC
+    /// 5011, 2.3), whether or not the validator wants it: at once the
+    /// first time, then not again before its query interval (a day, for
+    /// the root's set: half its TTL of two days), then again; and when
+    /// no answer holds, again an hour on.
+    #[test]
+    fn the_roots_key_set_is_asked_for_when_due_and_no_sooner() {
+        let r = recorded(RECORDED.iter().find(|(which, _)| *which == "ietf-a").unwrap().1);
+        let counted = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = || counted.load(std::sync::atomic::Ordering::SeqCst);
+        let counting = |answers: Answers| -> crate::ask::Asker {
+            let inner = replaying(&Arc::new(answers), &Arc::new(std::sync::atomic::AtomicUsize::new(0)));
+            let counted = counted.clone();
+            Box::new(move |sent: &[u8]| {
+                if wire::question(sent).is_some_and(|q| q.name.is_empty() && q.kind == 48) {
+                    counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                }
+                inner(sent)
+            })
+        };
+        let core = Core::of(vec![("one", counting(r.answers.clone()))]);
+        STOPPED_AT.set(r.time);
+        look_at_the_roots_keys_if_due(&core);
+        assert_eq!(count(), 1);
+        assert_eq!(with_roots(&core, |roots| roots.next_look), r.time + 86_400);
+        look_at_the_roots_keys_if_due(&core);
+        assert_eq!(count(), 1, "not yet due");
+        core.forward(Duration::from_secs(86_400));
+        STOPPED_AT.set(r.time + 86_400);
+        look_at_the_roots_keys_if_due(&core);
+        assert_eq!(count(), 2, "a day on");
+        // No answer for it: again in an hour.
+        let mut without = r.answers.clone();
+        without.retain(|(name, kind, _, _), _| !(name.is_empty() && *kind == 48));
+        let core = Core::of(vec![("one", counting(without))]);
+        STOPPED_AT.set(r.time);
+        look_at_the_roots_keys_if_due(&core);
+        STOPPED_AT.set(0);
+        assert_eq!(with_roots(&core, |roots| roots.next_look), r.time + 3_600);
+    }
+
+    /// **What changes is written down; a change in which keys are trusted
+    /// empties both memories.** A made-up root (roots.rs's tests): a new
+    /// key seen, written down as waiting, the validator kept; seen again
+    /// thirty days on, written down as trusted, and the validator and the
+    /// memory of answers let go.
+    #[test]
+    fn a_change_in_the_root_keys_is_written_down_and_trusting_anew_empties_the_memories() {
+        use crate::roots::tests::{key_set, Key};
+        use crate::roots::{RootKeys, State};
+        const T0: u64 = 1_800_000_000;
+        let (a, b) = (Key::new(), Key::new());
+        let (answers, unanswered) = (Arc::new(Answers::new()), Arc::new(std::sync::atomic::AtomicUsize::new(0)));
+        let core = Core::of(vec![("one", replaying(&answers, &unanswered))]);
+        let file = std::env::temp_dir().join(format!("resolvelab-root-keys-{}-{:?}.txt", std::process::id(), std::thread::current().id()));
+        with_roots(&core, |roots| {
+            roots.keys = RootKeys { held: vec![a.held(State::Trusted)] };
+            roots.file = Some(file.clone());
+        });
+        let set = |at: u64| key_set(&[(&a, false), (&b, false)], &[(&a, false)], at, 3600).to_vec().unwrap();
+        let _ = validator(&core);
+        assert!(core.kept.lock().unwrap().is_some());
+
+        STOPPED_AT.set(T0);
+        looked_at_the_roots_keys(&core, &set(T0));
+        let written = RootKeys::read(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        assert!(matches!(written.held[1].state, State::Waiting { .. }));
+        assert_eq!(Some(written), with_roots(&core, |roots| Some(roots.keys.clone())));
+        assert!(core.kept.lock().unwrap().is_some(), "nothing trusted changed: the validator is kept");
+
+        STOPPED_AT.set(T0 + 30 * 86_400);
+        looked_at_the_roots_keys(&core, &set(T0 + 30 * 86_400));
+        STOPPED_AT.set(0);
+        let written = RootKeys::read(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        assert_eq!(written.held[1].state, State::Trusted);
+        assert!(core.kept.lock().unwrap().is_none(), "a key trusted anew: the validator is let go");
+        let _ = std::fs::remove_file(&file);
     }
 
     /// **A second opinion.** Two resolvers, which agree that the name

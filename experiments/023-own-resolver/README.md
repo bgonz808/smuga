@@ -2365,3 +2365,88 @@ bit (411,545 before the four new recordings), 507,809 called wrong,
 2,788 not settled, **0 let through**; 1,619 left alone as only the case
 of a letter in a name; 13 minutes. Tests: 95 with the validator, 76
 without.
+
+## 2026-12-02, night: the root's keys learnt as they change (RFC 5011)
+
+The owner, asked how a new root key should be taken on while a working
+one is held: "Let's go your recommended", RFC 5011 as written. Asked
+what to do when nothing held can check the root's keys any more: IANA's
+file, believed only if both its HTTPS certificate and ICANN's signature
+on it hold, with the root's set self-signed by a key in it, and the user
+told (RFC 9718; not yet built).
+
+### A correction to 2026-12-01
+
+The plan of 2026-12-01 left RFC 5011 out because "its waiting time is
+counted in days of watching, which suits a resolver that is always on
+and not a laptop". Its text says otherwise: the thirty days are counted
+by the clock between two sightings of the new key in a checked set
+(2.2, 2.4.1), with nothing required in between but that no checked set
+leave the key out. A laptop off for weeks loses nothing, as long as it
+runs once in the first thirty days of a new key and once after; new
+root keys have been in the root's set more than a year before signing.
+
+### What was built (`roots.rs`; `validate.rs`, `Roots`)
+
+- The validator trusts the keys held: those built into hickory (20326,
+  38696), or what was written down (`RESOLVELAB_ROOT_KEYS`, a file).
+- The root's key set is looked at as it passes to the validator
+  (`Ours::send`), and asked for when due if nothing has looked at it
+  (2.3: the larger of an hour and the least of fifteen days, half its
+  TTL and half its signature's time left: a day for the root's; after
+  a failure, an hour).
+- A set counts only if a key held as trusted signs it, in date.
+- A new key for signing keys in a checked set waits thirty days (or
+  the set's TTL, if longer) and is trusted the first time a checked set
+  lists it after that. A checked set without it ends its wait; so does
+  the revoking of every key that vouched for it.
+- A key held that the set lists with its REVOKE flag, signing the set
+  itself, is dropped at once and for good (2.1). Its own signature is
+  enough, from any set: it takes the key's private half.
+- A trusted key the set no longer lists stays trusted until revoked.
+- What changes is written down (written beside, then put in place);
+  when which keys are trusted changes, both memories are emptied, so
+  nothing checked with the old keys is used again.
+
+A damaged file: said so, and the keys built in are used (it is written
+over at the next change, and what it held, a revocation say, is lost).
+The product's file is to be one only the system may write; not yet.
+The thirty days are the computer's clock, which can be set wrong: the
+product's open question of a clock to trust.
+
+### Tests, and each taken out
+
+Seven in `roots.rs`, on a made-up root whose keys are Ed25519 keys made
+for the test and whose clock is run forward: trusted when seen again
+thirty days on (not at 29; a set's TTL longer than thirty days sets the
+wait); a wait ended by a set without the key, and started anew; revoked
+at once and for good, by its own signature only, ending a wait it alone
+vouched for; nothing believed from a set no trusted key signs, or signed
+out of date; a trusted key no longer listed kept; written and read back;
+and the root's real set (recorded with `ietf-a`) checked by the keys
+built in with nothing changed, the query interval a day. Held with only
+20326, which the real set lists but no longer signs with, it is not
+checked: a copy never told of the newer key, the case IANA's file is
+for.
+
+Three in `validate.rs`, through the validator: it trusts the keys held
+and no others (`ietf-a` signed with the keys built in, wrong with 20326
+alone), and the root's set is seen on its way; asked for when due and
+no sooner, and an hour after a failure; a change written down, and a key
+trusted anew emptying both memories.
+
+Seventeen entries in `each_fix_out.sh`. The whole run (89 entries)
+caught 87: the two not caught were the two ways the root's set is seen
+(on its way to the validator, and asked for when due), each covering
+for the other in the test, where a new validator always wants the
+root's set. Now the test runs twice, once with the asking not due (only
+the way to the validator can see the set), and a count of askings made
+because they were due is checked; both caught. Live: names checked as
+before, nothing written while nothing changes.
+
+`RFCS.md`: 5011 from "not kept" to "partly" (32 partly, 1 not kept:
+9718). Following the chains of 5011 and of the RFCs cited today (the
+owner: "need we have another ingest and spider out from the 5011 and
+related") added 5652 (CMS, the form of the signature on IANA's file)
+and 9001 (TLS inside QUIC, for DoH over HTTP/3); the index read again
+had no new RFC about the DNS.

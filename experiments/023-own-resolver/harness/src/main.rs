@@ -38,6 +38,8 @@ mod cache;
 mod hist;
 mod power;
 mod probe;
+#[cfg(feature = "validate")]
+mod roots;
 mod serve;
 mod show;
 mod signals;

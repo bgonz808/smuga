@@ -321,6 +321,11 @@ pub(crate) struct Core {
     /// both memories are emptied (`forget_everything`).
     #[cfg_attr(not(feature = "validate"), allow(dead_code))]
     pub(crate) validators_made: std::sync::atomic::AtomicU64,
+    /// The root's keys as held, for the checker of signatures
+    /// (validate.rs, `Roots`; roots.rs): which it trusts, and what it is
+    /// waiting to trust. Not emptied with the memories.
+    #[cfg_attr(not(feature = "validate"), allow(dead_code))]
+    pub(crate) roots: Mutex<Option<Box<dyn std::any::Any + Send + Sync>>>,
     /// The questions being asked of the resolvers at this moment. A
     /// second question for the same thing waits for the first one's
     /// answer and does not ask again. (Measured without this,
@@ -383,7 +388,7 @@ impl Core {
     /// The same, with so many threads for asking and for asking ahead.
     pub(crate) fn of_sized(asked: Vec<(&'static str, Asker)>, asking: usize, fetching: usize) -> Arc<Self> {
         let counts = Counts { each: asked.iter().map(|_| Default::default()).collect(), ..Default::default() };
-        Arc::new(Self { private_allowed: Mutex::new(Some(Vec::new())), askers: Threads::elastic(asking, idle_time(), asked.len(), KEPT_QUIET), fetchers: Threads::elastic(fetching, idle_time(), 1, KEPT_QUIET), asked, cache: Mutex::new(Cache::default()), counts: Mutex::new(counts), ahead: Mutex::new(Duration::ZERO), kept: Default::default(), validators_made: Default::default(), flights: Default::default(), chain_at_once: Default::default() })
+        Arc::new(Self { private_allowed: Mutex::new(Some(Vec::new())), askers: Threads::elastic(asking, idle_time(), asked.len(), KEPT_QUIET), fetchers: Threads::elastic(fetching, idle_time(), 1, KEPT_QUIET), asked, cache: Mutex::new(Cache::default()), counts: Mutex::new(counts), ahead: Mutex::new(Duration::ZERO), kept: Default::default(), validators_made: Default::default(), roots: Default::default(), flights: Default::default(), chain_at_once: Default::default() })
     }
 
     pub(crate) fn words(&self) -> Vec<&'static str> {
