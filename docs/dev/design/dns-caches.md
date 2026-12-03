@@ -23,7 +23,7 @@ trade one against another.
 |---|---|---|
 | Holds | Whole answers from the resolvers, as they came, per question; a verdict on each that was checked; failures, for a while | Each set of records it has checked, taken apart, with its verdict: zones' keys and their parents' word for them, and the records of answers checked |
 | Keyed by | The question (name, kind, class, how it was asked) | The question and the exact records and signatures (not their TTLs) |
-| Bounds | 4,096 answers and 2 MB of them; one answer 4,096 bytes, longer ones in 128 kB of their own | 256 sets (hickory's default was 1,048,576) |
+| Bounds | 3,584 answers, and 3 MB for everything held (answers, names, table); one answer 4,096 bytes, longer ones in 128 kB of their own | 256 sets (hickory's default was 1,048,576) |
 | Kept for | Its TTL, at most a quarter of an hour until its signatures are found to hold, then at most an hour (zones' keys and their parents' word: their TTL, at most an hour); five minutes for "no such name"; a verdict no longer than its signatures; past its time up to a day, for serving stale; a failure 5 s, doubling to 300 s | A good verdict: its TTL, cut to its signatures' end (the root's keys: up to two days). A bad one: at most 60 s (`BOGUS_CACHE_TTL`) |
 | Put out | When full, what would be out of date soonest, the tops of chains last | The least lately used |
 | Emptied | When the program says the world changed (the tunnel up or down), and when Windows says the computer is about to suspend (see "Sleep") | With ours: the validator is replaced by a new one (until 2026-12-02, never) |
@@ -149,9 +149,16 @@ Levers, from cheap to dear:
   given at once while it is asked for again (up to an hour past), goes
   out once more with 30 seconds and the word that it is stale (RFC 8767,
   RFC 8914 code 3); the next asker gets the new one.
-- **The 2 MB counts answers only.** Names, the table and the
-  validator's sets are not in it. Open. The table alone, full, is about
-  as large again as the answers ("The table").
+- **The 2 MB counted answers only.** Names and the table were not in
+  it; full, the table alone was about as large again as the answers.
+  Mended 2026-12-02: one limit, 3 MB, over everything the memory of
+  answers holds (answers, names, the table, the counts, the list of what
+  was put out), and room for 3,584 answers, so that a full table is
+  4,096 slots. On the way: the table doubles under churn (the marks of
+  what was put out use up its room), so the bound on slots held only for
+  a memory that never put anything out; now it is shrunk back when it
+  passes the limit. The validator's sets (256, about 0.4 MB) are bounded
+  apart.
 
 ## Sleep
 

@@ -45,11 +45,13 @@ pub(crate) const LONGEST: u32 = 3600;
 /// A name that is not there may be there soon (a typo corrected, a new
 /// site): five minutes, the least of the common resolvers' limits.
 pub(crate) const LONGEST_NO: u32 = 300;
-/// 4,096: an answer without its padding is 60 to 300 bytes, so this is
-/// about a megabyte at the very most. A computer in use asks for a few
-/// hundred different names in an hour and a validator for a few
-/// hundred zone keys; `crowded_out` says if it is ever too few.
-pub(crate) const MOST: usize = 4096;
+/// 3,584: a computer in use asks for a few hundred different names in
+/// an hour and a validator for a few hundred zone keys; `crowded_out`
+/// says if it is ever too few. 3,584 and not 4,096 (until 2026-12-02):
+/// the table fills 7 slots in 8 and comes in powers of two (`slots_for`),
+/// so 4,096 answers took 8,192 slots, half of them empty (1.25 MB at 152
+/// bytes a slot), and 3,584 take 4,096 (0.62 MB).
+pub(crate) const MOST: usize = 3584;
 
 /// The longest answer that is kept like any other. Of 1,129 answers
 /// measured on 2026-12-02 (README), 99.8 per cent were within this,
@@ -73,11 +75,15 @@ pub(crate) const LONGEST_KEPT: usize = 4096;
 /// new one.
 pub(crate) const LONG_BYTES: usize = 128 * 1024;
 
-/// The most bytes of answers kept, whatever their number: 2 MB, which
-/// is 4,096 answers of the 500 bytes that answers with their
-/// signatures come to on average. With `MOST` and `LONGEST_KEPT`, what
-/// the memory of answers can ever hold is known beforehand.
-pub(crate) const MOST_BYTES: usize = 2 * 1024 * 1024;
+/// The most bytes this memory holds, everything counted (`held`): the
+/// answers, the names they are kept under, the table's slots (at the
+/// size it would grow to for one more), the counts of who holds each
+/// answer, and the list of answers put out while still good. 3 MB.
+/// Until 2026-12-02 the limit was 2 MB of answers alone, beside which
+/// the table could take 1.25 MB more and the names theirs: the whole
+/// was nowhere stated. With `MOST` and `LONGEST_KEPT`, what the memory
+/// of answers can ever hold is now one number known beforehand.
+pub(crate) const MOST_BYTES: usize = 3 * 1024 * 1024;
 /// How long past its time an answer may still be given when nobody
 /// can be asked: a day (RFC 8767, 5: "one to three days").
 pub(crate) const PAST_LONGEST: u64 = 86_400;
@@ -238,6 +244,8 @@ pub(crate) struct Sizing {
     /// The most answers held at once, and the most bytes of them.
     pub(crate) most_held: usize,
     pub(crate) most_bytes_held: usize,
+    /// The most bytes held at once, everything counted (`held`).
+    pub(crate) most_held_in_all: usize,
 }
 
 /// A question, as far as answers to it are the same: the name in lower
@@ -360,8 +368,8 @@ pub(crate) enum Had {
 
 pub(crate) struct Cache {
     kept: HashMap<Key, Kept>,
-    /// Room: answers, and bytes of them (`MOST`, `MOST_BYTES`, unless
-    /// made otherwise: `with_room`).
+    /// Room: answers, and bytes of everything held (`MOST`,
+    /// `MOST_BYTES`, unless made otherwise: `with_room`).
     most: usize,
     most_bytes: usize,
     /// The counters for sizing (`Sizing`), and what the ghost hits are
@@ -402,6 +410,18 @@ fn slots_for(capacity: usize) -> usize {
         0 => 0,
         c if c < 8 => c + 1,
         c => c / 7 * 8,
+    }
+}
+
+/// How many slots a table needs to hold `n` (hashbrown 0.17.1,
+/// `capacity_to_buckets`: 4 below 4, 8 below 8, else the power of two
+/// at or above eight sevenths of it).
+fn slots_to_hold(n: usize) -> usize {
+    match n {
+        0 => 0,
+        n if n < 4 => 4,
+        n if n < 8 => 8,
+        n => (n * 8 / 7).next_power_of_two(),
     }
 }
 
@@ -481,6 +501,22 @@ impl Cache {
         let counts = self.kept.len() * 2 * std::mem::size_of::<usize>();
         let ghosts = slots_for(self.ghosts.capacity()) * 9 + self.ghost_order.capacity() * 8;
         table + names + counts + ghosts
+    }
+
+    /// Everything this memory holds, in bytes: its answers, and what
+    /// keeping them costs (`keeping`). What `MOST_BYTES` limits.
+    pub(crate) fn held(&self) -> usize {
+        self.kept.values().map(|k| k.reply.len()).sum::<usize>() + self.keeping()
+    }
+
+    /// What it would hold with one more answer of `answer` bytes, kept
+    /// under a name of `name` bytes, the table grown as it would grow
+    /// to take it.
+    fn held_with(&self, answer: usize, name: usize) -> usize {
+        let slot = std::mem::size_of::<(Key, Kept)>() + 1;
+        let now = slots_for(self.kept.capacity());
+        let grown = slots_to_hold(self.kept.len() + 1).max(now);
+        self.held() - now * slot + grown * slot + answer + name + 2 * std::mem::size_of::<usize>()
     }
 
     /// The slots of the table, laid out: how many there are, how many
@@ -691,11 +727,13 @@ impl Cache {
             }
             self.long_kept += 1;
         }
-        // Full by number, or by bytes (counted afresh each time, which
-        // is a walk over all of it: only when an answer is put, which
-        // follows a trip to a resolver, and it cannot come to disagree
-        // with what is there as a running total could).
-        let full = |c: &Self| c.kept.len() >= c.most || c.kept.values().map(|k| k.reply.len()).sum::<usize>() + reply.len() > c.most_bytes;
+        // Full by number, or by the bytes of everything held with this
+        // one in it (counted afresh each time, which is a walk over all
+        // of it: only when an answer is put, which follows a trip to a
+        // resolver, and it cannot come to disagree with what is there as
+        // a running total could).
+        let name = key.name.capacity();
+        let full = |c: &Self| c.kept.len() >= c.most || c.held_with(reply.len(), name) > c.most_bytes;
         let making_room = Instant::now();
         if !self.kept.contains_key(&key) && full(self) {
             // Room: what is out of date goes; if nothing is, whatever
@@ -733,9 +771,22 @@ impl Cache {
                 vouched: None,
             },
         );
+        // The table grows when the room left in it is used up, and slots
+        // emptied by putting out leave marks that use it up too: more than
+        // half full, it then doubles rather than clearing them (hashbrown
+        // 0.17.1, `reserve_rehash`), though it holds no more than before.
+        // Found 2026-12-02 by the test of the whole limit: 219 answers in
+        // 512 slots, where 256 do. Over the limit, it is made the size
+        // what it holds needs, the marks gone: once, when it happens.
+        let mut in_all = self.held();
+        if in_all > self.most_bytes {
+            self.kept.shrink_to(0);
+            in_all = self.held();
+        }
         self.sizing.most_held = self.sizing.most_held.max(self.kept.len());
         let bytes = self.kept.values().map(|k| k.reply.len()).sum::<usize>();
         self.sizing.most_bytes_held = self.sizing.most_bytes_held.max(bytes);
+        self.sizing.most_held_in_all = self.sizing.most_held_in_all.max(in_all);
         Some(self.puts)
     }
 
@@ -998,7 +1049,9 @@ mod tests {
                 c.put(key(&format!("n{}", c.len())), b"x", Kind::Found, Some(100), t);
             }
             assert_eq!(c.slots().0, slots, "{i} held");
+            assert_eq!(slots_to_hold(i), slots, "{i} held");
         }
+        assert_eq!(slots_for(MOST), 4096, "a full table: 4,096 slots, not 8,192");
     }
 
     fn key(name: &str) -> Key {
@@ -1143,16 +1196,16 @@ mod tests {
         let (mut c, t) = (Cache::default(), Instant::now());
         c.put_as(key("longest"), &vec![7u8; LONGEST_KEPT], Kind::Found, Some(60), t, false);
 
-        // Long answers until the bytes would be more than there is
+        // Long answers until everything held would be more than there is
         // room for: far fewer than `MOST` of them, and each one more
         // puts out the one that would have gone soonest.
         let fit = MOST_BYTES / LONGEST_KEPT;
         assert!(fit < MOST / 2);
         for i in 0..fit + 5 {
             c.put_as(key(&format!("long{i}")), &vec![1u8; LONGEST_KEPT], Kind::Found, Some(100 + i as u32), t, false);
-            assert!(c.weight().1 <= MOST_BYTES, "after {i}: {} bytes", c.weight().1);
+            assert!(c.held() <= MOST_BYTES, "after {i}: {} bytes", c.held());
         }
-        assert_eq!((c.len(), c.crowded_out), (fit, 6));
+        assert!(c.len() < fit && c.crowded_out as usize == fit + 6 - c.len(), "{} held, {} put out", c.len(), c.crowded_out);
         assert!(c.get(&key("longest"), t).is_none() && c.get(&key("long0"), t).is_none());
         assert!(c.get(&key(&format!("long{}", fit + 4)), t).is_some());
 
@@ -1163,8 +1216,28 @@ mod tests {
             c.put_as(key(&format!("n{i}")), &vec![2u8; MOST_BYTES / MOST], Kind::Found, Some(100 + (i % 500) as u32), t, false);
         }
         c.put_as(key("big"), &vec![3u8; LONGEST_KEPT], Kind::Found, Some(60), t, false);
-        assert!(c.weight().1 <= MOST_BYTES && c.len() < MOST - 1, "{} bytes in {}", c.weight().1, c.len());
+        assert!(c.held() <= MOST_BYTES && c.len() < MOST - 1, "{} bytes in {}", c.held(), c.len());
         assert!(c.get(&key("big"), t).is_some());
+    }
+
+    /// **The limit counts everything the memory holds**, not its answers
+    /// alone. Small answers under long names, in a memory of 64 kB: the
+    /// table, the names and the counts weigh more than the answers, and
+    /// still the whole never passes the limit. Counting the answers alone
+    /// (as until 2026-12-02), it would hold some two and a half times it.
+    /// And the table is counted at the size it grows to: never more than
+    /// the limit just after it grows.
+    #[test]
+    fn everything_the_memory_holds_stays_within_its_limit() {
+        let (mut c, t) = (Cache::with_room(MOST, 64 * 1024), Instant::now());
+        let long_name = "x".repeat(60);
+        for i in 0..2000 {
+            c.put(key(&format!("{long_name}{i}")), &[9u8; 40], Kind::Found, Some(100 + (i % 700) as u32), t);
+            assert!(c.held() <= 64 * 1024, "after {i}: {} bytes held, {} answers", c.held(), c.len());
+        }
+        let (held, answers) = (c.held(), c.weight().1);
+        assert!(answers * 2 < held, "{answers} bytes of answers in {held}");
+        assert!(c.crowded_out > 0);
     }
 
     #[test]

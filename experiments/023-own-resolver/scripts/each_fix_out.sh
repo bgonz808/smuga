@@ -30,7 +30,9 @@ missed=0
 # First, as it stands: every test must pass, or "the test fails with the
 # fix out" would mean nothing. (It did, once: a test that was failing
 # for another reason was counted as catching.)
-standing="$(./build.sh test 2>&1 | grep -E '^test result|^error')"
+# (Which test, too: one failed here once, 2026-12-02, and twenty runs
+# after did not show it again; a name would have.)
+standing="$(./build.sh test 2>&1 | grep -E '^test result|^error|^test .* FAILED|panicked at')"
 if [ -z "$standing" ] || echo "$standing" | grep -qv '^test result: ok\.'; then
     echo "the tests do not pass as the code stands:" >&2
     echo "$standing" >&2
@@ -146,7 +148,7 @@ out validate.rs 's/            let verdict = if a_record_failed || words\.contai
 out wire.rs 's/    out.extend(m\[12..q.end - 4\].iter().map(u8::to_ascii_lowercase));/    out.extend_from_slice(\&m[12..q.end - 4]);/' one_askers_spelling "questions go out in lower case: one asker's spelling never reaches another"
 out wire.rs 's/^    wipe(\&mut sent);$//' a_buffer_given_back "a buffer given back is wiped before it is used again"
 out validate.rs 's/core\.keep_instead(\&asking, \&said\.reply);/core.keep_instead(\&asking, \&outcome.said[0].reply);/' when_the_first_answer "the answer kept after a second opinion is the one that was judged, not the first"
-out cache.rs 's/ || c.kept.values().map(|k| k.reply.len()).sum::<usize>() + reply.len() > c.most_bytes;/;/' it_never_holds_more_bytes "the memory holds no more bytes than it may"
+out cache.rs 's/ || c.held_with(reply.len(), name) > c.most_bytes;/;/' it_never_holds_more_bytes "the memory holds no more bytes than it may"
 out cache.rs 's/        Kind::Found => LONGEST_UNCHECKED,/        Kind::Found => LONGEST,/' what_is_not_known_to_be_signed "an answer nobody has found signed is kept a quarter of an hour at most"
 out cache.rs 's/^                    kept.until = kept.until.max(until.min(kept.signed_until));$//' what_is_not_known_to_be_signed "one found signed is kept for its TTL, up to the hour"
 out cache.rs 's/^        self.wipe_if_last();$//' what_is_let_go_is_wiped "an answer let go is wiped by its last holder"
@@ -189,5 +191,9 @@ out iana.rs 's/^        if !signs {$/        if false {/' a_copy_never_told_of_t
 out iana.rs 's/Some((flags, key)) => DNSKEY::with_flags/Some(_) if true => true, Some((flags, key)) => DNSKEY::with_flags/' nothing_is_learnt_that_the_file "a key given in IANA's file must be the one digested (RFC 9718 4.1.2)"
 out iana.rs 's/^                \&\& k.to_digest(\&root, DigestType::SHA256).is_ok_and(|digest| digest.as_ref() == d.digest.as_slice())$//' nothing_is_learnt_that_the_file "a key is taken from IANA's file only if its digest is the one given"
 out iana.rs 's/ || status.dwError != 0//; s/^        if !roots.contains(\&encoded) {$/        if false {/' ianas_file_holds_with_icanns "the signer's certificate must chain to ICANN's roots and no other (chain policy, and the root compared)"
+out cache.rs 's/^        let full = |c: \&Self| c.kept.len() >= c.most || c.held_with(reply.len(), name) > c.most_bytes;$/        let full = |c: \&Self| c.kept.len() >= c.most || c.kept.values().map(|k| k.reply.len()).sum::<usize>() + reply.len() > c.most_bytes;/' everything_the_memory_holds "the memory's limit counts everything it holds, not its answers alone"
+out cache.rs 's/^            self.kept.shrink_to(0);$//' everything_the_memory_holds "a table grown by the marks of what was put out is made its size again"
+out cache.rs 's/^        let grown = slots_to_hold(self.kept.len() + 1).max(now);$/        let grown = now;/' everything_the_memory_holds "the table is counted at the size it grows to for one more"
+out cache.rs 's/^pub(crate) const MOST: usize = 3584;$/pub(crate) const MOST: usize = 4096;/' the_slots_are_counted "a full table is 4,096 slots, not 8,192 (MOST 3,584)"
 echo "caught: $caught; not caught or not made: $missed"
 [ "$missed" -eq 0 ]

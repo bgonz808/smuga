@@ -2573,3 +2573,70 @@ first request (as in experiment 021), by means it does not document;
 what it does on a network that drops UDP to port 443 is not known. To
 be tried in the virtual machine (a firewall rule in the guest, gone
 with its checkpoint) before HTTP/3 is offered by default.
+
+## 2026-12-02, night: one limit for everything the memory of answers holds
+
+The design note's open finding (`docs/dev/design/dns-caches.md`): "The
+2 MB counts answers only". Beside it the table could take 1.25 MB, and
+the names theirs; the whole was nowhere stated. Approved with the rest
+of the list: one limit counting everything, and `MOST` at 3,584.
+
+- `MOST_BYTES` is now everything the memory holds (`Cache::held`): the
+  answers, the names they are kept under, the table's slots, the counts
+  of who holds each answer, and the list of what was put out while still
+  good. 3 MB. An answer is let in only if all of that, with it and with
+  the table at the size it would grow to for one more, stays within.
+- `MOST` 3,584 (was 4,096): a full table is 4,096 slots, not 8,192.
+
+### A finding on the way: the table grows under churn
+
+The first run of the new test (`everything_the_memory_holds_stays_within_its_limit`:
+small answers under long names in a memory of 64 kB, put two thousand
+times, the whole checked after each) failed: 219 answers held 104,597
+bytes, in a table of 512 slots where 256 hold them. hashbrown (the
+standard library's map, 0.17.1) grows its table when the room left in
+it runs out, and the slots emptied by putting out leave marks that use
+that room too. When the table is more than half full it then doubles
+(`reserve_rehash`), though it holds no more than before. So "3,584
+answers take 4,096 slots" (and the old "4,096 take 8,192") held only for
+a memory that never puts anything out: one replacing answers steadily
+could reach twice that, or four times. Now, when what is held passes
+the limit after a put, the table is made the size what it holds needs
+(`shrink_to`), the marks gone: once, when it happens. Counting the
+answers alone would never have shown it.
+
+### Tests, take-outs, and what it costs
+
+The new test; the slot arithmetic held to hashbrown's (`slots_to_hold`,
+and `slots_for(MOST)` 4,096); the tests of the old byte limit restated
+on the whole. Four entries in `each_fix_out.sh`, each caught: the limit
+on answers alone; the shrinking out; the table counted at its present
+size; `MOST` back to 4,096.
+
+Making room costs more, the memory being walked twice more for each
+answer put (`what_making_room_costs_by_size`, release build, one run,
+against the same before):
+
+| Room for | Before | Now |
+|---|---|---|
+| 1,000 | 7.9 µs | 17.5 µs |
+| 4,096 | 37 µs | 65 µs |
+| 16,384 | 226 µs | 590 µs |
+| 100,000 | 1.9 ms | 2.6 ms |
+
+Tens of microseconds at this size, after a trip to a resolver of tens
+of milliseconds. A running count would take it away, if a larger memory
+is ever wanted (a test build without optimizing showed 430 µs at 4,096
+and was first taken for a fault of the change: it is the build).
+
+The whole of `each_fix_out.sh` afterwards: 101 of 102 caught; the one
+not made was an older entry ("the memory holds no more bytes than it
+may") whose line had changed, now pointed at the new check and caught.
+
+**A test that failed twice and would not again.** Twice that night the
+take-out script's first run of the tests found one failure (once in the
+build without the validator, once with it), and fifty runs after, of
+each build and of both as the script runs them, found none. The
+script did not say which test: it now prints the name and the panic of
+any test that fails in its first run. Not mended; to be caught by name
+the next time.

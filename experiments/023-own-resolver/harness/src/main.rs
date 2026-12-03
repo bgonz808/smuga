@@ -353,7 +353,7 @@ fn serve(at: &str, seconds: &str, resolvers: &str, check: bool) -> Result<()> {
         "  memory, room: put out while still good {} (life left {} s in all, {} s at the most); asked for again after that (would have been given had there been room): {}; making room took {} in all, {} at the most",
         s.crowded_out, s.life_left_seconds, s.life_left_most, s.ghost_hits, ms(s.making_room_ns), ms(s.making_room_most_ns)
     );
-    println!("  memory, the most held at once: {} answers, {} bytes of them; keeping them costs {} bytes besides; emptied for the computer's sleep: {}", s.most_held, s.most_bytes_held, keeping, power::EMPTIED_FOR_SLEEP.load(std::sync::atomic::Ordering::SeqCst));
+    println!("  memory, the most held at once: {} answers, {} bytes of them, {} bytes in all (the limit {}); keeping them costs {} bytes besides now; emptied for the computer's sleep: {}", s.most_held, s.most_bytes_held, s.most_held_in_all, cache::MOST_BYTES, keeping, power::EMPTIED_FOR_SLEEP.load(std::sync::atomic::Ordering::SeqCst));
     let (slots, filled, slot_bytes) = core.slots();
     println!("  memory, its table: {slots} slots of {slot_bytes} bytes, {filled} filled");
     let blocks = core.in_blocks();
@@ -364,7 +364,7 @@ fn serve(at: &str, seconds: &str, resolvers: &str, check: bool) -> Result<()> {
     let (_, answers, names, longest) = core.weight();
     let each = cache::Cache::fixed_cost();
     println!(
-        "  what is kept weighs: {answers} bytes of answers (the longest {longest}), {names} of names, {each} more for each: {} bytes in all, {} to an answer; room for {} answers and {} bytes of them",
+        "  what is kept weighs: {answers} bytes of answers (the longest {longest}), {names} of names, {each} more for each: {} bytes in all, {} to an answer; room for {} answers and {} bytes, everything counted",
         answers + names + kept * each,
         (answers + names + kept * each).checked_div(kept).unwrap_or(0),
         cache::MOST,
