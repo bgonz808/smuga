@@ -14,7 +14,7 @@ is in exactly one place below. The script stops if one is not.
 - **92 bind a resolver of our kind** (it takes questions from this
   computer, asks public resolvers over HTTPS, keeps answers, and can
   check signatures). Each has a standing and how it is known:
-  30 kept, 29 partly, 2 not kept, 1 otherwise, 8 not examined, 22 not used.
+  30 kept, 31 partly, 2 not kept, 1 otherwise, 6 not examined, 22 not used.
 - **277 do not**, sorted by why not.
 - **22 more** are about what the DNS is carried by.
 
@@ -138,8 +138,8 @@ of what a library does for us, and it is the list of work.
 | 9824 | Compact Denial of Existence in DNSSEC (proposed standard, 2025) | kept | A newer, shorter proof that a name is not there: 'the name is there, with nothing but a mark that it is not' (kind 128). ietf.org answers this way; its answer is checked and held (recorded: `harness/src/recorded/ietf-no-name.txt`, replayed by `validate.rs`). The asker is told 'nothing of that kind' as the resolver said it, not 'no such name'. |
 | 4470 | Minimally Covering NSEC Records and DNSSEC On-line Signing (proposed standard, 2006; errata reported) | not examined | Proofs made on the fly, covering as little as possible. |
 | 6975 | Signaling Cryptographic Algorithm Understanding in DNS Security Extensions (DNSSEC) (proposed standard, 2013) | not used | Telling servers which algorithms we understand. |
-| 4592 | The Role of Wildcards in the Domain Name System (proposed standard, 2006; errata reported) | not examined | Wildcards. The validator must check that a wildcard answer was allowed; hickory's handling not tested here. |
-| 6672 | DNAME Redirection in the DNS (proposed standard, 2012; errata reported) | not examined | DNAME: a whole subtree renamed. Passed through; the validator's handling not tested here. |
+| 4592 | The Role of Wildcards in the Domain Name System (proposed standard, 2006; errata reported) | partly | Wildcards. Read 2026-12-02 with RFC 4035 5.3.4: an answer made from a wildcard needs proof that the name asked for, and any name between it and the wildcard's parent, do not exist. hickory called every such answer with NSEC bogus when the name was one label under the wildcard's parent, and did not check for a closer name; mended by rules.toml ("wildcard-answer"), also through an alias. Tests: `recorded_chains_check_as_they_did` (go-vip.net with NSEC, www.nasa.gov through an alias, forpsi.com with NSEC3, where the wildcard is an alias), `a_wildcard_answers_only_where_no_closer_name_exists` (the real answer replayed under a name that exists, refused), `an_alias_is_no_proof_about_its_target` (no data from a wildcard). Missing: an answer made from a wildcard with NSEC3 reached through an alias, never seen. |
+| 6672 | DNAME Redirection in the DNS (proposed standard, 2012; errata reported) | partly | DNAME: a whole subtree renamed. Read 2026-12-02: the CNAME a server makes from a DNAME is never signed, and the DNAME's signature and that it makes the CNAME are proof enough (5.3.1). hickory has no DNAME and refused every name reached through a signed one; mended by rules.toml ("dname"): such a CNAME takes the DNAME's proof, and nothing is asked on the side. Tests: `recorded_chains_check_as_they_did` (www.lancaster.ac.uk), `a_cname_made_from_a_dname_is_believed_only_if_the_dname_makes_it` (another target, no DNAME, a second CNAME: each refused). Missing: a DNAME in an unsigned zone (to be unsigned, not wrong) not recorded; an answer with the DNAME and no CNAME is passed on as it came (this resolver makes no CNAME of its own). |
 
 ## Carried through, with a consequence
 

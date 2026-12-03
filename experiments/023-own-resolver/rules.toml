@@ -320,3 +320,312 @@ replace = """
                         },
 """
 
+
+[[rule]]
+name = "wildcard-answer, NSEC"
+why = """
+Found 2026-12-02 by recording names the RFC ledger had not examined
+(RFC 4592, wildcards): a name answered from a wildcard in a zone that
+proves with NSEC was refused as wrongly signed, while Cloudflare and
+Quad9 answered it and called it checked. A random name under
+go-vip.net (WordPress VIP), and www.nasa.gov, which is an alias to a
+name there (src/recorded/wildcard-a.txt, alias-wildcard-a.txt).
+
+RFC 4035, 5.3.4: an answer made from a wildcard is good only with proof
+that the name asked for does not exist and that no closer name does.
+hickory asked instead for an NSEC covering "*." and the parent of the
+name asked for. For a name one label under the wildcard's parent (the
+common case: anything.example from *.example) that is the wildcard that
+was used, which exists, so no NSEC covers it and every such answer was
+called bogus. RFC 4035's own example (B.6) asks a name two labels under
+the wildcard's parent, which is why it did not show. The same code did
+not look at whether a name between the one asked for and the wildcard's
+parent exists: a real *.zone answer could be given for a.b.zone where
+b.zone exists and the true answer is "no such name".
+
+With this rule an answer made from a wildcard, with NSEC, is proved by
+the NSEC covering the name asked for, and by the closest encloser that
+NSEC shows (the longest ancestor of the name that is an ancestor of the
+NSEC's owner or of its next name) being exactly the wildcard's parent,
+as the signature's label count says. NSEC3 has its own path, which got
+a real wildcard answer right (src/recorded/nsec3-wildcard-a.txt).
+"""
+file = "src/dnssec/mod.rs"
+find = """
+    match find_nsec_covering_record(&wildcard_name, nsecs) {
+        // For NXDomain responses, we've already proved the record does not exist. Now we just need to prove
+"""
+replace = """
+    // smuga (experiment 023, rules.toml, "wildcard-answer, NSEC"): an
+    // answer made from a wildcard is proved by the NSEC covering the name
+    // asked for (found above) and by the closest encloser it shows being
+    // the wildcard's parent (RFC 4035, 5.3.4 and 5.4; RFC 4592, 3.3.1).
+    if have_answer && response_code == ResponseCode::NoError {
+        let closest_encloser = (1..query.name().num_labels() as usize)
+            .rev()
+            .map(|labels| query.name().trim_to(labels))
+            .find(|ancestor| {
+                ancestor.zone_of(covering_nsec_name)
+                    || ancestor.zone_of(covering_nsec_data.next_domain_name())
+            });
+        let proven = closest_encloser.and_then(|name| name.prepend_label("*").ok());
+        return match (proven.as_ref(), wildcard_base_name.as_ref()) {
+            (Some(proven), Some(used)) if proven == used => nsec1_yield(
+                Proof::Secure,
+                "wildcard answer: the name is covered and its closest encloser is the wildcard's parent",
+            ),
+            _ => nsec1_yield(
+                Proof::Bogus,
+                "wildcard answer: the closest encloser proved is not the wildcard's parent",
+            ),
+        };
+    }
+
+    match find_nsec_covering_record(&wildcard_name, nsecs) {
+        // For NXDomain responses, we've already proved the record does not exist. Now we just need to prove
+"""
+
+[[rule]]
+name = "wildcard-answer-through-an-alias"
+why = """
+The same day, the same recordings: www.nasa.gov is an alias to
+nasa-gov.go-vip.net, whose address was made from *.go-vip.net. hickory
+checked the proof of that (an NSEC of go-vip.net) against the name
+asked for, www.nasa.gov, which it does not cover, and called the answer
+bogus. As with "denial-through-an-alias": the proof is about the name
+the wildcard answered, so it is checked for that name, with the kind
+asked for, when that name is on the chain of aliases from the name
+asked for and is the only name in the answers made from a wildcard.
+"""
+file = "src/dnssec/mod.rs"
+find = """
+        let denied = through_an_alias.as_ref().unwrap_or(&query);
+"""
+replace = """
+        // smuga (experiment 023, rules.toml, "wildcard-answer-through-an-
+        // alias"): an answer made from a wildcard at a name on the chain
+        // of aliases is proved for that name. See
+        // `expanded_through_an_alias`.
+        let expanded = match must_validate_nsec {
+            true => expanded_through_an_alias(&query, &message.answers),
+            false => None,
+        };
+        let denied = through_an_alias
+            .as_ref()
+            .or(expanded.as_ref())
+            .unwrap_or(&query);
+"""
+
+[[rule]]
+name = "wildcard-answer-through-an-alias, the function"
+why = "Which name an answer made from a wildcard, reached through an alias, is to be proved for."
+file = "src/dnssec/mod.rs"
+find = """
+/// Find the SOA record, if present, in the response and return its name.
+"""
+replace = """
+/// smuga (experiment 023, rules.toml): the question an answer made from a
+/// wildcard is to be proved for, when the wildcard answered a name on the
+/// chain of CNAME records that begins at the name asked for: that name,
+/// with the kind asked for. `None` if no answer was made from a wildcard,
+/// if more than one name's was (one proof is looked at), if it is the name
+/// asked for, or if it is not on the chain. At most sixteen links.
+fn expanded_through_an_alias(query: &Query, answers: &[Record]) -> Option<Query> {
+    let mut chain = vec![query.name().clone()];
+    for _ in 0..16 {
+        let last = chain[chain.len() - 1].clone();
+        let next = answers.iter().find_map(|r| match &r.data {
+            RData::CNAME(target) if r.name == last => Some(target.0.clone()),
+            _ => None,
+        });
+        match next {
+            Some(target) if !chain.contains(&target) => chain.push(target),
+            _ => break,
+        }
+    }
+    let mut expanded: Vec<&Name> = Vec::new();
+    for r in answers {
+        if let RData::DNSSEC(DNSSECRData::RRSIG(rrsig)) = &r.data {
+            if rrsig.input().num_labels < r.name.num_labels() && !expanded.contains(&&r.name) {
+                expanded.push(&r.name);
+            }
+        }
+    }
+    match expanded.as_slice() {
+        [one] if *one != query.name() && chain.contains(*one) => {
+            let mut proved = query.clone();
+            proved.set_name((*one).clone());
+            Some(proved)
+        }
+        _ => None,
+    }
+}
+
+/// Find the SOA record, if present, in the response and return its name.
+"""
+
+[[rule]]
+name = "dname"
+why = """
+Found 2026-12-02 by recording names the RFC ledger had not examined
+(RFC 6672, DNAME): every name reached through a signed DNAME was refused
+as wrongly signed. www.lancaster.ac.uk (lancaster.ac.uk is a DNAME to
+lancs.ac.uk; src/recorded/dname-a.txt), which Cloudflare and Quad9
+answer and call checked.
+
+RFC 6672, 5.3.1: "if there is, the CNAME will never be signed. For a
+DNSSEC validator, verification of the DNAME RR and then that the CNAME
+was properly synthesized is sufficient proof." hickory has no DNAME (it
+reads one as a kind it does not know), checked the unsigned CNAME on its
+own, asked for the zone's cut to do so (NS and DS questions about the
+name), and called it bogus.
+
+With this rule, a CNAME that no signature covers, where a DNAME among
+the same records makes every CNAME at that name (the name's labels above
+the DNAME's owner, then the DNAME's target), is not checked on its own:
+it takes the DNAME's proof once the DNAME has been checked, secure,
+insecure or bogus alike, and nothing more is asked. A first form of
+this rule (the same day) made such a CNAME secure after hickory had
+judged it: it asked the side questions all the same, and the test of
+every bit found them, since nothing in their answers could change the
+verdict.
+"""
+file = "src/dnssec/mod.rs"
+find = """
+        let (mut rrsigs, mut records) = records
+            .into_iter()
+            .partition::<Vec<_>, _>(|r| r.record_type().is_rrsig());
+"""
+replace = """
+        let (mut rrsigs, mut records) = records
+            .into_iter()
+            .partition::<Vec<_>, _>(|r| r.record_type().is_rrsig());
+        // smuga (experiment 023, rules.toml, "dname"): the CNAMEs here that
+        // a DNAME here makes; each takes the DNAME's proof, below.
+        let made_by_a_dname = made_by_a_dname(&records, &rrsigs);
+        let mut by_a_dname: Vec<(usize, Name)> = Vec::new();
+"""
+
+[[rule]]
+name = "dname, not checked on its own"
+why = "The CNAME a DNAME makes is passed over in the checking of each set of records, in its place in the order."
+file = "src/dnssec/mod.rs"
+find = """
+            let current_rrset;
+            (current_rrset, records) = records
+                .into_iter()
+                .partition::<Vec<_>, _>(|rr| rr.record_type() == record_type && rr.name == name);
+"""
+replace = """
+            let current_rrset;
+            (current_rrset, records) = records
+                .into_iter()
+                .partition::<Vec<_>, _>(|rr| rr.record_type() == record_type && rr.name == name);
+
+            // smuga (experiment 023, rules.toml, "dname"): never signed, so
+            // not checked on its own; it takes the DNAME's proof below.
+            if record_type == RecordType::CNAME {
+                if let Some((_, dname)) = made_by_a_dname.iter().find(|(cname, _)| *cname == name) {
+                    for record in current_rrset {
+                        by_a_dname.push((return_records.len(), dname.clone()));
+                        return_records.push(record);
+                    }
+                    continue;
+                }
+            }
+"""
+
+[[rule]]
+name = "dname, the DNAME's proof"
+why = "Each CNAME a DNAME makes is as good as that DNAME, once it has been checked."
+file = "src/dnssec/mod.rs"
+find = """
+        // Add back all the RRSIGs and any records that were not verified
+        return_records.extend(rrsigs);
+"""
+replace = """
+        // smuga (experiment 023, rules.toml, "dname"): each CNAME a DNAME
+        // makes is as good as that DNAME.
+        for (at, dname) in by_a_dname {
+            let proof = return_records
+                .iter()
+                .find(|r| r.name == dname && r.record_type() == RecordType::DNAME)
+                .map_or(Proof::Bogus, |r| r.proof);
+            return_records[at].proof = proof;
+        }
+
+        // Add back all the RRSIGs and any records that were not verified
+        return_records.extend(rrsigs);
+"""
+
+[[rule]]
+name = "dname, the function"
+why = "Which CNAMEs a DNAME among the same records makes (RFC 6672, 2.2 and 5.3.1)."
+file = "src/dnssec/mod.rs"
+find = """
+/// Find the SOA record, if present, in the response and return its name.
+"""
+replace = """
+/// smuga (experiment 023, rules.toml): the names of the CNAMEs among these
+/// records that a DNAME among them makes (RFC 6672, 2.2 and 5.3.1), each
+/// with the DNAME's owner: no signature covers a CNAME at the name, and
+/// every CNAME there is the name's labels above the DNAME's owner followed
+/// by the DNAME's target. The DNAME is read from its bytes: hickory keeps
+/// it as a kind it does not know.
+fn made_by_a_dname(records: &[Record], rrsigs: &[Record]) -> Vec<(Name, Name)> {
+    use crate::proto::serialize::binary::{BinDecodable, BinDecoder};
+    let dnames: Vec<(Name, Name)> = records
+        .iter()
+        .filter(|r| r.record_type() == RecordType::DNAME)
+        .filter_map(|r| match &r.data {
+            RData::Unknown { rdata, .. } => {
+                let mut decoder = BinDecoder::new(&rdata.anything);
+                let target = Name::read(&mut decoder).ok()?;
+                decoder.is_empty().then_some((r.name.clone(), target))
+            }
+            _ => None,
+        })
+        .collect();
+    let makes = |owner: &Name, into: &Name, name: &Name, target: &Name| {
+        if owner == name || !owner.zone_of(name) {
+            return false;
+        }
+        let above = name.iter().count() - owner.iter().count();
+        Name::from_labels(name.iter().take(above))
+            .and_then(|prefix| prefix.append_name(into))
+            .is_ok_and(|made| made == *target)
+    };
+    let mut made: Vec<(Name, Name)> = Vec::new();
+    for record in records {
+        if record.record_type() != RecordType::CNAME
+            || made.iter().any(|(name, _)| *name == record.name)
+        {
+            continue;
+        }
+        let signed = rrsigs.iter().any(|r| {
+            r.name == record.name
+                && matches!(&r.data, RData::DNSSEC(DNSSECRData::RRSIG(sig)) if sig.input().type_covered == RecordType::CNAME)
+        });
+        if signed {
+            continue;
+        }
+        let targets: Vec<&Name> = records
+            .iter()
+            .filter_map(|r| match &r.data {
+                RData::CNAME(target) if r.name == record.name => Some(&target.0),
+                _ => None,
+            })
+            .collect();
+        if let Some((owner, _)) = dnames.iter().find(|(owner, into)| {
+            targets
+                .iter()
+                .all(|target| makes(owner, into, &record.name, target))
+        }) {
+            made.push((record.name.clone(), owner.clone()));
+        }
+    }
+    made
+}
+
+/// Find the SOA record, if present, in the response and return its name.
+"""

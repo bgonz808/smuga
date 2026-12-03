@@ -2243,3 +2243,125 @@ lost that the noise does not cover. It also gives memory back sooner
 after a burst. The figures were the Windows heap's doing, not ours: the
 bytes asked for were the same. Not yet in the product: whether the
 product's build takes the same manifest is the owner's to say.
+
+## 2026-12-02, night: wildcards and DNAME, the two the ledger had not examined
+
+The owner approved looking where `RFCS.md` said "not examined" in
+checking signatures: RFC 4592 (wildcards) and RFC 6672 (DNAME). Both
+hid faults that refused real, signed names. Both failed closed: refused,
+never wrongly believed. One of the two wildcard faults could have let a
+wrong answer through had the first not stopped it first.
+
+### What was found, live
+
+`resolvelab ask cloudflare,quad9 <name> A check`; each answered by both
+resolvers with "checked" (AD) set:
+
+| Name | Why it is special | Here, before |
+|---|---|---|
+| `www.lancaster.ac.uk` | `lancaster.ac.uk` is a DNAME to `lancs.ac.uk` | Wrong: the CNAME made from the DNAME "Bogus" |
+| `zq7k2x9w.go-vip.net` | answered from `*.go-vip.net`, proved with NSEC | Wrong |
+| `www.nasa.gov` | an alias to a name answered from `*.go-vip.net` | Wrong |
+| `zq7k2x9w.forpsi.com` | answered from `*.forpsi.com` (itself an alias), proved with NSEC3 | Signed (right) |
+
+So, with checking on, every name under a signed DNAME, and every name
+answered from a wildcard in a zone that proves with NSEC (WordPress VIP
+hosts many sites that way, NASA's among them), could not be looked up.
+A made-up name under each of 64 zones was tried to find wildcards in
+signed zones: the large hosts' wildcards (GitHub Pages, Netlify,
+Vercel, Shopify and the like) are in unsigned zones, and most signed
+zones have none.
+
+### Why, in hickory-net 0.26.4
+
+- **Wildcards with NSEC.** The proof for an answer made from a wildcard
+  must show that the name asked for does not exist, nor any name
+  between it and the wildcard's parent (RFC 4035, 5.3.4). hickory asked
+  for an NSEC covering `*.` plus the parent of the name asked for. One
+  label under the wildcard's parent, the common case, that is the
+  wildcard that was used: it exists, nothing covers it, and the answer
+  was called bogus. Two labels under (RFC 4035's own example, B.6), it
+  was accepted, without any look at whether the name in between exists.
+  So a real `*.zone` answer could be replayed for `a.b.zone` where
+  `b.zone` exists. That is the hole the first fault hid.
+- **Through an alias** the proof was checked against the name asked for
+  (`www.nasa.gov`), not the name the wildcard answered.
+- **DNAME.** hickory has no DNAME (it reads one as a kind it does not
+  know). The CNAME a server makes from a DNAME is never signed (RFC
+  6672, 5.3.1: the DNAME's signature and the CNAME being the one it
+  makes are proof enough). hickory checked the CNAME on its own, asked
+  NS and DS questions about the name to find the zone's cut, and called
+  it bogus.
+
+Upstream: hickory's `main` rewrote wildcard checking on 2026-11-06
+(`eb3c719ad`, every set of records, the "next closer" name proved
+absent), which reads as fixing all three wildcard points; it is in no
+release (0.26.4 is on a line that left `main` before). DNAME is not
+supported upstream (issues #1098, #3562, both open; neither is the
+validator's side). Written up outside the repository with the
+recordings, as findings 005 and 006, for the owner to decide on.
+
+### What was changed
+
+Rules on the crate (`rules.toml`; 17 now):
+
+- **"wildcard-answer, NSEC"**: proved by the NSEC covering the name
+  asked for, and the closest encloser that NSEC shows (the longest
+  ancestor of the name that is an ancestor of its owner or of its next
+  name) being exactly the wildcard's parent, as the signature's label
+  count says.
+- **"wildcard-answer-through-an-alias"**: when exactly one name in the
+  answers was made from a wildcard and it is on the chain of aliases
+  from the name asked for, the proof is checked for that name.
+- **"dname"**: a CNAME no signature covers, where a DNAME among the same
+  records makes every CNAME at that name, is not checked on its own; it
+  keeps its place and takes the DNAME's proof (secure, insecure or bogus
+  alike). Nothing is asked on the side.
+
+The DNAME rule's first form made the CNAME secure after hickory had
+judged it. The quick bit-flip test (`nothing_tampered_with_is_called_signed_or_unsigned`,
+twelve bits in each answer) then found 24 changes "let through",
+all in answers to the NS questions hickory had asked on the side:
+nothing in them could change the verdict, so changing them changed
+nothing. Not a hole; questions with no use, two or so for every name
+under a DNAME. The rule was redone to decide before those questions,
+and the recording made again: 12 answers to 10.
+
+### Tests, and each taken out
+
+Four recordings (`src/recorded/`, 21 now): `wildcard-a`,
+`alias-wildcard-a`, `nsec3-wildcard-a`, `dname-a`. The first two were
+recorded while this program refused them; their verdict line was
+written by hand, with a note saying so and why (both resolvers called
+them checked). `dname-a` was recorded again with the rule in.
+
+- `recorded_chains_check_as_they_did`: each recording checks as it
+  should, and a year off is wrong.
+- `a_wildcard_answers_only_where_no_closer_name_exists`: the real
+  `*.go-vip.net` answer given for another name one label under (signed)
+  and for `x.thesuncouk.go-vip.net`, under a name the recorded NSEC
+  shows exists (wrong). hickory's own code called the first bogus and
+  the second secure.
+- `a_cname_made_from_a_dname_is_believed_only_if_the_dname_makes_it`:
+  the CNAME's target changed by a letter, the DNAME taken out, a second
+  CNAME put beside the right one. Each is wrong, and the CNAME's own
+  proof is bogus. The proof is asserted as well as the verdict because
+  `each_fix_out.sh` showed the verdict alone did not depend on the
+  rule: where a forged CNAME leads nowhere in the answer, the rule for
+  a denial through an alias refuses it as well. The rule is what
+  stands when the forged CNAME leads to a zone the forger can show is
+  unsigned (then the answer would be "unsigned", and served).
+
+Six entries in `each_fix_out.sh`, each caught. Two were not caught at
+first, for the reason just given.
+
+`RFCS.md`: 4592 and 6672 from "not examined" to "partly" (30 kept, 31
+partly, 2 not kept, 6 not examined). Still missing: a wildcard answer
+with NSEC3 reached through an alias, and a DNAME in an unsigned zone;
+neither was found to record.
+
+The test of every bit, over the 21 recordings: 510,597 changes of one
+bit (411,545 before the four new recordings), 507,809 called wrong,
+2,788 not settled, **0 let through**; 1,619 left alone as only the case
+of a letter in a name; 13 minutes. Tests: 95 with the validator, 76
+without.

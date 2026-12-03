@@ -872,6 +872,118 @@ mod tests {
         }
     }
 
+    /// The recorded answer to a wildcard, given again for another name:
+    /// the question and every record at the name asked for moved to
+    /// `name`, all else as recorded (the signature over a wildcard's
+    /// records is made over the wildcard, whatever name they are given
+    /// for). The recording as it would read, and its answers.
+    fn wildcard_answer_given_for(name: &str) -> (Recorded, Answers) {
+        let r = recorded(RECORDED.iter().find(|(which, _)| *which == "wildcard-a").unwrap().1);
+        let top = (r.name.clone(), r.kind, true, true);
+        let asked = Name::from_ascii(format!("{}.", r.name)).unwrap();
+        let given = Name::from_ascii(format!("{name}.")).unwrap();
+        let mut message = Message::from_vec(&r.answers[&top]).unwrap();
+        message.queries[0].set_name(given.clone());
+        for record in message.answers.iter_mut().filter(|x| x.name == asked) {
+            record.name = given.clone();
+        }
+        let mut answers = r.answers.clone();
+        answers.remove(&top);
+        answers.insert((name.to_string(), r.kind, true, true), message.to_vec().unwrap());
+        (Recorded { time: r.time, name: name.to_string(), kind: r.kind, answers: Answers::new(), verdict: r.verdict }, answers)
+    }
+
+    /// **An answer made from a wildcard is good only where no closer name
+    /// exists** (RFC 4035, 5.3.4; RFC 4592). The real `*.go-vip.net`
+    /// answer, with the real NSEC from `thesuncouk.go-vip.net` to the
+    /// zone's apex. Given for another name one label under the
+    /// wildcard's parent that the NSEC covers, it holds. Given for a name
+    /// under `thesuncouk.go-vip.net`, which that very NSEC shows exists,
+    /// it must not: there the true answer is "no such name", and the
+    /// wildcard was not the one to answer. hickory's own check called the
+    /// first bogus and the second secure (rules.toml, "wildcard-answer,
+    /// NSEC").
+    #[test]
+    fn a_wildcard_answers_only_where_no_closer_name_exists() {
+        let (r, answers) = wildcard_answer_given_for("zz-another.go-vip.net");
+        assert_eq!(checked_from(&r, answers), (Checked::Signed, 0), "a name one label under the wildcard's parent");
+        let (r, answers) = wildcard_answer_given_for("x.thesuncouk.go-vip.net");
+        assert_eq!(checked_from(&r, answers), (Checked::Wrong, 0), "a name under one that exists");
+    }
+
+    /// What the validator made of each CNAME it was given, in order. For
+    /// a test that must see one record's proof where the verdict on the
+    /// whole is also settled by something else.
+    fn proofs_of_cnames(r: &Recorded, answers: Answers) -> Vec<(String, Proof)> {
+        let (answers, unanswered) = (Arc::new(answers), Arc::new(std::sync::atomic::AtomicUsize::new(0)));
+        let core = Core::of(vec![("one", replaying(&answers, &unanswered)), ("two", replaying(&answers, &unanswered))]);
+        STOPPED_AT.set(r.time);
+        let mut options = DnsRequestOptions::default();
+        options.use_edns = true;
+        options.edns_set_dnssec_ok = true;
+        let name = Name::from_ascii(format!("{}.", r.name)).unwrap();
+        let mut asked = validator(&core).lookup(Query::query(name, RecordType::from(r.kind)), options);
+        let cnames = |records: &[hickory_net::proto::rr::Record]| records.iter().filter(|x| x.record_type() == RecordType::CNAME).map(|x| (x.name.to_ascii(), x.proof)).collect();
+        let proofs = match wait(asked.next()) {
+            Some(Ok(response)) => cnames(&response.answers),
+            Some(Err(NetError::Dns(hickory_net::DnsError::Nsec { response, .. }))) => cnames(&response.answers),
+            _ => Vec::new(),
+        };
+        STOPPED_AT.set(0);
+        proofs
+    }
+
+    /// **A CNAME made from a DNAME is believed only if the DNAME makes
+    /// it** (RFC 6672, 5.3.1). The CNAME is never signed; what vouches
+    /// for it is the signed DNAME. So: its target changed by one letter,
+    /// the DNAME taken out (with its signature), or a second CNAME put
+    /// beside it, and it is wrong. Each is seen twice: in the verdict,
+    /// and in the CNAME's own proof. The verdict alone would not show
+    /// the rule: where the CNAME leads nowhere in the answer, the rule
+    /// for a denial through an alias refuses it too; the proof is what
+    /// stands when a forged CNAME leads to a zone the forger can show is
+    /// unsigned. The bit-flip test cannot see any of this: it changes
+    /// only what a signature covers, and nothing covers this CNAME.
+    #[test]
+    fn a_cname_made_from_a_dname_is_believed_only_if_the_dname_makes_it() {
+        use hickory_net::proto::dnssec::rdata::DNSSECRData;
+        use hickory_net::proto::rr::RData;
+        let r = recorded(RECORDED.iter().find(|(which, _)| *which == "dname-a").unwrap().1);
+        let top = (r.name.clone(), r.kind, true, true);
+        assert_eq!(checked_from(&r, r.answers.clone()), (Checked::Signed, 0));
+        assert_eq!(proofs_of_cnames(&r, r.answers.clone()), vec![("www.lancaster.ac.uk.".to_string(), Proof::Secure)]);
+        // Its target's first letter changed: www.lancs.ac.uk to vww.lancs.ac.uk.
+        let mut answers = r.answers.clone();
+        let answer = answers.get_mut(&top).unwrap();
+        let (_, _, data) = records_of(answer).into_iter().find(|(owner, kind, _)| *kind == 5 && owner == "www.lancaster.ac.uk.").expect("the CNAME");
+        assert_eq!(answer[data.start + 1], b'w');
+        answer[data.start + 1] = b'v';
+        assert_eq!(proofs_of_cnames(&r, answers.clone()), vec![("www.lancaster.ac.uk.".to_string(), Proof::Bogus)], "a CNAME the DNAME does not make");
+        assert_eq!(checked_from(&r, answers).0, Checked::Wrong, "a CNAME the DNAME does not make");
+        // The DNAME and its signature taken out: the CNAME alone.
+        let mut message = Message::from_vec(&r.answers[&top]).unwrap();
+        let before = message.answers.len();
+        message.answers.retain(|x| match &x.data {
+            RData::DNSSEC(DNSSECRData::RRSIG(sig)) => sig.input().type_covered != RecordType::DNAME,
+            _ => x.record_type() != RecordType::DNAME,
+        });
+        assert_eq!(message.answers.len(), before - 2);
+        let mut answers = r.answers.clone();
+        answers.insert(top.clone(), message.to_vec().unwrap());
+        assert_eq!(checked_from(&r, answers).0, Checked::Wrong, "a CNAME with no DNAME to make it");
+        // A second CNAME at the name, beside the one the DNAME makes: it
+        // must not ride on the DNAME's proof.
+        let mut message = Message::from_vec(&r.answers[&top]).unwrap();
+        let mut other = message.answers.iter().find(|x| x.record_type() == RecordType::CNAME).unwrap().clone();
+        other.data = RData::CNAME(hickory_net::proto::rr::rdata::CNAME(Name::from_ascii("elsewhere.example.").unwrap()));
+        message.answers.insert(1, other);
+        let mut answers = r.answers.clone();
+        answers.insert(top.clone(), message.to_vec().unwrap());
+        let proofs = proofs_of_cnames(&r, answers.clone());
+        assert!(proofs.len() == 2 && proofs.iter().all(|(_, proof)| *proof == Proof::Bogus), "a second CNAME beside the one the DNAME makes: {proofs:?}");
+        assert_eq!(checked_from(&r, answers).0, Checked::Wrong, "a second CNAME beside the one the DNAME makes");
+    }
+
     /// **A second opinion.** Two resolvers, which agree that the name
     /// has no such record: the first to answer leaves out a record the
     /// proof needs (as DNS.SB was seen to do), the second sends it whole.
@@ -1210,7 +1322,7 @@ mod tests {
     /// operators now use, where "not there" is said as "there, with
     /// nothing": RFC 9824); and names with nothing of the kind asked
     /// for, proved in the first two.
-    const RECORDED: [(&str, &str); 17] = [
+    const RECORDED: [(&str, &str); 21] = [
         ("cloudflare-a", include_str!("recorded/cloudflare-a.txt")),
         ("cloudflare-txt", include_str!("recorded/cloudflare-txt.txt")),
         ("ietf-a", include_str!("recorded/ietf-a.txt")),
@@ -1242,6 +1354,18 @@ mod tests {
         // The same where the zone does not send the record of the closest
         // encloser, the zone's apex (a second way through hickory's code).
         ("opt-out-no-name-apex", include_str!("recorded/opt-out-no-name-apex.txt")),
+        // Answers made from a wildcard (RFC 4592; RFC 4035, 5.3.4): a name
+        // one label under it, with NSEC (go-vip.net), and the same reached
+        // through an alias (www.nasa.gov); refused as wrongly signed until
+        // 2026-12-02 (rules.toml, "wildcard-answer"). And one with NSEC3,
+        // where the wildcard is itself an alias (forpsi.com), which held.
+        ("wildcard-a", include_str!("recorded/wildcard-a.txt")),
+        ("alias-wildcard-a", include_str!("recorded/alias-wildcard-a.txt")),
+        ("nsec3-wildcard-a", include_str!("recorded/nsec3-wildcard-a.txt")),
+        // A name reached through a DNAME (RFC 6672): the DNAME signed, the
+        // CNAME made from it not (it never is). Refused until 2026-12-02
+        // (rules.toml, "dname").
+        ("dname-a", include_str!("recorded/dname-a.txt")),
     ];
 
     type Answers = std::collections::BTreeMap<(String, u16, bool, bool), Vec<u8>>;

@@ -155,6 +155,12 @@ out ask.rs 's/^        \*self.kept.lock().unwrap() = None;$//' forgetting_emptie
 out power.rs 's/^        core.forget_everything();$//' the_computer_about_to_sleep "told the computer is about to sleep, both memories are emptied"
 out cache.rs 's/^                self.sizing.ghost_hits += 1;$//' what_was_put_out_while_still_good "a question for what was put out while still good is counted"
 out wire.rs 's/.saturating_sub(age.kept_for).min(most);/.saturating_sub(age.kept_for);/' no_asker_is_told "no asker is told to keep an answer longer than it is kept here"
+out ../../rules.toml 's/^    if have_answer \&\& response_code == ResponseCode::NoError {$/    if false {/' recorded_chains_check "an answer made from a wildcard one label under its parent is proved, with NSEC (rules.toml)"
+out ../../rules.toml 's/^            (Some(proven), Some(used)) if proven == used => nsec1_yield($/            (Some(_), Some(_)) => nsec1_yield(/' a_wildcard_answers_only "a wildcard answers only where no closer name exists: the closest encloser proved is its parent (RFC 4035 5.3.4; rules.toml)"
+out ../../rules.toml 's/^            true => expanded_through_an_alias(\&query, \&message.answers),$/            true => None,/' recorded_chains_check "an answer made from a wildcard at the end of an alias is proved for the name the wildcard answered (rules.toml)"
+out ../../rules.toml 's/^        let made_by_a_dname = made_by_a_dname(\&records, \&rrsigs);$/        let made_by_a_dname: Vec<(Name, Name)> = Vec::new();/' a_cname_made_from_a_dname "the CNAME made from a signed DNAME is believed (RFC 6672 5.3.1; rules.toml)"
+out ../../rules.toml 's/^            .is_ok_and(|made| made == \*target)$/            .is_ok_and(|_| true)/' a_cname_made_from_a_dname "only the CNAME the DNAME makes is believed (RFC 6672 5.3.1; rules.toml)"
+out ../../rules.toml 's/^                .all(|target| makes(owner, into, \&record.name, target))$/                .any(|target| makes(owner, into, \&record.name, target))/' a_cname_made_from_a_dname "every CNAME at the name must be the one the DNAME makes, or none rides on it (rules.toml)"
 out validate.rs 's/^    asking.judging = true;$//' a_signed_answer_is_kept_its_hour "the validator is given the TTLs as they came, so that a signed answer is kept its hour"
 
 echo "caught: $caught; not caught or not made: $missed"
