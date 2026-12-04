@@ -305,6 +305,110 @@ Its argued gain, under packet loss, is not measured. I would not offer
 it in the product now. The lab stays, for the loss measurement when it
 is wanted.
 
+## Later the same day: were we doing it wrong?
+
+The owner expected better results and asked for performance guides,
+deep dives and prior art. Partly, yes: three things in our client hid
+or hurt DoQ, and the published work agrees with what was left.
+
+### The stalled streams: our thread layout set off a dnsdist fault
+
+- **The fault.** hickory writes the question, then marks its end (the
+  stream's FIN) just after. If quinn sends the question before the FIN
+  is marked, the FIN goes in a packet of its own. That is valid QUIC,
+  but dnsdist's DoQ never answers such a question.
+  - Reported as hickory-dns#4256 and PowerDNS pdns#18438, both
+    2026-12-02.
+  - Fixed in dnsdist by pdns#18439, merged 2026-12-02, in no release
+    yet.
+  - Quad9 runs dnsdist in front of its resolvers, according to its own
+    2021 interview with PowerDNS. Its 2026 DoQ announcement names no
+    software.
+- **Why we hit it often.** Each question was asked from 023's asking
+  thread (`block_on`), while quinn's work for the connection ran on the
+  runtime's worker thread. The worker could send the question before
+  the asking thread marked the end.
+- **The change.** The question now runs as a task on the runtime's one
+  worker, beside quinn's own work. Nothing can run between the write and
+  the marking, so the FIN goes with the question.
+  `RESOLVELAB_DOQ_CALLERS_THREAD` brings back the first way, for the
+  comparison.
+- **Measured against Quad9**, taking turns. A second asking after 400 ms
+  stands for a stall, since Quad9 answers in about 11 ms.
+
+  | Asked | 150 names one at a time, three runs | Bursts of 40, four runs | In all |
+  |---|---|---|---|
+  | From the caller's thread | 5, 0, 1 | 4, 0, 0, 5 | 15 of 610 |
+  | As a task beside quinn | 0, 0, 0 | 0, 0, 0, 0 | 0 of 610 |
+
+  The task layout once asked again in a run of 150, but that was a slow
+  answer: the first stream answered it.
+- **The second asking stays**, for a server that leaves a stream
+  unanswered for any other reason.
+
+### Windows' certificate check was half of a new connection
+
+- **`rustls-platform-verifier` asks Windows to check the server
+  certificate's revocation** (`CERT_CHAIN_REVOCATION_CHECK_END_CERT`),
+  over the network if nothing is cached, allowing 10 s for the lookup.
+  Our DoH path does not ask for this: WinHTTP builds the chain and we
+  judge it without revocation.
+- **Timed, through a wrapper in trace mode:**
+  - Quad9: 20 to 28 ms of a 37 to 50 ms connection, for the first check
+    in a process.
+  - AdGuard: 54 to 152 ms for the first check.
+  - Any later check in the same process: under 2 ms.
+- So a new process's first DoQ question carried work that DoH skips.
+
+### 0-RTT was off, and quinn closes a quiet connection at 30 s
+
+- **The lab switch:** `RESOLVELAB_DOQ_EARLY=1` turns on rustls's early
+  data. hickory then sends the question in the first flight of a resumed
+  connection (`Connecting::into_0rtt`).
+- **AdGuard resumes sessions.** A reconnect after 35 s of quiet answered
+  in 150 to 166 ms with 0-RTT, against 223 ms without: about one round
+  trip saved.
+- **Quad9's DoQ resumed nothing.** The certificate was checked again on
+  every reconnect, so 0-RTT cannot help there.
+- **A risk noted in the research, not seen here:** hickory throws away
+  quinn's word on whether the server took the early data. If a server
+  refuses it, questions sent before the handshake ends may fail rather
+  than be sent again.
+- **Idle limits:** quinn closes a quiet connection at 30 s (the lesser
+  of the two sides' limits), and hickory sends nothing to keep it open.
+  WinHTTP keeps its connection one to two minutes. With the same
+  traffic, DoQ opens new connections more often.
+
+### What the published work says
+
+DoQ's measured gains over DoH/2 all come from opening connections in
+fewer round trips:
+
+- **Kosek et al., IMC 2022** (round trips of about 150 ms): handshakes
+  of 187 ms for DoQ against 376 ms for DoH. Resolve times on a warm
+  connection were alike.
+- **Sengupta et al., 2023:** DoQ took 2.5 round trips for a whole lookup
+  against 3.4 for DoH, and the gap grew with the round trip.
+- **Bielefeld et al., PAM 2026:** about two thirds of DoQ servers now
+  offer 0-RTT.
+
+At our 5 ms, one round trip is lost in the noise. No study was found
+that compares DoQ with DoH under packet loss.
+
+### A tool for loss, without WinDivert
+
+- **WinDivert is blocked on this Windows build** (26300): WinDivert
+  issue #414, 2026-12-02, error 1275 under Microsoft's 2026 driver
+  policy. clumsy is built on WinDivert. Neither was downloaded.
+- **WSL instead:** this machine has Ubuntu 24.04 in WSL2 (kernel 6.18)
+  with `tc` and the netem module. Both the DoH path
+  (`WINHTTP_OPTION_RESOLUTION_HOSTNAME`) and the DoQ path take an
+  address, so relays inside WSL, with netem adding delay and loss there,
+  can carry DoH/2, DoH/3 and DoQ alike. Nothing on Windows' own network
+  would change.
+- **One difference to keep in mind:** for TCP, the lost packets are
+  recovered by the relay's Linux stack, not Windows'.
+
 ## Running it
 
 ```

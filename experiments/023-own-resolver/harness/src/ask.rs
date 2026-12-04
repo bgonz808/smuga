@@ -243,21 +243,77 @@ pub(crate) mod doq {
     /// TLS 1.3 alone (QUIC knows no other), ring, and Windows' own check
     /// of the server's certificate. (Not yet: the refusal of a chain to a
     /// root of this computer's own that shared/http.rs makes.)
-    fn crypto() -> Result<rustls::ClientConfig> {
+    fn crypto(trace: bool) -> Result<rustls::ClientConfig> {
         let provider = Arc::new(rustls::crypto::ring::default_provider());
-        Ok(rustls::ClientConfig::builder_with_provider(provider)
-            .with_protocol_versions(&[&rustls::version::TLS13])?
-            .with_platform_verifier()?
-            .with_no_client_auth())
+        let builder = rustls::ClientConfig::builder_with_provider(provider.clone()).with_protocol_versions(&[&rustls::version::TLS13])?;
+        let mut config = if trace {
+            builder.dangerous().with_custom_certificate_verifier(Arc::new(Timed(rustls_platform_verifier::Verifier::new(provider)?))).with_no_client_auth()
+        } else {
+            builder.with_platform_verifier()?.with_no_client_auth()
+        };
+        // For finding out only: 0-RTT (RFC 9250 4.5), a question sent in
+        // the first flight of a connection resumed within this process
+        // (rustls keeps the tickets in memory; hickory uses them when this
+        // is on). Off unless asked for: 7.1's privacy questions first.
+        config.enable_early_data = std::env::var_os("RESOLVELAB_DOQ_EARLY").is_some();
+        Ok(config)
+    }
+
+    /// For finding out only (RESOLVELAB_TRACE): how long Windows takes to
+    /// check the server's certificate (the platform verifier asks it to
+    /// check the end certificate's revocation, over the network if it has
+    /// nothing cached, waiting up to 10 s).
+    #[derive(Debug)]
+    struct Timed(rustls_platform_verifier::Verifier);
+
+    impl rustls::client::danger::ServerCertVerifier for Timed {
+        fn verify_server_cert(
+            &self,
+            end_entity: &rustls::pki_types::CertificateDer<'_>,
+            intermediates: &[rustls::pki_types::CertificateDer<'_>],
+            server_name: &rustls::pki_types::ServerName<'_>,
+            ocsp_response: &[u8],
+            now: rustls::pki_types::UnixTime,
+        ) -> Result<rustls::client::danger::ServerCertVerified, rustls::Error> {
+            let began = std::time::Instant::now();
+            let verdict = self.0.verify_server_cert(end_entity, intermediates, server_name, ocsp_response, now);
+            eprintln!("doq: the certificate checked by Windows in {:?} ({}; {} bytes of OCSP stapled)", began.elapsed(), if verdict.is_ok() { "held" } else { "refused" }, ocsp_response.len());
+            verdict
+        }
+
+        fn verify_tls12_signature(
+            &self,
+            message: &[u8],
+            cert: &rustls::pki_types::CertificateDer<'_>,
+            dss: &rustls::DigitallySignedStruct,
+        ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+            self.0.verify_tls12_signature(message, cert, dss)
+        }
+
+        fn verify_tls13_signature(
+            &self,
+            message: &[u8],
+            cert: &rustls::pki_types::CertificateDer<'_>,
+            dss: &rustls::DigitallySignedStruct,
+        ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+            self.0.verify_tls13_signature(message, cert, dss)
+        }
+
+        fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
+            self.0.supported_verify_schemes()
+        }
     }
 
     /// Asked again, on another stream of the same connection, when the
-    /// first has had no answer by then. Quad9's DoQ leaves a stream
-    /// unanswered now and then and never answers it (2 and 5 of 150 new
-    /// names asked one at a time, 2026-12-03; none of 150 over its DoH,
-    /// none of 150 over AdGuard's DoQ), while the connection goes on
-    /// answering the rest. A slow answer that was coming anyway costs one
-    /// more question.
+    /// first has had no answer by then. Quad9's DoQ left a stream
+    /// unanswered now and then and never answered it (2 and 5 of 150 new
+    /// names asked one at a time, 2026-12-03; none over its DoH, none over
+    /// AdGuard's DoQ). The cause, found the same day: a question whose end
+    /// (the stream's FIN) went in a packet of its own, which dnsdist never
+    /// answers (pdns#18438). Asking as a task beside quinn's own work (see
+    /// `over_quic`) stopped it: 0 of 610 against 15 of 610. This stays for
+    /// a server that leaves a stream unanswered for any other reason. A
+    /// slow answer that was coming anyway costs one more question.
     const AGAIN_AFTER: Duration = Duration::from_millis(400);
 
     /// The connection kept, numbered: a thread that finds the connection
@@ -298,8 +354,9 @@ pub(crate) mod doq {
         // One runtime for the resolver: its connection's work is done on
         // it, whichever thread is asking.
         let runtime = Arc::new(tokio::runtime::Builder::new_multi_thread().worker_threads(1).thread_name("doq").enable_all().build()?);
+        let trace = std::env::var_os("RESOLVELAB_TRACE").is_some();
         let dial = Arc::new(Dial {
-            config: crypto()?,
+            config: crypto(trace)?,
             address: SocketAddr::from((resolver.address, PORT)),
             host: Arc::from(resolver.host),
             // For finding out only: how long a stalled stream takes to be
@@ -307,74 +364,89 @@ pub(crate) mod doq {
             // up at WAIT whatever this says).
             wait: std::env::var("RESOLVELAB_DOQ_WAIT_MS").ok().and_then(|ms| ms.parse().ok()).map_or(WAIT, Duration::from_millis),
         });
-        let trace = std::env::var_os("RESOLVELAB_TRACE").is_some();
         let kept: Kept = Arc::default();
+        // The asking is a task on the runtime's one thread, beside quinn's
+        // own work for the connection: then quinn cannot send the question
+        // before hickory has marked its end (the stream's FIN), which it
+        // does just after writing it. Asked from the caller's thread, as
+        // first written, the question and its FIN often went in two
+        // packets, which dnsdist (Quad9's DoQ) never answers (pdns#18438,
+        // fixed 2026-12-02, not yet released; hickory#4256). For finding
+        // out only: RESOLVELAB_DOQ_CALLERS_THREAD asks the first way.
+        let on_the_callers_thread = std::env::var_os("RESOLVELAB_DOQ_CALLERS_THREAD").is_some();
         Ok((
             resolver.word,
             Box::new(move |question: &[u8]| {
-                let (dial, kept) = (dial.clone(), kept.clone());
-                runtime.block_on(async move {
-                    let message = Message::from_vec(question).context("not a question we can send")?;
-                    let began = tokio::time::Instant::now();
-                    let deadline = began + dial.wait;
-                    let name = message.queries.first().map(|q| format!("{} {}", q.name(), q.query_type())).unwrap_or_default();
-                    let (first, mut on, mut anew) = send(&kept, None, &dial, &message).await?;
-                    if trace {
-                        eprintln!("doq {name}: sent on connection {on}{} after {:?}", if anew { ", new" } else { "" }, began.elapsed());
-                    }
-                    // Each stream tagged with its place (0 the first), for the trace.
-                    let mut streams = futures_util::stream::SelectAll::new();
-                    streams.push(first.zip(futures_util::stream::repeat(0u8)));
-                    let (mut again_at, mut failed) = (Some(began + AGAIN_AFTER), anyhow!("no answer within {:?}", dial.wait));
-                    loop {
-                        let until = again_at.map_or(deadline, |at| at.min(deadline));
-                        match tokio::time::timeout_at(until, streams.next()).await {
-                            Ok(Some((Ok(response), place))) => {
-                                if trace {
-                                    eprintln!("doq {name}: answered on stream {place} after {:?}", began.elapsed());
-                                }
-                                return Ok(response.into_buffer());
-                            }
-                            // The connection kept may have been closed while
-                            // nothing was asked (quinn closes one quiet for
-                            // 30 s, and hickory's DoQ client sends nothing to
-                            // keep it open): once, on a new one.
-                            Ok(Some((Err(e), place))) if !anew => {
-                                if trace {
-                                    eprintln!("doq {name}: stream {place} failed after {:?} ({e}): a new connection", began.elapsed());
-                                }
-                                let (stream, n, _) = send(&kept, Some(on), &dial, &message).await?;
-                                (on, anew) = (n, true);
-                                streams.push(stream.zip(futures_util::stream::repeat(1)));
-                            }
-                            Ok(Some((Err(e), _))) => failed = anyhow!("{e}"),
-                            Ok(None) | Err(_) if again_at.is_none() || tokio::time::Instant::now() >= deadline => break,
-                            // Nothing yet: once more, on another stream of the
-                            // same connection, the first still waited for.
-                            _ => {
-                                again_at = None;
-                                let (stream, n, _) = send(&kept, None, &dial, &message).await?;
-                                on = n;
-                                if trace {
-                                    eprintln!("doq {name}: asked again on connection {on} after {:?}", began.elapsed());
-                                }
-                                streams.push(stream.zip(futures_util::stream::repeat(2)));
-                            }
-                        }
-                    }
-                    // Nothing answered: the connection may be at fault, and
-                    // the next question opens another.
-                    let mut held = kept.lock().await;
-                    if held.0 == on {
-                        held.1 = None;
-                    }
-                    if trace {
-                        eprintln!("doq {name}: failed after {:?}: {failed}", began.elapsed());
-                    }
-                    Err(failed)
-                })
+                let message = Message::from_vec(question).context("not a question we can send")?;
+                let asking = asked(dial.clone(), kept.clone(), message, trace);
+                if on_the_callers_thread {
+                    runtime.block_on(asking)
+                } else {
+                    runtime.block_on(runtime.spawn(asking))?
+                }
             }),
         ))
+    }
+
+    /// One question, on the connection kept (see `over_quic`).
+    async fn asked(dial: Arc<Dial>, kept: Kept, message: Message, trace: bool) -> Result<Vec<u8>> {
+        let began = tokio::time::Instant::now();
+        let deadline = began + dial.wait;
+        let name = message.queries.first().map(|q| format!("{} {}", q.name(), q.query_type())).unwrap_or_default();
+        let (first, mut on, mut anew) = send(&kept, None, &dial, &message).await?;
+        if trace {
+            eprintln!("doq {name}: sent on connection {on}{} after {:?}", if anew { ", new" } else { "" }, began.elapsed());
+        }
+        // Each stream tagged with its place (0 the first), for the trace.
+        let mut streams = futures_util::stream::SelectAll::new();
+        streams.push(first.zip(futures_util::stream::repeat(0u8)));
+        let (mut again_at, mut failed) = (Some(began + AGAIN_AFTER), anyhow!("no answer within {:?}", dial.wait));
+        loop {
+            let until = again_at.map_or(deadline, |at| at.min(deadline));
+            match tokio::time::timeout_at(until, streams.next()).await {
+                Ok(Some((Ok(response), place))) => {
+                    if trace {
+                        eprintln!("doq {name}: answered on stream {place} after {:?}", began.elapsed());
+                    }
+                    return Ok(response.into_buffer());
+                }
+                // The connection kept may have been closed while
+                // nothing was asked (quinn closes one quiet for
+                // 30 s, and hickory's DoQ client sends nothing to
+                // keep it open): once, on a new one.
+                Ok(Some((Err(e), place))) if !anew => {
+                    if trace {
+                        eprintln!("doq {name}: stream {place} failed after {:?} ({e}): a new connection", began.elapsed());
+                    }
+                    let (stream, n, _) = send(&kept, Some(on), &dial, &message).await?;
+                    (on, anew) = (n, true);
+                    streams.push(stream.zip(futures_util::stream::repeat(1)));
+                }
+                Ok(Some((Err(e), _))) => failed = anyhow!("{e}"),
+                Ok(None) | Err(_) if again_at.is_none() || tokio::time::Instant::now() >= deadline => break,
+                // Nothing yet: once more, on another stream of the
+                // same connection, the first still waited for.
+                _ => {
+                    again_at = None;
+                    let (stream, n, _) = send(&kept, None, &dial, &message).await?;
+                    on = n;
+                    if trace {
+                        eprintln!("doq {name}: asked again on connection {on} after {:?}", began.elapsed());
+                    }
+                    streams.push(stream.zip(futures_util::stream::repeat(2)));
+                }
+            }
+        }
+        // Nothing answered: the connection may be at fault, and
+        // the next question opens another.
+        let mut held = kept.lock().await;
+        if held.0 == on {
+            held.1 = None;
+        }
+        if trace {
+            eprintln!("doq {name}: failed after {:?}: {failed}", began.elapsed());
+        }
+        Err(failed)
     }
 }
 
