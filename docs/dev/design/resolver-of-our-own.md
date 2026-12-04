@@ -84,6 +84,47 @@ Since then, experiment 023 (2026-11-30 to 2026-12-02):
 - **What the user is told**: when a resolver keeps failing; when the
   root's keys were learnt from IANA's file; counters in the log.
 
+## Asking: HTTP/3 kept off the hot path (the owner, 2026-12-04)
+
+- **The default:** WinHTTP, DoH over HTTP/2, with HTTP/3 promoted in the
+  background and HTTP/2 as the backstop (experiment 026, "HTTP/3 kept
+  off the hot path"). It adds nothing to the program. WinHTTP's HTTP/3
+  is System's to Windows, and under the kill switch it fails closed
+  (026, in the virtual machine).
+- **One opt-in build:** our own QUIC (hickory's HTTP/3 and DoQ, on
+  quinn), about 1.1 MB more. Its traffic is the program's own to
+  Windows, so it can be seen and ruled on by program.
+
+## Programs that bring their own DNS (the owner, 2026-12-04: strict)
+
+The owner chose strict, and asked whether programs that use their own
+resolver could be rerouted to ours.
+
+- **Windows' resolver is pointed at ours,** on 127.0.0.1, port 53.
+  Programs that ask Windows are then asked through us, and most do.
+- **Everything else is blocked, for every program but ours:**
+  - port 53 anywhere but loopback (the kill switch already blocks it);
+  - DoT and DoQ, port 853 TCP and UDP (to add);
+  - our resolver itself reaches resolvers only through the tunnel.
+- **Not rerouting.** Windows offers no address translation for a
+  computer's own outgoing traffic. Redirecting a connection with the
+  filtering platform needs a kernel callout driver: a signed driver of
+  our own, the kind Windows' 2026 driver policy now holds to the
+  strictest signing (WinDivert, blocked on this build). Blocked, most
+  programs fall back to Windows' resolver, and so to ours. The few that
+  will not, fail where they can be seen.
+- **Seen and said:** the filtering platform reports each blocked
+  attempt, by program. "This program tried its own DNS (where, how), and
+  it was blocked" can be shown, with exceptions per program, through the
+  tunnel only, as an advanced setting.
+- **A program's own DoH (port 443)** cannot be told from HTTPS without
+  reading the traffic, and is not blocked in general. Two levers to
+  verify before relying on them:
+  - Firefox's: its default DoH turns off where `use-application-dns.net`
+    is answered "no such name".
+  - Chrome's automatic mode, said to upgrade only resolvers it knows,
+    which 127.0.0.1 is not.
+
 ## Steps, each with the tests it carries
 
 1. The decision (below), and a decision record replacing 0009's line.
