@@ -85,15 +85,18 @@ function Measure-All([string] $label) {
 $status = & $Smuga status 2>&1 | Out-String
 if ($status -match 'connected to') { throw "connected already: disconnect first, so that the first measurement is without the tunnel" }
 $rows = @(Measure-All 'without the tunnel')
+# Said now, so that it is not lost if connecting fails.
+$rows | Format-List
 "connecting: $Place"
-& $Smuga connect $Place
-if ($LASTEXITCODE -ne 0) { throw "connect failed ($LASTEXITCODE)" }
+# The disconnect covers the connect too: a connect that fails or hangs
+# must not leave the VPN half up (the first run did, 2026-12-04).
 try {
-    $rows += Measure-All 'through the tunnel'
-    $mtu = MaxUnfragmented
+    & $Smuga connect $Place
+    if ($LASTEXITCODE -ne 0) { throw "connect failed ($LASTEXITCODE)" }
+    $tunnel = Measure-All 'through the tunnel'
+    $tunnel | Format-List
+    "largest packet through the tunnel unfragmented: $(MaxUnfragmented) bytes"
 } finally {
     & $Smuga disconnect | Out-Null
-    'disconnected'
+    'disconnected; status now: ' + ((& $Smuga status 2>&1 | Select-Object -First 1) -join '')
 }
-$rows | Format-List
-"largest packet through the tunnel unfragmented: $mtu bytes"

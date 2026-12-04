@@ -39,14 +39,15 @@ if ($status -notmatch 'kill switch: on|kill switch on') { "warning: the status d
 $rows = @(Probe-All 'without the tunnel')
 if (-not ($rows | Where-Object { $_.'TCP 443' -eq $true -and $_.To -like '`[*' })) { throw 'IPv6 does not reach anything even without the tunnel: nothing to test' }
 "connecting: $Place"
-& $Smuga connect $Place
-if ($LASTEXITCODE -ne 0) { throw "connect failed ($LASTEXITCODE)" }
+# The disconnect covers the connect too (see tunnel_speed.ps1).
 try {
+    & $Smuga connect $Place
+    if ($LASTEXITCODE -ne 0) { throw "connect failed ($LASTEXITCODE)" }
     Start-Sleep -Seconds 3
     $rows += Probe-All 'connected'
 } finally {
     & $Smuga disconnect | Out-Null
-    'disconnected'
+    'disconnected; status now: ' + ((& $Smuga status 2>&1 | Select-Object -First 1) -join '')
 }
 Start-Sleep -Seconds 3
 $rows += Probe-All 'after'
