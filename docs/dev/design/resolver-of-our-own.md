@@ -125,6 +125,31 @@ resolver could be rerouted to ours.
   - Chrome's automatic mode, said to upgrade only resolvers it knows,
     which 127.0.0.1 is not.
 
+## DNS statistics (the owner, 2026-12-04: "DNS stats overall would be cool")
+
+Most of it is counted already: experiment 023's `serve` prints it at its
+end. The product would show it (in `smuga status`, and the tray) as
+counts and times, and **never names**. There would be no list of what
+was asked, unless the owner asks for one kept in memory only.
+
+- **Asking:**
+  - questions;
+  - how many were answered from memory;
+  - the time to an answer (middle, nine in ten);
+  - for each resolver: answered, first, silent, unusable, how often set
+    aside, its times;
+  - replies by transport (HTTP/2, HTTP/3, DoQ), and how often HTTP/3 was
+    set aside.
+- **Checking (DNSSEC):** answers found signed and checked, unsigned, and
+  refused for a failed check; and how often a checked verdict was reused.
+- **Guarding:** answers refused for naming a private address (the
+  rebinding guard), and questions turned away at a limit.
+- **Strict DNS:** attempts blocked, for each program, and where they
+  went (an address and port 53 or 853). This comes from the filtering
+  platform's reports of what it dropped; whether Windows collects those
+  by default is to be read in the virtual machine (it needs an
+  administrator).
+
 ## Steps, each with the tests it carries
 
 1. The decision (below), and a decision record replacing 0009's line.
