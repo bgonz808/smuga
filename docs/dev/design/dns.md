@@ -104,7 +104,16 @@ forwarder's traffic goes through the tunnel.
    near resolver.
 4. Not DoT or DoQ: no quicker than DoH on the same transport once
    connected; port 853 is easy to block; and WinHTTP speaks neither, so
-   each would bring its own TLS or QUIC code.
+   each would bring its own TLS or QUIC code. DoQ was measured
+   (experiment 026, 2026-12-03: hickory's client on quinn and rustls with
+   ring):
+   - The program was 914 KB (91%) larger.
+   - It was no quicker than DoH/2 to Quad9, cold or warm.
+   - Quad9's DoQ left a few streams in a hundred unanswered until they
+     were asked again on a second stream.
+   - Of four resolvers tried, AdGuard and Quad9 answered DoQ; Cloudflare
+     and dns.sb did not, at the addresses tried.
+   - Its argued gain, under packet loss, is not measured.
 
 Port 443 cannot be blocked without breaking the web, but the well-known
 resolvers' addresses can be, and some networks do. Inside the tunnel the

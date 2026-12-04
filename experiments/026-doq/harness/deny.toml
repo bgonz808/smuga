@@ -1,0 +1,65 @@
+# Policy for the crates this experiment builds from, checked by
+# `cargo deny check` (from this folder). Experiment 023's
+# (../../023-own-resolver/harness/deny.toml), with what differs said:
+# the DoQ lab is let have its own QUIC, TLS and runtime.
+[graph]
+targets = ["x86_64-pc-windows-msvc"]
+all-features = true
+
+[advisories]
+ignore = []
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+
+[bans]
+multiple-versions = "warn"
+wildcards = "allow"
+deny = [
+    { crate = "openssl-sys" },
+    { crate = "aws-lc-sys" },
+    # 023 bans tokio, rustls, h2 and quinn. This lab is for quinn, rustls
+    # and tokio (DoQ needs no HTTP), so only h2 stays out.
+    { crate = "h2", reason = "DoQ needs no HTTP of our own" },
+    # rustls only with ring: its default would bring aws-lc (banned above).
+    { crate = "aws-lc-rs", reason = "one cryptography library: ring" },
+    # The tables for international names: left out by pinning
+    # idna_adapter to 1.0.0 (its own README's way). A `cargo update`
+    # would bring them back, a third of the validator's weight.
+    { crate = "icu_normalizer_data", reason = "idna_adapter is pinned to 1.0.0 to leave these out" },
+    # ring: for DNSSEC's signatures (023), and here for QUIC's and TLS's
+    # cryptography as well.
+    { crate = "ring", wrappers = ["hickory-proto", "hickory-net", "rustls", "rustls-webpki", "quinn-proto"], reason = "only the validator and the DoQ client may use ring" },
+]
+
+[licenses]
+confidence-threshold = 0.9
+allow = [
+    "Apache-2.0", "Apache-2.0 WITH LLVM-exception", "BSD-2-Clause", "BSD-3-Clause", "BSL-1.0", "CC0-1.0",
+    "GPL-3.0-only", "GPL-3.0-or-later", "ISC", "MIT", "MIT-0", "MPL-2.0", "Unicode-3.0", "Unlicense", "Zlib",
+]
+
+[bans.build]
+executables = "deny"
+interpreted = "warn"
+include-dependencies = true
+# Those experiment 021 already allows, and no others: a build script
+# among the new crates that is not on that list fails the check, to be
+# read before it is added.
+allow-build-scripts = [
+    "anyhow", "getrandom", "libc", "parking_lot_core", "proc-macro2", "quote", "ring", "serde", "serde_core",
+    "serde_json", "syn", "thiserror", "zmij", "windows_x86_64_msvc",
+    # New with hickory (through once_cell). Read 2026-11-30: it runs the
+    # compiler to learn its version (`version.rs`), reads cargo's own
+    # variables, and prints settings for its own crate. Touches no file
+    # and no network (the pattern match for "network" in
+    # build_scripts.py is a URL in a comment).
+    "portable-atomic",
+    # New with the DoQ lab, read 2026-12-03. quinn and quinn-udp: only
+    # cfg_aliases! (names for sets of target conditions; no file, no
+    # network, no command). rustls: an empty main() unless its read_buf
+    # feature is on (it is not), then one cfg line on a nightly compiler.
+    "quinn", "quinn-udp", "rustls",
+]

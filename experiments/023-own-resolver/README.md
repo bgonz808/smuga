@@ -2796,3 +2796,26 @@ the proposal for the product (`docs/dev/design/resolver-of-our-own.md`).
   replies came after it. HTTP/3 is not to be offered by default; if it
   ever is, the falling back is ours to do (a session that has failed by
   HTTP/3 opened again with HTTP/2 alone, for that network).
+
+## 2026-12-03, night: DNS over QUIC, in experiment 026
+
+The owner asked for a DoQ lab on hickory with current quinn, tokio and
+rustls. It is experiment 026 (`../026-doq/README.md`), and these sources
+carry it:
+
+- **`ask.rs`, module `doq`:** compiled only with the feature `doq`, for
+  resolver words ending in `-doq`.
+- **This manifest** declares `doq` empty, so the crates it needs (quinn,
+  rustls, tokio) never enter this lock file or this policy, which bans
+  them. Switched on here, the program does not compile.
+- **024 and 025** declare `doq` and `hostile-lab` empty for the same
+  reason: their builds compile these sources.
+
+In short:
+
+- AdGuard and Quad9 answered DoQ. Cloudflare and dns.sb did not, at
+  the addresses tried.
+- The program is 914 KB (91%) larger.
+- It was no quicker than DoH/2 to the same resolver.
+- Quad9's DoQ left 2 to 5 streams in 150 unanswered for good, until
+  026 asked again on a second stream after 400 ms.

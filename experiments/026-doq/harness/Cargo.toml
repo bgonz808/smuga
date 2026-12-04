@@ -1,0 +1,91 @@
+# Experiment 026, the DoQ lab: experiment 023's resolver built with its
+# `doq` feature, which asks resolvers by DNS over QUIC (RFC 9250) as well,
+# with hickory's own client. The program's sources are 023's; this
+# manifest, its lock file and its policy (deny.toml) are the lab's own,
+# so that quinn, rustls and tokio never enter 023's lock or 023's checks.
+# Standalone: an experiment, never a dependency of the product.
+[workspace]
+
+[package]
+name = "smuga-resolver-lab"
+version = "0.0.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[[bin]]
+name = "resolvelab"
+path = "../../023-own-resolver/harness/src/main.rs"
+
+[features]
+default = ["doq"]
+# Asked for by the owner on 2026-12-03 ("let's try a doq lab on hickory
+# with up to date please quinn/tokio/rustls"): resolvers whose word ends
+# in -doq asked over QUIC on port 853, on quinn, rustls (with ring: the
+# ban on aws-lc stands) and a small tokio runtime, the certificate
+# checked by Windows (rustls-platform-verifier).
+doq = ["validate", "hickory-net/quic-ring", "dep:tokio", "dep:rustls", "dep:rustls-platform-verifier"]
+validate = ["dep:hickory-net", "dep:futures-util", "dep:futures-io", "dep:async-trait", "dep:tracing"]
+# Named only so that 023's sources, which test for them, compile here
+# without a warning. Not used by this lab.
+hostile-lab = []
+patched-hickory = []
+count = []
+
+[dependencies]
+anyhow = "1"
+# For experiment 021's own HTTPS code (`shared/http.rs`).
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+hickory-net = { version = "0.26", default-features = false, features = ["dnssec-ring"], optional = true }
+futures-util = { version = "0.3", default-features = false, features = ["std"], optional = true }
+futures-io = { version = "0.3", default-features = false, features = ["std"], optional = true }
+async-trait = { version = "0.1", optional = true }
+# The DoQ lab only (feature `doq`). rustls without its defaults, which
+# would bring aws-lc. 0.23.47 (2026-12-02) inside decision 0011's 14
+# days, taken for its QUIC client fix (RFC 9001 4.6.1), its difference
+# read; 0.23.48 (2026-12-03, ring's default provider deprecated) waits.
+tokio = { version = "1.54.1", default-features = false, features = ["rt-multi-thread", "net", "time", "sync"], optional = true }
+rustls = { version = "0.23.47", default-features = false, features = ["ring", "std"], optional = true }
+rustls-platform-verifier = { version = "0.7.1", optional = true }
+# Not used by us: named so as to switch hickory's log lines off in a
+# release build. Nothing listens to them here, and the words of every
+# one of them are otherwise carried in the program.
+tracing = { version = "0.1", default-features = false, features = ["release_max_level_off"], optional = true }
+windows-sys = { version = "0.61", features = [
+  "Win32_Foundation",
+  "Win32_Networking_WinHttp",
+  "Win32_Security_Cryptography",
+  "Win32_NetworkManagement_IpHelper",
+  "Win32_NetworkManagement_Ndis",
+  "Win32_Networking_WinSock",
+  "Win32_System_IO",
+  # Told before the computer sleeps (power.rs).
+  "Win32_System_Power",
+  "Win32_UI_WindowsAndMessaging",
+] }
+
+# As the product's (experiment 021), so that sizes compare.
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+
+# Test and debug builds (not the programs that are shipped, which are
+# [profile.release]): no state kept for compiling a changed file faster
+# next time, and only as much debug information as a backtrace needs to
+# name a file and a line. For the disk's sake (owner, 2026-12-01: "C:
+# is running out of space"). Measured that day on experiment 024's
+# tests from an empty folder: 413 MB of cargo's working files as it
+# was, 217 MB with these two.
+[profile.dev]
+incremental = false
+debug = "line-tables-only"
+
+# hickory-net is not the crate as published but the crate with the rules
+# of experiment 023's rules.toml applied (one: a denial reached through
+# an alias is checked for the alias's last name), unpacked into
+# third_party/ by scripts/vendor.py, which build.sh runs first.
+[patch.crates-io]
+hickory-net = { path = "../../../third_party/hickory-net-0.26.4" }

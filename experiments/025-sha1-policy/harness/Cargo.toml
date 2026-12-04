@@ -25,6 +25,10 @@ validate = ["dep:hickory-net", "dep:futures-util", "dep:futures-io", "dep:async-
 # Experiment 023's measuring build (every allocation counted); named
 # here because the sources are shared, so that it is a feature known.
 count = []
+# Named only so that 023's sources, which test for them, compile here
+# without a warning: the hostile-resolver test (023) and the DoQ lab (026).
+hostile-lab = []
+doq = []
 
 # As experiment 023's, line for line.
 [dependencies]

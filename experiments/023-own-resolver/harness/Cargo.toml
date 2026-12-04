@@ -13,8 +13,6 @@ name = "resolvelab"
 path = "src/main.rs"
 
 [features]
-# Check DNSSEC here, with hickory's validator over our own asking.
-# Without it nothing of hickory's or ring's is compiled in.
 # Only for the test of a hostile resolver in the virtual machine
 # (`./build.sh hostile`; the owner, 2026-12-03: "lab-only switch"): the
 # resolver `hostile`, and a chain under the test authority whose key is
@@ -22,7 +20,13 @@ path = "src/main.rs"
 # other build refuses it as interception (shared/http.rs, `hostile_lab`).
 # No manifest of the product declares this (021's check.sh says so).
 hostile-lab = []
+# Check DNSSEC here, with hickory's validator over our own asking.
+# Without it nothing of hickory's or ring's is compiled in.
 validate = ["dep:hickory-net", "dep:futures-util", "dep:futures-io", "dep:async-trait", "dep:tracing"]
+# Only experiment 026 (the DoQ lab) switches this on, with the crates it
+# needs (quinn, rustls, tokio), which this manifest and its policy
+# (deny.toml) leave out. Switched on here, the program does not compile.
+doq = []
 # Only experiment 025 switches this on: its hickory-proto is the crate
 # with a rule applied that adds the function this asks for. Switched on
 # with the crate as published, the program does not compile.

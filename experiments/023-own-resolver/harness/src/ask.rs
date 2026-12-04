@@ -193,6 +193,191 @@ pub(crate) fn over_https(word: &str) -> Result<(&'static str, Asker)> {
 /// Replies by the version of HTTP Windows used for them: 1.1, 2, 3.
 pub(crate) static HTTP_USED: [std::sync::atomic::AtomicU64; 3] = [const { std::sync::atomic::AtomicU64::new(0) }; 3];
 
+/// One resolver by its word: over HTTPS, or (the DoQ lab, feature
+/// `doq`) by DNS over QUIC where the word ends in `-doq`.
+fn resolver(word: &str) -> Result<(&'static str, Asker)> {
+    #[cfg(feature = "doq")]
+    if word.ends_with("-doq") {
+        return doq::over_quic(word);
+    }
+    over_https(word)
+}
+
+/// The DoQ lab (feature `doq`; the owner, 2026-12-03): resolvers asked by
+/// DNS over QUIC (RFC 9250) with hickory's own client, on quinn and rustls
+/// (ring), the certificate checked by Windows (rustls-platform-verifier).
+/// Which public resolvers speak it was not known when this was written:
+/// the list is of those to try, by the address and name each gives for
+/// its other encrypted ways.
+#[cfg(feature = "doq")]
+pub(crate) mod doq {
+    use std::net::{Ipv4Addr, SocketAddr};
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use anyhow::{anyhow, Context, Result};
+    use futures_util::StreamExt;
+    use hickory_net::proto::op::{DnsRequest, DnsRequestOptions, Message};
+    use hickory_net::quic::QuicClientStream;
+    use hickory_net::xfer::{DnsRequestSender, DnsResponseStream};
+    use rustls_platform_verifier::BuilderVerifierExt;
+
+    use super::{Asker, WAIT};
+
+    pub(crate) struct OverQuic {
+        pub(crate) word: &'static str,
+        host: &'static str,
+        address: Ipv4Addr,
+    }
+
+    /// DoQ's port (RFC 9250, 4.1.1).
+    const PORT: u16 = 853;
+
+    pub(crate) const OFFERED: [OverQuic; 4] = [
+        OverQuic { word: "adguard-doq", host: "dns.adguard-dns.com", address: Ipv4Addr::new(94, 140, 14, 14) },
+        OverQuic { word: "quad9-doq", host: "dns.quad9.net", address: Ipv4Addr::new(9, 9, 9, 9) },
+        OverQuic { word: "cloudflare-doq", host: "cloudflare-dns.com", address: Ipv4Addr::new(1, 1, 1, 1) },
+        OverQuic { word: "dnssb-doq", host: "dot.sb", address: Ipv4Addr::new(185, 222, 222, 222) },
+    ];
+
+    /// TLS 1.3 alone (QUIC knows no other), ring, and Windows' own check
+    /// of the server's certificate. (Not yet: the refusal of a chain to a
+    /// root of this computer's own that shared/http.rs makes.)
+    fn crypto() -> Result<rustls::ClientConfig> {
+        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        Ok(rustls::ClientConfig::builder_with_provider(provider)
+            .with_protocol_versions(&[&rustls::version::TLS13])?
+            .with_platform_verifier()?
+            .with_no_client_auth())
+    }
+
+    /// Asked again, on another stream of the same connection, when the
+    /// first has had no answer by then. Quad9's DoQ leaves a stream
+    /// unanswered now and then and never answers it (2 and 5 of 150 new
+    /// names asked one at a time, 2026-12-03; none of 150 over its DoH,
+    /// none of 150 over AdGuard's DoQ), while the connection goes on
+    /// answering the rest. A slow answer that was coming anyway costs one
+    /// more question.
+    const AGAIN_AFTER: Duration = Duration::from_millis(400);
+
+    /// The connection kept, numbered: a thread that finds the connection
+    /// it used at fault puts it out only if it is still the one kept.
+    type Kept = Arc<tokio::sync::Mutex<(u64, Option<QuicClientStream>)>>;
+
+    struct Dial {
+        config: rustls::ClientConfig,
+        address: SocketAddr,
+        host: Arc<str>,
+        wait: Duration,
+    }
+
+    /// The question sent on the connection kept, a new one opened first if
+    /// none is kept or if the one kept is `stale` (by its number). Says on
+    /// which connection, and whether it was new.
+    async fn send(kept: &Kept, stale: Option<u64>, dial: &Dial, message: &Message) -> Result<(DnsResponseStream, u64, bool)> {
+        let mut held = kept.lock().await;
+        if stale == Some(held.0) {
+            held.1 = None;
+        }
+        let new = held.1.is_none();
+        if new {
+            let stream = tokio::time::timeout(WAIT, QuicClientStream::builder().crypto_config(dial.config.clone()).request_timeout(dial.wait).build(dial.address, dial.host.clone()))
+                .await
+                .map_err(|_| anyhow!("no QUIC connection within {WAIT:?}"))??;
+            held.0 += 1;
+            held.1 = Some(stream);
+        }
+        let on = held.0;
+        Ok((held.1.as_mut().expect("just made").send_message(DnsRequest::new(message.clone(), DnsRequestOptions::default())), on, new))
+    }
+
+    pub(crate) fn over_quic(word: &str) -> Result<(&'static str, Asker)> {
+        let Some(resolver) = OFFERED.iter().find(|r| r.word == word) else {
+            anyhow::bail!("no DoQ resolver called {word}: one of {}", OFFERED.iter().map(|r| r.word).collect::<Vec<_>>().join(", "));
+        };
+        // One runtime for the resolver: its connection's work is done on
+        // it, whichever thread is asking.
+        let runtime = Arc::new(tokio::runtime::Builder::new_multi_thread().worker_threads(1).thread_name("doq").enable_all().build()?);
+        let dial = Arc::new(Dial {
+            config: crypto()?,
+            address: SocketAddr::from((resolver.address, PORT)),
+            host: Arc::from(resolver.host),
+            // For finding out only: how long a stalled stream takes to be
+            // answered, if it ever is (the asking that called this gives
+            // up at WAIT whatever this says).
+            wait: std::env::var("RESOLVELAB_DOQ_WAIT_MS").ok().and_then(|ms| ms.parse().ok()).map_or(WAIT, Duration::from_millis),
+        });
+        let trace = std::env::var_os("RESOLVELAB_TRACE").is_some();
+        let kept: Kept = Arc::default();
+        Ok((
+            resolver.word,
+            Box::new(move |question: &[u8]| {
+                let (dial, kept) = (dial.clone(), kept.clone());
+                runtime.block_on(async move {
+                    let message = Message::from_vec(question).context("not a question we can send")?;
+                    let began = tokio::time::Instant::now();
+                    let deadline = began + dial.wait;
+                    let name = message.queries.first().map(|q| format!("{} {}", q.name(), q.query_type())).unwrap_or_default();
+                    let (first, mut on, mut anew) = send(&kept, None, &dial, &message).await?;
+                    if trace {
+                        eprintln!("doq {name}: sent on connection {on}{} after {:?}", if anew { ", new" } else { "" }, began.elapsed());
+                    }
+                    // Each stream tagged with its place (0 the first), for the trace.
+                    let mut streams = futures_util::stream::SelectAll::new();
+                    streams.push(first.zip(futures_util::stream::repeat(0u8)));
+                    let (mut again_at, mut failed) = (Some(began + AGAIN_AFTER), anyhow!("no answer within {:?}", dial.wait));
+                    loop {
+                        let until = again_at.map_or(deadline, |at| at.min(deadline));
+                        match tokio::time::timeout_at(until, streams.next()).await {
+                            Ok(Some((Ok(response), place))) => {
+                                if trace {
+                                    eprintln!("doq {name}: answered on stream {place} after {:?}", began.elapsed());
+                                }
+                                return Ok(response.into_buffer());
+                            }
+                            // The connection kept may have been closed while
+                            // nothing was asked (quinn closes one quiet for
+                            // 30 s, and hickory's DoQ client sends nothing to
+                            // keep it open): once, on a new one.
+                            Ok(Some((Err(e), place))) if !anew => {
+                                if trace {
+                                    eprintln!("doq {name}: stream {place} failed after {:?} ({e}): a new connection", began.elapsed());
+                                }
+                                let (stream, n, _) = send(&kept, Some(on), &dial, &message).await?;
+                                (on, anew) = (n, true);
+                                streams.push(stream.zip(futures_util::stream::repeat(1)));
+                            }
+                            Ok(Some((Err(e), _))) => failed = anyhow!("{e}"),
+                            Ok(None) | Err(_) if again_at.is_none() || tokio::time::Instant::now() >= deadline => break,
+                            // Nothing yet: once more, on another stream of the
+                            // same connection, the first still waited for.
+                            _ => {
+                                again_at = None;
+                                let (stream, n, _) = send(&kept, None, &dial, &message).await?;
+                                on = n;
+                                if trace {
+                                    eprintln!("doq {name}: asked again on connection {on} after {:?}", began.elapsed());
+                                }
+                                streams.push(stream.zip(futures_util::stream::repeat(2)));
+                            }
+                        }
+                    }
+                    // Nothing answered: the connection may be at fault, and
+                    // the next question opens another.
+                    let mut held = kept.lock().await;
+                    if held.0 == on {
+                        held.1 = None;
+                    }
+                    if trace {
+                        eprintln!("doq {name}: failed after {:?}: {failed}", began.elapsed());
+                    }
+                    Err(failed)
+                })
+            }),
+        ))
+    }
+}
+
 /// What one resolver said to one question.
 pub(crate) struct Said {
     pub(crate) who: usize,
@@ -436,7 +621,7 @@ fn sized(variable: &str, unless_said: usize) -> usize {
 impl Core {
     /// `words`: resolvers by their words, with commas between.
     pub(crate) fn new(words: &str) -> Result<Arc<Self>> {
-        Ok(Self::of(words.split(',').map(over_https).collect::<Result<_>>()?))
+        Ok(Self::of(words.split(',').map(resolver).collect::<Result<_>>()?))
     }
 
     /// With resolvers given as they are.
