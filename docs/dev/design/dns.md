@@ -113,7 +113,15 @@ forwarder's traffic goes through the tunnel.
      were asked again on a second stream.
    - Of four resolvers tried, AdGuard and Quad9 answered DoQ; Cloudflare
      and dns.sb did not, at the addresses tried.
-   - Its argued gain, under packet loss, is not measured.
+   - **Under loss** (experiment 026, 2026-12-04: one resolver, about
+     50 ms added to the round trip, through relays in WSL):
+     - In bursts of 40 new names, DoH/3 and DoQ finished about one round
+       trip sooner than DoH/2 even with no loss.
+     - DoH/2 fell further behind as loss grew (at 5%: 60 ms slower in
+       the middle, 140 ms at nine in ten), while DoH/3 stayed flat.
+     - One question at a time, the three were alike below 3% loss.
+     - DoQ's gain over DoH/3 there was small. DoH/3 costs no code, but
+       still has the two faults named in point 2.
 
 Port 443 cannot be blocked without breaking the web, but the well-known
 resolvers' addresses can be, and some networks do. Inside the tunnel the

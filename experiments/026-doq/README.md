@@ -575,6 +575,123 @@ this machine, instead of 26 prebuilt `.obj` files shipped in the crate.
 That is a gain in auditability, not in size, and it needs NASM
 downloaded and installed.
 
+## 2026-12-04: under loss, DoH/2 against DoH/3 against DoQ
+
+The owner asked how often we hit the case DoQ is built for (0-RTT, no
+head-of-line blocking), and whether HTTP/2 and HTTP/3 differ "when
+we're doing lotsa reqs". Then: "yes loss test".
+
+### How
+
+- **No WinDivert:** it is blocked on this Windows build.
+- **Relays in WSL:** `scripts/wsl_relay.py` runs inside WSL (mirrored
+  networking), as root for ports 443 and 853. It passes TCP 443 and UDP
+  443 and 853 from WSL's 127.0.0.1 to Quad9.
+- **netem in WSL:** `scripts/wsl_netem.sh` delays and drops packets to
+  and from 9.9.9.9 only, in WSL's own Linux stack. No Windows adapter is
+  touched.
+- **Pointing the program at the relays:** `RESOLVELAB_VIA=127.0.0.1`
+  sends DoH and DoQ there, keeping the resolver's name for the
+  certificate.
+- **One resolver per transport,** so that asking two resolvers cannot
+  hide a stalled connection.
+- **The settings:** 25 ms each way (about 50 ms more per round trip,
+  roughly a VPN tunnel), and 0, 1, 3 and 5% random loss each way.
+- **The questions** (`scripts/loss_matrix.py`): two rounds, the three
+  transports in shuffled order at each loss. For each, a warm question,
+  then four bursts of 40 new names and 20 questions one at a time.
+  That makes 320 and 40 questions per cell.
+- **The raw figures** are in `results/loss-2026-12-04.json` and `.txt`.
+- **Checking the paths:** a smoke test first showed each transport on
+  its own path: DoH/2 one TCP connection on 443, DoH/3 one UDP flow on
+  443 (WinHTTP really used HTTP/3), DoQ one UDP flow on 853. During the
+  measured parts the relays saw no new connection or flow, so nobody
+  reconnected and DoH/3 never fell back to TCP.
+- **Cleaning up:** netem was cleared at the end, and afterwards no relay,
+  ifb device or netem queue was left in WSL.
+
+### Bursts of 40 new names
+
+Middle and nine in ten, in ms:
+
+| Loss each way | DoH/2 (WinHTTP) | DoH/3 (WinHTTP) | DoQ (quinn) |
+|---|---|---|---|
+| 0% | 165, 264 | 121, 182 | 119, 179 |
+| 1% | 166, 267 | 119, 178 | 122, 185 |
+| 3% | 173, 305 | 117, 181 | 119, 204 |
+| 5% | 225, 406 | 119, 180 | 162, 227 |
+
+### One question at a time
+
+Middle, nine in ten, and slowest, in ms:
+
+| Loss each way | DoH/2 | DoH/3 | DoQ |
+|---|---|---|---|
+| 0% | 61, 68, 94 | 63, 69, 83 | 62, 66, 68 |
+| 1% | 62, 68, 71 | 60, 69, 255 | 61, 68, 208 |
+| 3% | 63, 125, 432 | 64, 78, 1,570 | 61, 67, 466 |
+| 5% | 70, 427, 458 | 64, 157, 1,033 | 62, 78, 224 |
+
+**Failures:** 2 of 3,840 questions, each the resolver's 2 s wait
+running out. One was a DoH/2 burst at 0% loss, the other a DoH/3 burst
+at 5%.
+
+### What it shows
+
+- **Many questions at once: QUIC is ahead even without loss.** With
+  50 ms added, bursts over DoH/3 and DoQ finished about 45 ms (about one
+  round trip) sooner in the middle than over DoH/2.
+  - At 023's 5 ms round trip the three could not be told apart.
+  - The cause is not established. One candidate: a burst's answers
+    exceed TCP's first window after a quiet spell, which costs the
+    server one more round trip. Another is how WinHTTP sends 40
+    requests at once over HTTP/2.
+- **Under loss, HTTP/2 falls behind and HTTP/3 does not.** From 0% to
+  5% loss:
+  - DoH/2 bursts got 60 ms slower in the middle and 140 ms slower at
+    nine in ten: one lost packet holds up every question on the
+    connection.
+  - DoH/3 stayed flat.
+  - DoQ stayed flat to 3%, then got 43 ms slower in the middle at 5%.
+- **One question at a time, the middles are the same** everywhere (one
+  round trip and about 10 ms). What differs is the cost when a packet
+  is lost. At 5%, questions slower than 150 ms took:
+
+  | Transport | Questions that stalled (of 40) | Middle of those |
+  |---|---|---|
+  | DoH/2 | 11 | 414 ms |
+  | DoH/3 | 4 | 459 ms (two stalls of 1.0 and 1.6 s over the run) |
+  | DoQ | 3 | 216 ms (quinn's probe timer) |
+
+- **At 1% loss nothing changed much,** for any transport.
+
+### Cautions
+
+- **One resolver:** only Quad9 was tested.
+- **Random loss:** netem's loss is spread evenly at random. Wi-Fi's
+  comes in bursts.
+- **DoH/2's recovery is not Windows':** its lost packets were recovered
+  by the relay's Linux TCP and Quad9's, not by Windows' TCP. The QUIC
+  transports' were recovered end to end, by our client and Quad9.
+- **Other noise:** a relay in Python, Wi-Fi underneath, and two rounds.
+
+### How it reads (my view)
+
+- **How often do we hit the case these are built for?** Rarely. Below
+  3% loss the three are alike one question at a time. The burst gap at
+  a 50 ms round trip is real, but small.
+- **"lotsa reqs":** yes, there is a difference. Over HTTP/3 bursts
+  finish about a round trip sooner, and stay that way as loss grows.
+- **DoH/3 through WinHTTP gets QUIC's gains for no code at all,** and
+  in bursts it matched or beat DoQ. DoQ had the gentler cost when a
+  single question met a loss, for 0.9 to 1.4 MB of program.
+- **What still stands in HTTP/3's way** is what 023 found:
+  - Windows falls back to HTTP/2 too late when UDP 443 is blocked.
+  - A firewall rule naming the program did not stop its QUIC sockets,
+    which matters for the kill switch.
+- **The case for "HTTP/3 first, our own fallback to HTTP/2" is stronger
+  than DoQ's.**
+
 ## Running it
 
 ```

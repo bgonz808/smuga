@@ -1,0 +1,89 @@
+netem cleared
+warmed DoH/2: middle    15  9 in 10   277  most   277 ms  over 1 s   0  failed  0 of 7
+warmed DoH/3: middle    14  9 in 10   138  most   138 ms  over 1 s   0  failed  0 of 7
+warmed DoQ: middle    12  9 in 10    56  most    56 ms  over 1 s   0  failed  0 of 7
+netem on eth3 for 9.9.9.9: 25 ms and 0.0% each way
+round 1, loss 0.0%, DoH/2  bursts: middle   128  9 in 10   227  most  2004 ms  over 1 s   2  failed  1 of 160
+                            one by one: middle    61  9 in 10    69  most    94 ms  over 1 s   0  failed  0 of 20   relay: nothing new
+round 1, loss 0.0%, DoQ    bursts: middle   119  9 in 10   181  most   246 ms  over 1 s   0  failed  0 of 160
+                            one by one: middle    62  9 in 10    66  most    68 ms  over 1 s   0  failed  0 of 20   relay: nothing new
+round 1, loss 0.0%, DoH/3  bursts: middle   125  9 in 10   192  most   834 ms  over 1 s   0  failed  0 of 160
+                            one by one: middle    63  9 in 10    77  most    83 ms  over 1 s   0  failed  0 of 20   relay: nothing new
+netem on eth3 for 9.9.9.9: 25 ms and 1.0% each way
+round 1, loss 1.0%, DoH/2  bursts: middle   166  9 in 10   280  most   370 ms  over 1 s   0  failed  0 of 160
+                            one by one: middle    62  9 in 10    69  most    70 ms  over 1 s   0  failed  0 of 20   relay: nothing new
+round 1, loss 1.0%, DoQ    bursts: middle   118  9 in 10   178  most   230 ms  over 1 s   0  failed  0 of 160
+                            one by one: middle    61  9 in 10    68  most    73 ms  over 1 s   0  failed  0 of 20   relay: nothing new
+round 1, loss 1.0%, DoH/3  bursts: middle   119  9 in 10   179  most   235 ms  over 1 s   0  failed  0 of 160
+                            one by one: middle    61  9 in 10    69  most    76 ms  over 1 s   0  failed  0 of 20   relay: nothing new
+netem on eth3 for 9.9.9.9: 25 ms and 3.0% each way
+round 1, loss 3.0%, DoQ    bursts: middle   120  9 in 10   222  most   290 ms  over 1 s   0  failed  0 of 160
+                            one by one: middle    60  9 in 10    67  most    67 ms  over 1 s   0  failed  0 of 20   relay: nothing new
+round 1, loss 3.0%, DoH/2  bursts: middle   175  9 in 10   288  most   828 ms  over 1 s   0  failed  0 of 160
+                            one by one: middle    59  9 in 10    72  most   432 ms  over 1 s   0  failed  0 of 20   relay: nothing new
+round 1, loss 3.0%, DoH/3  bursts: middle   118  9 in 10   180  most   288 ms  over 1 s   0  failed  0 of 160
+                            one by one: middle    65  9 in 10   654  most  1570 ms  over 1 s   1  failed  0 of 20   relay: nothing new
+netem on eth3 for 9.9.9.9: 25 ms and 5.0% each way
+round 1, loss 5.0%, DoH/3  bursts: middle   119  9 in 10   180  most   827 ms  over 1 s   0  failed  0 of 160
+                            one by one: middle    65  9 in 10   648  most  1033 ms  over 1 s   1  failed  0 of 20   relay: nothing new
+round 1, loss 5.0%, DoH/2  bursts: middle   176  9 in 10   388  most   442 ms  over 1 s   0  failed  0 of 160
+                            one by one: middle    68  9 in 10   427  most   435 ms  over 1 s   0  failed  0 of 20   relay: nothing new
+round 1, loss 5.0%, DoQ    bursts: middle   154  9 in 10   224  most   334 ms  over 1 s   0  failed  0 of 160
+                            one by one: middle    63  9 in 10   204  most   216 ms  over 1 s   0  failed  0 of 20   relay: nothing new
+netem on eth3 for 9.9.9.9: 25 ms and 0.0% each way
+round 2, loss 0.0%, DoQ    bursts: middle   119  9 in 10   179  most   226 ms  over 1 s   0  failed  0 of 160
+                            one by one: middle    62  9 in 10    66  most    66 ms  over 1 s   0  failed  0 of 20   relay: nothing new
+round 2, loss 0.0%, DoH/2  bursts: middle   171  9 in 10   284  most   380 ms  over 1 s   0  failed  0 of 160
+                            one by one: middle    60  9 in 10    68  most    70 ms  over 1 s   0  failed  0 of 20   relay: nothing new
+round 2, loss 0.0%, DoH/3  bursts: middle   117  9 in 10   176  most   194 ms  over 1 s   0  failed  0 of 160
+                            one by one: middle    63  9 in 10    67  most    69 ms  over 1 s   0  failed  0 of 20   relay: nothing new
+netem on eth3 for 9.9.9.9: 25 ms and 1.0% each way
+round 2, loss 1.0%, DoH/3  bursts: middle   119  9 in 10   175  most   193 ms  over 1 s   0  failed  0 of 160
+                            one by one: middle    58  9 in 10    71  most   255 ms  over 1 s   0  failed  0 of 20   relay: nothing new
+round 2, loss 1.0%, DoQ    bursts: middle   125  9 in 10   200  most   240 ms  over 1 s   0  failed  0 of 160
+                            one by one: middle    61  9 in 10    66  most   208 ms  over 1 s   0  failed  0 of 20   relay: nothing new
+round 2, loss 1.0%, DoH/2  bursts: middle   166  9 in 10   266  most   290 ms  over 1 s   0  failed  0 of 160
+                            one by one: middle    62  9 in 10    66  most    71 ms  over 1 s   0  failed  0 of 20   relay: nothing new
+netem on eth3 for 9.9.9.9: 25 ms and 3.0% each way
+round 2, loss 3.0%, DoH/2  bursts: middle   173  9 in 10   306  most   360 ms  over 1 s   0  failed  0 of 160
+                            one by one: middle    66  9 in 10   237  most   341 ms  over 1 s   0  failed  0 of 20   relay: nothing new
+round 2, loss 3.0%, DoQ    bursts: middle   119  9 in 10   180  most   231 ms  over 1 s   0  failed  0 of 160
+                            one by one: middle    62  9 in 10   204  most   466 ms  over 1 s   0  failed  0 of 20   relay: nothing new
+round 2, loss 3.0%, DoH/3  bursts: middle   117  9 in 10   182  most   242 ms  over 1 s   0  failed  0 of 160
+                            one by one: middle    63  9 in 10    72  most   153 ms  over 1 s   0  failed  0 of 20   relay: nothing new
+netem on eth3 for 9.9.9.9: 25 ms and 5.0% each way
+round 2, loss 5.0%, DoQ    bursts: middle   168  9 in 10   232  most   279 ms  over 1 s   0  failed  0 of 160
+                            one by one: middle    59  9 in 10    78  most   224 ms  over 1 s   0  failed  0 of 20   relay: nothing new
+round 2, loss 5.0%, DoH/3  bursts: middle   119  9 in 10   180  most  2011 ms  over 1 s   1  failed  1 of 160
+                            one by one: middle    63  9 in 10    67  most    67 ms  over 1 s   0  failed  0 of 20   relay: nothing new
+round 2, loss 5.0%, DoH/2  bursts: middle   250  9 in 10   431  most   638 ms  over 1 s   0  failed  0 of 160
+                            one by one: middle    70  9 in 10   444  most   458 ms  over 1 s   0  failed  0 of 20   relay: nothing new
+
+== All rounds, delay 25 ms each way (round trip about 50 ms more)
+loss 0.0%  DoH/2  bursts of 40: middle   165  9 in 10   264  most  2004 ms  over 1 s   2  failed  1 of 320
+               one at a time: middle    61  9 in 10    68  most    94 ms  over 1 s   0  failed  0 of 40
+loss 0.0%  DoH/3  bursts of 40: middle   121  9 in 10   182  most   834 ms  over 1 s   0  failed  0 of 320
+               one at a time: middle    63  9 in 10    69  most    83 ms  over 1 s   0  failed  0 of 40
+loss 0.0%  DoQ    bursts of 40: middle   119  9 in 10   179  most   246 ms  over 1 s   0  failed  0 of 320
+               one at a time: middle    62  9 in 10    66  most    68 ms  over 1 s   0  failed  0 of 40
+loss 1.0%  DoH/2  bursts of 40: middle   166  9 in 10   267  most   370 ms  over 1 s   0  failed  0 of 320
+               one at a time: middle    62  9 in 10    68  most    71 ms  over 1 s   0  failed  0 of 40
+loss 1.0%  DoH/3  bursts of 40: middle   119  9 in 10   178  most   235 ms  over 1 s   0  failed  0 of 320
+               one at a time: middle    60  9 in 10    69  most   255 ms  over 1 s   0  failed  0 of 40
+loss 1.0%  DoQ    bursts of 40: middle   122  9 in 10   185  most   240 ms  over 1 s   0  failed  0 of 320
+               one at a time: middle    61  9 in 10    68  most   208 ms  over 1 s   0  failed  0 of 40
+loss 3.0%  DoH/2  bursts of 40: middle   173  9 in 10   305  most   828 ms  over 1 s   0  failed  0 of 320
+               one at a time: middle    63  9 in 10   125  most   432 ms  over 1 s   0  failed  0 of 40
+loss 3.0%  DoH/3  bursts of 40: middle   117  9 in 10   181  most   288 ms  over 1 s   0  failed  0 of 320
+               one at a time: middle    64  9 in 10    78  most  1570 ms  over 1 s   1  failed  0 of 40
+loss 3.0%  DoQ    bursts of 40: middle   119  9 in 10   204  most   290 ms  over 1 s   0  failed  0 of 320
+               one at a time: middle    61  9 in 10    67  most   466 ms  over 1 s   0  failed  0 of 40
+loss 5.0%  DoH/2  bursts of 40: middle   225  9 in 10   406  most   638 ms  over 1 s   0  failed  0 of 320
+               one at a time: middle    70  9 in 10   427  most   458 ms  over 1 s   0  failed  0 of 40
+loss 5.0%  DoH/3  bursts of 40: middle   119  9 in 10   180  most  2011 ms  over 1 s   1  failed  1 of 320
+               one at a time: middle    64  9 in 10   157  most  1033 ms  over 1 s   1  failed  0 of 40
+loss 5.0%  DoQ    bursts of 40: middle   162  9 in 10   227  most   334 ms  over 1 s   0  failed  0 of 320
+               one at a time: middle    62  9 in 10    78  most   224 ms  over 1 s   0  failed  0 of 40
+netem cleared
+
+[exited with code 0]
