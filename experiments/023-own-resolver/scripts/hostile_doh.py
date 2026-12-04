@@ -186,6 +186,7 @@ def serve_h2(tls: ssl.SSLSocket, mode: str) -> None:
             for event in conn.receive_data(data):
                 if isinstance(event, h2.events.RequestReceived):
                     bodies[event.stream_id] = b""
+                    log(f"h2 headers, stream {event.stream_id}")
                 elif isinstance(event, h2.events.DataReceived):
                     bodies[event.stream_id] = bodies.get(event.stream_id, b"") + event.data
                     conn.acknowledge_received_data(event.flow_controlled_length, event.stream_id)

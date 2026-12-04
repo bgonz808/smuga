@@ -160,6 +160,51 @@ Levers, from cheap to dear:
   passes the limit. The validator's sets (256, about 0.4 MB) are bounded
   apart.
 
+## Open: a liar among the resolvers (2026-12-03)
+
+Found by the hostile-resolver test (experiment 023, README,
+2026-12-03): one resolver that lies, beside one that does not, made
+every signed name fail. The second opinion covers the answer to the
+asker's question; the validator's own questions (zones' keys, their
+parents' word) take what the resolvers said together, and where they
+differ the most cautious wins, so the liar's bare denial of a DS record
+beats the honest resolver's records, and no chain can be proved. It
+fails closed: nothing false is believed. It is a denial of service, by
+a liar or by a resolver merely broken that way.
+
+What the RFCs say:
+
+- RFC 4033, 12: "DNSSEC does not protect against denial of service
+  attacks."
+- RFC 9520 (2023), 2: "Nothing in this document prevents a resolver
+  from retrying a query at a different server ... If any one of the
+  available servers provides a useful response, then it is not
+  considered a resolution failure." And 2.6: a DNSSEC validation
+  failure is a resolution failure "possibly after trying multiple
+  authoritative name servers".
+- RFC 4035, 4.7 (made a MUST by RFC 9520, 3.4): failures of validation
+  are kept, briefly, and the keeping "MUST" not become an amplifier of
+  denial of service. A failure the liar caused, kept and given to every
+  asker for its time, is that amplifier.
+
+Proposed (the owner asked whether it is safe enough; not built): when a
+name fails its check and more than one resolver is asked, check the
+whole chain again with each other resolver's answers alone. Safe in the
+sense that matters: nothing is believed that does not validate; only
+the evidence given to the validator changes. It costs questions only
+when a check has already failed, at most one more chain for each
+resolver. What it leaves open, on purpose kept in sight:
+
+- names that are not signed have no such remedy: agreement is their
+  only defence, and it compares only the kind of answer (found, nothing,
+  no such name), not the addresses, which differ honestly from one
+  content network to the next; a liar that gives a wrong address for a
+  name that exists "agrees";
+- a liar that answers first stays first for the asker's own question;
+  setting aside a resolver whose answers keep failing their checks while
+  another's pass would answer that, but telling the broken resolver from
+  the broken zone is a judgement, not a rule.
+
 ## Sleep
 
 `power.rs` (lab): `PowerRegisterSuspendResumeNotification`, and on

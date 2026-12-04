@@ -42,8 +42,40 @@ const HOSTILE: [Resolver; 1] = [Resolver { word: "hostile", host: "hostile.test"
 const HOSTILE: [Resolver; 0] = [];
 
 /// How many must say the same kind of thing before it is believed
-/// without waiting for the rest.
+/// without waiting for the rest. Not for the validator's own questions:
+/// there the signatures decide, and the first usable answer is taken
+/// (the owner, 2026-12-03).
 const ENOUGH: usize = 2;
+/// Once one resolver has answered, how much longer the others are
+/// waited for to agree: until three times as long as the first took,
+/// and 50 ms after it at the least; never past `WAIT`. Until 2026-12-03
+/// the whole of `WAIT` was waited, and one resolver that did not answer,
+/// beside one that did, held every question for 2 s (the hostile
+/// resolver in the virtual machine: no asker had an answer within 8 s).
+/// What waiting longer would buy is small: agreement compares the kind
+/// of answer, not its addresses.
+const AFTER_THE_FIRST: u32 = 3;
+const AFTER_THE_FIRST_LEAST: Duration = Duration::from_millis(50);
+/// A resolver that has failed so many times in a row (no answer, a
+/// failure, an answer that cannot be used) is set aside: still asked,
+/// so that it is seen to come back, but not waited for, and not counted
+/// among those that must agree. For 30 s, doubling each time it is set
+/// aside again without having answered in between, 5 minutes at most;
+/// taken back at its first usable answer.
+const BENCH_AFTER: u32 = 3;
+const BENCH_FOR: Duration = Duration::from_secs(30);
+const BENCH_MOST: Duration = Duration::from_secs(300);
+
+/// How a resolver has been doing lately (`BENCH_AFTER`).
+#[derive(Clone, Copy, Default)]
+struct Health {
+    /// Failures in a row.
+    straight: u32,
+    /// Set aside until then.
+    until: Option<Instant>,
+    /// Times set aside without a usable answer in between.
+    times: u32,
+}
 /// An answer no more than this far past its time is given at once,
 /// and asked for again behind the asker's back: the asker is not kept
 /// waiting, and the next one gets the new answer. Nothing is asked
@@ -323,11 +355,15 @@ pub(crate) struct Each {
     /// answer to another question. Never used; counted, because a
     /// resolver that does this is one to stop asking.
     pub(crate) unusable: u64,
+    /// Times set aside for failing (`BENCH_AFTER`).
+    pub(crate) set_aside: u64,
     pub(crate) ns: Hist,
 }
 
 pub(crate) struct Core {
     asked: Vec<(&'static str, Asker)>,
+    /// How each resolver has been doing, for setting it aside.
+    health: Mutex<Vec<Health>>,
     cache: Mutex<Cache>,
     pub(crate) counts: Mutex<Counts>,
     /// How far ahead of the real clock this one runs: nothing, but in
@@ -368,7 +404,10 @@ pub(crate) struct Core {
     /// one thing for one of them to do, and waits on nothing but the
     /// resolver. So many and no more (`ASKING_A_RESOLVER` for each
     /// resolver): what is over waits its turn.
-    askers: Threads,
+    askers: Vec<Threads>,
+    /// For each resolver: a question is on its way to it while it is set
+    /// aside (one at a time, to see it come back).
+    probing: Vec<std::sync::atomic::AtomicBool>,
     /// The threads that ask ahead, or again behind an answer given
     /// past its time: each of those is a whole question, which itself
     /// waits on the askers. Apart from them, so that nothing that
@@ -409,7 +448,8 @@ impl Core {
     /// The same, with so many threads for asking and for asking ahead.
     pub(crate) fn of_sized(asked: Vec<(&'static str, Asker)>, asking: usize, fetching: usize) -> Arc<Self> {
         let counts = Counts { each: asked.iter().map(|_| Default::default()).collect(), ..Default::default() };
-        Arc::new(Self { private_allowed: Mutex::new(Some(Vec::new())), askers: Threads::elastic(asking, idle_time(), asked.len(), KEPT_QUIET), fetchers: Threads::elastic(fetching, idle_time(), 1, KEPT_QUIET), asked, cache: Mutex::new(Cache::default()), counts: Mutex::new(counts), ahead: Mutex::new(Duration::ZERO), kept: Default::default(), validators_made: Default::default(), roots: Default::default(), flights: Default::default(), chain_at_once: Default::default() })
+        let resolvers = asked.len();
+        Arc::new(Self { health: Mutex::new(vec![Health::default(); resolvers]), private_allowed: Mutex::new(Some(Vec::new())), askers: (0..resolvers).map(|_| Threads::elastic(asking.div_ceil(resolvers.max(1)), idle_time(), 1, KEPT_QUIET)).collect(), probing: (0..resolvers).map(|_| Default::default()).collect(), fetchers: Threads::elastic(fetching, idle_time(), 1, KEPT_QUIET), asked, cache: Mutex::new(Cache::default()), counts: Mutex::new(counts), ahead: Mutex::new(Duration::ZERO), kept: Default::default(), validators_made: Default::default(), roots: Default::default(), flights: Default::default(), chain_at_once: Default::default() })
     }
 
     pub(crate) fn words(&self) -> Vec<&'static str> {
@@ -437,6 +477,37 @@ impl Core {
 
     fn one(&self, who: usize, question: &[u8]) -> Result<Vec<u8>> {
         (self.asked[who].1)(question)
+    }
+
+    /// How a resolver did with one question, whenever its reply came
+    /// (or its asking gave up): usably, or not (`BENCH_AFTER`).
+    fn noted(&self, who: usize, usable: bool) {
+        let now = self.now();
+        let mut health = self.health.lock().unwrap();
+        let h = &mut health[who];
+        if usable {
+            *h = Health::default();
+            return;
+        }
+        h.straight += 1;
+        if h.straight >= BENCH_AFTER && h.until.is_none_or(|until| until <= now) {
+            h.times += 1;
+            h.until = Some(now + BENCH_FOR.saturating_mul(1 << (h.times - 1).min(4)).min(BENCH_MOST));
+            h.straight = 0;
+            drop(health);
+            self.counts.lock().unwrap().each[who].set_aside += 1;
+        }
+    }
+
+    /// Which resolvers are set aside now. Never all of them: then none.
+    fn set_aside(&self) -> Vec<bool> {
+        let now = self.now();
+        let aside: Vec<bool> = self.health.lock().unwrap().iter().map(|h| h.until.is_some_and(|until| until > now)).collect();
+        if aside.iter().all(|&a| a) {
+            vec![false; aside.len()]
+        } else {
+            aside
+        }
     }
 
     /// Answer a question: from memory, or by asking every resolver at
@@ -729,38 +800,69 @@ impl Core {
     fn ask(self: &Arc<Self>, asked: &[u8], q: &Question, key: Key, ordinary: bool, now: Instant) -> Outcome {
         let started = Instant::now();
         let question = Arc::new(wire::outgoing(asked, q));
+        let aside = self.set_aside();
         let (tell, told) = mpsc::channel();
         for who in 0..self.asked.len() {
-            let (core, question, tell) = (self.clone(), question.clone(), tell.clone());
-            self.askers.give(move || {
+            // A resolver set aside is asked one question at a time, to see
+            // it come back, and not every question: each asking of one that
+            // does not answer holds a thread for the whole wait.
+            if aside[who] && self.probing[who].swap(true, std::sync::atomic::Ordering::AcqRel) {
+                continue;
+            }
+            let (core, question, tell, q, probe) = (self.clone(), question.clone(), tell.clone(), q.clone(), aside[who]);
+            // Each resolver's own threads: one that does not answer holds
+            // up its own questions and nobody else's. (Until 2026-12-03 they
+            // were shared, and a burst of questions to a silent resolver
+            // took them all: in the virtual machine, ten new names at once
+            // beside Cloudflare all failed at the wait.)
+            self.askers[who].give(move || {
                 let began = Instant::now();
                 let reply = core.one(who, &question);
+                // Noted here, whenever it comes: a resolver set aside is
+                // seen to come back though nobody is waiting for it.
+                core.noted(who, reply.as_ref().is_ok_and(|r| wire::answer(r).is_some_and(|read| wire::answers(r, &read, &question, &q))));
+                if probe {
+                    core.probing[who].store(false, std::sync::atomic::Ordering::Release);
+                }
                 let _ = tell.send((who, reply, began.elapsed().as_nanos() as u64));
             });
         }
         drop(tell);
-        let enough = ENOUGH.min(self.asked.len());
+        // Those not set aside: the ones waited for, and that must agree.
+        let mut waiting_for = aside.iter().filter(|&&a| !a).count();
+        let enough = if q.ours { 1 } else { ENOUGH.min(waiting_for) };
+        let mut deadline = WAIT;
         let mut said: Vec<Said> = Vec::new();
         let (mut failures, mut unusable) = (Vec::new(), Vec::new());
         let mut chosen = None;
         while chosen.is_none() {
-            let Some(left) = WAIT.checked_sub(started.elapsed()) else { break };
+            let Some(left) = deadline.checked_sub(started.elapsed()) else { break };
             let Ok((who, reply, ns)) = told.recv_timeout(left) else { break };
-            let Ok(reply) = reply else {
-                failures.push(who);
-                continue;
-            };
-            match wire::answer(&reply).filter(|read| wire::answers(&reply, read, &question, q)) {
-                Some(read) => {
-                    let reply = wire::without_padding(reply, &read);
-                    let kind = read.kind;
-                    said.push(Said { who, ns, reply, read });
-                    if said.iter().filter(|s| s.read.kind == kind).count() >= enough {
-                        // The first to have said it: the fastest of those who agree.
-                        chosen = said.iter().position(|s| s.read.kind == kind);
+            if !aside[who] {
+                waiting_for -= 1;
+            }
+            match reply {
+                Err(_) => failures.push(who),
+                Ok(reply) => match wire::answer(&reply).filter(|read| wire::answers(&reply, read, &question, q)) {
+                    Some(read) => {
+                        let reply = wire::without_padding(reply, &read);
+                        let kind = read.kind;
+                        said.push(Said { who, ns, reply, read });
+                        if said.len() == 1 {
+                            let first = started.elapsed();
+                            deadline = deadline.min((first * AFTER_THE_FIRST).max(first + AFTER_THE_FIRST_LEAST));
+                        }
+                        if said.iter().filter(|s| s.read.kind == kind).count() >= enough {
+                            // The first to have said it: the fastest of those who agree.
+                            chosen = said.iter().position(|s| s.read.kind == kind);
+                        }
                     }
-                }
-                None => unusable.push(who),
+                    None => unusable.push(who),
+                },
+            }
+            // Everyone waited for has spoken: no waiting on for the rest.
+            if chosen.is_none() && waiting_for == 0 && !said.is_empty() {
+                break;
             }
         }
         let how = match (chosen, said.len()) {
@@ -907,6 +1009,136 @@ mod tests {
 
     fn address_in(outcome: &Outcome) -> Option<std::net::IpAddr> {
         wire::answer(&outcome.reply).and_then(|a| a.addresses.first().copied())
+    }
+
+    /// **One resolver that does not answer, beside one that does, holds
+    /// nothing up** (the hostile resolver in the virtual machine,
+    /// 2026-12-03: every question waited the whole 2 s, and no asker had
+    /// an answer within 8). Its first questions wait for it a little
+    /// (`AFTER_THE_FIRST`), not to the end; after three failures it is
+    /// set aside and not waited for at all, the answer then agreed among
+    /// those left and kept; at its first usable answer it is taken back
+    /// and waited for again.
+    #[test]
+    fn a_resolver_that_does_not_answer_is_soon_not_waited_for() {
+        use std::sync::atomic::AtomicBool;
+        let silent = Arc::new(AtomicBool::new(true));
+        let quiet = silent.clone();
+        let core = Core::of(vec![
+            ("answers", Box::new(|sent: &[u8]| Ok(found(sent, [192, 0, 2, 1])))),
+            (
+                "silent",
+                Box::new(move |sent: &[u8]| {
+                    if quiet.load(Ordering::SeqCst) {
+                        std::thread::sleep(Duration::from_millis(800));
+                        anyhow::bail!("no answer")
+                    }
+                    Ok(found(sent, [192, 0, 2, 1]))
+                }),
+            ),
+        ]);
+        for i in 0..3 {
+            let began = Instant::now();
+            let outcome = ask(&core, &format!("n{i}.example"));
+            assert!(began.elapsed() < Duration::from_millis(500), "question {i}: {:?}", began.elapsed());
+            assert_eq!(outcome.how, How::Alone, "question {i}");
+        }
+        std::thread::sleep(Duration::from_millis(1000));
+        assert_eq!(core.counts.lock().unwrap().each[1].set_aside, 1);
+        // Decided at the first answer (one alone is enough now), where
+        // otherwise it would be "alone", after waiting a little.
+        assert_eq!(ask(&core, "n3.example").how, How::Agreed, "agreed among those not set aside");
+        assert_eq!(ask(&core, "n3.example").how, How::Memory, "and kept");
+        // It answers again: taken back at its first answer, and waited
+        // for. (Set aside, it is asked one question at a time: the one put
+        // to it with n3 ends first, at its 800 ms.)
+        silent.store(false, Ordering::SeqCst);
+        std::thread::sleep(Duration::from_millis(900));
+        ask(&core, "n4.example");
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!(core.set_aside(), vec![false, false]);
+        let outcome = ask(&core, "n5.example");
+        assert_eq!((outcome.how, outcome.said.len()), (How::Agreed, 2));
+    }
+
+    /// **A silent resolver holds up its own questions and nobody else's,
+    /// and once set aside is asked one at a time.** Ten new names at
+    /// once, with two threads for each resolver: the silent one's take
+    /// all of its own, and the other's are free (until 2026-12-03 the
+    /// threads were shared, and in the virtual machine a burst beside a
+    /// silent resolver failed whole at the wait). Then, set aside, it is
+    /// sent one question of the next ten, not ten.
+    #[test]
+    fn a_silent_resolver_holds_up_only_its_own_questions() {
+        let asked_of_silent = Arc::new(AtomicUsize::new(0));
+        let counting = asked_of_silent.clone();
+        let core = Core::of_sized(
+            vec![
+                ("answers", Box::new(|sent: &[u8]| Ok(found(sent, [192, 0, 2, 1])))),
+                (
+                    "silent",
+                    Box::new(move |_: &[u8]| {
+                        counting.fetch_add(1, Ordering::SeqCst);
+                        std::thread::sleep(Duration::from_millis(800));
+                        anyhow::bail!("no answer")
+                    }),
+                ),
+            ],
+            4,
+            1,
+        );
+        let burst = |from: usize| {
+            let began = Instant::now();
+            let asking: Vec<_> = (from..from + 10)
+                .map(|i| {
+                    let core = core.clone();
+                    std::thread::spawn(move || ask(&core, &format!("b{i}.example")).kind)
+                })
+                .collect();
+            let kinds: Vec<Kind> = asking.into_iter().map(|t| t.join().unwrap()).collect();
+            (began.elapsed(), kinds)
+        };
+        let (took, kinds) = burst(0);
+        assert!(kinds.iter().all(|k| *k == Kind::Found), "{kinds:?}");
+        assert!(took < Duration::from_millis(600), "ten at once beside a silent resolver: {took:?}");
+        // Its own threads work off the ten (800 ms each, two at a time),
+        // its failures come in, and it is set aside. The next ten put it
+        // one question (counted when its thread takes it up).
+        std::thread::sleep(Duration::from_millis(5000));
+        assert!(core.set_aside()[1]);
+        let before = asked_of_silent.load(Ordering::SeqCst);
+        let (_, kinds) = burst(10);
+        assert!(kinds.iter().all(|k| *k == Kind::Found), "{kinds:?}");
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(asked_of_silent.load(Ordering::SeqCst) - before, 1, "one question at a time while set aside");
+    }
+
+    /// **The validator's own questions take the first usable answer**:
+    /// the signatures decide them, not agreement. Beside a resolver that
+    /// takes 800 ms, one for the validator is decided at the first
+    /// answer and kept; an asker's question waits a little for the
+    /// second (`AFTER_THE_FIRST`), and then is decided alone.
+    #[test]
+    fn the_validators_own_questions_take_the_first_answer() {
+        let core = Core::of(vec![
+            ("quick", Box::new(|sent: &[u8]| Ok(found(sent, [192, 0, 2, 1])))),
+            (
+                "slow",
+                Box::new(|sent: &[u8]| {
+                    std::thread::sleep(Duration::from_millis(800));
+                    Ok(found(sent, [192, 0, 2, 1]))
+                }),
+            ),
+        ]);
+        let asked = wire::make_question("example.com", 48, true);
+        let mut q = wire::question(&asked).unwrap();
+        q.ours = true;
+        let began = Instant::now();
+        assert_eq!(core.resolve(&asked, &q).how, How::Agreed);
+        assert!(began.elapsed() < Duration::from_millis(400), "{:?}", began.elapsed());
+        let began = Instant::now();
+        assert_eq!(ask(&core, "example.org").how, How::Alone);
+        assert!(began.elapsed() < Duration::from_millis(400), "{:?}", began.elapsed());
     }
 
     #[test]

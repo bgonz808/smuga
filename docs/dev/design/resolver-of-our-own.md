@@ -64,8 +64,8 @@ Since then, experiment 023 (2026-11-30 to 2026-12-02):
   browser's own DoH) are a choice: refused, or let through to the
   chosen resolver.
 - **Its questions go through the tunnel**, to the resolvers chosen,
-  over DoH (HTTP/3, then HTTP/2; see [DNS](dns.md), "Our own resolver's
-  order"). When the tunnel is down and the kill switch holds, nothing
+  over DoH (HTTP/2; HTTP/3 not by default, see [DNS](dns.md), "Our own
+  resolver's order"). When the tunnel is down and the kill switch holds, nothing
   leaves, as now.
 - **Its threads become the service's tasks** (tokio is already there).
 - **Power**: told of sleep by the service's control handler
@@ -77,7 +77,7 @@ Since then, experiment 023 (2026-11-30 to 2026-12-02):
 - **Settings, with safe defaults** (the owner: "make sane defaults, but
   give flexibility"):
   - checking signatures: on;
-  - the resolvers: two, of different operators;
+  - the resolvers: three, of different operators (the owner, 2026-12-03: with two, one that is down or lies holds the other up; experiment 023, the hostile resolver);
   - names allowed a private address: none (the owner to say);
   - the stale window: a day;
   - an answer not known to be signed: a quarter of an hour at most.

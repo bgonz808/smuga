@@ -331,7 +331,7 @@ fn serve(at: &str, seconds: &str, resolvers: &str, check: bool) -> Result<()> {
     println!("  threads started for the questions that came by UDP: {}", of(&tally.threads_started));
     println!("  from the first answer to the decision, when two agreed: {}", middle(&c.waited));
     for (word, each) in core.words().iter().zip(&c.each) {
-        println!("  {word}: answered {}, first {}, no answer {}, unusable {}; {}", each.answered, each.first, each.failed, each.unusable, middle(&each.ns));
+        println!("  {word}: answered {}, first {}, no answer {}, unusable {}, set aside {} times; {}", each.answered, each.first, each.failed, each.unusable, each.set_aside, middle(&each.ns));
     }
     let (kept, served, missed, crowded_out) = core.memory();
     println!("  memory: {kept} kept; served {served}, not there {missed}, put out while still good {crowded_out} (counts our own questions too)");

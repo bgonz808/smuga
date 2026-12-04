@@ -85,8 +85,14 @@ forwarder's traffic goes through the tunnel.
    tried, with a flag and nothing else (experiment 021, 2026-11-30). Its
    gains are QUIC's: one lost packet does not hold up the other
    questions on the connection (the reason RFC 9250 gives for DoQ), and
-   one trip fewer to open a connection. Not yet measured in the
-   resolver itself, which offers HTTP/2 only.
+   one trip fewer to open a connection. Measured in the resolver
+   (experiment 023, 2026-12-03): no quicker there, the network's noise
+   being larger than the difference. **Not to be offered by default**:
+   with UDP to port 443 shut, Windows fell back to HTTP/2 too late for
+   any question (every name failed at the 2 s wait), and a firewall rule
+   naming our program did not stop our own QUIC sockets, which matters
+   for the kill switch. If it is ever offered, the falling back is ours
+   to do.
 3. Never plain DNS to a public resolver, not even where it is not
    blocked: every network on the way can read and change it, inside the
    tunnel too once past the provider's server. DNSSEC catches changes to

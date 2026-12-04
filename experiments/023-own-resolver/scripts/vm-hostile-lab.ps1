@@ -124,6 +124,13 @@ try {
     $hx = 'C:\smuga\lab\hostile\resolvelab.exe'
     Step 'Interception: a server under the second authority (not pinned)'
     Invoke-Command -Session $session -ScriptBlock $run -ArgumentList $hx, 'good', 'server2.crt', 'server2.key', 'hostile', $false, $true, 15, $false | ForEach-Object { Say $_ }
+    # What reached the interceptor: each request's headers, and its body
+    # (the question) or not. Since 2026-12-03 the body is held back until
+    # the chain is judged.
+    Invoke-Command -Session $session {
+        $log = Get-Content 'C:\smuga\lab\server.log'
+        "  the interceptor saw: {0} requests' headers, {1} requests' bodies (the questions)" -f @($log | Select-String 'h2 headers').Count, @($log | Select-String 'h2 stream \d+ \d+ bytes').Count
+    } | ForEach-Object { Say $_ }
 
     $modes = @(
         @('good', 15), @('silent', 60), @('slow', 60), @('endless', 30), @('bomb', 30), @('redirect', 15), @('html', 15),
@@ -152,6 +159,35 @@ try {
     } | ForEach-Object { Say $_ }
     Invoke-Command -Session $session -ScriptBlock $run -ArgumentList $vx, $null, $null, $null, 'cloudflare,quad9', $false, $true, 40, $true | ForEach-Object { Say $_ }
     Invoke-Command -Session $session { Remove-NetFirewallRule -DisplayName 'smuga test: no UDP 443 for resolvelab'; '  rule removed' } | ForEach-Object { Say $_ }
+
+    Step 'HTTP/3: which process holds the UDP sockets while it is used'
+    Invoke-Command -Session $session {
+        $lab = 'C:\smuga\lab'
+        $owners = { Get-NetUDPEndpoint | Group-Object OwningProcess | ForEach-Object { $p = Get-Process -Id ([int]$_.Name) -ErrorAction SilentlyContinue; [pscustomobject]@{ Id = [int]$_.Name; Name = $(if ($p) { $p.ProcessName } else { '?' }); Count = $_.Count } } }
+        $before = & $owners
+        $env:RESOLVELAB_HTTP3 = '1'
+        $r = Start-Process "$lab\validate\resolvelab.exe" -ArgumentList 'serve 127.0.0.1:53535 15 cloudflare,quad9 check' -RedirectStandardOutput "$lab\serve.out" -RedirectStandardError "$lab\serve.err" -PassThru
+        Remove-Item Env:RESOLVELAB_HTTP3
+        Start-Sleep -Seconds 1
+        & "$lab\stage\python-embed\python.exe" -I -B "$lab\hostile_drive.py" 53535 --burst 10 | Out-Null
+        $during = & $owners
+        "  the resolver's own UDP sockets while asking by HTTP/3: " + (@($during | Where-Object Id -eq $r.Id) | ForEach-Object Count)
+        foreach ($d in $during) {
+            $b = @($before | Where-Object Id -eq $d.Id)
+            $was = if ($b.Count) { $b[0].Count } else { 0 }
+            if ($d.Count -gt $was) { "  UDP sockets more than before: {0} (process {1}): {2} -> {3}" -f $d.Name, $d.Id, $was, $d.Count }
+        }
+        $r.WaitForExit(45000) | Out-Null
+        Get-Content "$lab\serve.out" | Select-String 'replies by HTTP' | ForEach-Object { "  $_" }
+    } | ForEach-Object { Say $_ }
+
+    Step 'HTTP/3 offered, UDP 443 shut for every program (a rule in the guest)'
+    Invoke-Command -Session $session {
+        New-NetFirewallRule -DisplayName 'smuga test: no UDP 443 at all' -Direction Outbound -Protocol UDP -RemotePort 443 -Action Block | Out-Null
+        '  rule in place'
+    } | ForEach-Object { Say $_ }
+    Invoke-Command -Session $session -ScriptBlock $run -ArgumentList $vx, $null, $null, $null, 'cloudflare,quad9', $false, $true, 40, $true | ForEach-Object { Say $_ }
+    Invoke-Command -Session $session { Remove-NetFirewallRule -DisplayName 'smuga test: no UDP 443 at all'; '  rule removed' } | ForEach-Object { Say $_ }
     Say "`nRAN TO THE END"
 }
 catch {

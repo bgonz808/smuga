@@ -2727,12 +2727,72 @@ The resolver's own memory stayed at 7.4 to 11.8 MB in every other run.
    addresses in each answer).
 5. **A firewall rule for our program did not stop HTTP/3.** With UDP to
    port 443 shut for `resolvelab.exe` in the guest, 118 replies of 118
-   still came by HTTP/3. So the QUIC packets are not sent as our
-   program: Windows sends them itself, it seems, which would also be why
-   our process held less memory with HTTP/3. Which process sends them is
-   not yet seen. For the product it matters: the kill switch's permits
-   name programs, and the service's HTTP/3 would not be the service's.
-   The fallback (HTTP/3 shut, HTTP/2 used) was not tested by this, and
-   wants a rule for every program.
+   still came by HTTP/3. (The guess written here first, that Windows
+   sends the QUIC packets itself, was wrong: the second run, below,
+   found the UDP sockets are our program's own.)
 
 HTTP/3 with UDP open: 118 replies by HTTP/3, names found in 24 to 277 ms.
+
+### The second run (2026-12-03, evening): the mends, proved, and HTTP/3
+
+The owner chose: for a resolver that does not answer, all four ways
+offered (set it aside after three failures in a row; the validator's
+own questions take the first usable answer, signatures deciding; three
+resolvers by default; once one has answered, wait for the rest a little
+only); check the certificate before sending; the HTTP/3 questions with
+this run. On the liar that spoils every signed name: kept open, written
+up with the RFCs (`docs/dev/design/dns-caches.md`, "Open: a liar among
+the resolvers"), re-checking proposed and not built.
+
+**The certificate judged before the question goes** (shared/http.rs).
+The request is sent as its headers, with the body's length given and
+the body held back (`WinHttpSendRequest` without its data), the chain
+judged, and only then the body written (`WinHttpWriteData`). Microsoft's
+pages were read first for the other way (WinHTTP's callback at "sending
+the request"): they say neither that the handshake is done by then, nor
+that the certificate can be read there, nor how to stop from inside it,
+so it was not used. What the body carries is protected (for a resolver,
+the question itself); the request line and headers (a GET's path and
+query) still go before the judging. Live, the chain is there to judge
+after `WinHttpSendRequest`, and every resolver answered as before. In
+the guest: **the interceptor saw 53 requests' headers and 0 bodies**
+(the first run: every question). The product's tests pass with it.
+
+**A resolver that does not answer.** In the guest, beside Cloudflare:
+the four names one after another answered in 90 to 406 ms (the first
+run: none within 8 s), the silent one set aside once. But ten new names
+at once all failed at 3.3 s, 39 questions ending at the 2 s wait with
+nobody's answer, though Cloudflare was well. The cause, read in the
+code: the threads for asking were one set for all resolvers, and every
+asking of the silent one held a thread for the whole wait, so a burst
+gave them all to it and Cloudflare's questions waited behind. Mended
+after the run, and proved here, not yet in the guest: each resolver has
+threads of its own, and one set aside is asked one question at a time
+(to see it come back), not every question. Tests
+`a_resolver_that_does_not_answer_is_soon_not_waited_for`,
+`the_validators_own_questions_take_the_first_answer`,
+`a_silent_resolver_holds_up_only_its_own_questions` (ten at once beside
+a silent resolver, two threads each: all found within 600 ms; set
+aside, it is put one question of the next ten). Six entries in
+`each_fix_out.sh`, each caught. Three resolvers by default: written into
+the proposal for the product (`docs/dev/design/resolver-of-our-own.md`).
+
+**HTTP/3**, in the guest:
+
+| | Replies by | What the asker got |
+|---|---|---|
+| UDP 443 open | HTTP/3: 118 | every name, 13 to 113 ms |
+| A rule shutting UDP 443 for `resolvelab.exe` | HTTP/3: 118 | every name (the rule did nothing) |
+| A rule shutting UDP 443 for every program | HTTP/2: 126, all too late | **SERVFAIL for every name, at the 2 s wait** |
+
+- **The QUIC sockets are ours**: while asking by HTTP/3 the resolver
+  held 17 UDP sockets of its own, and no other process gained one. Why
+  a rule naming our program does not stop them is not known; for the
+  product's kill switch, whose permits name programs, it is to be found
+  out before HTTP/3 is used (with Windows' filtering platform itself,
+  not the firewall's rules).
+- **Windows falls back to HTTP/2 too slowly to be of use**, and does not
+  stay fallen back: every question failed at the wait while the HTTP/2
+  replies came after it. HTTP/3 is not to be offered by default; if it
+  ever is, the falling back is ours to do (a session that has failed by
+  HTTP/3 opened again with HTTP/2 alone, for that network).

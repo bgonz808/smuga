@@ -15,7 +15,7 @@ use anyhow::{bail, Result};
 use windows_sys::Win32::Foundation::{GetLastError, LocalFree};
 use windows_sys::Win32::Networking::WinHttp::{
     WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest, WinHttpQueryHeaders, WinHttpQueryOption, WinHttpReadData,
-    WinHttpReceiveResponse, WinHttpSendRequest, WinHttpSetOption, WinHttpSetTimeouts, WINHTTP_HTTP2_RECEIVE_WINDOW, WINHTTP_OPTION_ENABLE_HTTP_PROTOCOL,
+    WinHttpReceiveResponse, WinHttpSendRequest, WinHttpSetOption, WinHttpSetTimeouts, WinHttpWriteData, WINHTTP_HTTP2_RECEIVE_WINDOW, WINHTTP_OPTION_ENABLE_HTTP_PROTOCOL,
     WINHTTP_OPTION_HTTP2_RECEIVE_WINDOW, WINHTTP_OPTION_HTTP_PROTOCOL_REQUIRED, WINHTTP_OPTION_HTTP_PROTOCOL_USED, WINHTTP_OPTION_MAX_CONNS_PER_SERVER,
     WINHTTP_OPTION_MAX_RESPONSE_HEADER_SIZE, WINHTTP_OPTION_SERVER_CERT_CHAIN_CONTEXT, WINHTTP_PROTOCOL_FLAG_HTTP2, WINHTTP_PROTOCOL_FLAG_HTTP3,
 };
@@ -449,13 +449,30 @@ impl Session {
             let headers = (!lines.is_empty()).then(|| wide(&lines));
             let (headers, length) = headers.as_ref().map_or((std::ptr::null(), 0), |h| (h.as_ptr(), u32::MAX));
             let (body, size) = ask.body.map_or((std::ptr::null(), 0), |(_, bytes)| (bytes.as_ptr().cast::<c_void>(), bytes.len() as u32));
-            check(WinHttpSendRequest(request.0, headers, length, body, size, size, 0), "sending the request")?;
-            check(WinHttpReceiveResponse(request.0, std::ptr::null_mut()), "waiting for the reply")?;
-            // Before anything of the reply is read.
+            // The headers first, the body's length given and the body
+            // held back: the connection is then made (its TLS handshake
+            // done) and the server's chain can be judged before what is
+            // asked (for a resolver, the question itself) is sent. Until
+            // 2026-12-03 the whole request went first and the chain was
+            // judged at the reply, so a server under a root of this
+            // computer's own (one that intercepts HTTPS) was refused only
+            // after it had read the question (experiment 023, the hostile
+            // resolver in the virtual machine). What still goes before the
+            // judging: the request line and headers, that is a GET's path
+            // and query.
+            check(WinHttpSendRequest(request.0, headers, length, std::ptr::null(), 0, size, 0), "sending the request")?;
             let trust = trust_of(request.0, ask.authorities)?;
             if trust == Trust::Local {
-                bail!("HTTPS to {} is being intercepted on this computer (its certificate comes from a local authority, not a public one); reply refused", ask.host);
+                bail!("HTTPS to {} is being intercepted on this computer (its certificate comes from a local authority, not a public one); nothing more sent, reply refused", ask.host);
             }
+            if size > 0 {
+                let mut written = 0u32;
+                check(WinHttpWriteData(request.0, body, size, &mut written), "sending the body")?;
+                if written != size {
+                    bail!("sent {written} bytes of {size}");
+                }
+            }
+            check(WinHttpReceiveResponse(request.0, std::ptr::null_mut()), "waiting for the reply")?;
 
             let (mut status, mut size) = (0u32, 4u32);
             check(
