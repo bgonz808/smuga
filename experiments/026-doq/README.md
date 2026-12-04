@@ -787,6 +787,81 @@ start, but **not by WinHTTP's switch alone**. It would need:
    our program did not stop its QUIC sockets (023), and that needs
    testing in the virtual machine.
 
+## 2026-12-04: HTTP/3 kept off the hot path
+
+The owner: "I honestly hate that 10s fallback in WinHTTP H3. How can we
+change WinHTTP behavior? Config? Our own backstop ... Maybe we start in
+H2, but bootstrap to H3 in the background so even if there's a wait
+it's never in hot path?"
+
+### WinHTTP's settings
+
+Microsoft's option list describes `WINHTTP_OPTION_HTTP3_HANDSHAKE_TIMEOUT`
+(189) as "the HTTP/3 handshake timeout in milliseconds". It says nothing
+about falling back, Alt-Svc or racing. Measured by calling WinHTTP
+directly (`scripts/winhttp_h3_probe.py`), three requests per session:
+
+| Setting (session-wide) | OpenDNS, which has no HTTP/3 | Quad9, which has it |
+|---|---|---|
+| HTTP/2 alone | HTTP/2: 42, 7, 16 ms | HTTP/2: 33, 4, 4 ms |
+| HTTP/2 and 3, as WinHTTP comes | HTTP/2 after 10,063, 10,024 and 10,013 ms | HTTP/3: 29, 4, 4 ms |
+| HTTP/2 and 3, handshake 300 ms | HTTP/2 after 335, 330 and 322 ms | HTTP/3: 30, 4, 4 ms |
+| HTTP/3 alone, required, handshake 300 ms | fails in about 315 ms (error 12030) | HTTP/3: 23, 4, 7 ms |
+
+- **The 10 s is that handshake limit.** Set on the session, it cuts the
+  fallback to whatever we choose.
+- **It can only be set on the session:** Windows refuses it on a request
+  (error 12018).
+- **WinHTTP still pays it on every request.** It never remembers.
+- **`shared/http.rs`** now has `Session::http3_handshake_within`, off
+  unless called. The product's tests pass with it.
+
+### HTTP/2 first, HTTP/3 promoted in the background
+
+This is `RESOLVELAB_HTTP3=promote`, in 026's builds (`Promotion` in
+`ask.rs`):
+
+1. **Every question goes over HTTP/2** until HTTP/3 has answered one in
+   the background. That background try uses a session offering HTTP/3
+   alone, required, with a 1 s handshake limit
+   (`RESOLVELAB_H3_HANDSHAKE_MS`).
+2. **Once it has,** questions go over HTTP/3. HTTP/2 is started beside
+   any question that has had no answer within 250 ms
+   (`RESOLVELAB_H3_BACKSTOP_MS`), through `http::first_of`, and the
+   first answer wins.
+3. **Two misses in a row put HTTP/3 aside.** It is tried again in the
+   background later, the wait doubling from a minute to half an hour.
+
+Measured with `scripts/promote_test.py`, one resolver, one question
+every half second (every second in the last row). "Blocked" goes
+through a relay on this computer that drops all UDP silently.
+
+| Scenario | Promoted in the background | WinHTTP's own HTTP/3 | HTTP/2 alone |
+|---|---|---|---|
+| Quad9 (has HTTP/3) | 1 by HTTP/2, then 29 by HTTP/3 (promoted 35 ms after the first); middle 13 ms | 30 by HTTP/3; 15 ms | 12 ms |
+| OpenDNS (no HTTP/3) | all by HTTP/2, middle 17 ms, 0 failed; the background try failed in 1.0 s | every question failed (2 s) | 16 ms |
+| Quad9, UDP blocked | all by HTTP/2, middle 12 ms, 0 failed | every question failed (2 s) | |
+| Quad9, UDP blocked from 15 to 45 s | 100 questions, 0 failed, slowest 276 ms: promoted, put aside after two misses, promoted again after the wait | | |
+
+**What it costs when HTTP/3 cannot work:** nothing on any question,
+except about a quarter of a second on the two questions asked as UDP
+stops getting through.
+
+### IPv6, and UDP 443
+
+- **This connection has no working IPv6.** Every ping over IPv6 to
+  Quad9, Cloudflare and Google was lost, while IPv4 answered in about
+  4 ms. So IPv6 against IPv4 could not be measured here.
+- **The product blocks IPv6 anyway.** The kill switch's design blocks
+  it, and Nord's tunnel is IPv4 (`docs/dev/design/kill-switch.md`, still
+  marked unverified).
+- **UDP 443 is not TCP 443.** Blocking TCP 443 breaks the web, but
+  blocking UDP 443 does not, because browsers fall back to TCP, so some
+  networks do block it.
+- **Inside the tunnel,** our questions to a resolver leave from Nord's
+  server, and the network here sees only WireGuard. With the promotion,
+  a block costs nothing either way.
+
 ## Running it
 
 ```
@@ -812,3 +887,5 @@ The lab's switches, for finding out only:
 | `RESOLVELAB_VIA=<address>` | Sends every resolver, DoH and DoQ, to one address, keeping its name (the loss test) |
 | `RESOLVELAB_CUSTOM=host,address[,path]` | One more resolver, `custom` over HTTPS and `custom-doq` over QUIC (the survey) |
 | `RESOLVELAB_HTTP_WAIT_MS` | How long WinHTTP is let take |
+| `RESOLVELAB_HTTP3=promote` | HTTP/2 first, HTTP/3 promoted in the background, HTTP/2 as the backstop |
+| `RESOLVELAB_H3_HANDSHAKE_MS`, `RESOLVELAB_H3_BACKSTOP_MS` | The promotion's handshake limit (default 1000) and backstop (default 250) |

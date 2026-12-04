@@ -38,6 +38,9 @@ const DECOMPRESS_GZIP_AND_DEFLATE: u32 = 3;
 /// The name WinHTTP looks up, in place of the one in the URL. An address
 /// is accepted and is then simply connected to.
 const OPTION_RESOLUTION_HOSTNAME: u32 = 165;
+/// WINHTTP_OPTION_HTTP3_HANDSHAKE_TIMEOUT: milliseconds, on a session
+/// (Windows refuses it on a request: error 12018).
+const OPTION_HTTP3_HANDSHAKE_TIMEOUT: u32 = 189;
 const QUERY_STATUS_NUMBER: u32 = 19 | 0x2000_0000;
 const QUERY_DATE: u32 = 9;
 /// Longest reply accepted. Nord's country list is about 56 KB.
@@ -388,6 +391,20 @@ impl Session {
                 ),
             ]
         }
+    }
+
+    /// How long an HTTP/3 handshake may take before WinHTTP gives up on
+    /// it. Left as Windows has it, a server without HTTP/3 (or a network
+    /// that drops UDP 443) cost 10 s on every request before WinHTTP fell
+    /// back to HTTP/2; at 300 ms, 0.3 s (experiment 026, 2026-12-04,
+    /// `scripts/winhttp_h3_probe.py`). It still pays that on every
+    /// request: WinHTTP does not remember. False if this Windows will
+    /// not take it. Used by experiment 023's resolver (026's builds).
+    #[allow(dead_code)]
+    pub(crate) fn http3_handshake_within(&self, ms: u32) -> bool {
+        // SAFETY: the session handle is open for as long as `self` lives;
+        // the pointer is to a value on this stack, read during the call.
+        unsafe { WinHttpSetOption(self.0 .0, OPTION_HTTP3_HANDSHAKE_TIMEOUT, (&ms as *const u32).cast(), 4) != 0 }
     }
 
     /// As `get`, in this session. The time limit and the proxy are the

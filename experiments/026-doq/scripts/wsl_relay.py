@@ -7,9 +7,16 @@ upstream socket per client port (DoH over HTTP/3, DoQ). netem
 (wsl_netem.sh) delays and drops packets on the far side, between the
 relays and the resolver. Standard library only.
 
-python3 wsl_relay.py <resolver address> <tcp ports> <udp ports>
+python3 wsl_relay.py <resolver address> <tcp ports> <udp ports> [drop file]
 e.g.    python3 wsl_relay.py 9.9.9.9 443 443,853
+
+It also runs on Windows itself (no administrator needed for port 443
+there), as the HTTP/3 promotion test does. While the drop file exists,
+every UDP datagram is dropped, both ways, without a word: a network
+that blocks QUIC.
 """
+
+import os
 
 import selectors
 import socket
@@ -19,6 +26,11 @@ import threading
 TARGET = sys.argv[1]
 TCP_PORTS = [int(p) for p in sys.argv[2].split(",") if p]
 UDP_PORTS = [int(p) for p in sys.argv[3].split(",") if p]
+DROP = sys.argv[4] if len(sys.argv) > 4 else None
+
+
+def dropping() -> bool:
+    return DROP is not None and os.path.exists(DROP)
 
 
 def pipe(source: socket.socket, sink: socket.socket) -> None:
@@ -65,6 +77,8 @@ def udp(port: int) -> None:
         for key, _ in sel.select():
             if key.data is None:
                 data, client = listener.recvfrom(65535)
+                if dropping():
+                    continue
                 upstream = flows.get(client)
                 if upstream is None:
                     upstream = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -78,7 +92,9 @@ def udp(port: int) -> None:
                     pass
             else:
                 try:
-                    listener.sendto(key.fileobj.recv(65535), key.data)
+                    data = key.fileobj.recv(65535)
+                    if not dropping():
+                        listener.sendto(data, key.data)
                 except OSError:
                     pass
 

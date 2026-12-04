@@ -141,9 +141,14 @@ pub(crate) fn over_https(word: &str) -> Result<(&'static str, Asker)> {
     // Windows holds for a connection of each kind), or RESOLVELAB_HTTP3,
     // which offers HTTP/3 as well (1 | 2: Windows takes 3 where it can).
     // A DNS message is at most 65,535 bytes: nothing longer is read.
+    // HTTP/3 kept off the hot path (026's builds only): see `Promotion`.
+    #[cfg(feature = "doq")]
+    let promote = std::env::var("RESOLVELAB_HTTP3").as_deref() == Ok("promote");
+    #[cfg(not(feature = "doq"))]
+    let promote = false;
     let offered = if std::env::var_os("RESOLVELAB_HTTP1").is_some() {
         0
-    } else if std::env::var_os("RESOLVELAB_HTTP3").is_some() {
+    } else if std::env::var_os("RESOLVELAB_HTTP3").is_some() && !promote {
         1 | 2
     } else {
         1
@@ -175,22 +180,21 @@ pub(crate) fn over_https(word: &str) -> Result<(&'static str, Asker)> {
             }
         }
     }
-    let session = Kept(session);
+    let session = std::sync::Arc::new(Kept(session));
+    #[cfg(feature = "doq")]
+    let promotion = if promote { Some(std::sync::Arc::new(Promotion::open(wait_ms)?)) } else { None };
     Ok((
         resolver.word,
         Box::new(move |question: &[u8]| {
             #[cfg(feature = "doq")]
             let began = std::time::Instant::now();
-            let reply = session.get(&http::Ask {
-                host: resolver.host,
-                path: resolver.path,
-                address: Some(via().unwrap_or(resolver.address)),
-                timeout_ms: 0,
-                user_proxy: false,
-                authorities: &[],
-                accept: Some(KIND),
-                body: Some((KIND, question)),
-            });
+            #[cfg(feature = "doq")]
+            let reply = match &promotion {
+                Some(p) => p.ask(&session, resolver, question),
+                None => asked_by(&session, resolver, question),
+            };
+            #[cfg(not(feature = "doq"))]
+            let reply = asked_by(&session, resolver, question);
             // For finding out only (026, RESOLVELAB_TRACE).
             #[cfg(feature = "doq")]
             if std::env::var_os("RESOLVELAB_TRACE").is_some() {
@@ -206,6 +210,121 @@ pub(crate) fn over_https(word: &str) -> Result<(&'static str, Asker)> {
             Ok(reply.body)
         }),
     ))
+}
+
+/// One question to one resolver, in one session.
+fn asked_by(session: &Kept, resolver: &'static Resolver, question: &[u8]) -> Result<http::Reply> {
+    session.get(&http::Ask {
+        host: resolver.host,
+        path: resolver.path,
+        address: Some(via().unwrap_or(resolver.address)),
+        timeout_ms: 0,
+        user_proxy: false,
+        authorities: &[],
+        accept: Some(KIND),
+        body: Some((KIND, question)),
+    })
+}
+
+/// HTTP/3 kept off the hot path (026's builds only, with
+/// `RESOLVELAB_HTTP3=promote`; the owner, 2026-12-04: "start in H2, but
+/// bootstrap to H3 in the background so even if there's a wait it's
+/// never in hot path"). Every question is asked over HTTP/2 until
+/// HTTP/3 has answered one in the background, in a session of its own
+/// that offers HTTP/3 alone with a short handshake limit (it fails in
+/// that time where there is no HTTP/3, where WinHTTP left to itself
+/// waits 10 s and then falls back, every time). Once it has, questions
+/// go over HTTP/3, with HTTP/2 started beside one that has had no
+/// answer within `backstop` (`http::first_of`: the first answer wins).
+/// Two misses in a row put HTTP/3 aside again; it is tried again in the
+/// background later, the wait doubling from a minute to half an hour.
+#[cfg(feature = "doq")]
+struct Promotion {
+    h3: std::sync::Arc<Kept>,
+    on_h3: std::sync::atomic::AtomicBool,
+    misses: std::sync::atomic::AtomicU32,
+    trying: std::sync::atomic::AtomicBool,
+    /// When HTTP/3 may next be tried, and the wait after that.
+    next: std::sync::Mutex<(std::time::Instant, Duration)>,
+    backstop: Duration,
+    trace: bool,
+}
+
+#[cfg(feature = "doq")]
+impl Promotion {
+    const FIRST_WAIT: Duration = Duration::from_secs(60);
+    const LONGEST_WAIT: Duration = Duration::from_secs(30 * 60);
+    const MISSES: u32 = 2;
+
+    fn open(wait_ms: i32) -> Result<Self> {
+        let ms = |name: &str, default: u64| std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(default);
+        let h3 = http::Session::open(false, wait_ms, 2, true)?.taking_no_more_than(LONGEST_MESSAGE);
+        if !h3.http3_handshake_within(ms("RESOLVELAB_H3_HANDSHAKE_MS", 1000) as u32) {
+            eprintln!("this Windows did not take the limit on HTTP/3's handshake");
+        }
+        Ok(Self {
+            h3: std::sync::Arc::new(Kept(h3)),
+            on_h3: Default::default(),
+            misses: Default::default(),
+            trying: Default::default(),
+            next: std::sync::Mutex::new((std::time::Instant::now(), Self::FIRST_WAIT)),
+            backstop: Duration::from_millis(ms("RESOLVELAB_H3_BACKSTOP_MS", 250)),
+            trace: std::env::var_os("RESOLVELAB_TRACE").is_some(),
+        })
+    }
+
+    fn ask(self: &std::sync::Arc<Self>, h2: &std::sync::Arc<Kept>, resolver: &'static Resolver, question: &[u8]) -> Result<http::Reply> {
+        use std::sync::atomic::Ordering::{AcqRel, Relaxed};
+        if self.on_h3.load(Relaxed) {
+            let (q3, q2, s3, s2) = (question.to_vec(), question.to_vec(), self.h3.clone(), h2.clone());
+            let reply = http::first_of(vec![Box::new(move || asked_by(&s3, resolver, &q3)), Box::new(move || asked_by(&s2, resolver, &q2))], self.backstop);
+            if matches!(&reply, Ok(r) if r.http == 3) {
+                self.misses.store(0, Relaxed);
+            } else if self.misses.fetch_add(1, AcqRel) + 1 >= Self::MISSES {
+                self.set_aside(resolver, "missed twice in a row");
+            }
+            return reply;
+        }
+        let reply = asked_by(h2, resolver, question);
+        self.try_in_the_background(resolver, question);
+        reply
+    }
+
+    fn try_in_the_background(self: &std::sync::Arc<Self>, resolver: &'static Resolver, question: &[u8]) {
+        use std::sync::atomic::Ordering::{AcqRel, Release};
+        if std::time::Instant::now() < self.next.lock().expect("not poisoned").0 || self.trying.swap(true, AcqRel) {
+            return;
+        }
+        let (me, q) = (self.clone(), question.to_vec());
+        std::thread::spawn(move || {
+            let began = std::time::Instant::now();
+            match asked_by(&me.h3, resolver, &q) {
+                Ok(r) if r.http == 3 => {
+                    me.misses.store(0, Release);
+                    me.next.lock().expect("not poisoned").1 = Self::FIRST_WAIT;
+                    me.on_h3.store(true, Release);
+                    if me.trace {
+                        eprintln!("doh {}: HTTP/3 answered in the background after {:?}; questions go by HTTP/3 now", resolver.word, began.elapsed());
+                    }
+                }
+                other => {
+                    let why = other.err().map_or("answered by another version".to_string(), |e| e.to_string());
+                    me.set_aside(resolver, &format!("not answering in the background after {:?} ({why})", began.elapsed()));
+                }
+            }
+            me.trying.store(false, Release);
+        });
+    }
+
+    fn set_aside(&self, resolver: &'static Resolver, why: &str) {
+        self.on_h3.store(false, std::sync::atomic::Ordering::Release);
+        let mut next = self.next.lock().expect("not poisoned");
+        let wait = next.1;
+        *next = (std::time::Instant::now() + wait, (wait * 2).min(Self::LONGEST_WAIT));
+        if self.trace {
+            eprintln!("doh {}: HTTP/3 {why}; HTTP/2 until it is tried again in {wait:?}", resolver.word);
+        }
+    }
 }
 
 /// Replies by the version of HTTP Windows used for them: 1.1, 2, 3.
