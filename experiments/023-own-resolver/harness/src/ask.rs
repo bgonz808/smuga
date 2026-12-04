@@ -220,6 +220,7 @@ pub(crate) mod doq {
     use hickory_net::proto::op::{DnsRequest, DnsRequestOptions, Message};
     use hickory_net::quic::QuicClientStream;
     use hickory_net::xfer::{DnsRequestSender, DnsResponseStream};
+    use rustls::crypto::{ActiveKeyExchange, SupportedKxGroup};
     use rustls_platform_verifier::BuilderVerifierExt;
 
     use super::{Asker, WAIT};
@@ -244,7 +245,21 @@ pub(crate) mod doq {
     /// of the server's certificate. (Not yet: the refusal of a chain to a
     /// root of this computer's own that shared/http.rs makes.)
     fn crypto(trace: bool) -> Result<rustls::ClientConfig> {
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let mut provider = library();
+        // For finding out only: the key exchanges without the post-quantum
+        // hybrid (aws-lc), to tell its cost from aws-lc's own.
+        if std::env::var("RESOLVELAB_DOQ_KX").as_deref() == Ok("classic") {
+            provider.kx_groups.retain(|group| group.name() != rustls::NamedGroup::X25519MLKEM768);
+        }
+        if trace {
+            // The library's first random bytes in this process (aws-lc seeds
+            // its generator then), before any connection.
+            let began = std::time::Instant::now();
+            provider.secure_random.fill(&mut [0u8; 32]).map_err(|_| anyhow!("no random bytes from the library"))?;
+            eprintln!("doq: the library's first random bytes in {:?}", began.elapsed());
+            provider.kx_groups = provider.kx_groups.into_iter().map(|group| &*Box::leak(Box::new(Watched(group))) as &'static dyn SupportedKxGroup).collect();
+        }
+        let provider = Arc::new(provider);
         let builder = rustls::ClientConfig::builder_with_provider(provider.clone()).with_protocol_versions(&[&rustls::version::TLS13])?;
         let mut config = if trace {
             builder.dangerous().with_custom_certificate_verifier(Arc::new(Timed(rustls_platform_verifier::Verifier::new(provider)?))).with_no_client_auth()
@@ -257,6 +272,92 @@ pub(crate) mod doq {
         // is on). Off unless asked for: 7.1's privacy questions first.
         config.enable_early_data = std::env::var_os("RESOLVELAB_DOQ_EARLY").is_some();
         Ok(config)
+    }
+
+    // One cryptography library at a time, for DNSSEC, TLS and QUIC alike
+    // (026's features crypto-ring and crypto-aws-lc; the owner, 2026-12-04:
+    // "the ability to run just ring vs just aws-lc").
+    #[cfg(all(feature = "crypto-ring", feature = "crypto-aws-lc"))]
+    compile_error!("one cryptography library at a time: crypto-ring or crypto-aws-lc, not both");
+
+    /// aws-lc: with rustls's `prefer-post-quantum` (026 sets it), the
+    /// post-quantum hybrid X25519MLKEM768 is offered first, with X25519 on
+    /// its own beside it in the same first message.
+    #[cfg(feature = "crypto-aws-lc")]
+    fn library() -> rustls::crypto::CryptoProvider {
+        rustls::crypto::aws_lc_rs::default_provider()
+    }
+
+    /// ring: X25519, P-256 and P-384; nothing post-quantum.
+    #[cfg(not(feature = "crypto-aws-lc"))]
+    fn library() -> rustls::crypto::CryptoProvider {
+        rustls::crypto::ring::default_provider()
+    }
+
+    /// For finding out only (RESOLVELAB_TRACE): which key exchange each
+    /// handshake offered and which the server took. Everything else is
+    /// passed through as it is, the hybrid's classical half included.
+    #[derive(Debug)]
+    struct Watched(&'static dyn SupportedKxGroup);
+
+    impl SupportedKxGroup for Watched {
+        fn start(&self) -> Result<Box<dyn ActiveKeyExchange>, rustls::Error> {
+            let began = std::time::Instant::now();
+            let started = self.0.start()?;
+            eprintln!("doq: key exchange offered: {:?}{} ({} bytes, made in {:?})", self.0.name(), started.hybrid_component().map_or(String::new(), |(alone, _)| format!(", and {alone:?} alone beside it")), started.pub_key().len(), began.elapsed());
+            Ok(Box::new(WatchedActive(started)))
+        }
+
+        fn ffdhe_group(&self) -> Option<rustls::ffdhe_groups::FfdheGroup<'static>> {
+            self.0.ffdhe_group()
+        }
+
+        fn name(&self) -> rustls::NamedGroup {
+            self.0.name()
+        }
+
+        fn fips(&self) -> bool {
+            self.0.fips()
+        }
+
+        fn usable_for_version(&self, version: rustls::ProtocolVersion) -> bool {
+            self.0.usable_for_version(version)
+        }
+    }
+
+    struct WatchedActive(Box<dyn ActiveKeyExchange>);
+
+    impl ActiveKeyExchange for WatchedActive {
+        fn complete(self: Box<Self>, peer: &[u8]) -> Result<rustls::crypto::SharedSecret, rustls::Error> {
+            eprintln!("doq: key exchange agreed: {:?}", self.0.group());
+            self.0.complete(peer)
+        }
+
+        fn complete_for_tls_version(self: Box<Self>, peer: &[u8], version: &rustls::SupportedProtocolVersion) -> Result<rustls::crypto::SharedSecret, rustls::Error> {
+            eprintln!("doq: key exchange agreed: {:?}", self.0.group());
+            self.0.complete_for_tls_version(peer, version)
+        }
+
+        fn hybrid_component(&self) -> Option<(rustls::NamedGroup, &[u8])> {
+            self.0.hybrid_component()
+        }
+
+        fn complete_hybrid_component(self: Box<Self>, peer: &[u8]) -> Result<rustls::crypto::SharedSecret, rustls::Error> {
+            eprintln!("doq: key exchange agreed: {:?} alone, not the hybrid {:?}", self.0.hybrid_component().map(|(alone, _)| alone), self.0.group());
+            self.0.complete_hybrid_component(peer)
+        }
+
+        fn ffdhe_group(&self) -> Option<rustls::ffdhe_groups::FfdheGroup<'static>> {
+            self.0.ffdhe_group()
+        }
+
+        fn pub_key(&self) -> &[u8] {
+            self.0.pub_key()
+        }
+
+        fn group(&self) -> rustls::NamedGroup {
+            self.0.group()
+        }
     }
 
     /// For finding out only (RESOLVELAB_TRACE): how long Windows takes to
@@ -296,7 +397,10 @@ pub(crate) mod doq {
             cert: &rustls::pki_types::CertificateDer<'_>,
             dss: &rustls::DigitallySignedStruct,
         ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
-            self.0.verify_tls13_signature(message, cert, dss)
+            let began = std::time::Instant::now();
+            let verdict = self.0.verify_tls13_signature(message, cert, dss);
+            eprintln!("doq: the handshake's signature ({:?}) checked by the library in {:?}", dss.scheme, began.elapsed());
+            verdict
         }
 
         fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
@@ -337,11 +441,15 @@ pub(crate) mod doq {
         }
         let new = held.1.is_none();
         if new {
+            let began = std::time::Instant::now();
             let stream = tokio::time::timeout(WAIT, QuicClientStream::builder().crypto_config(dial.config.clone()).request_timeout(dial.wait).build(dial.address, dial.host.clone()))
                 .await
                 .map_err(|_| anyhow!("no QUIC connection within {WAIT:?}"))??;
             held.0 += 1;
             held.1 = Some(stream);
+            if std::env::var_os("RESOLVELAB_TRACE").is_some() {
+                eprintln!("doq: connection {} made in {:?}", held.0, began.elapsed());
+            }
         }
         let on = held.0;
         Ok((held.1.as_mut().expect("just made").send_message(DnsRequest::new(message.clone(), DnsRequestOptions::default())), on, new))

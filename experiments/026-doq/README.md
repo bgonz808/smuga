@@ -127,7 +127,7 @@ were tried.
 | Build | Bytes |
 |---|---|
 | 023, validator (`built/validate`) | 1,003,520 |
-| 026, validator and DoQ (`built/doq`) | 1,917,952 |
+| 026, validator and DoQ on ring (then `built/doq`, now `built/ring`) | 1,917,952 |
 
 That is 914 KB more, or 91%. Both builds link the C runtime statically,
 as 023's does; this folder's `harness/.cargo/config.toml` is 023's.
@@ -283,9 +283,9 @@ The text was read from the RFC itself (`rfc_ingest.py text 9250`).
     It did not for HTTP/3's (023, 2026-12-03), and the kill switch
     depends on it.
 - **Post-quantum:** with ring, rustls has no post-quantum key exchange.
-  X25519MLKEM768 comes with aws-lc-rs, which is banned. rustls 0.23.48
-  deprecating ring's default provider points the same way. Whether to
-  revisit the ban is the owner's decision.
+  X25519MLKEM768 comes with aws-lc-rs. rustls 0.23.48 deprecating
+  ring's default provider points the same way. The owner chose to try
+  aws-lc on 2026-12-04: see "ring or aws-lc" below.
 
 ## How it reads (my view, for the owner)
 
@@ -409,14 +409,170 @@ that compares DoQ with DoH under packet loss.
 - **One difference to keep in mind:** for TCP, the lost packets are
   recovered by the relay's Linux stack, not Windows'.
 
+## 2026-12-04: ring or aws-lc, one at a time
+
+The owner: "aws-lc let's try, should we have the ability to run just
+ring vs just aws-lc? Wasn't sure if letting aws-lc meant some on ring
+some on aws-lc."
+
+### Two builds, never mixed
+
+- **One library per build.** The features `crypto-ring` (the default)
+  and `crypto-aws-lc` each choose the library for DNSSEC (hickory's
+  `dnssec-*`), TLS and QUIC (hickory's `quic-*`, and rustls) together.
+  `ask.rs` refuses to compile with both.
+- **Each build has its own policy:**
+  - `deny.toml` (ring) bans aws-lc.
+  - `deny-aws-lc.toml` bans ring, and lets aws-lc in only through
+    hickory, rustls, webpki and quinn-proto (aws-lc-sys only through
+    aws-lc-rs).
+  - `./build.sh deny` checks each build against its own, and both pass.
+- **`cargo tree` agrees:** the aws-lc build has no ring, and the ring
+  build no aws-lc.
+- **This is the lab only.** The product's policy still bans aws-lc.
+
+### New crates, and what their build scripts do
+
+All are past decision 0011's 14 days, and are the newest releases:
+
+| Crate | Version | Published | Used |
+|---|---|---|---|
+| aws-lc-rs | 1.19.0 | 2026-10-28 | in the program |
+| aws-lc-sys | 0.47.0 | 2026-10-28 | in the program |
+| cmake | 0.1.58 | 2026-03-26 | at build time only |
+| dunce | 1.0.5 | 2024-08-04 | at build time only |
+| fs_extra | 1.3.0 | 2023-02-03 | at build time only |
+| jobserver | 0.1.35 | 2026-07-06 | at build time only |
+| untrusted | 0.7.1 | 2020-04-28 | aws-lc-rs's `ring-io`, which hickory's `dnssec-aws-lc-rs` turns on |
+
+**aws-lc-rs's build script** reads its own variables and prints
+settings.
+
+**aws-lc-sys's build script** (about 8,000 lines in `builder/`):
+
+- **It picks one of three ways to build:**
+  - link an aws-lc found installed, through `OPENSSL_DIR`,
+    `OPENSSL_INCLUDE_DIR`, `OPENSSL_LIB_DIR` or pkg-config;
+  - CMake, for FIPS or when asked;
+  - its own builder on the `cc` crate, the one used here.
+- **It runs** the C compiler and `rustc`, and asks `nasm`, `clang-cl`,
+  `bindgen` and `cmake` for their versions to see whether they exist.
+- **Two batch files:**
+  - `prebuilt-nasm.bat` copies one of 26 shipped `.obj` files into place
+    when NASM is missing.
+  - `printenv.bat` runs Visual Studio's `vcvarsall.bat`, on the CMake
+    path only.
+- **No network code.**
+- **`build.sh` sets `AWS_LC_SYS_USE_SYSTEM=0`,** so an installed aws-lc
+  is never linked.
+
+What it reported about its own build:
+
+- It honoured `AWS_LC_SYS_USE_SYSTEM=0` and was "Building with: CC".
+- It made its small build (`OPENSSL_SMALL`, AVX-512 assembly off),
+  because the release build is optimised for size.
+- NASM was not found, so it used the prebuilt objects, which "cannot
+  apply size-optimization definitions".
+- Six files were compiled without optimisation (`/Od`). They are
+  jitterentropy's, which its builder says "MUST be compiled with -O0".
+- A C11 feature probe (`stdalign_check.c`) failed under MSVC. This is
+  harmless.
+
+### Size
+
+| Build | Bytes |
+|---|---|
+| 023, validator only (`built/validate`) | 1,003,520 |
+| 026, DoQ on ring (`built/ring`) | 1,932,288 |
+| 026, DoQ on aws-lc (`built/aws-lc`) | 2,367,488 |
+
+aws-lc is 435 KB (22%) more than ring. `cargo bloat` puts the code
+section at 1.3 MB on ring and 1.7 MB on aws-lc.
+
+aws-lc's C code is mostly not given a name by `cargo bloat`: `aws_lc_sys`
+is 157 KB, and the unnamed and unknown rows hold about 250 KB more than
+in the ring build. ring's whole code was 69 KB.
+
+### Post-quantum key exchange
+
+Traced, five handshakes each:
+
+| | ring | aws-lc |
+|---|---|---|
+| Offered | X25519 (32 bytes) | X25519MLKEM768 (1,216 bytes), with X25519 alone beside it |
+| AdGuard agreed | X25519 | **X25519MLKEM768** |
+| Quad9 agreed | X25519 | X25519: no hybrid on its DoQ yet |
+
+After a first handshake rustls remembers what a server took. aws-lc's
+later handshakes to Quad9 offered X25519 alone.
+
+### Time
+
+**The hybrid costs nothing we could measure.** Eight handshakes each,
+taken in turns. The figure is a new connection less the certificate
+check:
+
+| To | ring | aws-lc, hybrid offered | aws-lc, hybrid left out (`RESOLVELAB_DOQ_KX=classic`) |
+|---|---|---|---|
+| Quad9 | 17 ms | 66 ms | 71 ms |
+| AdGuard | 84 ms | 136 ms | 129 ms |
+
+**aws-lc's extra ~50 ms comes from its first random bytes in a
+process,** not from the hybrid:
+
+- aws-lc's first random bytes took 57 to 73 ms; ring's took 0.14 to
+  0.32 ms.
+- aws-lc's random-number generator is a tree whose root seed comes from
+  a CPU-jitter entropy collector, set up once per process. This is in
+  `tree_drbg_jitter_entropy.c`, following NIST SP 800-90C.
+- With those bytes taken at start (in trace mode), first connections to
+  Quad9 were alike: ring 63 to 82 ms, aws-lc 67 to 83 ms (one at 151).
+- Later connections in a process were alike too, after 35 s of quiet:
+  ring 19, 23 and 141 ms; aws-lc 16, 60 and 20 ms.
+
+**The pieces are small either way:**
+
+- **Key generation:** ring's X25519 took 0.07 to 0.15 ms, aws-lc's
+  hybrid 0.3 to 0.5 ms.
+- **The handshake's ECDSA P-256 signature:** ring 0.18 to 0.35 ms,
+  aws-lc 0.6 to 0.9 ms. The small build has no precomputed P-256 tables.
+
+**Tests:** 023's 116 pass on both builds, so DNSSEC is checked by
+aws-lc in the one.
+
+### How it reads (my view)
+
+aws-lc buys a post-quantum key exchange wherever the server offers one:
+AdGuard does, and Quad9's DoQ does not yet. It costs:
+
+- **435 KB** of program;
+- **a C build,** with prebuilt objects;
+- **a build script many times larger** than any other we allow;
+- **60 to 70 ms once per process,** which a long-running resolver can
+  pay at start.
+
+Building aws-lc's assembly with NASM might make it smaller. That needs a
+download, and has not been tried.
+
 ## Running it
 
 ```
-./build.sh            # built/doq/resolvelab.exe, its size beside 023's
-./build.sh test       # 023's tests with the doq feature
-./build.sh deny       # the policy
-./build.sh bloat 30   # bytes by crate
-built/doq/resolvelab.exe ask quad9-doq www.ietf.org A
-RESOLVELAB_TRACE=1 built/doq/resolvelab.exe serve 127.0.0.1:53540 60 quad9-doq,adguard-doq
+./build.sh                  # built/ring and built/aws-lc, sizes beside 023's
+./build.sh ring             # or: ./build.sh aws-lc
+./build.sh test [aws-lc]    # 023's tests with the doq feature, on ring (or aws-lc)
+./build.sh deny             # each build against its own policy
+./build.sh bloat [aws-lc]   # bytes by crate
+built/ring/resolvelab.exe ask quad9-doq www.ietf.org A
+RESOLVELAB_TRACE=1 built/aws-lc/resolvelab.exe serve 127.0.0.1:53540 60 quad9-doq,adguard-doq
 python -I -B scripts/doq_drops.py 53540 seq 150
 ```
+
+The lab's switches, for finding out only:
+
+| Switch | Does |
+|---|---|
+| `RESOLVELAB_TRACE=1` | Prints to standard error, for each question and connection: the connection used and how long it took to make, a second asking, the answer or failure, the certificate check, the handshake signature check, the key exchange offered and agreed, and the library's first random bytes |
+| `RESOLVELAB_DOQ_WAIT_MS` | How long hickory waits on a stream |
+| `RESOLVELAB_DOQ_EARLY=1` | 0-RTT |
+| `RESOLVELAB_DOQ_CALLERS_THREAD=1` | Asks from the caller's thread, the first layout |
+| `RESOLVELAB_DOQ_KX=classic` | Leaves out the post-quantum hybrid (aws-lc) |

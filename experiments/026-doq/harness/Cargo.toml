@@ -18,14 +18,22 @@ name = "resolvelab"
 path = "../../023-own-resolver/harness/src/main.rs"
 
 [features]
-default = ["doq"]
+default = ["doq", "crypto-ring"]
 # Asked for by the owner on 2026-12-03 ("let's try a doq lab on hickory
 # with up to date please quinn/tokio/rustls"): resolvers whose word ends
-# in -doq asked over QUIC on port 853, on quinn, rustls (with ring: the
-# ban on aws-lc stands) and a small tokio runtime, the certificate
-# checked by Windows (rustls-platform-verifier).
-doq = ["validate", "hickory-net/quic-ring", "dep:tokio", "dep:rustls", "dep:rustls-platform-verifier"]
+# in -doq asked over QUIC on port 853, on quinn, rustls and a small tokio
+# runtime, the certificate checked by Windows (rustls-platform-verifier).
+doq = ["validate", "dep:tokio", "dep:rustls", "dep:rustls-platform-verifier"]
 validate = ["dep:hickory-net", "dep:futures-util", "dep:futures-io", "dep:async-trait", "dep:tracing"]
+# The cryptography, for DNSSEC, TLS and QUIC alike: one of these two,
+# never both (ask.rs refuses to compile with both; each has its own
+# policy, deny.toml and deny-aws-lc.toml). The owner, 2026-12-04, of
+# aws-lc: "let's try, should we have the ability to run just ring vs
+# just aws-lc?"
+crypto-ring = ["hickory-net/dnssec-ring", "hickory-net/quic-ring", "rustls/ring"]
+# With rustls 0.23.47, aws-lc offers the post-quantum hybrid
+# (X25519MLKEM768) first only with `prefer-post-quantum`.
+crypto-aws-lc = ["hickory-net/dnssec-aws-lc-rs", "hickory-net/quic-aws-lc-rs", "rustls/aws_lc_rs", "rustls/prefer-post-quantum"]
 # Named only so that 023's sources, which test for them, compile here
 # without a warning. Not used by this lab.
 hostile-lab = []
@@ -37,16 +45,17 @@ anyhow = "1"
 # For experiment 021's own HTTPS code (`shared/http.rs`).
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-hickory-net = { version = "0.26", default-features = false, features = ["dnssec-ring"], optional = true }
+# Its cryptography is chosen by a feature (crypto-ring, crypto-aws-lc).
+hickory-net = { version = "0.26", default-features = false, optional = true }
 futures-util = { version = "0.3", default-features = false, features = ["std"], optional = true }
 futures-io = { version = "0.3", default-features = false, features = ["std"], optional = true }
 async-trait = { version = "0.1", optional = true }
-# The DoQ lab only (feature `doq`). rustls without its defaults, which
-# would bring aws-lc. 0.23.47 (2026-12-02) inside decision 0011's 14
+# The DoQ lab only (feature `doq`). rustls without its defaults (which
+# bring aws-lc whatever is chosen), its library chosen by a feature. 0.23.47 (2026-12-02) inside decision 0011's 14
 # days, taken for its QUIC client fix (RFC 9001 4.6.1), its difference
 # read; 0.23.48 (2026-12-03, ring's default provider deprecated) waits.
 tokio = { version = "1.54.1", default-features = false, features = ["rt-multi-thread", "net", "time", "sync"], optional = true }
-rustls = { version = "0.23.47", default-features = false, features = ["ring", "std"], optional = true }
+rustls = { version = "0.23.47", default-features = false, features = ["std"], optional = true }
 rustls-platform-verifier = { version = "0.7.1", optional = true }
 # Not used by us: named so as to switch hickory's log lines off in a
 # release build. Nothing listens to them here, and the words of every

@@ -1,0 +1,77 @@
+# Policy for the crates this experiment builds from, checked by
+# `cargo deny check` (from this folder). Experiment 023's
+# (../../023-own-resolver/harness/deny.toml), with what differs said:
+# the DoQ lab is let have its own QUIC, TLS and runtime, and in this
+# build aws-lc takes ring's place everywhere (the owner, 2026-12-04:
+# "aws-lc let's try").
+[graph]
+targets = ["x86_64-pc-windows-msvc"]
+# The aws-lc build (deny.toml is the ring build's): one cryptography
+# library at a time, each checked as it is built.
+no-default-features = true
+features = ["doq", "crypto-aws-lc"]
+
+[advisories]
+ignore = []
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+
+[bans]
+multiple-versions = "warn"
+wildcards = "allow"
+deny = [
+    { crate = "openssl-sys" },
+    # 023 bans tokio, rustls, h2 and quinn. This lab is for quinn, rustls
+    # and tokio (DoQ needs no HTTP), so only h2 stays out.
+    { crate = "h2", reason = "DoQ needs no HTTP of our own" },
+    # aws-lc in ring's place: ring must not come back by another way.
+    { crate = "ring", reason = "one cryptography library: aws-lc in this build" },
+    # The tables for international names: left out by pinning
+    # idna_adapter to 1.0.0 (its own README's way). A `cargo update`
+    # would bring them back, a third of the validator's weight.
+    { crate = "icu_normalizer_data", reason = "idna_adapter is pinned to 1.0.0 to leave these out" },
+    # aws-lc only through these (aws-lc-sys only through aws-lc-rs).
+    { crate = "aws-lc-rs", wrappers = ["hickory-proto", "hickory-net", "rustls", "rustls-webpki", "quinn-proto"], reason = "only the validator and the DoQ client may use aws-lc" },
+    { crate = "aws-lc-sys", wrappers = ["aws-lc-rs"], reason = "only through aws-lc-rs" },
+]
+
+[licenses]
+confidence-threshold = 0.9
+allow = [
+    "Apache-2.0", "Apache-2.0 WITH LLVM-exception", "BSD-2-Clause", "BSD-3-Clause", "BSL-1.0", "CC0-1.0",
+    "GPL-3.0-only", "GPL-3.0-or-later", "ISC", "MIT", "MIT-0", "MPL-2.0", "Unicode-3.0", "Unlicense", "Zlib",
+]
+
+[bans.build]
+executables = "deny"
+interpreted = "warn"
+include-dependencies = true
+# Those experiment 021 already allows, and no others: a build script
+# among the new crates that is not on that list fails the check, to be
+# read before it is added.
+allow-build-scripts = [
+    "anyhow", "getrandom", "libc", "parking_lot_core", "proc-macro2", "quote", "serde", "serde_core",
+    "serde_json", "syn", "thiserror", "zmij", "windows_x86_64_msvc",
+    # New with hickory (through once_cell). Read 2026-11-30: it runs the
+    # compiler to learn its version (`version.rs`), reads cargo's own
+    # variables, and prints settings for its own crate. Touches no file
+    # and no network (the pattern match for "network" in
+    # build_scripts.py is a URL in a comment).
+    "portable-atomic",
+    # New with the DoQ lab, read 2026-12-03. quinn and quinn-udp: only
+    # cfg_aliases! (names for sets of target conditions; no file, no
+    # network, no command). rustls: an empty main() unless its read_buf
+    # feature is on (it is not), then one cfg line on a nightly compiler.
+    "quinn", "quinn-udp", "rustls",
+    # New with aws-lc, read 2026-12-04 (026's README says what was found).
+    # aws-lc-rs: reads its own variables, prints settings. aws-lc-sys:
+    # compiles aws-lc's C with the compiler cc finds, copies its prebuilt
+    # assembly objects into place (prebuilt-nasm.bat) when NASM is not
+    # found, probes for nasm, clang-cl, bindgen and cmake by asking their
+    # versions; no network. build.sh sets AWS_LC_SYS_USE_SYSTEM=0, so an
+    # aws-lc found installed (OPENSSL_DIR, pkg-config) is never linked.
+    "aws-lc-rs", "aws-lc-sys",
+]

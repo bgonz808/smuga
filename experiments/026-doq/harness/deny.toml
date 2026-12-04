@@ -4,7 +4,10 @@
 # the DoQ lab is let have its own QUIC, TLS and runtime.
 [graph]
 targets = ["x86_64-pc-windows-msvc"]
-all-features = true
+# The ring build. The aws-lc build has its own policy (deny-aws-lc.toml):
+# one cryptography library at a time, each checked as it is built.
+no-default-features = true
+features = ["doq", "crypto-ring"]
 
 [advisories]
 ignore = []
