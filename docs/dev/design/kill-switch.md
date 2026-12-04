@@ -89,6 +89,20 @@ convenience are the user's, not fixed at build time.
 
 ## Open points
 
+- **The named program's permit in the hold reaches everywhere.**
+  Measured in the virtual machine (experiment 026, 2026-12-04, the
+  product's own `wfp.rs`): while the hold stands, everything the named
+  program (the service) sends from its own sockets leaves outside the
+  tunnel. DoH over HTTP/2 did, and DoQ did. It is there for Nord's API.
+  A resolver inside the service would send DNS outside the tunnel
+  through it. Proposed: narrow it to Nord's API addresses and port.
+- **WinHTTP's HTTP/3 is System's to Windows,** not the program's that
+  asked: the filtering platform's audit gives it process 4. No permit
+  that names a program lets it through. It got out under no shape of
+  the rules (experiment 026). Rule to keep: no permit that System's
+  traffic could match outside the tunnel, such as a port or an address
+  with no adapter.
+
 - Whether the kill switch or Tailscale wins if they turn out to conflict in
   testing is the owner's call. See [open questions](../open-questions.md).
 - Per-application split tunnelling is a later pass. On Windows it needs

@@ -1,0 +1,41 @@
+# The kill switch's own rules (experiment 021's service/src/wfp.rs and
+# shared/wfp_engine.rs, compiled unchanged) installed by hand, for the
+# virtual machine test of whether HTTP/3 or DoQ gets past them
+# (scripts/vm-killswitch-lab.ps1; the owner, 2026-12-04: "good to test
+# that kill switch escape, for critical opsec").
+# Standalone: an experiment, never a dependency of the product.
+[workspace]
+
+[package]
+name = "smuga-kslab"
+version = "0.0.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[[bin]]
+name = "kslab"
+path = "main.rs"
+
+[features]
+# Named only so that wfp.rs, which tests for it, compiles here without a
+# warning. Not used by this tool.
+tamper-test = []
+
+[dependencies]
+anyhow = "1"
+windows-sys = { version = "0.61", features = [
+  "Win32_Foundation",
+  "Win32_NetworkManagement_IpHelper",
+  "Win32_NetworkManagement_Ndis",
+  "Win32_NetworkManagement_WindowsFilteringPlatform",
+  "Win32_Security",
+  "Win32_Security_Authorization",
+  "Win32_System_Rpc",
+] }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"

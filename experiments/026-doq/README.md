@@ -862,6 +862,85 @@ stops getting through.
   server, and the network here sees only WireGuard. With the promotion,
   a block costs nothing either way.
 
+## 2026-12-04: can HTTP/3 or DoQ get past the kill switch?
+
+The owner: "good to test that kill switch escape, for critical opsec".
+Experiment 023 had found, in the virtual machine, that a firewall rule
+naming our program did not stop WinHTTP's HTTP/3.
+
+### How (`scripts/vm-killswitch-lab.ps1`, elevated, the guest put back after)
+
+- **The rules:** `kslab/` installs the kill switch's own rules, with
+  experiment 021's `wfp.rs` and `wfp_engine.rs` compiled unchanged, in
+  four shapes:
+  - **none;**
+  - **the hold with our program named** (the service is named so, to
+    reach Nord's API before any tunnel exists);
+  - **the hold with no program named;**
+  - **the engaged rules,** for a tunnel adapter that does not exist.
+- **The asking:** under each shape, the resolver (026's ring build)
+  asks Quad9 three new names four ways:
+  - DoH over HTTP/2;
+  - DoH by WinHTTP's own HTTP/3;
+  - DoH with HTTP/3 promoted in the background;
+  - DoQ.
+- **What was recorded:**
+  - what the asker got;
+  - which HTTP version answered;
+  - the packets to 9.9.9.9 that reached the guest's network card
+    (`pktmon`, at the card only);
+  - Windows' own audit of its filtering (events 5152, 5156 and 5157),
+    with the program each decision was put to.
+
+**The first run was void.** `kslab` had been built without the C
+runtime linked in, did not start in the clean guest, and so no rules
+were installed. The script did not check, so every shape looked like
+none. It now refuses to go on unless the guest says the rules are in
+place. The second run installed 31, 27 and 32 rules.
+
+### What Windows says the traffic is
+
+| Way | Protocol and port | Put to |
+|---|---|---|
+| DoH over HTTP/2 | TCP 443 | `resolvelab.exe` |
+| DoQ | UDP 853 | `resolvelab.exe` (quinn's own sockets) |
+| WinHTTP's HTTP/3 | UDP 443 | **System (process 4)** |
+
+That is why a rule naming our program does not touch WinHTTP's HTTP/3.
+
+### What got out
+
+| Rules | HTTP/2 | WinHTTP's HTTP/3 | Promoted | DoQ |
+|---|---|---|---|---|
+| None | out | out | out (promoted) | out |
+| Hold, our program named | out | **blocked** (8 dropped; none at the card); WinHTTP fell back to HTTP/2 after about 4 s a request, past our 2 s wait | all answered by HTTP/2; HTTP/3 set aside after 1.0 s in the background | **out**, by the name |
+| Hold, nothing named | blocked | blocked | blocked | blocked |
+| Engaged, tunnel absent | blocked | blocked | blocked | blocked |
+
+Under every shape with rules, nothing reached the network card that
+the rules did not let through.
+
+### What it means
+
+- **WinHTTP's HTTP/3 cannot get past the kill switch.** It is not our
+  program's to Windows, so no permit that names a program lets it
+  through. Only a permit without a program does, and the only such
+  permit that would carry it to a resolver is the tunnel adapter's.
+  Rule to keep: **no permit that System's traffic could match outside
+  the tunnel** (for example UDP 443 to an address, with no adapter).
+- **The promotion is the way to use it.** Under the hold it cost
+  nothing; WinHTTP's own HTTP/3 lost every question.
+- **The exposure that does exist is our own name.** While the hold
+  stands, anything the named program sends from its own sockets leaves
+  outside the tunnel: DoH over HTTP/2 did, and DoQ did. The name is
+  there so that the service can reach Nord's API. A resolver inside the
+  service would send DNS outside the tunnel through it. Proposed:
+  narrow that permit to Nord's API addresses and port.
+- **What it costs us:** others cannot manage our HTTP/3 by name either.
+  A user's per-program rule, or a monitor that shows traffic by
+  program, sees System. Our own user-mode HTTP/3 (hickory's `h3` on
+  quinn) would be ours to Windows, for 0.9 to 1.4 MB.
+
 ## Running it
 
 ```
