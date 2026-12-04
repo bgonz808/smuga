@@ -1,0 +1,723 @@
+{
+ "dns.quad9.net": {
+  "_dns SVCB": [
+   "ok",
+   [
+    {
+     "priority": 1,
+     "target": "dns.quad9.net",
+     "alpn": [
+      "h3",
+      "h2"
+     ],
+     "dohpath": "/dns-query{?dns}"
+    },
+    {
+     "priority": 2,
+     "target": "dns.quad9.net",
+     "alpn": [
+      "dot"
+     ]
+    },
+    {
+     "priority": 3,
+     "target": "dns.quad9.net",
+     "alpn": [
+      "doq"
+     ]
+    }
+   ]
+  ],
+  "HTTPS": [
+   "ok",
+   [
+    {
+     "priority": 1,
+     "target": ".",
+     "alpn": [
+      "h3",
+      "h2"
+     ],
+     "ipv4hint": [
+      "9.9.9.9",
+      "149.112.112.112"
+     ],
+     "ipv6hint": 2
+    }
+   ]
+  ],
+  "A": [
+   "ok",
+   [
+    {
+     "a": "9.9.9.9"
+    },
+    {
+     "a": "149.112.112.112"
+    }
+   ]
+  ]
+ },
+ "dns11.quad9.net": {
+  "_dns SVCB": [
+   "ok",
+   [
+    {
+     "priority": 1,
+     "target": "dns11.quad9.net",
+     "alpn": [
+      "h3",
+      "h2"
+     ],
+     "dohpath": "/dns-query{?dns}"
+    },
+    {
+     "priority": 2,
+     "target": "dns11.quad9.net",
+     "alpn": [
+      "dot"
+     ]
+    },
+    {
+     "priority": 3,
+     "target": "dns11.quad9.net",
+     "alpn": [
+      "doq"
+     ]
+    }
+   ]
+  ],
+  "HTTPS": [
+   "ok",
+   [
+    {
+     "priority": 1,
+     "target": ".",
+     "alpn": [
+      "h3",
+      "h2"
+     ],
+     "ipv4hint": [
+      "9.9.9.11",
+      "149.112.112.11"
+     ],
+     "ipv6hint": 2
+    }
+   ]
+  ],
+  "A": [
+   "ok",
+   [
+    {
+     "a": "9.9.9.11"
+    },
+    {
+     "a": "149.112.112.11"
+    }
+   ]
+  ]
+ },
+ "cloudflare-dns.com": {
+  "_dns SVCB": [
+   "ok",
+   [
+    {
+     "priority": 1,
+     "target": "one.one.one.one",
+     "alpn": [
+      "h3",
+      "h2"
+     ],
+     "dohpath": "/dns-query{?dns}"
+    },
+    {
+     "priority": 2,
+     "target": "one.one.one.one",
+     "alpn": [
+      "dot"
+     ]
+    }
+   ]
+  ],
+  "HTTPS": [
+   "ok",
+   [
+    {
+     "priority": 1,
+     "target": ".",
+     "alpn": [
+      "h3",
+      "h2"
+     ],
+     "ipv4hint": [
+      "104.16.248.249",
+      "104.16.249.249"
+     ],
+     "ipv6hint": 2
+    }
+   ]
+  ],
+  "A": [
+   "ok",
+   [
+    {
+     "a": "104.16.248.249"
+    },
+    {
+     "a": "104.16.249.249"
+    }
+   ]
+  ]
+ },
+ "one.one.one.one": {
+  "_dns SVCB": [
+   "ok",
+   [
+    {
+     "priority": 1,
+     "target": "one.one.one.one",
+     "alpn": [
+      "h3",
+      "h2"
+     ],
+     "dohpath": "/dns-query{?dns}"
+    },
+    {
+     "priority": 2,
+     "target": "one.one.one.one",
+     "alpn": [
+      "dot"
+     ]
+    }
+   ]
+  ],
+  "HTTPS": [
+   "ok",
+   [
+    {
+     "priority": 1,
+     "target": ".",
+     "alpn": [
+      "h3",
+      "h2"
+     ],
+     "ipv4hint": [
+      "1.1.1.1",
+      "1.0.0.1"
+     ],
+     "ipv6hint": 2
+    }
+   ]
+  ],
+  "A": [
+   "ok",
+   [
+    {
+     "a": "1.1.1.1"
+    },
+    {
+     "a": "1.0.0.1"
+    }
+   ]
+  ]
+ },
+ "dns.google": {
+  "_dns SVCB": [
+   "ok",
+   [
+    {
+     "priority": 1,
+     "target": "dns.google",
+     "alpn": [
+      "dot"
+     ]
+    },
+    {
+     "priority": 2,
+     "target": "dns.google",
+     "alpn": [
+      "h2",
+      "h3"
+     ],
+     "dohpath": "/dns-query{?dns}"
+    }
+   ]
+  ],
+  "HTTPS": [
+   "ok",
+   []
+  ],
+  "A": [
+   "ok",
+   [
+    {
+     "a": "8.8.8.8"
+    },
+    {
+     "a": "8.8.4.4"
+    }
+   ]
+  ]
+ },
+ "dns.adguard-dns.com": {
+  "_dns SVCB": [
+   "no such name",
+   []
+  ],
+  "HTTPS": [
+   "ok",
+   []
+  ],
+  "A": [
+   "ok",
+   [
+    {
+     "a": "94.140.14.14"
+    },
+    {
+     "a": "94.140.15.15"
+    }
+   ]
+  ]
+ },
+ "unfiltered.adguard-dns.com": {
+  "_dns SVCB": [
+   "no such name",
+   []
+  ],
+  "HTTPS": [
+   "ok",
+   []
+  ],
+  "A": [
+   "ok",
+   [
+    {
+     "a": "94.140.14.140"
+    },
+    {
+     "a": "94.140.14.141"
+    }
+   ]
+  ]
+ },
+ "dns.nextdns.io": {
+  "_dns SVCB": [
+   "ok",
+   [
+    {
+     "cname": "steering.nextdns.io"
+    }
+   ]
+  ],
+  "HTTPS": [
+   "ok",
+   [
+    {
+     "cname": "steering.nextdns.io"
+    },
+    {
+     "priority": 1,
+     "target": ".",
+     "alpn": [
+      "h2"
+     ],
+     "ipv4hint": [
+      "104.238.181.28",
+      "209.209.57.165"
+     ],
+     "ipv6hint": 2
+    }
+   ]
+  ],
+  "A": [
+   "ok",
+   [
+    {
+     "cname": "steering.nextdns.io"
+    },
+    {
+     "a": "104.238.181.28"
+    },
+    {
+     "a": "209.209.57.165"
+    }
+   ]
+  ]
+ },
+ "dns.mullvad.net": {
+  "_dns SVCB": [
+   "no such name",
+   []
+  ],
+  "HTTPS": [
+   "ok",
+   []
+  ],
+  "A": [
+   "ok",
+   [
+    {
+     "a": "194.242.2.2"
+    }
+   ]
+  ]
+ },
+ "base.dns.mullvad.net": {
+  "_dns SVCB": [
+   "no such name",
+   []
+  ],
+  "HTTPS": [
+   "ok",
+   []
+  ],
+  "A": [
+   "ok",
+   [
+    {
+     "a": "194.242.2.4"
+    }
+   ]
+  ]
+ },
+ "dns.controld.com": {
+  "_dns SVCB": [
+   "ok",
+   []
+  ],
+  "HTTPS": [
+   "ok",
+   [
+    {
+     "priority": 1,
+     "target": ".",
+     "alpn": [
+      "h2",
+      "h3"
+     ]
+    }
+   ]
+  ],
+  "A": [
+   "ok",
+   [
+    {
+     "a": "76.76.2.22"
+    }
+   ]
+  ]
+ },
+ "freedns.controld.com": {
+  "_dns SVCB": [
+   "ok",
+   []
+  ],
+  "HTTPS": [
+   "ok",
+   [
+    {
+     "priority": 1,
+     "target": ".",
+     "alpn": [
+      "h2",
+      "h3"
+     ]
+    }
+   ]
+  ],
+  "A": [
+   "ok",
+   [
+    {
+     "a": "76.76.2.11"
+    }
+   ]
+  ]
+ },
+ "doh.dns.sb": {
+  "_dns SVCB": [
+   "no such name",
+   []
+  ],
+  "HTTPS": [
+   "ok",
+   [
+    {
+     "cname": "na.doh.sb"
+    },
+    {
+     "cname": "us-chi.doh.sb"
+    }
+   ]
+  ],
+  "A": [
+   "ok",
+   [
+    {
+     "cname": "na.doh.sb"
+    },
+    {
+     "cname": "us-chi.doh.sb"
+    },
+    {
+     "a": "104.128.62.173"
+    }
+   ]
+  ]
+ },
+ "dot.sb": {
+  "_dns SVCB": [
+   "no such name",
+   []
+  ],
+  "HTTPS": [
+   "ok",
+   []
+  ],
+  "A": [
+   "ok",
+   [
+    {
+     "a": "45.11.45.11"
+    },
+    {
+     "a": "185.222.222.222"
+    }
+   ]
+  ]
+ },
+ "unfiltered.joindns4.eu": {
+  "_dns SVCB": [
+   "no such name",
+   []
+  ],
+  "HTTPS": [
+   "ok",
+   []
+  ],
+  "A": [
+   "ok",
+   [
+    {
+     "a": "86.54.11.100"
+    },
+    {
+     "a": "86.54.11.200"
+    }
+   ]
+  ]
+ },
+ "protective.joindns4.eu": {
+  "_dns SVCB": [
+   "no such name",
+   []
+  ],
+  "HTTPS": [
+   "ok",
+   []
+  ],
+  "A": [
+   "ok",
+   [
+    {
+     "a": "86.54.11.1"
+    },
+    {
+     "a": "86.54.11.201"
+    }
+   ]
+  ]
+ },
+ "dns.digitale-gesellschaft.ch": {
+  "_dns SVCB": [
+   "no such name",
+   []
+  ],
+  "HTTPS": [
+   "ok",
+   []
+  ],
+  "A": [
+   "ok",
+   [
+    {
+     "a": "185.95.218.42"
+    },
+    {
+     "a": "185.95.218.43"
+    }
+   ]
+  ]
+ },
+ "doh.libredns.gr": {
+  "_dns SVCB": [
+   "no such name",
+   []
+  ],
+  "HTTPS": [
+   "ok",
+   []
+  ],
+  "A": [
+   "ok",
+   [
+    {
+     "a": "116.202.176.26"
+    }
+   ]
+  ]
+ },
+ "dns.switch.ch": {
+  "_dns SVCB": [
+   "no such name",
+   []
+  ],
+  "HTTPS": [
+   "ok",
+   []
+  ],
+  "A": [
+   "ok",
+   [
+    {
+     "a": "130.59.31.251"
+    },
+    {
+     "a": "130.59.31.248"
+    }
+   ]
+  ]
+ },
+ "private.canadianshield.cira.ca": {
+  "_dns SVCB": [
+   "no such name",
+   []
+  ],
+  "HTTPS": [
+   "ok",
+   []
+  ],
+  "A": [
+   "ok",
+   [
+    {
+     "a": "149.112.122.10"
+    },
+    {
+     "a": "149.112.121.10"
+    }
+   ]
+  ]
+ },
+ "doh.opendns.com": {
+  "_dns SVCB": [
+   "no such name",
+   []
+  ],
+  "HTTPS": [
+   "ok",
+   []
+  ],
+  "A": [
+   "ok",
+   [
+    {
+     "a": "146.112.41.2"
+    }
+   ]
+  ]
+ },
+ "dns.alidns.com": {
+  "_dns SVCB": [
+   "no such name",
+   []
+  ],
+  "HTTPS": [
+   "ok",
+   []
+  ],
+  "A": [
+   "ok",
+   [
+    {
+     "a": "223.5.5.5"
+    },
+    {
+     "a": "223.6.6.6"
+    }
+   ]
+  ]
+ },
+ "doh.pub": {
+  "_dns SVCB": [
+   "ok",
+   []
+  ],
+  "HTTPS": [
+   "ok",
+   []
+  ],
+  "A": [
+   "ok",
+   [
+    {
+     "a": "1.12.12.12"
+    },
+    {
+     "a": "120.53.53.53"
+    }
+   ]
+  ]
+ },
+ "dns0.eu": {
+  "_dns SVCB": [
+   "no such name",
+   []
+  ],
+  "HTTPS": [
+   "ok",
+   []
+  ],
+  "A": [
+   "ok",
+   []
+  ]
+ },
+ "dns.njal.la": {
+  "_dns SVCB": [
+   "no such name",
+   []
+  ],
+  "HTTPS": [
+   "ok",
+   []
+  ],
+  "A": [
+   "ok",
+   [
+    {
+     "a": "95.215.19.53"
+    }
+   ]
+  ]
+ },
+ "doh.applied-privacy.net": {
+  "_dns SVCB": [
+   "no such name",
+   []
+  ],
+  "HTTPS": [
+   "ok",
+   []
+  ],
+  "A": [
+   "ok",
+   [
+    {
+     "a": "146.255.56.98"
+    }
+   ]
+  ]
+ }
+}

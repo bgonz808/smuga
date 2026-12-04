@@ -1,0 +1,177 @@
+{
+ "dns.quad9.net": {
+  "address": "9.9.9.9",
+  "path": "/dns-query",
+  "DoQ": "Found 46.0 ms",
+  "DoH/2": "Found 33 ms by HTTP/2",
+  "DoH/3 offered": "Found 48 ms by HTTP/3"
+ },
+ "dns11.quad9.net": {
+  "address": "9.9.9.11",
+  "path": "/dns-query",
+  "DoQ": "Found 65.5 ms",
+  "DoH/2": "Found 54 ms by HTTP/2",
+  "DoH/3 offered": "Found 43 ms by HTTP/3"
+ },
+ "cloudflare-dns.com": {
+  "address": "104.16.248.249",
+  "path": "/dns-query",
+  "DoQ": "Failed 2.01 s",
+  "DoH/2": "Found 46 ms by HTTP/2",
+  "DoH/3 offered": "Found 41 ms by HTTP/3"
+ },
+ "one.one.one.one": {
+  "address": "1.1.1.1",
+  "path": "/dns-query",
+  "DoQ": "Failed 2.01 s",
+  "DoH/2": "Found 47 ms by HTTP/2",
+  "DoH/3 offered": "Found 48 ms by HTTP/3"
+ },
+ "dns.google": {
+  "address": "8.8.8.8",
+  "path": "/dns-query",
+  "DoQ": "Failed 2.00 s",
+  "DoH/2": "Found 72 ms by HTTP/2",
+  "DoH/3 offered": "Found 87 ms by HTTP/3"
+ },
+ "dns.adguard-dns.com": {
+  "address": "94.140.14.14",
+  "path": "/dns-query",
+  "DoQ": "Found 269 ms",
+  "DoH/2": "Found 242 ms by HTTP/2",
+  "DoH/3 offered": "Found 236 ms by HTTP/3"
+ },
+ "unfiltered.adguard-dns.com": {
+  "address": "94.140.14.140",
+  "path": "/dns-query",
+  "DoQ": "Found 238 ms",
+  "DoH/2": "Found 260 ms by HTTP/2",
+  "DoH/3 offered": "Found 238 ms by HTTP/3"
+ },
+ "dns.nextdns.io": {
+  "address": "104.238.181.28",
+  "path": "/dns-query",
+  "DoQ": "Found 40.6 ms",
+  "DoH/2": "Found 50 ms by HTTP/2",
+  "DoH/3 offered": "Found 32 ms by HTTP/3"
+ },
+ "dns.mullvad.net": {
+  "address": "194.242.2.2",
+  "path": "/dns-query",
+  "DoQ": "Failed 2.01 s",
+  "DoH/2": "Found 255 ms by HTTP/2",
+  "DoH/3 offered": "Failed 2009 ms (no replies)"
+ },
+ "base.dns.mullvad.net": {
+  "address": "194.242.2.4",
+  "path": "/dns-query",
+  "DoQ": "Failed 2.00 s",
+  "DoH/2": "Found 233 ms by HTTP/2",
+  "DoH/3 offered": "Failed 2007 ms (no replies)"
+ },
+ "dns.controld.com": {
+  "address": "76.76.2.22",
+  "path": "/p0",
+  "DoQ": "Failed 91.3 ms",
+  "DoH/2": "rcode 5 69 ms by HTTP/2",
+  "DoH/3 offered": "rcode 5 49 ms by HTTP/3"
+ },
+ "freedns.controld.com": {
+  "address": "76.76.2.11",
+  "path": "/p0",
+  "DoQ": "Found 76.1 ms",
+  "DoH/2": "Found 43 ms by HTTP/2",
+  "DoH/3 offered": "Found 40 ms by HTTP/3"
+ },
+ "doh.dns.sb": {
+  "address": "104.128.62.173",
+  "path": "/dns-query",
+  "DoQ": "Failed 2.00 s",
+  "DoH/2": "Found 176 ms by HTTP/2",
+  "DoH/3 offered": "Found 173 ms by HTTP/3"
+ },
+ "dot.sb": {
+  "address": "45.11.45.11",
+  "path": "/dns-query",
+  "DoQ": "Failed 2.01 s",
+  "DoH/2": "Found 62 ms by HTTP/2",
+  "DoH/3 offered": "Found 39 ms by HTTP/3"
+ },
+ "unfiltered.joindns4.eu": {
+  "address": "86.54.11.100",
+  "path": "/dns-query",
+  "DoQ": "Failed 2.01 s",
+  "DoH/2": "Found 656 ms by HTTP/2",
+  "DoH/3 offered": "Failed 2006 ms (no replies)"
+ },
+ "protective.joindns4.eu": {
+  "address": "86.54.11.1",
+  "path": "/dns-query",
+  "DoQ": "Failed 2.01 s",
+  "DoH/2": "Found 653 ms by HTTP/2",
+  "DoH/3 offered": "Failed 2009 ms (no replies)"
+ },
+ "dns.digitale-gesellschaft.ch": {
+  "address": "185.95.218.42",
+  "path": "/dns-query",
+  "DoQ": "Found 541 ms",
+  "DoH/2": "Found 519 ms by HTTP/2",
+  "DoH/3 offered": "Found 528 ms by HTTP/3"
+ },
+ "doh.libredns.gr": {
+  "address": "116.202.176.26",
+  "path": "/dns-query",
+  "DoQ": "Failed 2.00 s",
+  "DoH/2": "Found 532 ms by HTTP/2",
+  "DoH/3 offered": "Failed 2015 ms (no replies)"
+ },
+ "dns.switch.ch": {
+  "address": "130.59.31.251",
+  "path": "/dns-query",
+  "DoQ": "Failed 2.01 s",
+  "DoH/2": "Found 494 ms by HTTP/2",
+  "DoH/3 offered": "Failed 2005 ms (no replies)"
+ },
+ "private.canadianshield.cira.ca": {
+  "address": "149.112.122.10",
+  "path": "/dns-query",
+  "DoQ": "Failed 2.01 s",
+  "DoH/2": "Found 126 ms by HTTP/2",
+  "DoH/3 offered": "Failed 2010 ms (no replies)"
+ },
+ "doh.opendns.com": {
+  "address": "146.112.41.2",
+  "path": "/dns-query",
+  "DoQ": "Failed 2.01 s",
+  "DoH/2": "Found 96 ms by HTTP/2",
+  "DoH/3 offered": "Failed 2013 ms (no replies)"
+ },
+ "dns.alidns.com": {
+  "address": "223.5.5.5",
+  "path": "/dns-query",
+  "DoQ": "Found 238 ms",
+  "DoH/2": "Found 241 ms by HTTP/2",
+  "DoH/3 offered": "Found 165 ms by HTTP/3"
+ },
+ "doh.pub": {
+  "address": "1.12.12.12",
+  "path": "/dns-query",
+  "DoQ": "Failed 2.00 s",
+  "DoH/2": "Failed 39 ms (no replies)",
+  "DoH/3 offered": "Failed 2002 ms (no replies)"
+ },
+ "dns.njal.la": {
+  "address": "95.215.19.53",
+  "path": "/dns-query",
+  "DoQ": "Failed 2.01 s",
+  "DoH/2": "Found 489 ms by HTTP/1.1",
+  "DoH/3 offered": "Failed 2014 ms (no replies)"
+ },
+ "doh.applied-privacy.net": {
+  "address": "146.255.56.98",
+  "path": "/query",
+  "DoQ": "Failed 2.01 s",
+  "DoH/2": "Found 519 ms by HTTP/2",
+  "DoH/3 offered": "Failed 2010 ms (no replies)"
+ }
+}

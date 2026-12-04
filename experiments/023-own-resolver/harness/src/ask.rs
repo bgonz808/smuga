@@ -134,7 +134,7 @@ const HEADER_BYTES: u32 = 16 * 1024;
 /// One of the resolvers on offer, asked over HTTPS: its word, and the
 /// asking.
 pub(crate) fn over_https(word: &str) -> Result<(&'static str, Asker)> {
-    let Some(resolver) = OFFERED.iter().chain(HOSTILE.iter()).find(|r| r.word == word) else {
+    let Some(resolver) = OFFERED.iter().chain(HOSTILE.iter()).chain(custom()).find(|r| r.word == word) else {
         bail!("no resolver called {word}: one of cloudflare, quad9, dnssb");
     };
     // HTTP/2 offered (1), unless RESOLVELAB_HTTP1 is set (to measure what
@@ -148,7 +148,14 @@ pub(crate) fn over_https(word: &str) -> Result<(&'static str, Asker)> {
     } else {
         1
     };
-    let session = http::Session::open(false, WAIT.as_millis() as i32, offered, false)?.taking_no_more_than(LONGEST_MESSAGE);
+    // For finding out only (026, RESOLVELAB_HTTP_WAIT_MS): how long
+    // WinHTTP is let take, to see whether it ever falls back from
+    // HTTP/3 by itself (the asking above still gives up at WAIT).
+    #[cfg(feature = "doq")]
+    let wait_ms = std::env::var("RESOLVELAB_HTTP_WAIT_MS").ok().and_then(|ms| ms.parse().ok()).unwrap_or(WAIT.as_millis() as i32);
+    #[cfg(not(feature = "doq"))]
+    let wait_ms = WAIT.as_millis() as i32;
+    let session = http::Session::open(false, wait_ms, offered, false)?.taking_no_more_than(LONGEST_MESSAGE);
     // What Windows is told this session will never need (README,
     // 2026-12-02). RESOLVELAB_NO_HINTS leaves it unsaid, to measure
     // the difference.
@@ -172,6 +179,8 @@ pub(crate) fn over_https(word: &str) -> Result<(&'static str, Asker)> {
     Ok((
         resolver.word,
         Box::new(move |question: &[u8]| {
+            #[cfg(feature = "doq")]
+            let began = std::time::Instant::now();
             let reply = session.get(&http::Ask {
                 host: resolver.host,
                 path: resolver.path,
@@ -181,7 +190,16 @@ pub(crate) fn over_https(word: &str) -> Result<(&'static str, Asker)> {
                 authorities: &[],
                 accept: Some(KIND),
                 body: Some((KIND, question)),
-            })?;
+            });
+            // For finding out only (026, RESOLVELAB_TRACE).
+            #[cfg(feature = "doq")]
+            if std::env::var_os("RESOLVELAB_TRACE").is_some() {
+                match &reply {
+                    Ok(r) => eprintln!("doh {}: answered by HTTP/{} after {:?}", resolver.word, ["1.1", "2", "3"][(r.http as usize).clamp(1, 3) - 1], began.elapsed()),
+                    Err(e) => eprintln!("doh {}: failed after {:?}: {e}", resolver.word, began.elapsed()),
+                }
+            }
+            let reply = reply?;
             if let Some(count) = HTTP_USED.get(reply.http as usize - 1) {
                 count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             }
@@ -203,6 +221,29 @@ pub(crate) fn via() -> Option<Ipv4Addr> {
 
 #[cfg(not(feature = "doq"))]
 fn via() -> Option<Ipv4Addr> {
+    None
+}
+
+/// For the DoQ lab's survey of resolvers only (026,
+/// `RESOLVELAB_CUSTOM=host,address[,path]`): one more resolver, named
+/// when the program starts, called `custom` over HTTPS and `custom-doq`
+/// over QUIC. Its certificate is checked as any other's.
+#[cfg(feature = "doq")]
+pub(crate) fn custom() -> Option<&'static Resolver> {
+    static CUSTOM: std::sync::OnceLock<Option<&'static Resolver>> = std::sync::OnceLock::new();
+    *CUSTOM.get_or_init(|| {
+        let spec = std::env::var("RESOLVELAB_CUSTOM").ok()?;
+        let mut parts = spec.split(',').map(str::trim);
+        let kept = |text: &str| -> &'static str { Box::leak(text.to_owned().into_boxed_str()) };
+        let host = kept(parts.next()?);
+        let address = parts.next()?.parse().ok()?;
+        let path = kept(parts.next().unwrap_or("/dns-query"));
+        Some(&*Box::leak(Box::new(Resolver { word: "custom", host, address, path })))
+    })
+}
+
+#[cfg(not(feature = "doq"))]
+fn custom() -> Option<&'static Resolver> {
     None
 }
 
@@ -469,7 +510,8 @@ pub(crate) mod doq {
     }
 
     pub(crate) fn over_quic(word: &str) -> Result<(&'static str, Asker)> {
-        let Some(resolver) = OFFERED.iter().find(|r| r.word == word) else {
+        let custom = super::custom().map(|r| &*Box::leak(Box::new(OverQuic { word: "custom-doq", host: r.host, address: r.address })));
+        let Some(resolver) = OFFERED.iter().chain(custom).find(|r| r.word == word) else {
             anyhow::bail!("no DoQ resolver called {word}: one of {}", OFFERED.iter().map(|r| r.word).collect::<Vec<_>>().join(", "));
         };
         // One runtime for the resolver: its connection's work is done on

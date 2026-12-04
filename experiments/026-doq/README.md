@@ -692,6 +692,101 @@ at 5%.
 - **The case for "HTTP/3 first, our own fallback to HTTP/2" is stronger
   than DoQ's.**
 
+## 2026-12-04: HTTP/3 first? Discovery, start-up, and servers without it
+
+The owner: "Okay h3 first if no side effects against h2? is there
+discovery or startup issue? slowness? ALPN via DNS? ALPN via H1 to
+bootstrap to H2/3? We can also find more DoQ and DoH/3 servers."
+
+### What the RFCs say (read from the text)
+
+- **HTTP/2 needs no bootstrap.** `h2` is chosen inside the TLS
+  handshake by ALPN. The old upgrade from HTTP/1 ("h2c") "was never
+  widely deployed and is deprecated" (RFC 9113, 3.1).
+- **HTTP/3 can be found in two ways** (RFC 9114, 3.1 and 3.1.1). A
+  client "MAY attempt" QUIC directly, or learn of HTTP/3 from an
+  `Alt-Svc` advertisement in an HTTP/1.1 or HTTP/2 response. If QUIC
+  cannot be set up (UDP blocked), "clients SHOULD attempt to use
+  TCP-based versions of HTTP".
+- **ALPN through DNS, for resolvers:**
+  - RFC 9461 maps SVCB to DNS servers: the record at `_dns.<name>` lists
+    `alpn` (`dot`, `doq`, `h2`, `h3`) and, for DoH, `dohpath`, which
+    "MUST be present".
+  - RFC 9462, section 5, lets a client that knows a resolver's name ask
+    for that record from any resolver. Such records "SHOULD be
+    available in the public DNS", and the resolver's certificate must
+    be checked.
+  - Our resolver never forwards `resolver.arpa` (section 4's discovery
+    by address), as the ledger says. Discovery by name is open to it.
+
+### What resolvers publish (`scripts/svcb_probe.py`, 26 names)
+
+The raw answers are in `results/svcb-2026-12-04.json`.
+
+| Publishes | Resolvers |
+|---|---|
+| `_dns` SVCB with DoQ, DoT, DoH/2 and DoH/3 | Quad9 (dns, dns11) |
+| `_dns` SVCB with DoT, DoH/2 and DoH/3 | Cloudflare (both names), Google |
+| An HTTPS record with h3 | Quad9, Cloudflare, Control D |
+| An HTTPS record with h2 only | NextDNS |
+| Neither | the other 19; dns0.eu no longer has an address |
+
+### What answers, from here (`scripts/survey.py`, one question each)
+
+The raw results are in `results/survey-2026-12-04.json`.
+
+| | Resolvers |
+|---|---|
+| DoQ answered (8) | Quad9 (both), AdGuard (both), NextDNS, Control D (`freedns.controld.com`), Digitale Gesellschaft, AliDNS |
+| DoH/3 used by WinHTTP (14) | Quad9 (both), Cloudflare (both), Google, AdGuard (both), NextDNS, Control D (both), dns.sb (both), Digitale Gesellschaft, AliDNS |
+| DoH/2 only: with HTTP/3 offered, failed at our 2 s wait (10) | Mullvad (both), DNS4EU (both), LibreDNS, SWITCH, CIRA, OpenDNS, Njalla (which spoke HTTP/1.1), Applied Privacy |
+| Nothing | doh.pub, by any of the three |
+
+### What WinHTTP does with HTTP/3 offered to a server without it
+
+With WinHTTP allowed 20 s (`RESOLVELAB_HTTP_WAIT_MS`), it fell back to
+HTTP/2 after about 10 s, on every request:
+
+- Mullvad: 11.3, 10.3 and 11.0 s.
+- OpenDNS: 10.1, 10.1 and 10.1 s.
+
+It never remembered the failure. It goes straight to QUIC: in the relay
+test the first request with HTTP/3 offered opened no TCP connection at
+all. The same happens on a network that drops UDP 443 (023, in the
+virtual machine).
+
+### Start-up, where HTTP/3 works
+
+A new process's first question, six runs each, taking turns (middle,
+in ms):
+
+| Resolver | HTTP/2 | HTTP/3 |
+|---|---|---|
+| Quad9 | 66 | 70 |
+| Cloudflare | 45 | 46 |
+| Google | 130 | 62 (noisy) |
+| NextDNS | 37 | 35 |
+
+No cost at start, and no gain to see at these short distances.
+
+### How it reads (my view)
+
+HTTP/3 first is worth having (the loss test above), and costs nothing at
+start, but **not by WinHTTP's switch alone**. It would need:
+
+1. **Knowing which resolvers speak HTTP/3:** kept with each resolver
+   offered (this survey), and refreshed from `_dns.<name>` SVCB or the
+   HTTPS record where they are published.
+2. **Our own fallback,** which RFC 9114 asks for:
+   - two sessions per resolver, HTTP/3-and-2 and HTTP/2 alone;
+   - the question asked again over HTTP/2 when HTTP/3 has not answered
+     within a few of its usual round trips;
+   - HTTP/3 put aside for that network after failures in a row, and
+     tried again later.
+3. **The kill switch question answered first.** A firewall rule naming
+   our program did not stop its QUIC sockets (023), and that needs
+   testing in the virtual machine.
+
 ## Running it
 
 ```
@@ -714,3 +809,6 @@ The lab's switches, for finding out only:
 | `RESOLVELAB_DOQ_EARLY=1` | 0-RTT |
 | `RESOLVELAB_DOQ_CALLERS_THREAD=1` | Asks from the caller's thread, the first layout |
 | `RESOLVELAB_DOQ_KX=classic` | Leaves out the post-quantum hybrid (aws-lc) |
+| `RESOLVELAB_VIA=<address>` | Sends every resolver, DoH and DoQ, to one address, keeping its name (the loss test) |
+| `RESOLVELAB_CUSTOM=host,address[,path]` | One more resolver, `custom` over HTTPS and `custom-doq` over QUIC (the survey) |
+| `RESOLVELAB_HTTP_WAIT_MS` | How long WinHTTP is let take |
