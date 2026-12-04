@@ -22,6 +22,13 @@
 //!   kslab engaged                the engaged rules for a tunnel adapter
 //!                                that does not exist and a VPN server at
 //!                                192.0.2.1:51820 (a documentation address)
+//!   kslab tunnel <adapter> <resolver> [loose]
+//!                                the engaged rules with a real adapter in
+//!                                the tunnel's place (everything through it
+//!                                let through, as through a tunnel) and
+//!                                <resolver> its resolver for port 53;
+//!                                strict DNS (port 853 blocked as port 53
+//!                                is) unless `loose`, as before 2026-12-04
 //!   kslab off                    our rules removed
 //!   kslab probe tcp:<a.b.c.d:port> udp:<a.b.c.d:port>...
 //!                                as this program: a TCP connection, or a
@@ -71,7 +78,7 @@ const REACH: [Ipv4Addr; 9] = [
 ];
 
 fn hold(program: &str) -> wfp::Policy {
-    wfp::Policy { dhcp: true, block_dns: true, narrow_apps: vec![(program.into(), REACH.to_vec())], ..Default::default() }
+    wfp::Policy { dhcp: true, block_dns: true, strict_dns: true, narrow_apps: vec![(program.into(), REACH.to_vec())], ..Default::default() }
 }
 
 /// One probe: `tcp:` a connection within 3 s, `udp:` one datagram sent.
@@ -108,9 +115,22 @@ fn main() -> anyhow::Result<()> {
             return Ok(());
         }
         ["hold"] => wfp::Policy { dhcp: true, block_dns: true, ..Default::default() },
+        ["tunnel", alias, resolver, rest @ ..] => {
+            let luid = wfp::luid_by_alias(alias).ok_or_else(|| anyhow::anyhow!("no adapter called {alias}"))?;
+            let resolver: Ipv4Addr = resolver.parse()?;
+            wfp::Policy {
+                dhcp: true,
+                block_dns: true,
+                strict_dns: !rest.contains(&"loose"),
+                interfaces: vec![((*alias).to_owned(), luid)],
+                dns_servers: vec![(resolver, luid)],
+                ..Default::default()
+            }
+        }
         ["engaged"] => wfp::Policy {
             dhcp: true,
             block_dns: true,
+            strict_dns: true,
             interfaces: vec![("smuga-lab: no such tunnel".to_owned(), 0x0123_4567_89AB_CDEF)],
             udp_endpoints: vec![SocketAddrV4::new(Ipv4Addr::new(192, 0, 2, 1), 51820)],
             ..Default::default()
@@ -119,7 +139,7 @@ fn main() -> anyhow::Result<()> {
             println!("rules removed: {}", wfp::purge(true)?);
             return Ok(());
         }
-        _ => anyhow::bail!("kslab hold [program] | hold-wide <program> | hold-widen <program> <address>... | engaged | off | probe <spec>..."),
+        _ => anyhow::bail!("kslab hold [program] | hold-wide <program> | hold-widen <program> <address>... | tunnel <adapter> <resolver> [loose] | engaged | off | probe <spec>..."),
     };
     let ks = wfp::KillSwitch::engage(&policy)?;
     println!("rules installed: {}", ks.filters);

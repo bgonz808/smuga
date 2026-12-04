@@ -30,7 +30,7 @@ the tunnel, except what is listed below.
 | Block all outbound traffic not on the tunnel adapter | The kill switch itself |
 | Permit the tunnel's own packets to the chosen server | Otherwise the tunnel cannot start |
 | Block IPv6 | Nord's WireGuard service is IPv4-only (unverified) |
-| Permit DNS only to the tunnel's resolvers | Prevents DNS leaks |
+| Permit DNS only to the tunnel's resolvers; block DNS over TLS and over QUIC (port 853) everywhere, the tunnel too (2026-12-04, strict) | Prevents DNS leaks, and programs bringing their own DNS |
 | Permit the Tailscale adapter and its service | Tailscale keeps working |
 | Permit `100.100.100.100` on the Tailscale adapter | Tailscale's own DNS |
 | Permit the local network, if enabled | Printers and local devices |

@@ -127,6 +127,13 @@ pub(crate) struct Policy {
     /// Block port 53 even with no resolver to permit yet: the hold put
     /// in place before any tunnel exists.
     pub(crate) block_dns: bool,
+    /// With `block_dns`: DNS over TLS and over QUIC (port 853, TCP and
+    /// UDP) blocked the same way, on every adapter, the tunnel's too, for
+    /// every program (the owner, 2026-12-04: "Strict"). Programs that
+    /// bring their own DNS then fall back to Windows' resolver, or fail
+    /// where it can be seen; none is rerouted (Windows has no address
+    /// translation for its own traffic without a kernel driver).
+    pub(crate) strict_dns: bool,
 }
 
 pub(crate) struct KillSwitch {
@@ -271,7 +278,7 @@ impl KillSwitch {
             self.permit_addressing()?;
         }
         if policy.block_dns || !policy.dns_servers.is_empty() {
-            self.block_dns()?;
+            self.block_dns(policy.strict_dns)?;
             for (server, luid) in &policy.dns_servers {
                 self.permit_dns(*server, *luid)?;
             }
@@ -341,14 +348,18 @@ impl KillSwitch {
     }
 
     /// Port 53 blocked on every adapter, above the ordinary permits, but
-    /// not to a resolver on this computer.
-    fn block_dns(&mut self) -> Result<()> {
-        for layer in [OUT4, OUT6] {
-            for proto in [IPPROTO_UDP, IPPROTO_TCP] {
-                let to_port_53 = || [cond_u8(FWPM_CONDITION_IP_PROTOCOL, proto), cond_u16(FWPM_CONDITION_IP_REMOTE_PORT, 53)];
-                self.add("block DNS", layer, FWP_ACTION_BLOCK, WEIGHT_DNS_BLOCK, &mut to_port_53())?;
-                let [protocol, port] = to_port_53();
-                self.add("permit DNS on loopback", layer, FWP_ACTION_PERMIT, WEIGHT_DNS_PERMIT, &mut [protocol, port, loopback()])?;
+    /// not to a resolver on this computer; with `strict`, port 853 (DNS
+    /// over TLS, over QUIC) the same way.
+    fn block_dns(&mut self, strict: bool) -> Result<()> {
+        let ports: &[u16] = if strict { &[53, 853] } else { &[53] };
+        for &dns_port in ports {
+            for layer in [OUT4, OUT6] {
+                for proto in [IPPROTO_UDP, IPPROTO_TCP] {
+                    let to_port = || [cond_u8(FWPM_CONDITION_IP_PROTOCOL, proto), cond_u16(FWPM_CONDITION_IP_REMOTE_PORT, dns_port)];
+                    self.add(&format!("block DNS (port {dns_port})"), layer, FWP_ACTION_BLOCK, WEIGHT_DNS_BLOCK, &mut to_port())?;
+                    let [protocol, port] = to_port();
+                    self.add(&format!("permit DNS on loopback (port {dns_port})"), layer, FWP_ACTION_PERMIT, WEIGHT_DNS_PERMIT, &mut [protocol, port, loopback()])?;
+                }
             }
         }
         Ok(())

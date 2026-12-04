@@ -1023,6 +1023,23 @@ All 32 were as they should be.
 - **Whose our own HTTP/3 is:** with no rules, hickory's HTTP/3 (UDP 443)
   is `resolvelab.exe`'s to Windows, as inferred above.
 
+## 2026-12-04: strict DNS, proved in the virtual machine
+
+`scripts/vm-strict-dns-lab.ps1`: `kslab tunnel <adapter> 9.9.9.9
+[loose]` builds the engaged rules with the guest's own adapter in the
+tunnel's place, once as before (`loose`) and once strict. A program the
+rules do not name probes through it.
+
+| Probe | No rules | Loose (before) | Strict |
+|---|---|---|---|
+| TCP 443, 9.9.9.9 | through | through | through |
+| UDP 53, the tunnel's resolver | through | through | through |
+| UDP and TCP 53, 8.8.8.8 | through | refused | refused |
+| TCP 853 (DoT), 9.9.9.9 and 1.1.1.1 | through | through | **refused** |
+| UDP 853 (DoQ), 9.9.9.9 and 94.140.14.14 | through | through | **refused** |
+
+All 24 were as they should be.
+
 ## Running it
 
 ```

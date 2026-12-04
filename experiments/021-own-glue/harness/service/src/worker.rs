@@ -464,6 +464,7 @@ fn engage_policy(tunnel: &net::Tunnel, station: Ipv4Addr) -> wfp::Policy {
     // Port 53 is shut everywhere, and opened only to the servers the
     // adapter asks in the clear: none, when it asks over HTTPS.
     policy.block_dns = true;
+    policy.strict_dns = true;
     policy.dns_servers.extend(tunnel.dns.plain().iter().map(|s| (*s, tunnel.luid)));
     if let Some(luid) = wfp::luid_by_alias(TAILSCALE_ALIAS) {
         policy.interfaces.push((TAILSCALE_ALIAS.to_owned(), luid));
@@ -497,7 +498,7 @@ fn hold() -> Result<wfp::KillSwitch> {
 }
 
 fn hold_policy() -> Result<wfp::Policy> {
-    let mut policy = wfp::Policy { dhcp: true, block_dns: true, ..Default::default() };
+    let mut policy = wfp::Policy { dhcp: true, block_dns: true, strict_dns: true, ..Default::default() };
     policy.narrow_apps.push((std::env::current_exe().context("cannot find our own program")?, net::api_reach()));
     if let Some(luid) = wfp::luid_by_alias(TAILSCALE_ALIAS) {
         policy.interfaces.push((TAILSCALE_ALIAS.to_owned(), luid));

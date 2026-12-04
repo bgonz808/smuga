@@ -4933,3 +4933,29 @@ usability?"
   UDP probes are judged by Windows' own audit of its filtering. The
   product's tests pass (67, 4, 10, 11).
 
+## 2026-12-04: strict DNS, port 853 blocked as port 53 is
+
+The owner chose "Strict" for programs that bring their own DNS.
+
+- **The rule** (`wfp::Policy::strict_dns`, on in the hold and in the
+  engaged rules): DNS over TLS and over QUIC, port 853, TCP and UDP, is
+  blocked as port 53 is. That means every adapter, the tunnel's too,
+  and every program; only loopback is let through.
+- **Programs that bring their own DNS** fall back to Windows' resolver,
+  or fail where it can be seen. Nothing is rerouted: Windows has no
+  address translation for its own traffic without a kernel driver (see
+  `docs/dev/design/resolver-of-our-own.md`).
+- **The proof:** 026's `scripts/vm-strict-dns-lab.ps1`, with this
+  `wfp.rs` compiled unchanged. The engaged rules were built with the
+  guest's own adapter in the tunnel's place and 9.9.9.9 its resolver.
+  Every one of 24 probes was as it should be:
+  - before the change, DoT and DoQ went through;
+  - strict, both were stopped, to the tunnel's resolver and elsewhere,
+    by TCP and by UDP;
+  - HTTPS through the tunnel and port 53 to the tunnel's resolver still
+    went through;
+  - port 53 elsewhere stayed blocked.
+
+  It costs 8 more rules (33 to 41). The product's tests pass (67, 4, 10,
+  11).
+
