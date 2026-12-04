@@ -175,7 +175,7 @@ pub(crate) fn over_https(word: &str) -> Result<(&'static str, Asker)> {
             let reply = session.get(&http::Ask {
                 host: resolver.host,
                 path: resolver.path,
-                address: Some(resolver.address),
+                address: Some(via().unwrap_or(resolver.address)),
                 timeout_ms: 0,
                 user_proxy: false,
                 authorities: &[],
@@ -192,6 +192,19 @@ pub(crate) fn over_https(word: &str) -> Result<(&'static str, Asker)> {
 
 /// Replies by the version of HTTP Windows used for them: 1.1, 2, 3.
 pub(crate) static HTTP_USED: [std::sync::atomic::AtomicU64; 3] = [const { std::sync::atomic::AtomicU64::new(0) }; 3];
+
+/// For the DoQ lab's loss test only (026, `RESOLVELAB_VIA`): every
+/// resolver reached at this address instead of its own, its name kept
+/// for the certificate (relays in WSL, with netem on their far side).
+#[cfg(feature = "doq")]
+pub(crate) fn via() -> Option<Ipv4Addr> {
+    std::env::var("RESOLVELAB_VIA").ok()?.parse().ok()
+}
+
+#[cfg(not(feature = "doq"))]
+fn via() -> Option<Ipv4Addr> {
+    None
+}
 
 /// One resolver by its word: over HTTPS, or (the DoQ lab, feature
 /// `doq`) by DNS over QUIC where the word ends in `-doq`.
@@ -465,7 +478,7 @@ pub(crate) mod doq {
         let trace = std::env::var_os("RESOLVELAB_TRACE").is_some();
         let dial = Arc::new(Dial {
             config: crypto(trace)?,
-            address: SocketAddr::from((resolver.address, PORT)),
+            address: SocketAddr::from((super::via().unwrap_or(resolver.address), PORT)),
             host: Arc::from(resolver.host),
             // For finding out only: how long a stalled stream takes to be
             // answered, if it ever is (the asking that called this gives

@@ -551,8 +551,29 @@ AdGuard does, and Quad9's DoQ does not yet. It costs:
 - **60 to 70 ms once per process,** which a long-running resolver can
   pay at start.
 
-Building aws-lc's assembly with NASM might make it smaller. That needs a
-download, and has not been tried.
+### What NASM would change: nothing in size, here
+
+The owner asked what installing NASM would change.
+
+- **What the build would do differently.** With NASM, a size-optimised
+  build assembles aws-lc's assembly itself with `OPENSSL_SMALL=1` and
+  `MY_ASSEMBLER_IS_TOO_OLD_FOR_512AVX=1` (`cc_builder.rs`,
+  `small_nasm_build_options`). Without NASM it copies prebuilt objects
+  that have everything in.
+- **What the two definitions touch.** In the 26 generated sources they
+  appear only in the four AVX-512 files: `aesni-xts-avx512`, and
+  `rsaz-2k`, `rsaz-3k` and `rsaz-4k-avx512`. Each of those is wholly
+  inside `%ifndef MY_ASSEMBLER_IS_TOO_OLD_FOR_512AVX`.
+- **Those four are not in our program anyway.** The aws-lc build's PDB,
+  which lists every object linked, names 15 of the 26 prebuilt objects
+  and none of the AVX-512 ones. The linker leaves out an object that
+  nothing calls.
+
+So NASM would save next to nothing here. What it would change is where
+the assembly comes from: aws-lc's generated `.asm` text, assembled on
+this machine, instead of 26 prebuilt `.obj` files shipped in the crate.
+That is a gain in auditability, not in size, and it needs NASM
+downloaded and installed.
 
 ## Running it
 
