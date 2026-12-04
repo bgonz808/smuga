@@ -30,6 +30,10 @@ validate = ["dep:hickory-net", "dep:futures-util", "dep:futures-io", "dep:async-
 # policy, deny.toml and deny-aws-lc.toml). The owner, 2026-12-04, of
 # aws-lc: "let's try, should we have the ability to run just ring vs
 # just aws-lc?"
+# DoH over HTTP/3 by hickory's own client on quinn, our program's to
+# Windows, beside WinHTTP's (which Windows puts to System): resolver
+# words ending in -h3 (the owner, 2026-12-04: "measure and test both").
+doh3 = ["doq", "hickory-net/__h3"]
 crypto-ring = ["hickory-net/dnssec-ring", "hickory-net/quic-ring", "rustls/ring"]
 # With rustls 0.23.47, aws-lc offers the post-quantum hybrid
 # (X25519MLKEM768) first only with `prefer-post-quantum`.

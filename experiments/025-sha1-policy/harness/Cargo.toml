@@ -29,6 +29,7 @@ count = []
 # without a warning: the hostile-resolver test (023) and the DoQ lab (026).
 hostile-lab = []
 doq = []
+doh3 = []
 
 # As experiment 023's, line for line.
 [dependencies]

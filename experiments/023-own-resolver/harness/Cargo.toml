@@ -27,6 +27,7 @@ validate = ["dep:hickory-net", "dep:futures-util", "dep:futures-io", "dep:async-
 # needs (quinn, rustls, tokio), which this manifest and its policy
 # (deny.toml) leave out. Switched on here, the program does not compile.
 doq = []
+doh3 = []
 # Only experiment 025 switches this on: its hickory-proto is the crate
 # with a rule applied that adds the function this asks for. Switched on
 # with the crate as published, the program does not compile.

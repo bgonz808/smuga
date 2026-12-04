@@ -941,11 +941,65 @@ the rules did not let through.
   program, sees System. Our own user-mode HTTP/3 (hickory's `h3` on
   quinn) would be ours to Windows, for 0.9 to 1.4 MB.
 
+## 2026-12-04: DoH/3 of our own, beside WinHTTP's
+
+The owner, on WinHTTP's HTTP/3 being System's to Windows: "measure and
+test both". The `doh3` feature (`./build.sh ring-h3`) adds hickory's own
+HTTP/3 client on quinn, for resolver words ending in `-h3`
+(`quad9-h3`, `cloudflare-h3`, `dnssb-h3`, `custom-h3`). It shares the
+DoQ asker: one kept connection, the second asking, the trace.
+
+**New crates,** none with a build script:
+
+- h3 0.0.8 and h3-quinn 0.0.10;
+- http, pinned to 1.5.0 (2026-07-29), because 1.6.0 was 3 days old
+  (decision 0011);
+- tokio-util, futures, futures-executor, futures-sink and fastrand.
+
+The policy (`deny.toml`) now covers the ring build with HTTP/3, and
+passes.
+
+**Size:** 2,119,680 bytes, against 1,943,552 for the ring build without
+it. That is 176 KB on top of DoQ, and about 1.1 MB over the validator
+alone (1,003,520), since quinn, rustls and tokio come with it.
+
+**It answered** from Quad9, Cloudflare, dns.sb, Google, AdGuard and
+NextDNS. Mullvad, which has no HTTP/3, did not.
+
+**A new process's first question to Quad9,** eight each, taking turns
+(middle, least to most, in ms):
+
+| Way | ms |
+|---|---|
+| DoH/2, WinHTTP | 36 (31-42) |
+| DoH/3, WinHTTP | 33 (29-43) |
+| DoH/3, hickory (ours) | 42 (39-115) |
+| DoQ, hickory (ours) | 47 (36-100) |
+
+Ours carries Windows' check of the certificate with revocation (see
+above).
+
+**Bursts of 40 new names, warm,** three rounds each: middles of 15 to
+21 ms for all four ways, none unanswered. At this distance they cannot
+be told apart.
+
+**Whose it is to Windows:** quinn's sockets, as DoQ's, which the
+virtual machine showed to be `resolvelab.exe`'s. That is by
+construction, not yet seen for HTTP/3 itself.
+
+**How it reads:**
+
+| | WinHTTP's HTTP/3 | Ours |
+|---|---|---|
+| Program size | nothing more | about 1.1 MB more |
+| Under the kill switch | fails closed | follows the rules that name our program (the hold's permit would let it out, as it did DoQ) |
+| Can a user's rule or monitor see or stop it by program? | no: it is System's | yes |
+
 ## Running it
 
 ```
 ./build.sh                  # built/ring and built/aws-lc, sizes beside 023's
-./build.sh ring             # or: ./build.sh aws-lc
+./build.sh ring             # or: ./build.sh aws-lc, ./build.sh ring-h3
 ./build.sh test [aws-lc]    # 023's tests with the doq feature, on ring (or aws-lc)
 ./build.sh deny             # each build against its own policy
 ./build.sh bloat [aws-lc]   # bytes by crate

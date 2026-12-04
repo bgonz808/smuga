@@ -8,6 +8,8 @@
 #                            and their sizes beside 023's
 #   ./build.sh ring          the ring build only
 #   ./build.sh aws-lc        the aws-lc build only
+#   ./build.sh ring-h3       ring, with hickory's own DoH over HTTP/3 too
+#                            (resolver words ending in -h3)
 #   ./build.sh test [aws-lc] 023's tests with the doq feature, on ring
 #                            (or aws-lc); arguments after go to cargo test
 #   ./build.sh bloat [aws-lc] where the bytes are, by crate
@@ -30,7 +32,12 @@ for pair in "$repo=smuga" "${CARGO_HOME:-$HOME/.cargo}=cargo" "${RUSTUP_HOME:-$H
 done
 paths=(--config "target.$triple.rustflags=[$remap]")
 std=(-Z build-std=std,panic_abort -Z build-std-features=optimize_for_size)
-features() { echo --no-default-features --features "doq,crypto-$1"; }
+features() {
+    case "$1" in
+    ring-h3) echo --no-default-features --features "doq,doh3,crypto-ring" ;;
+    *) echo --no-default-features --features "doq,crypto-$1" ;;
+    esac
+}
 build() {
     # shellcheck disable=SC2046
     cargo build "${paths[@]}" "${std[@]}" --locked --offline --release --target $triple $(features "$1")
@@ -57,7 +64,7 @@ deny)
     cargo deny check bans licenses sources
     cargo deny --config deny-aws-lc.toml check bans licenses sources
     ;;
-ring | aws-lc)
+ring | aws-lc | ring-h3)
     build "$1"
     sizes
     ;;

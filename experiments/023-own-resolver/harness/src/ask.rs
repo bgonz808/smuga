@@ -367,11 +367,17 @@ fn custom() -> Option<&'static Resolver> {
 }
 
 /// One resolver by its word: over HTTPS, or (the DoQ lab, feature
-/// `doq`) by DNS over QUIC where the word ends in `-doq`.
+/// `doq`) by DNS over QUIC where the word ends in `-doq`, or (feature
+/// `doh3`) by DNS over HTTPS/3 with hickory's own client where it ends
+/// in `-h3`.
 fn resolver(word: &str) -> Result<(&'static str, Asker)> {
     #[cfg(feature = "doq")]
     if word.ends_with("-doq") {
         return doq::over_quic(word);
+    }
+    #[cfg(feature = "doh3")]
+    if word.ends_with("-h3") {
+        return doq::over_h3(word);
     }
     over_https(word)
 }
@@ -391,6 +397,8 @@ pub(crate) mod doq {
     use anyhow::{anyhow, Context, Result};
     use futures_util::StreamExt;
     use hickory_net::proto::op::{DnsRequest, DnsRequestOptions, Message};
+    #[cfg(feature = "doh3")]
+    use hickory_net::h3::H3ClientStream;
     use hickory_net::quic::QuicClientStream;
     use hickory_net::xfer::{DnsRequestSender, DnsResponseStream};
     use rustls::crypto::{ActiveKeyExchange, SupportedKxGroup};
@@ -593,14 +601,34 @@ pub(crate) mod doq {
     /// slow answer that was coming anyway costs one more question.
     const AGAIN_AFTER: Duration = Duration::from_millis(400);
 
+    /// A connection: DoQ, or DoH over HTTP/3 (feature `doh3`), both
+    /// hickory's own clients on quinn, and so our program's sockets.
+    enum Stream {
+        Quic(QuicClientStream),
+        #[cfg(feature = "doh3")]
+        H3(H3ClientStream),
+    }
+
+    impl Stream {
+        fn send_message(&mut self, request: DnsRequest) -> DnsResponseStream {
+            match self {
+                Stream::Quic(s) => s.send_message(request),
+                #[cfg(feature = "doh3")]
+                Stream::H3(s) => s.send_message(request),
+            }
+        }
+    }
+
     /// The connection kept, numbered: a thread that finds the connection
     /// it used at fault puts it out only if it is still the one kept.
-    type Kept = Arc<tokio::sync::Mutex<(u64, Option<QuicClientStream>)>>;
+    type Kept = Arc<tokio::sync::Mutex<(u64, Option<Stream>)>>;
 
     struct Dial {
         config: rustls::ClientConfig,
         address: SocketAddr,
         host: Arc<str>,
+        /// DoH over HTTP/3 to this path; DoQ when none.
+        path: Option<Arc<str>>,
         wait: Duration,
     }
 
@@ -615,9 +643,21 @@ pub(crate) mod doq {
         let new = held.1.is_none();
         if new {
             let began = std::time::Instant::now();
-            let stream = tokio::time::timeout(WAIT, QuicClientStream::builder().crypto_config(dial.config.clone()).request_timeout(dial.wait).build(dial.address, dial.host.clone()))
-                .await
-                .map_err(|_| anyhow!("no QUIC connection within {WAIT:?}"))??;
+            let stream = match &dial.path {
+                None => Stream::Quic(
+                    tokio::time::timeout(WAIT, QuicClientStream::builder().crypto_config(dial.config.clone()).request_timeout(dial.wait).build(dial.address, dial.host.clone()))
+                        .await
+                        .map_err(|_| anyhow!("no QUIC connection within {WAIT:?}"))??,
+                ),
+                #[cfg(feature = "doh3")]
+                Some(path) => Stream::H3(
+                    tokio::time::timeout(WAIT, H3ClientStream::builder().crypto_config(dial.config.clone()).request_timeout(dial.wait).build(dial.address, dial.host.clone(), path.clone()))
+                        .await
+                        .map_err(|_| anyhow!("no HTTP/3 connection within {WAIT:?}"))??,
+                ),
+                #[cfg(not(feature = "doh3"))]
+                Some(_) => anyhow::bail!("built without HTTP/3 (feature doh3)"),
+            };
             held.0 += 1;
             held.1 = Some(stream);
             if std::env::var_os("RESOLVELAB_TRACE").is_some() {
@@ -633,14 +673,34 @@ pub(crate) mod doq {
         let Some(resolver) = OFFERED.iter().chain(custom).find(|r| r.word == word) else {
             anyhow::bail!("no DoQ resolver called {word}: one of {}", OFFERED.iter().map(|r| r.word).collect::<Vec<_>>().join(", "));
         };
+        asker(resolver.word, resolver.host, SocketAddr::from((super::via().unwrap_or(resolver.address), PORT)), None)
+    }
+
+    /// DoH over HTTP/3 by hickory's own client (feature `doh3`): the
+    /// resolver of the same word without `-h3` (023's list, or `custom`),
+    /// on UDP 443. Our program's sockets to Windows, where WinHTTP's
+    /// HTTP/3 is System's (026, in the virtual machine).
+    #[cfg(feature = "doh3")]
+    pub(crate) fn over_h3(word: &str) -> Result<(&'static str, Asker)> {
+        let base = word.strip_suffix("-h3").unwrap_or(word);
+        let Some(resolver) = super::OFFERED.iter().chain(super::custom()).find(|r| r.word == base) else {
+            anyhow::bail!("no resolver called {base} for HTTP/3: one of cloudflare, quad9, dnssb (with -h3)");
+        };
+        let word: &'static str = Box::leak(format!("{}-h3", resolver.word).into_boxed_str());
+        asker(word, resolver.host, SocketAddr::from((super::via().unwrap_or(resolver.address), 443)), Some(Arc::from(resolver.path)))
+    }
+
+    /// The asking, the same for DoQ and HTTP/3: one connection kept.
+    fn asker(word: &'static str, host: &'static str, address: SocketAddr, path: Option<Arc<str>>) -> Result<(&'static str, Asker)> {
         // One runtime for the resolver: its connection's work is done on
         // it, whichever thread is asking.
         let runtime = Arc::new(tokio::runtime::Builder::new_multi_thread().worker_threads(1).thread_name("doq").enable_all().build()?);
         let trace = std::env::var_os("RESOLVELAB_TRACE").is_some();
         let dial = Arc::new(Dial {
             config: crypto(trace)?,
-            address: SocketAddr::from((super::via().unwrap_or(resolver.address), PORT)),
-            host: Arc::from(resolver.host),
+            address,
+            host: Arc::from(host),
+            path,
             // For finding out only: how long a stalled stream takes to be
             // answered, if it ever is (the asking that called this gives
             // up at WAIT whatever this says).
@@ -657,7 +717,7 @@ pub(crate) mod doq {
         // out only: RESOLVELAB_DOQ_CALLERS_THREAD asks the first way.
         let on_the_callers_thread = std::env::var_os("RESOLVELAB_DOQ_CALLERS_THREAD").is_some();
         Ok((
-            resolver.word,
+            word,
             Box::new(move |question: &[u8]| {
                 let message = Message::from_vec(question).context("not a question we can send")?;
                 let asking = asked(dial.clone(), kept.clone(), message, trace);

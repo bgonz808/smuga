@@ -7,7 +7,7 @@ targets = ["x86_64-pc-windows-msvc"]
 # The ring build. The aws-lc build has its own policy (deny-aws-lc.toml):
 # one cryptography library at a time, each checked as it is built.
 no-default-features = true
-features = ["doq", "crypto-ring"]
+features = ["doq", "doh3", "crypto-ring"]
 
 [advisories]
 ignore = []
