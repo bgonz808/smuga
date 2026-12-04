@@ -89,13 +89,26 @@ convenience are the user's, not fixed at build time.
 
 ## Open points
 
-- **The named program's permit in the hold reaches everywhere.**
-  Measured in the virtual machine (experiment 026, 2026-12-04, the
-  product's own `wfp.rs`): while the hold stands, everything the named
-  program (the service) sends from its own sockets leaves outside the
-  tunnel. DoH over HTTP/2 did, and DoQ did. It is there for Nord's API.
-  A resolver inside the service would send DNS outside the tunnel
-  through it. Proposed: narrow it to Nord's API addresses and port.
+- **The named program's permit in the hold: narrowed (2026-12-04).**
+  - **Before:** while the hold stood, everything the service sent from
+    its own sockets left outside the tunnel. DoH over HTTP/2 and DoQ
+    did, in the virtual machine (experiment 026).
+  - **Now:** the service only, outbound, by TCP to port 443, at Nord's
+    API (kept and built-in addresses) and the seven resolvers it looks
+    the API up with (`net::api_reach`). A lookup that finds the API
+    elsewhere while the hold stands adds those addresses, by the same
+    narrow means, at most 8 (`wfp::widen`). They are counted with the
+    rules, so one cannot stand in for a removed rule, and removed with
+    them.
+  - **Proved** in the virtual machine, with the product's `wfp.rs`
+    (026's `scripts/vm-narrowing-lab.ps1`): every one of 32 probes as it
+    should be. The old hold let through seven that the narrowed one
+    stops (other addresses by TCP 443, port 80, DoQ, QUIC), and widening
+    opened exactly the address added.
+  - **Still open:** a resolver inside the service could reach those
+    seven resolvers over TCP 443 while the hold stands. Keep the
+    resolver a program of its own, or have it not ask while there is no
+    tunnel.
 - **WinHTTP's HTTP/3 is System's to Windows,** not the program's that
   asked: the filtering platform's audit gives it process 4. No permit
   that names a program lets it through. It got out under no shape of

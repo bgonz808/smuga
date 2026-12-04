@@ -4895,3 +4895,41 @@ are byte for byte the installed ones (nothing was rebuilt).
 Experiment 024 (Windows' own cryptography under a DNSSEC validator)
 would use the multiplication the advisory is about, for Ed25519, and
 so refuses to compile without the setting.
+
+## 2026-12-04: the hold's permit for the service, narrowed
+
+The owner: "narrowing ... test as needed" and, of a newly found address
+for Nord's API, "is there pareto optimal considering security AND
+usability?"
+
+- **Before:** the hold (the rules from the moment of asking to connect,
+  before any tunnel) let this program reach anything. Experiment 026,
+  in the virtual machine, saw DoH over HTTP/2 and DoQ leave by it.
+- **The rule now** (`worker::hold_policy`, `wfp::Policy::narrow_apps`):
+  - this program only, outbound, by TCP to port 443, at the addresses it
+    reaches Nord's API by (`net::api_reach`: kept, built in, and the
+    seven resolvers of `http::lookup_resolvers`);
+  - one filter, the addresses as alternatives.
+- **Widening, for usability:** a lookup that finds the API elsewhere
+  while the hold stands adds those addresses by the same narrow means
+  (`wfp::widen`):
+  - at most 8 while one set of rules is in force;
+  - counted in `missing`, so that one cannot stand in for a removed
+    rule;
+  - removed with the rest.
+
+  Nothing is lost to security: the addresses come from our own pinned
+  lookups, and the connection still has to show Nord's name and
+  authority.
+- **The proof:** 026's `scripts/vm-narrowing-lab.ps1`, run with this
+  `wfp.rs` compiled unchanged (`026-doq/kslab`). Every one of 32 probes
+  was as it should be:
+  - the old hold let through seven things the narrowed one stops:
+    other addresses by TCP 443, port 80, DoQ and QUIC;
+  - the narrowed hold reached the API and the resolvers;
+  - widening opened exactly the address added.
+
+  On the way, a UDP datagram is "sent" even when the rules drop it, so
+  UDP probes are judged by Windows' own audit of its filtering. The
+  product's tests pass (67, 4, 10, 11).
+

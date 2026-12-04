@@ -18,7 +18,10 @@ use std::{
     net::{Ipv4Addr, SocketAddrV4},
     os::windows::ffi::OsStrExt,
     path::PathBuf,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+        Mutex,
+    },
 };
 
 use anyhow::Result;
@@ -77,6 +80,25 @@ pub(crate) fn disturbed() -> bool {
     DISTURBED.swap(false, Ordering::SeqCst)
 }
 
+// Widening a narrowed permit while the hold stands
+//
+// A lookup made while the hold stands may find Nord's API at an address
+// the narrowed permit does not name. `widen` lets this program reach it,
+// by the same narrow means, in a filter of its own: at most
+// `MOST_WIDENED` addresses while one set of rules is in force. Its
+// filters are ours like the rest (removed with them, reported if someone
+// else removes them), and counted in `missing`, so that one of them
+// cannot stand in for a removed rule.
+
+/// The narrowed permit of the rules in force: its program, the addresses
+/// it reaches, and how many of those `widen` added. None when the rules in
+/// force have no narrowed permit (the engaged rules, or none).
+static NARROWED: Mutex<Option<(PathBuf, Vec<Ipv4Addr>, usize)>> = Mutex::new(None);
+/// Filters `widen` added since the rules in force were installed.
+static WIDENED: AtomicUsize = AtomicUsize::new(0);
+/// The most addresses `widen` adds while one set of rules is in force.
+const MOST_WIDENED: usize = 8;
+
 /// What is allowed out while the kill switch is engaged.
 #[derive(Default)]
 pub(crate) struct Policy {
@@ -86,6 +108,13 @@ pub(crate) struct Policy {
     pub(crate) udp_endpoints: Vec<SocketAddrV4>,
     /// Programs permitted on any adapter (the Tailscale daemon).
     pub(crate) apps: Vec<PathBuf>,
+    /// Programs permitted only outbound, by TCP to port 443, at these
+    /// addresses: this program while the hold stands (Nord's API, and the
+    /// resolvers it is looked up with), where it had been let reach
+    /// anything (experiment 026 saw DoH and DoQ leave by that name, in the
+    /// virtual machine). One filter each, the addresses alternatives in
+    /// it. An empty list lets nothing through.
+    pub(crate) narrow_apps: Vec<(PathBuf, Vec<Ipv4Addr>)>,
     /// Permit DHCP so the machine keeps its address. With inbound
     /// filtering this also covers DHCP replies, DHCPv6, and IPv6
     /// neighbour and router discovery.
@@ -176,6 +205,7 @@ impl KillSwitch {
         let engine = open_engine()?;
         let mut ks = KillSwitch { engine, filters: 0, last: 0, armed: false, watch: std::ptr::null_mut() };
         transaction(engine, || purge_in(engine).and_then(|_| ks.install(policy)))?;
+        note(policy);
         ks.armed = true;
         ks.watch();
         Ok(ks)
@@ -205,7 +235,7 @@ impl KillSwitch {
 
     /// How many of the rules we installed are no longer there.
     pub(crate) fn missing(&self) -> Result<usize> {
-        Ok(self.filters.saturating_sub(our_filters(self.engine)?.len()))
+        Ok((self.filters + WIDENED.load(Ordering::SeqCst)).saturating_sub(our_filters(self.engine)?.len()))
     }
 
     /// Replace the whole set with this policy, in one transaction: at no
@@ -214,6 +244,9 @@ impl KillSwitch {
         let (engine, before) = (self.engine, self.filters);
         self.filters = 0;
         let done = transaction(engine, || purge_in(engine).and_then(|_| self.install(policy)));
+        if done.is_ok() {
+            note(policy);
+        }
         if done.is_err() {
             // Nothing changed, so the count to compare against is the old one.
             self.filters = before;
@@ -245,6 +278,9 @@ impl KillSwitch {
         }
         for app in &policy.apps {
             self.permit_program(app)?;
+        }
+        for (app, addresses) in &policy.narrow_apps {
+            self.permit_program_to(app, addresses)?;
         }
         Ok(())
     }
@@ -339,6 +375,16 @@ impl KillSwitch {
         result
     }
 
+    /// One program, outbound only, by TCP to port 443, at these addresses.
+    fn permit_program_to(&mut self, app: &std::path::Path, addresses: &[Ipv4Addr]) -> Result<()> {
+        if addresses.is_empty() {
+            return Ok(());
+        }
+        self.last = add_program_to(self.engine, app, addresses)?;
+        self.filters += 1;
+        Ok(())
+    }
+
     /// One adapter, on every layer.
     fn permit_adapter(&mut self, alias: &str, luid: u64) -> Result<()> {
         let mut luid = luid;
@@ -408,36 +454,103 @@ impl KillSwitch {
         weight: u8,
         conditions: &mut [FWPM_FILTER_CONDITION0],
     ) -> Result<()> {
-        let mut wname = wide(&format!("smuga: {name}"));
-        let mut provider_key = PROVIDER;
-        // SAFETY: plain-data struct; all-zero is valid before we fill it in.
-        let mut f: FWPM_FILTER0 = unsafe { std::mem::zeroed() };
-        f.displayData.name = wname.as_mut_ptr();
-        f.providerKey = &mut provider_key;
-        f.flags = FWPM_FILTER_FLAG_PERSISTENT;
-        f.layerKey = layer;
-        f.subLayerKey = SUBLAYER;
-        f.weight.r#type = FWP_UINT8;
-        f.weight.Anonymous.uint8 = weight;
-        f.numFilterConditions = conditions.len() as u32;
-        f.filterCondition = if conditions.is_empty() {
-            std::ptr::null_mut()
-        } else {
-            conditions.as_mut_ptr()
-        };
-        f.action.r#type = action;
-        let mut id = 0u64;
-        // SAFETY: every pointer in the filter outlives the call.
-        check(&format!("FwpmFilterAdd0({name})"), unsafe {
-            FwpmFilterAdd0(self.engine, &f, std::ptr::null_mut(), &mut id)
-        })?;
+        self.last = add_filter(self.engine, name, layer, action, weight, conditions)?;
         self.filters += 1;
-        self.last = id;
-        if let Ok(mut ids) = OURS.lock() {
-            ids.push(id);
-        }
         Ok(())
     }
+}
+
+/// One filter of ours (persistent, our provider and sublayer), its id
+/// kept in `OURS`.
+fn add_filter(engine: HANDLE, name: &str, layer: GUID, action: FWP_ACTION_TYPE, weight: u8, conditions: &mut [FWPM_FILTER_CONDITION0]) -> Result<u64> {
+    let mut wname = wide(&format!("smuga: {name}"));
+    let mut provider_key = PROVIDER;
+    // SAFETY: plain-data struct; all-zero is valid before we fill it in.
+    let mut f: FWPM_FILTER0 = unsafe { std::mem::zeroed() };
+    f.displayData.name = wname.as_mut_ptr();
+    f.providerKey = &mut provider_key;
+    f.flags = FWPM_FILTER_FLAG_PERSISTENT;
+    f.layerKey = layer;
+    f.subLayerKey = SUBLAYER;
+    f.weight.r#type = FWP_UINT8;
+    f.weight.Anonymous.uint8 = weight;
+    f.numFilterConditions = conditions.len() as u32;
+    f.filterCondition = if conditions.is_empty() {
+        std::ptr::null_mut()
+    } else {
+        conditions.as_mut_ptr()
+    };
+    f.action.r#type = action;
+    let mut id = 0u64;
+    // SAFETY: every pointer in the filter outlives the call.
+    check(&format!("FwpmFilterAdd0({name})"), unsafe { FwpmFilterAdd0(engine, &f, std::ptr::null_mut(), &mut id) })?;
+    if let Ok(mut ids) = OURS.lock() {
+        ids.push(id);
+    }
+    Ok(id)
+}
+
+/// The filter of a narrowed permit: the program, outbound, TCP, port
+/// 443, and the addresses as alternatives (the filtering platform takes
+/// conditions on the same field as alternatives, and on different fields
+/// as all required; experiment 026 tests it in the virtual machine).
+fn add_program_to(engine: HANDLE, app: &std::path::Path, addresses: &[Ipv4Addr]) -> Result<u64> {
+    let path: Vec<u16> = app.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+    let mut blob: *mut FWP_BYTE_BLOB = std::ptr::null_mut();
+    // SAFETY: path is NUL-terminated; blob is allocated by the API and
+    // freed below.
+    check("FwpmGetAppIdFromFileName0", unsafe { FwpmGetAppIdFromFileName0(path.as_ptr(), &mut blob) })?;
+    // SAFETY: plain-data struct; all-zero is valid before we fill it in.
+    let mut is_program: FWPM_FILTER_CONDITION0 = unsafe { std::mem::zeroed() };
+    is_program.fieldKey = FWPM_CONDITION_ALE_APP_ID;
+    is_program.matchType = FWP_MATCH_EQUAL;
+    is_program.conditionValue.r#type = FWP_BYTE_BLOB_TYPE;
+    is_program.conditionValue.Anonymous.byteBlob = blob;
+    let mut conditions = vec![is_program, cond_u8(FWPM_CONDITION_IP_PROTOCOL, IPPROTO_TCP), cond_u16(FWPM_CONDITION_IP_REMOTE_PORT, 443)];
+    conditions.extend(addresses.iter().map(|a| cond_u32(FWPM_CONDITION_IP_REMOTE_ADDRESS, FWP_MATCH_EQUAL, u32::from(*a))));
+    let name = format!("permit program {} by TCP 443 to {} addresses", app.display(), addresses.len());
+    let result = add_filter(engine, &name, OUT4, FWP_ACTION_PERMIT, WEIGHT_PERMIT, &mut conditions);
+    // SAFETY: blob came from FwpmGetAppIdFromFileName0.
+    unsafe { FwpmFreeMemory0(&mut blob as *mut _ as *mut *mut core::ffi::c_void) };
+    result
+}
+
+/// After rules are installed: what their narrowed permit names, so that
+/// `widen` adds to it, and nothing widened yet.
+fn note(policy: &Policy) {
+    WIDENED.store(0, Ordering::SeqCst);
+    if let Ok(mut narrowed) = NARROWED.lock() {
+        *narrowed = policy.narrow_apps.first().map(|(app, addresses)| (app.clone(), addresses.clone(), 0));
+    }
+}
+
+/// While rules with a narrowed permit are in force: let its program reach
+/// these addresses too, by the same narrow means, in one more filter. For
+/// addresses of Nord's API found by a lookup while the hold stands. At
+/// most `MOST_WIDENED` while one set of rules is in force. Returns how
+/// many were added: none when no narrowed permit is in force, or when all
+/// are already reached.
+pub(crate) fn widen(addresses: &[Ipv4Addr]) -> Result<usize> {
+    let mut narrowed = NARROWED.lock().map_err(|_| anyhow::anyhow!("the narrowed permit's record is poisoned"))?;
+    let Some((app, reached, widened)) = narrowed.as_mut() else {
+        return Ok(0);
+    };
+    let room = MOST_WIDENED.saturating_sub(*widened);
+    let mut new: Vec<Ipv4Addr> = addresses.iter().copied().filter(|a| !reached.contains(a)).collect();
+    new.dedup();
+    new.truncate(room);
+    if new.is_empty() {
+        return Ok(0);
+    }
+    let engine = open_engine()?;
+    let added = transaction(engine, || add_program_to(engine, app, &new));
+    // SAFETY: the handle is valid and closed exactly once.
+    unsafe { FwpmEngineClose0(engine) };
+    added?;
+    WIDENED.fetch_add(1, Ordering::SeqCst);
+    reached.extend(&new);
+    *widened += new.len();
+    Ok(new.len())
 }
 
 impl Drop for KillSwitch {
@@ -452,6 +565,10 @@ impl Drop for KillSwitch {
             let engine = self.engine;
             if let Err(e) = transaction(engine, || purge_in(engine)) {
                 crate::log::event("warning", &format!("kill switch rules not removed: {e:#}"));
+            }
+            WIDENED.store(0, Ordering::SeqCst);
+            if let Ok(mut narrowed) = NARROWED.lock() {
+                *narrowed = None;
             }
         }
         // SAFETY: the handle is valid and closed exactly once.

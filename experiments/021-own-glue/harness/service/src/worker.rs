@@ -483,9 +483,13 @@ fn engage(tunnel: &net::Tunnel, station: Ipv4Addr) -> Result<wfp::KillSwitch> {
 }
 
 /// The rules put in place the moment the user asks to connect, before
-/// any tunnel exists: everything blocked except this program (to reach
-/// Nord's API), DHCP, and Tailscale. Port 53 is blocked too; the tunnel
-/// and its resolvers are admitted later with `permit_tunnel`.
+/// any tunnel exists: everything blocked except DHCP, Tailscale, and this
+/// program by TCP to port 443 at the addresses it reaches Nord's API by
+/// (`net::api_reach`; more are let through if a lookup finds the API
+/// elsewhere, `wfp::widen`). Until 2026-12-04 this program was let reach
+/// anything; experiment 026 saw DoH and DoQ leave by that, in the virtual
+/// machine. Port 53 is blocked too; the tunnel and its resolvers are
+/// admitted later with `permit_tunnel`.
 fn hold() -> Result<wfp::KillSwitch> {
     let ks = wfp::KillSwitch::engage(&hold_policy()?)?;
     log::event("kill-switch", &format!("holding from the request, before any tunnel: {} filters", ks.filters));
@@ -494,7 +498,7 @@ fn hold() -> Result<wfp::KillSwitch> {
 
 fn hold_policy() -> Result<wfp::Policy> {
     let mut policy = wfp::Policy { dhcp: true, block_dns: true, ..Default::default() };
-    policy.apps.push(std::env::current_exe().context("cannot find our own program")?);
+    policy.narrow_apps.push((std::env::current_exe().context("cannot find our own program")?, net::api_reach()));
     if let Some(luid) = wfp::luid_by_alias(TAILSCALE_ALIAS) {
         policy.interfaces.push((TAILSCALE_ALIAS.to_owned(), luid));
         policy.dns_servers.push((TAILSCALE_RESOLVER, luid));

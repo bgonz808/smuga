@@ -580,6 +580,13 @@ const RESOLVERS: [(&str, Ipv4Addr, &str, Form); 7] = [
     ("dns.mullvad.net", Ipv4Addr::new(194, 242, 2, 2), "/dns-query", Form::Message),    // Mullvad, Sweden
     ("dns.alidns.com", Ipv4Addr::new(223, 5, 5, 5), "/resolve", Form::Json),            // Alibaba, China
 ];
+/// The addresses of the resolvers `lookup` asks: the hold lets the
+/// service reach them (by TCP to port 443), to find Nord's API.
+#[allow(dead_code)]
+pub(crate) fn lookup_resolvers() -> Vec<Ipv4Addr> {
+    RESOLVERS.iter().map(|r| r.1).collect()
+}
+
 /// A resolver is asked this long after the one before it, unless an
 /// answer has come by then. So when the first answers promptly, as it
 /// nearly always will, the others are never told what we asked.

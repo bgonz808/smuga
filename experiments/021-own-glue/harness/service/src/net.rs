@@ -207,6 +207,38 @@ const API_BOOTSTRAP: [Ipv4Addr; 2] = [Ipv4Addr::new(104, 16, 208, 203), Ipv4Addr
 static API_ADDRESSES: Mutex<Vec<Ipv4Addr>> = Mutex::new(Vec::new());
 /// False while our rules block name lookups (holding, no tunnel).
 static LOOKUPS_WORK: AtomicBool = AtomicBool::new(true);
+/// Addresses of Nord's API that a lookup found and the kept ones did not
+/// have, newest last, at most 8: reached while the hold stands too.
+static FOUND: Mutex<Vec<Ipv4Addr>> = Mutex::new(Vec::new());
+
+/// The kept addresses of Nord's API, read from `datapi-addresses` the
+/// first time, with the two compiled in after them.
+fn kept_addresses() -> Vec<Ipv4Addr> {
+    let Ok(mut kept) = API_ADDRESSES.lock() else { return API_BOOTSTRAP.to_vec() };
+    if kept.is_empty() {
+        let saved = std::fs::read_to_string(addresses_path()).unwrap_or_default();
+        kept.extend(saved.lines().filter_map(|l| l.trim().parse::<Ipv4Addr>().ok()).take(8));
+        kept.extend(API_BOOTSTRAP);
+    }
+    kept.clone()
+}
+
+/// Where this program may go while the hold stands, by TCP to port 443
+/// and nowhere else (`worker::hold_policy`): Nord's API at the addresses
+/// it is tried at (kept, compiled in, found by a lookup), and the public
+/// resolvers it is looked up with (the `winhttp` build).
+pub(crate) fn api_reach() -> Vec<Ipv4Addr> {
+    let mut reach = kept_addresses();
+    reach.extend(API_BOOTSTRAP);
+    #[cfg(feature = "winhttp")]
+    reach.extend(crate::http::lookup_resolvers());
+    if let Ok(found) = FOUND.lock() {
+        reach.extend(found.iter().copied());
+    }
+    reach.sort();
+    reach.dedup();
+    reach
+}
 
 fn addresses_path() -> std::path::PathBuf {
     crate::data_dir().join("api-addresses")
@@ -240,15 +272,7 @@ fn api_get(path: &str, query: &[(&str, String)]) -> Result<ApiReply> {
     // out, naming Nord's API. A wrong address from any of the three
     // cannot mislead: TLS requires Nord's name and (`http.rs`) Nord's
     // certificate authority.
-    let mut known: Vec<Ipv4Addr> = Vec::new();
-    if let Ok(mut kept) = API_ADDRESSES.lock() {
-        if kept.is_empty() {
-            let saved = std::fs::read_to_string(addresses_path()).unwrap_or_default();
-            kept.extend(saved.lines().filter_map(|l| l.trim().parse::<Ipv4Addr>().ok()).take(8));
-            kept.extend(API_BOOTSTRAP);
-        }
-        known.extend(kept.iter().copied());
-    }
+    let mut known: Vec<Ipv4Addr> = kept_addresses();
     // The known ones overlapping, each started half a second after the
     // one before unless an answer has come: an address that has gone
     // dead costs half a second, not its eight-second limit.
@@ -291,6 +315,21 @@ fn api_get(path: &str, query: &[(&str, String)]) -> Result<ApiReply> {
         let found: Vec<Ipv4Addr> = crate::http::lookup(API_HOST, false).into_iter().filter(|ip| !known.contains(ip)).collect();
         if !found.is_empty() {
             crate::log::event("api", "none of the kept addresses answered; trying the ones a public resolver gives over HTTPS");
+            if let Ok(mut kept) = FOUND.lock() {
+                for ip in &found {
+                    if !kept.contains(ip) {
+                        kept.push(*ip);
+                    }
+                }
+                let excess = kept.len().saturating_sub(8);
+                kept.drain(..excess);
+            }
+            // While the hold stands its permit does not reach these yet.
+            match crate::wfp::widen(&found[..found.len().min(2)]) {
+                Ok(0) => {}
+                Ok(n) => crate::log::event("api", &format!("the hold now lets this program reach {n} more of the API's addresses, by TCP to port 443")),
+                Err(e) => crate::log::event("warning", &format!("could not let the hold reach the API's new addresses: {e:#}")),
+            }
         }
         for ip in found.iter().copied().take(2) {
             match api_get_at(ip, path, query) {

@@ -995,6 +995,34 @@ construction, not yet seen for HTTP/3 itself.
 | Under the kill switch | fails closed | follows the rules that name our program (the hold's permit would let it out, as it did DoQ) |
 | Can a user's rule or monitor see or stop it by program? | no: it is System's | yes |
 
+## 2026-12-04: the hold narrowed, proved in the virtual machine
+
+`scripts/vm-narrowing-lab.ps1` runs `kslab` (the product's `wfp.rs`,
+compiled unchanged), named as the permitted program. It probes as that
+program under four sets of rules and holds each probe against what the
+set should let happen.
+
+| Probe | No rules | The old hold | Narrowed | Narrowed, widened by 149.112.112.112 |
+|---|---|---|---|---|
+| TCP 443, Nord's API (built in) | through | through | through | through |
+| TCP 443, a lookup resolver (9.9.9.9) | through | through | through | through |
+| TCP 443, 149.112.112.112 | through | through | **refused** | through |
+| TCP 443, 149.112.112.10 | through | through | **refused** | **refused** |
+| TCP 80, Nord's API's address | through | through | **refused** | **refused** |
+| UDP 853 (DoQ) | through | through | **refused** | **refused** |
+| UDP 443 (QUIC) | through | through | **refused** | **refused** |
+| UDP 53 | through | refused | refused | refused |
+
+All 32 were as they should be.
+
+- **How each probe was judged:** a refused TCP connection is told to the
+  program at once (error 10013). A UDP datagram is "sent" whatever the
+  rules say, so its verdict is Windows' own audit record. The first run
+  took "sent" at its word and was wrong about UDP. Its records were
+  read too early, so they ran into the next set's.
+- **Whose our own HTTP/3 is:** with no rules, hickory's HTTP/3 (UDP 443)
+  is `resolvelab.exe`'s to Windows, as inferred above.
+
 ## Running it
 
 ```
