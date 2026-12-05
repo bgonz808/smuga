@@ -1073,8 +1073,16 @@ the host by `scripts/tls_groups.py`.
   is cut into packets by the card itself, and the capture did not keep
   it. A server takes the hybrid only if it was offered, so Cloudflare's
   answer shows that it was.
-- **Not established:** whether the restart was needed. The guest was
-  back within about 27 s, quick for a restart.
+- **No restart is needed.** Settled on the owner's computer the same
+  day:
+  - The owner switched the group on.
+  - The very next connection, from the same PowerShell window, used
+    X25519MLKEM768. Cloudflare's `/cdn-cgi/trace` says `kex=` for the
+    connection; PowerShell's web requests go through Schannel.
+  - Nord's API (`api.nordvpn.com`, behind Cloudflare) and
+    `cloudflare-dns.com` both said `kex=X25519MLKEM768`.
+  - With it off, the same check said `kex=X25519`.
+  - The owner left it on.
 - **Not tried:** HTTP/3 (WinHTTP's QUIC), since its first packets are
   encrypted and not read here.
 
