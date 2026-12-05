@@ -19,10 +19,11 @@ Status values:
 | [0006](0006-experiments-separate.md) | Experiments are isolated from product code | Accepted |
 | [0007](0007-diagnostics-not-telemetry.md) | Dev-only diagnostics behind a compile-time feature; no telemetry | Proposed |
 | [0008](0008-fail-closed-defaults.md) | Fail-closed defaults for protection settings | Accepted |
-| [0009](0009-dns-choices.md) | DNS is the user's choice, kept inside the tunnel, with no resolver of our own | Proposed |
+| [0009](0009-dns-choices.md) | DNS is the user's choice, kept inside the tunnel, with no resolver of our own | Superseded by 0013 |
 | [0010](0010-before-login.md) | What the machine does before login is the user's choice among three named modes | Proposed |
 | [0011](0011-dependency-updates.md) | New crate versions wait 14 days, unless they fix something, and then the difference is read | Proposed |
 | [0012](0012-name-broadcasts.md) | What Windows calls out to the local network (LLMNR, mDNS, NetBIOS) never enters the tunnel | Accepted, not implemented |
+| [0013](0013-resolver-of-our-own.md) | A resolver of our own, in a program of its own: HTTP/3 promoted off the hot path, strict, with statistics | Accepted, not implemented |
 
 ## Template
 

@@ -4,12 +4,8 @@ Fits under: [DNS](dns.md), [the resolver's memories](dns-caches.md),
 decision [0009](../decisions/0009-dns-choices.md).
 Evidence: `experiments/023-own-resolver` (README, RFCS.md).
 
-Status: **proposal, for the owner.** Decision 0009 (proposed
-2026-11-24) says "smuga does not run a resolver, forwarder or
-validator". Experiment 023 was built to see whether that should change.
-This note sets out what it found, what moving it into the service would
-take, and what is the owner's to decide. Nothing here changes the
-product yet.
+Status: **accepted, 2026-12-04** (decision 0013), not implemented. Was: a
+proposal for the owner, to replace decision 0009's "no resolver of our own".
 
 ## What 0009 decided, and what has been learnt since
 

@@ -1,6 +1,6 @@
 # 0009: DNS is the user's choice, kept inside the tunnel, with no resolver of our own
 
-Status: Proposed
+Status: Superseded by 0013 (2026-12-04): the owner accepted a resolver of our own
 Date: 2026-11-24
 
 ## Context
