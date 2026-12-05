@@ -14,14 +14,19 @@
 # and Nord's with it, as any web page would. Nothing is printed of either.
 #
 # CONNECTS AND DISCONNECTS THE VPN: run only when that is wanted.
+# With -AsConnected it does neither: it measures a connection the owner
+# made, through the tunnel only, and refuses unless status says Connected.
+# The processor times are hidden from a prompt that is not elevated.
 #
 #   powershell -NoProfile -ExecutionPolicy Bypass -File tunnel_speed.ps1 [-Place fastest] [-Rounds 3]
+#   powershell -NoProfile -ExecutionPolicy Bypass -File tunnel_speed.ps1 -AsConnected
 param(
     [string] $Smuga = 'C:\Program Files\smuga-poc\smuga.exe',
     [string] $Place = 'fastest',
     [int] $Rounds = 3,
     [int] $DownMB = 50,
-    [int] $UpMB = 10
+    [int] $UpMB = 10,
+    [switch] $AsConnected
 )
 $ErrorActionPreference = 'Stop'
 $down = 'https://speed.cloudflare.com/__down?bytes='
@@ -46,10 +51,19 @@ function Upload([int] $bytes) {
 }
 
 function Cpu() {
-    $sys = (Get-Process -Id 4).TotalProcessorTime.TotalMilliseconds
-    $svc = (Get-Process smuga-service -ErrorAction SilentlyContinue | Measure-Object -Property TotalProcessorTime -Sum).Sum
-    @($sys, $(if ($svc) { $svc.TotalMilliseconds } else { 0 }))
+    $sys = (Get-Process -Id 4).TotalProcessorTime
+    $svc = (Get-Process smuga-service -ErrorAction SilentlyContinue | Select-Object -First 1).TotalProcessorTime
+    # Not elevated, Windows hides both: say so rather than report 0.
+    if ($null -eq $sys -or $null -eq $svc) { return $null }
+    @($sys.TotalMilliseconds, $svc.TotalMilliseconds)
 }
+
+function CpuSeconds($before, $after, [int] $i) {
+    if ($null -eq $before -or $null -eq $after) { 'hidden: not elevated' } else { [math]::Round(($after[$i] - $before[$i]) / 1000, 1) }
+}
+
+# The first line of status: "Not connected", "Connected: <place>", ...
+function State() { ((& $Smuga status 2>&1 | Select-Object -First 1) -join '').Trim() }
 
 function MaxUnfragmented() {
     # ping's -l is the ICMP payload: the packet is 28 bytes more.
@@ -77,13 +91,25 @@ function Measure-All([string] $label) {
         'Down 1 stream (Mbit/s)' = $one
         'Down 4 streams (Mbit/s)' = $four
         'Up 1 stream (Mbit/s)' = $upl
-        'CPU System, downloading (s)' = [math]::Round(($after[0] - $before[0]) / 1000, 1)
-        'CPU service, downloading (s)' = [math]::Round(($after[1] - $before[1]) / 1000, 1)
+        'CPU System, downloading (s)' = CpuSeconds $before $after 0
+        'CPU service, downloading (s)' = CpuSeconds $before $after 1
     }
 }
 
-$status = & $Smuga status 2>&1 | Out-String
-if ($status -match 'connected to') { throw "connected already: disconnect first, so that the first measurement is without the tunnel" }
+$state = State
+if ($AsConnected) {
+    # The owner's connection as it is: nothing is connected or disconnected.
+    if ($state -notlike 'Connected:*') { throw "status says '$state': -AsConnected measures a connection that is up, and only that" }
+    Measure-All 'through the tunnel (connected by the owner)' | Format-List
+    "largest packet through the tunnel unfragmented: $(MaxUnfragmented) bytes"
+    $now = State
+    "status before: '$state'; after: '$now'" + $(if ($now -ne $state) { '  CHANGED during the run' } else { '' })
+    return
+}
+# Until 2026-12-05 this looked for 'connected to', which status never
+# says: it would have measured through the tunnel as "without", then
+# disconnected the owner. Found by reading it, before any run.
+if ($state -ne 'Not connected') { throw "status says '$state': disconnect first, so that the first measurement is without the tunnel" }
 $rows = @(Measure-All 'without the tunnel')
 # Said now, so that it is not lost if connecting fails.
 $rows | Format-List

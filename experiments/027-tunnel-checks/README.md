@@ -1,8 +1,10 @@
 # 027: checks with the tunnel up
 
-Status: written 2026-12-04, **not yet run**. Both scripts connect and
-disconnect the VPN through the installed product (`smuga-poc`), so each
-runs only on the owner's word.
+Status: written 2026-12-04; the speed run's first try failed to
+connect (experiment 028's cause). **Not yet run to the end.** Both
+scripts connect and disconnect the VPN through the installed product
+(`smuga-poc`), so each runs only on the owner's word. With
+`-AsConnected` they do neither (below).
 
 ## Questions
 
@@ -36,6 +38,27 @@ runs only on the owner's word.
   - disconnects, and IPv6 must work again.
 
   It prints a verdict and no address.
+
+## Found before running (2026-12-05)
+
+Both scripts' guard against starting while connected looked for
+"connected to", which status never says ("Connected: <place>"). Run
+while connected, either would have measured through the tunnel as
+"without the tunnel" and then **disconnected the owner** in its
+`finally`. Found by reading them while the owner was connected, before
+any run. Both now take status's first line: the full run starts only
+from "Not connected".
+
+Added `-AsConnected`: measures a connection the owner made, and only
+that. No connect, no disconnect (the parser shows those calls only in
+the full run's path); refuses unless status says "Connected:" (and, for
+IPv6, the kill switch on); says if status changed during the run. It
+cannot show the baseline without the tunnel; the IPv6 verdict says so.
+The speed run's processor times are hidden unless elevated, and now say
+so instead of 0.
+
+The owner's network gives this computer IPv6 now: global addresses and
+an IPv6 default route, by Wi-Fi.
 
 ## Results
 
