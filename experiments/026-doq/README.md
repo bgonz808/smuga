@@ -1040,6 +1040,56 @@ rules do not name probes through it.
 
 All 24 were as they should be.
 
+## 2026-12-04: Windows' TLS (Schannel) with its post-quantum group
+
+The owner said "2) yes" to trying it, and asked "what is schannel?".
+Schannel is Windows' own TLS: WinHTTP's, so our DoH's and Nord's API's,
+and that of every program that uses Windows' networking. Chrome, Edge
+and Firefox carry TLS of their own and do not use it.
+
+Microsoft's page ("TLS supported groups in Windows 11 24H2 and later"):
+
+- the group `x25519_mlkem768` (TLS 1.3) is "not enabled by default";
+- it is switched on for the whole computer, by `Enable-TlsEccCurve` or
+  the Group Policy "ECC Curve Order", active after the next boot;
+- nothing is said of QUIC.
+
+On this computer (build 26300) Schannel offers curve25519, P-256 and
+P-384, and Windows' CNG has ML-KEM and ML-DSA.
+
+### The run (`scripts/vm-schannel-pq-lab.ps1`, the guest put back after)
+
+The resolver asked Cloudflare and Quad9 by WinHTTP (HTTP/2), captured at
+the guest's card, before and after `Enable-TlsEccCurve -Name
+x25519_mlkem768 -Position 0` and a restart. The captures were read on
+the host by `scripts/tls_groups.py`.
+
+| Server | As the guest came | With the group switched on |
+|---|---|---|
+| Cloudflare | offered x25519, P-256, P-384; took x25519 | took **X25519MLKEM768** (a ServerHello of 1,210 bytes, the ML-KEM ciphertext in it) |
+| Quad9 | took x25519 | took x25519: no hybrid offered by its DoH, as by its DoQ |
+
+- **The second capture missed the ClientHellos.** A 1.5 KB ClientHello
+  is cut into packets by the card itself, and the capture did not keep
+  it. A server takes the hybrid only if it was offered, so Cloudflare's
+  answer shows that it was.
+- **Not established:** whether the restart was needed. The guest was
+  back within about 27 s, quick for a restart.
+- **Not tried:** HTTP/3 (WinHTTP's QUIC), since its first packets are
+  encrypted and not read here.
+
+### What it means
+
+- **For WinHTTP's DoH and Nord's API,** post-quantum key exchange costs
+  no code of ours: one setting, for the whole computer, where the
+  server offers it.
+- **It is the owner's to switch on for their computer,** since it
+  changes every Schannel program's TLS. It is undone by
+  `Disable-TlsEccCurve -Name x25519_mlkem768`.
+- **Larger ClientHellos have broken some middleboxes elsewhere** (a
+  general caution, not seen here). Programs that do not use Schannel
+  are not touched.
+
 ## Running it
 
 ```
