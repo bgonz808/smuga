@@ -4971,3 +4971,24 @@ The owner chose "Strict" for programs that bring their own DNS.
   It costs 8 more rules (33 to 41). The product's tests pass (67, 4, 10,
   11).
 
+
+### Installed as 8e95c89 (2026-12-05)
+
+`smuga-setup.exe install` (started unelevated; its own prompt), with
+the owner's word ("install it once the build passes, no connecting").
+Before: not connected, kill switch off, no saved request to connect
+(Disconnect clears it), no tunnel adapter, so the restart could not
+connect or hold anything. Changed: the service (experiment 028's
+remedy for error 1021) and the tray (the import from `710b5b9`); the
+set-up program, the command-line program and `wireguard.dll` are
+byte for byte as before. After: the five installed files match the
+build by SHA-256, the service and the tray run, status "Not
+connected", kill switch off. Checks before: `./check.sh` passes,
+strings clean. **Not yet tried on a connection**; the owner decides
+when.
+
+Seen before installing, not changed: `smuga status` went on showing
+the last message of the failed attempts ("Internet is paused and I
+keep trying; Disconnect to stop") after Disconnect, since Disconnect
+does not clear the last message. A restart of the service clears it.
+To fix with the next change.
