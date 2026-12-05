@@ -1,7 +1,8 @@
 # 028: why the product could not connect on the owner's computer
 
 Status: run on 2026-12-05. **Cause found, remedy in the product, proved
-in the virtual machine.** Not yet installed on the owner's computer.
+in the virtual machine, and on the owner's computer in a real
+connection** (installed as `c9ea4c7`; see the end).
 
 ## Question
 
@@ -114,3 +115,26 @@ answer 1021.
 
 The resolver of our own (decision 0013) does not need this call: it
 points Windows at 127.0.0.1 with plain settings, kept elsewhere.
+
+## On the owner's computer (2026-12-05, `c9ea4c7`)
+
+The owner connected from the tray (fastest server, then the kill switch
+on), with the adapter's key still volatile from the wake of 2026-12-04:
+no restart since 2026-11-23. Read afterwards, nothing changed; the log
+read elevated, addresses masked:
+
+- 12:47:10 UTC, Connect; 1.4 s later the adapter made and the
+  post-quantum key agreed;
+- 12:47:12.235, `dns: Windows held the adapter's DNS settings key as a
+  volatile one (error 1021); made it a lasting one`;
+- 18 ms later DNS over HTTPS set (Quad9, then Cloudflare, nothing
+  else), and connected at the first attempt (1,588 ms);
+- 12:47:23, Windows finds names over HTTPS only, and a name signed
+  wrongly on purpose is refused.
+
+The adapter's key and `DohInterfaceSettings` under it now read lasting
+(`NtQueryKey`, with `HKCU\Volatile Environment` and `HKCU\Environment`
+as the controls), both last written at 12:47:12 UTC, and hold both
+servers. Only deleting and making it again turns a volatile key
+lasting without a restart. So the four lines in `helpers.rs` ran
+once and did what the virtual machine showed.

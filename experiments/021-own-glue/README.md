@@ -5018,3 +5018,17 @@ A message about a connection also stays while a later attempt
 succeeds (for example "Not connected yet ... I keep trying" while
 Connected), since nothing but Disconnect clears it now. Not changed:
 left for the owner to decide.
+
+#### First connection on c9ea4c7
+
+The owner connected from the tray (2026-12-05 12:47 UTC: fastest
+server, then the kill switch, the DNS of `data\options`). Experiment
+028's remedy ran once, as its log line says, and the connection came
+up at the first attempt; details in 028. `smuga status`: connected,
+kill switch on, DNS over HTTPS only, port 53 shut, DNSSEC refusing a
+forged answer.
+
+Its note was stale in another way: "there is no copy of Nord's own
+list yet", left from a timing at 11:03, while the log shows the list
+renewed through the tunnel at 12:47:20. A message about the list,
+not the connection; Disconnect now clears it. Not changed.
