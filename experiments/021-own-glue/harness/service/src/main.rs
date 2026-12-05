@@ -149,6 +149,8 @@ fn start() -> Result<(mpsc::Sender<Command>, std::thread::JoinHandle<()>)> {
         if let Ok(mut s) = shared.lock() {
             s.notices += 1;
             s.last_notice = Some((s.notices, format!("The installation needs attention: {}. Run smuga-setup install again.", damage.join("; "))));
+            // About the program, not a connection: Disconnect keeps it.
+            s.lasting_notice = s.last_notice.clone();
         }
     }
     let (tx, rx) = mpsc::channel();
@@ -178,9 +180,6 @@ fn new_shared() -> Arc<Mutex<Shared>> {
         recover,
         kill_switch_engaged: false,
         notice: None,
-        // Numbered from the clock, not from 1, so that a message from a
-        // service that has just restarted still counts as new to a tray
-        // that saw the earlier service's messages.
         step: None,
         stats: None,
         located: None,
@@ -191,8 +190,12 @@ fn new_shared() -> Arc<Mutex<Shared>> {
         },
         dns_saved: dns::saved(),
         version: 1,
+        // Numbered from the clock, not from 1, so that a message from a
+        // service that has just restarted still counts as new to a tray
+        // that saw the earlier service's messages.
         notices: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0),
         last_notice: None,
+        lasting_notice: None,
     }))
 }
 

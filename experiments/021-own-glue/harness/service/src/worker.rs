@@ -59,6 +59,11 @@ pub(crate) struct Shared {
     pub(crate) notice: Option<String>,
     pub(crate) notices: u64,
     pub(crate) last_notice: Option<(u64, String)>,
+    /// The last message about this computer or this program rather than
+    /// a connection (the installation needs attention; Nord's API changed
+    /// its authority). What is said of a connection ends with it:
+    /// Disconnect puts this one back in `last_notice`, or nothing.
+    pub(crate) lasting_notice: Option<(u64, String)>,
     pub(crate) step: Option<String>,
     pub(crate) stats: Option<crate::proto::Stats>,
     /// The search for the near city last made or shown.
@@ -760,6 +765,28 @@ fn update(shared: &Mutex<Shared>, f: &dyn Fn(&mut Shared)) {
     }
 }
 
+/// A message about this computer or this program, not a connection:
+/// given like any other, and kept when Disconnect takes the rest away.
+fn tell_lasting(shared: &Mutex<Shared>, text: &str) {
+    update(shared, &|s| s.notice = Some(text.to_owned()));
+    if let Ok(mut s) = shared.lock() {
+        s.lasting_notice = s.last_notice.clone();
+    }
+}
+
+/// What clients see once the person has chosen Disconnect.
+fn disconnected(s: &mut Shared) {
+    s.phase = Phase::Disconnected;
+    s.session = false;
+    s.at = None;
+    s.current = None;
+    s.kill_switch_engaged = false;
+    // What was said of the connection ends with it: status kept saying
+    // "I keep trying" after a Disconnect (2026-12-05). The lasting
+    // message keeps its older number, so no tray shows it again.
+    s.last_notice = s.lasting_notice.clone();
+}
+
 /// News found on a pass that only the backstop caused is news nobody
 /// told us of: say so.
 fn untold(by_backstop: bool, what: &str) {
@@ -1122,13 +1149,7 @@ impl Worker {
                     log::event("kill-switch", "released");
                 }
                 net::lookups_work(true);
-                update(&self.shared, &|s| {
-                    s.phase = Phase::Disconnected;
-                    s.session = false;
-                    s.at = None;
-                    s.current = None;
-                    s.kill_switch_engaged = false;
-                });
+                update(&self.shared, &disconnected);
             }
             Command::KillSwitch(on) => self.set_kill_switch(on),
             Command::Recover(on) => {
@@ -1349,7 +1370,7 @@ impl Worker {
         // and going. Only later ones mean the network moved.
         net::network_changed();
         if net::authority_changed() {
-            update(&self.shared, &|s| s.notice = Some("Nord's API now uses a certificate authority this version of smuga does not know. It still works, but please update smuga.".to_owned()));
+            tell_lasting(&self.shared, "Nord's API now uses a certificate authority this version of smuga does not know. It still works, but please update smuga.");
         }
         // Lived to see it end, whichever way.
         survived_an_attempt();
@@ -1896,5 +1917,65 @@ impl Worker {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fresh() -> Mutex<Shared> {
+        Mutex::new(Shared {
+            phase: Phase::Disconnected,
+            session: false,
+            at: None,
+            current: None,
+            kill_switch: false,
+            recover: false,
+            kill_switch_engaged: false,
+            notice: None,
+            notices: 1000,
+            last_notice: None,
+            lasting_notice: None,
+            step: None,
+            stats: None,
+            located: None,
+            dns: Default::default(),
+            dns_saved: String::new(),
+            locates: 0,
+            version: 1,
+        })
+    }
+
+    fn said(shared: &Mutex<Shared>) -> Option<(u64, String)> {
+        shared.lock().unwrap().last_notice.clone()
+    }
+
+    #[test]
+    fn disconnect_takes_away_what_was_said_of_the_connection_only() {
+        // As on the owner's computer: a connection that never came up.
+        let shared = fresh();
+        update(&shared, &|s| s.notice = Some("Not connected yet (x). Internet is paused and I keep trying; Disconnect to stop.".into()));
+        assert_eq!(said(&shared), Some((1001, "Not connected yet (x). Internet is paused and I keep trying; Disconnect to stop.".into())));
+        update(&shared, &disconnected);
+        assert_eq!(said(&shared), None, "status still says what was said of the connection");
+        assert_eq!(shared.lock().unwrap().phase, Phase::Disconnected);
+
+        // A message about the program, then one about a connection.
+        let shared = fresh();
+        tell_lasting(&shared, "please update smuga");
+        update(&shared, &|s| s.notice = Some("VPN connection lost.".into()));
+        assert_eq!(said(&shared), Some((1002, "VPN connection lost.".into())));
+        update(&shared, &disconnected);
+        // The program's message back, under its own older number: a tray
+        // shows a message only when the number goes up.
+        assert_eq!(said(&shared), Some((1001, "please update smuga".into())));
+        // The next message still counts as new.
+        update(&shared, &|s| s.notice = Some("Kill switch could not be turned on: y".into()));
+        assert_eq!(said(&shared).map(|(n, _)| n), Some(1003));
+
+        // A later Disconnect with nothing more said keeps it too.
+        update(&shared, &disconnected);
+        assert_eq!(said(&shared), Some((1001, "please update smuga".into())));
     }
 }
