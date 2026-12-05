@@ -2,10 +2,14 @@
 # if the VPN tunnel itself is maximally performant vs hamstrung".) The
 # same measurements without the tunnel and through it (the installed
 # product, smuga-poc), one after the other:
-#   - round trip: ICMP to 1.1.1.1, and TCP connect time to the test server;
+#   - round trip: ICMP to 1.1.1.1; to the test server, the name lookup and
+#     the TCP handshake apart (until 2026-12-05 one figure, "TCP connect",
+#     which was the two together);
 #   - download: one stream, then four at once (Cloudflare's speed test
 #     endpoint, speed.cloudflare.com/__down);
-#   - upload: one stream (speed.cloudflare.com/__up);
+#   - upload: one stream, then four at once (speed.cloudflare.com/__up);
+#   - each rate twice, from curl's own clock (speed_lib.ps1 says how):
+#     "body", what the line carries, and "whole", handshakes included;
 #   - processor time while downloading: the System process (the kernel's
 #     WireGuard driver, wireguard-nt, does the tunnel's work there) and our
 #     service;
@@ -25,30 +29,18 @@ param(
     [string] $Place = 'fastest',
     [int] $Rounds = 3,
     [int] $DownMB = 50,
-    [int] $UpMB = 10,
+    # 10 until 2026-12-05: at 1 Gbit/s that is 0.08 s of sending.
+    [int] $UpMB = 50,
     [switch] $AsConnected
 )
 $ErrorActionPreference = 'Stop'
+# Median, Download, Upload, Connect-Times; tested by speed_lib_test.ps1.
+. (Join-Path $PSScriptRoot 'speed_lib.ps1')
 $down = 'https://speed.cloudflare.com/__down?bytes='
 $up = 'https://speed.cloudflare.com/__up'
 
-function Median($xs) { $s = @($xs | Sort-Object); if ($s.Count) { $s[[int][math]::Floor($s.Count / 2)] } else { [double]::NaN } }
-
-function Download([int] $bytes, [int] $streams) {
-    $sw = [Diagnostics.Stopwatch]::StartNew()
-    $p = 1..$streams | ForEach-Object { Start-Process curl.exe -ArgumentList @('-s', '-o', 'NUL', '--max-time', '120', "$down$bytes") -PassThru -NoNewWindow }
-    $p | ForEach-Object { $_.WaitForExit() }
-    [math]::Round($bytes * $streams * 8 / $sw.Elapsed.TotalSeconds / 1e6, 1)
-}
-
-function Upload([int] $bytes) {
-    $f = [IO.Path]::GetTempFileName()
-    try {
-        [IO.File]::WriteAllBytes($f, (New-Object byte[] $bytes))
-        $bps = & curl.exe -s -o NUL --max-time 120 -w '%{speed_upload}' --data-binary "@$f" $up
-        [math]::Round([double]$bps * 8 / 1e6, 1)
-    } finally { Remove-Item $f -ErrorAction SilentlyContinue }
-}
+# The medians of a measurement's rounds: "<body> body; <whole> whole".
+function Rates($rs) { "$(Median ($rs | ForEach-Object Body)) body; $(Median ($rs | ForEach-Object Whole)) whole" }
 
 function Cpu() {
     $sys = (Get-Process -Id 4).TotalProcessorTime
@@ -87,19 +79,24 @@ function MaxUnfragmented() {
 
 function Measure-All([string] $label) {
     $icmp = Median (ping -n 20 1.1.1.1 | Select-String 'time[=<](\d+)ms' | ForEach-Object { [int]$_.Matches[0].Groups[1].Value })
-    $tcp = Median (1..10 | ForEach-Object { [double](& curl.exe -s -o NUL -w '%{time_connect}' "${down}0") * 1000 })
+    $c = Connect-Times $down 10
     $before = Cpu
-    $one = Median (1..$Rounds | ForEach-Object { Download ($DownMB * 1MB) 1 })
-    $four = Median (1..$Rounds | ForEach-Object { Download ([int]($DownMB * 1MB / 2)) 4 })
+    $one = @(1..$Rounds | ForEach-Object { Download $down ($DownMB * 1MB) 1 })
+    $four = @(1..$Rounds | ForEach-Object { Download $down ([long]($DownMB * 1MB / 2)) 4 })
     $after = Cpu
-    $upl = Median (1..[math]::Max(1, $Rounds - 1) | ForEach-Object { Upload ($UpMB * 1MB) })
+    $ur = [math]::Max(1, $Rounds - 1)
+    $upOne = @(1..$ur | ForEach-Object { Upload $up ($UpMB * 1MB) 1 })
+    $upFour = @(1..$ur | ForEach-Object { Upload $up ([long]($UpMB * 1MB / 2)) 4 })
     [pscustomobject]@{
         Way = $label
         'Round trip ICMP (ms)' = $icmp
-        'TCP connect (ms)' = [math]::Round($tcp, 1)
-        'Down 1 stream (Mbit/s)' = $one
-        'Down 4 streams (Mbit/s)' = $four
-        'Up 1 stream (Mbit/s)' = $upl
+        'Name lookup (ms)' = $c.Lookup
+        'TCP handshake (ms)' = $c.Handshake
+        'Lookup + handshake (ms), "TCP connect" before' = $c.Both
+        'Down 1 stream (Mbit/s)' = Rates $one
+        'Down 4 streams (Mbit/s)' = Rates $four
+        'Up 1 stream (Mbit/s)' = Rates $upOne
+        'Up 4 streams (Mbit/s)' = Rates $upFour
         'CPU System, downloading (s)' = CpuSeconds $before $after 0
         'CPU service, downloading (s)' = CpuSeconds $before $after 1
     }
