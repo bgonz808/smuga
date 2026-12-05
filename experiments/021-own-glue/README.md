@@ -4992,3 +4992,29 @@ the last message of the failed attempts ("Internet is paused and I
 keep trying; Disconnect to stop") after Disconnect, since Disconnect
 does not clear the last message. A restart of the service clears it.
 To fix with the next change.
+
+### Installed as c9ea4c7 (2026-12-05)
+
+The stale message above, fixed at the owner's word ("fix the stale
+note too in this build"): Disconnect now leaves in status only a
+message about the computer or the program (the installation needs
+attention; Nord's API changed its authority), under its older number
+so no tray shows it again, and otherwise none. Unit test
+`worker::tests::disconnect_takes_away_what_was_said_of_the_connection_only`;
+it fails with the one line removed.
+
+Built after the commit, so the service is stamped `c9ea4c7` (a first
+build, before the commit, would have been stamped `978ecd1`, and was
+not installed). `smuga-setup.exe install`, not connected before or
+after. Only the service changed; the tray, set-up program,
+command-line program and `wireguard.dll` are byte for byte as
+installed at 8e95c89. The five installed files match the build by
+SHA-256; service and tray run; status "Not connected", kill switch
+off; no `smuga` adapter. `./check.sh` passes, import lists as
+recorded; strings clean. Still **not tried on a connection**: the
+1021 remedy of 028 and this fix wait for the owner's word.
+
+A message about a connection also stays while a later attempt
+succeeds (for example "Not connected yet ... I keep trying" while
+Connected), since nothing but Disconnect clears it now. Not changed:
+left for the owner to decide.
