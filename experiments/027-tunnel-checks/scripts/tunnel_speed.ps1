@@ -65,6 +65,15 @@ function CpuSeconds($before, $after, [int] $i) {
 # The first line of status: "Not connected", "Connected: <place>", ...
 function State() { ((& $Smuga status 2>&1 | Select-Object -First 1) -join '').Trim() }
 
+# `smuga disconnect` only asks; the service finishes after it returns
+# (status read at once still said Connected, 2026-12-05). Wait for it.
+function Disconnect-AndWait() {
+    & $Smuga disconnect | Out-Null
+    $until = (Get-Date).AddSeconds(15)
+    do { $now = State; if ($now -eq 'Not connected') { return "disconnected; status now: $now" }; Start-Sleep -Milliseconds 250 } while ((Get-Date) -lt $until)
+    "NOT DISCONNECTED after 15 s: status says '$now'. Disconnect from the tray."
+}
+
 function MaxUnfragmented() {
     # ping's -l is the ICMP payload: the packet is 28 bytes more.
     $lo, $hi = 1000, 1472
@@ -123,6 +132,5 @@ try {
     $tunnel | Format-List
     "largest packet through the tunnel unfragmented: $(MaxUnfragmented) bytes"
 } finally {
-    & $Smuga disconnect | Out-Null
-    'disconnected; status now: ' + ((& $Smuga status 2>&1 | Select-Object -First 1) -join '')
+    Disconnect-AndWait
 }

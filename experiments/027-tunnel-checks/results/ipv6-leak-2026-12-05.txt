@@ -1,0 +1,26 @@
+started 04:59:48
+global IPv6 addresses: 2; IPv6 default routes: 1
+connecting: fastest
+asked to connect: fastest server
+Connecting: fastest server (handshake, us13947)
+Connected: United States, San Francisco, CA
+disconnected; status now: Connected: United States, San Francisco, CA
+
+When               To                     TCP 443 ICMPv6                                                               
+----               --                     ------- ------                                                               
+without the tunnel [2620:fe::fe]             True {Reply from 2620:fe::fe: time=3ms , Reply from 2620:fe::fe: time=4...
+without the tunnel [2606:4700:4700::1111]    True {Reply from 2606:4700:4700::1111: time=5ms , Reply from 2606:4700:...
+without the tunnel [2001:4860:4860::8888]    True {Reply from 2001:4860:4860::8888: time=4ms , Reply from 2001:4860:...
+without the tunnel 1.1.1.1 (IPv4)            True -                                                                    
+connected          [2620:fe::fe]            False False                                                                
+connected          [2606:4700:4700::1111]   False False                                                                
+connected          [2001:4860:4860::8888]   False False                                                                
+connected          1.1.1.1 (IPv4)            True -                                                                    
+after              [2620:fe::fe]             True {Reply from 2620:fe::fe: time=4ms , Reply from 2620:fe::fe: time=4...
+after              [2606:4700:4700::1111]    True {Reply from 2606:4700:4700::1111: time=4ms , Reply from 2606:4700:...
+after              [2001:4860:4860::8888]    True {Reply from 2001:4860:4860::8888: time=4ms , Reply from 2001:4860:...
+after              1.1.1.1 (IPv4)            True -                                                                    
+
+
+VERDICT: nothing left by IPv6 while connected; IPv4 went through the tunnel
+exit 0, ended 05:00:07

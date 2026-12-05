@@ -1,0 +1,25 @@
+started 05:00:53, elevated: True
+Way                          : without the tunnel
+Round trip ICMP (ms)         : 5
+TCP connect (ms)             : 19.4
+Down 1 stream (Mbit/s)       : 656.2
+Down 4 streams (Mbit/s)      : 730.2
+Up 1 stream (Mbit/s)         : 97.7
+CPU System, downloading (s)  : 1.3
+CPU service, downloading (s) : 0
+connecting: fastest
+asked to connect: fastest server
+Connecting: fastest server (handshake, us13947)
+Connected: United States, San Francisco, CA
+Way                          : through the tunnel
+Round trip ICMP (ms)         : 5
+TCP connect (ms)             : 30.3
+Down 1 stream (Mbit/s)       : 699.9
+Down 4 streams (Mbit/s)      : 749.2
+Up 1 stream (Mbit/s)         : 114
+CPU System, downloading (s)  : 5.9
+CPU service, downloading (s) : 0
+largest packet through the tunnel unfragmented: 1420 bytes
+disconnected; status now: Connected: United States, San Francisco, CA
+status at the end: Connected: United States, San Francisco, CA
+DONE 05:01:50

@@ -28,7 +28,9 @@ $v6 = @('2620:fe::fe', '2606:4700:4700::1111', '2001:4860:4860::8888')
 function Probe-All([string] $when) {
     foreach ($a in $v6) {
         $tcp = (Test-NetConnection -ComputerName $a -Port 443 -WarningAction SilentlyContinue -InformationLevel Quiet)
-        $icmp = (ping -6 -n 2 -w 1500 $a | Select-String 'time[=<]') -ne $null
+        # [bool]: with two replies, `-ne $null` gave the replies, not True,
+        # and the verdict's `-eq $true` missed them (2026-12-05).
+        $icmp = [bool](ping -6 -n 2 -w 1500 $a | Select-String 'time[=<]')
         [pscustomobject]@{ When = $when; To = "[$a]"; 'TCP 443' = $tcp; 'ICMPv6' = $icmp }
     }
     $v4 = (Test-NetConnection -ComputerName 1.1.1.1 -Port 443 -WarningAction SilentlyContinue -InformationLevel Quiet)
@@ -64,8 +66,11 @@ if ($AsConnected) {
         Start-Sleep -Seconds 3
         $rows += Probe-All 'connected'
     } finally {
+        # `smuga disconnect` only asks: wait for the service to finish.
         & $Smuga disconnect | Out-Null
-        'disconnected; status now: ' + ((& $Smuga status 2>&1 | Select-Object -First 1) -join '')
+        $until = (Get-Date).AddSeconds(15)
+        do { $now = ((& $Smuga status 2>&1 | Select-Object -First 1) -join '').Trim(); if ($now -eq 'Not connected') { break }; Start-Sleep -Milliseconds 250 } while ((Get-Date) -lt $until)
+        if ($now -eq 'Not connected') { "disconnected; status now: $now" } else { "NOT DISCONNECTED after 15 s: status says '$now'. Disconnect from the tray." }
     }
     Start-Sleep -Seconds 3
     $rows += Probe-All 'after'
