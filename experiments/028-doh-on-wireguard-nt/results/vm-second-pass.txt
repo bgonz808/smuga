@@ -1,0 +1,101 @@
+== 01:22:54 Prepare
+  the virtual machine is Off
+  \experiments\028-doh-on-wireguard-nt\dohlab\target\release\dohlab.exe: SHA-256 40882399ea957fe787d8a80777c945f502473d3b8f0249dab3cab7abe95bd303
+  \experiments\021-own-glue\built\winhttp\wireguard.dll: SHA-256 b1b85e072c45d81358be29d94c599dc76652f912be8c0f0a41e2d5d89a6461d3
+  Windows 10.0.26300.0
+
+== 01:23:35 Run 1: which network change makes the key: a card restart, adapter gone
+  exit 0
+  identity {5A0ED028-0028-0001-736D-7567612D6C62}
+  create: done
+  up: done
+  address 10.5.0.2/32: Windows says 0
+  close: the adapter removed
+  report: the adapter's key is absent
+  nicrestart: done
+  report: the adapter's key is absent
+  end: adapter removed; the key deleted (error 2)
+
+== 01:23:48 Run 2: which network change makes the key: a DNS change, adapter gone
+  exit 0
+  identity {5A0ED028-0028-0002-736D-7567612D6C62}
+  create: done
+  up: done
+  address 10.5.0.2/32: Windows says 0
+  close: the adapter removed
+  report: the adapter's key is absent
+  dnschange: done
+  report: the adapter's key is absent
+  end: adapter removed; the key deleted (error 2)
+
+== 01:23:56 Run 3: the adapter up through a network change, no fix
+  exit 0
+  identity {5A0ED028-0028-0003-736D-7567612D6C62}
+  create: done
+  up: done
+  address 10.5.0.2/32: Windows says 0
+  report: the adapter's key is absent
+  nicrestart: done
+  report: the adapter's key is absent
+  call: SetInterfaceDnsSettings (DNS over HTTPS): done
+    stored:   {5A0ED028-0028-0003-736D-7567612D6C62} : lasting
+    stored:     DohInterfaceSettings : lasting
+    stored:       Doh : lasting
+    stored:         9.9.9.9 : lasting
+  close: the adapter removed
+  end: adapter removed; the key deleted (error 0)
+
+== 01:24:08 Run 4: fix before connecting, after a network change left a volatile key (the owner's case); then another change
+  exit 0
+  identity {5A0ED028-0028-0004-736D-7567612D6C62}
+  create: done
+  up: done
+  address 10.5.0.2/32: Windows says 0
+  close: the adapter removed
+  nicrestart: done
+  report: the adapter's key is absent
+  precreate: was absent; made lasting (error 0); now lasting
+  create: done
+  up: done
+  address 10.5.0.2/32: Windows says 0
+  report: the adapter's key is lasting
+  call: SetInterfaceDnsSettings (DNS over HTTPS): done
+    stored:   {5A0ED028-0028-0004-736D-7567612D6C62} : lasting
+    stored:     DohInterfaceSettings : lasting
+    stored:       Doh : lasting
+    stored:         9.9.9.9 : lasting
+  nicrestart: done
+    tree:   {5A0ED028-0028-0004-736D-7567612D6C62} : lasting
+    tree:     DohInterfaceSettings : lasting
+    tree:       Doh : lasting
+    tree:         9.9.9.9 : lasting
+  close: the adapter removed
+  end: adapter removed; the key deleted (error 0)
+
+== 01:24:29 Run 5: fix at the DNS call, after a network change; then another change
+  exit 0
+  identity {5A0ED028-0028-0005-736D-7567612D6C62}
+  create: done
+  up: done
+  address 10.5.0.2/32: Windows says 0
+  nicrestart: done
+  report: the adapter's key is absent
+  recreate: was absent; deleted (error 2); made lasting (error 0); now lasting
+  call: SetInterfaceDnsSettings (DNS over HTTPS): done
+    stored:   {5A0ED028-0028-0005-736D-7567612D6C62} : lasting
+    stored:     DohInterfaceSettings : lasting
+    stored:       Doh : lasting
+    stored:         9.9.9.9 : lasting
+  nicrestart: done
+    tree:   {5A0ED028-0028-0005-736D-7567612D6C62} : lasting
+    tree:     DohInterfaceSettings : lasting
+    tree:       Doh : lasting
+    tree:         9.9.9.9 : lasting
+  close: the adapter removed
+  end: adapter removed; the key deleted (error 0)
+
+RAN TO THE END
+
+== 01:24:49 Put the virtual machine back as it was
+  the virtual machine is Off, restored to 'before-doh-wgnt-lab', which is then removed
+

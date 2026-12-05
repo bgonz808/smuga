@@ -5,6 +5,7 @@ advapi32.dll!OpenSCManagerW
 advapi32.dll!OpenServiceW
 advapi32.dll!QueryServiceStatus
 advapi32.dll!RegCloseKey
+advapi32.dll!RegCreateKeyExW
 advapi32.dll!RegDeleteTreeW
 advapi32.dll!RegEnumKeyExW
 advapi32.dll!RegEnumValueW
@@ -232,6 +233,7 @@ winhttp.dll!WinHttpReceiveResponse
 winhttp.dll!WinHttpSendRequest
 winhttp.dll!WinHttpSetOption
 winhttp.dll!WinHttpSetTimeouts
+winhttp.dll!WinHttpWriteData
 ws2_32.dll!WSAGetLastError
 ws2_32.dll!WSAIoctl
 ws2_32.dll!WSASocketW

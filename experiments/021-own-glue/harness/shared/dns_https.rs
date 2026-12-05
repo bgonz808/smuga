@@ -13,11 +13,24 @@
 //! first (`NOTE`), and it is removed: when the connection ends; when
 //! the service starts, if a run died before it could; at uninstall. In
 //! a file of its own because the set-up program does the last.
+//!
+//! The setting is a lasting key, and Windows will not make one under a
+//! volatile key (error 1021, `PARENT_VOLATILE`). On the owner's computer
+//! the adapter's own key, the setting's parent, was volatile: made so,
+//! with those of nine other adapters present or not, in the second the
+//! laptop woke from sleep (experiment 028), and kept until a restart.
+//! Every connection then failed. `make_parent_lasting` replaces it.
 
 use std::path::Path;
 
 use anyhow::{bail, Result};
-use windows_sys::Win32::System::Registry::{RegDeleteTreeW, HKEY_LOCAL_MACHINE};
+use windows_sys::Win32::System::Registry::{RegCloseKey, RegCreateKeyExW, RegDeleteTreeW, HKEY, HKEY_LOCAL_MACHINE, KEY_READ, REG_OPTION_NON_VOLATILE};
+
+/// What `SetInterfaceDnsSettings` returns when the adapter's key is
+/// volatile: ERROR_CHILD_MUST_BE_VOLATILE, "Cannot create a stable
+/// subkey under a volatile parent key".
+#[allow(dead_code)]
+pub(crate) const PARENT_VOLATILE: u32 = 1021;
 
 /// In the data folder while the setting may exist: the key to remove.
 pub(crate) const NOTE: &str = "dns-https";
@@ -56,6 +69,35 @@ pub(crate) fn delete(key: &str) -> Result<bool> {
         2 | 3 => Ok(false),
         status => bail!("Windows error {status} removing {key}"),
     }
+}
+
+/// The adapter's own key, the setting's parent, made a lasting one:
+/// for when Windows refused the setting because it was volatile
+/// (`PARENT_VOLATILE`). It is removed, with anything under it (Windows
+/// lets a volatile key hold only volatile ones), and made again. Only
+/// the parent of a name `key_of` could have made.
+#[allow(dead_code)]
+pub(crate) fn make_parent_lasting(key: &str) -> Result<()> {
+    if !is_such_a_key(key) {
+        bail!("not the name of an adapter's DNS-over-HTTPS settings: {key}");
+    }
+    let parent = &key[..key.len() - LEAF.len()];
+    let wide: Vec<u16> = parent.encode_utf16().chain(std::iter::once(0)).collect();
+    // SAFETY: the name is NUL-terminated and outlives both calls; the
+    // handle made is closed once.
+    unsafe {
+        match RegDeleteTreeW(HKEY_LOCAL_MACHINE, wide.as_ptr()) {
+            0 | 2 | 3 => {}
+            status => bail!("Windows error {status} removing the adapter's key {parent}"),
+        }
+        let mut made: HKEY = std::ptr::null_mut();
+        let status = RegCreateKeyExW(HKEY_LOCAL_MACHINE, wide.as_ptr(), 0, std::ptr::null(), REG_OPTION_NON_VOLATILE, KEY_READ, std::ptr::null(), &mut made, std::ptr::null_mut());
+        if status != 0 {
+            bail!("Windows error {status} making the adapter's key {parent} again");
+        }
+        RegCloseKey(made);
+    }
+    Ok(())
 }
 
 /// Before the setting is made: write down what will have to go.
@@ -98,7 +140,7 @@ mod tests {
             "SYSTEM\\CurrentControlSet\\Services\\Dnscache\\InterfaceSpecificParameters\\{0123abcd-4567-89ef-0011-22334455667g}\\DohInterfaceSettings",
             "SYSTEM\\CurrentControlSet\\Services\\Tcpip\\InterfaceSpecificParameters\\{0123abcd-4567-89ef-0011-223344556677}\\DohInterfaceSettings",
         ] {
-            assert!(!is_such_a_key(wrong) && delete(wrong).is_err(), "{wrong}");
+            assert!(!is_such_a_key(wrong) && delete(wrong).is_err() && make_parent_lasting(wrong).is_err(), "{wrong}");
         }
         // Nothing written down: nothing done.
         assert!(forget_noted(Path::new("no such folder anywhere")).is_none());

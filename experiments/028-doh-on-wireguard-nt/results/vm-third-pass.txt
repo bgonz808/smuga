@@ -1,0 +1,99 @@
+== 01:26:39 Prepare
+  the virtual machine is Off
+  \experiments\028-doh-on-wireguard-nt\dohlab\target\release\dohlab.exe: SHA-256 da5647459d7c14cc5347e47499a8b9b69616b3c29d98b8583a41814f5f48ae50
+  \experiments\021-own-glue\built\winhttp\wireguard.dll: SHA-256 b1b85e072c45d81358be29d94c599dc76652f912be8c0f0a41e2d5d89a6461d3
+  Windows 10.0.26300.0
+
+== 01:27:20 Run 1: the owner's state, made by hand: a volatile key left by an earlier connection; no remedy
+  exit 0
+  identity {5A0ED028-0028-0001-736D-7567612D6C62}
+  create: done
+  up: done
+  address 10.5.0.2/32: Windows says 0
+  close: the adapter removed
+  makevolatile: error 0; the key is now VOLATILE
+  report: the adapter's key is VOLATILE
+  create: done
+  up: done
+  address 10.5.0.2/32: Windows says 0
+  report: the adapter's key is VOLATILE
+  call: SetInterfaceDnsSettings (DNS over HTTPS): FAILED, Windows error 1021
+    stored:   {5A0ED028-0028-0001-736D-7567612D6C62} : VOLATILE
+  close: the adapter removed
+  end: adapter removed; the key deleted (error 0)
+
+== 01:27:22 Run 2: the owner's state; the product's remedy; then a network change
+  exit 0
+  identity {5A0ED028-0028-0002-736D-7567612D6C62}
+  create: done
+  up: done
+  address 10.5.0.2/32: Windows says 0
+  close: the adapter removed
+  makevolatile: error 0; the key is now VOLATILE
+  report: the adapter's key is VOLATILE
+  create: done
+  up: done
+  address 10.5.0.2/32: Windows says 0
+  report: the adapter's key is VOLATILE
+  productcall: first call: Windows error 1021
+  productcall: make_parent_lasting: done; the key is now lasting
+  productcall: second call: done
+    stored:   {5A0ED028-0028-0002-736D-7567612D6C62} : lasting
+    stored:     DohInterfaceSettings : lasting
+    stored:       Doh : lasting
+    stored:         9.9.9.9 : lasting
+  nicrestart: done
+    tree:   {5A0ED028-0028-0002-736D-7567612D6C62} : lasting
+    tree:     DohInterfaceSettings : lasting
+    tree:       Doh : lasting
+    tree:         9.9.9.9 : lasting
+  close: the adapter removed
+  end: adapter removed; the key deleted (error 0)
+
+== 01:27:34 Run 3: the key made volatile while the adapter is up; the product's remedy; then a network change
+  exit 0
+  identity {5A0ED028-0028-0003-736D-7567612D6C62}
+  create: done
+  up: done
+  address 10.5.0.2/32: Windows says 0
+  makevolatile: error 0; the key is now VOLATILE
+  report: the adapter's key is VOLATILE
+  productcall: first call: Windows error 1021
+  productcall: make_parent_lasting: done; the key is now lasting
+  productcall: second call: done
+    stored:   {5A0ED028-0028-0003-736D-7567612D6C62} : lasting
+    stored:     DohInterfaceSettings : lasting
+    stored:       Doh : lasting
+    stored:         9.9.9.9 : lasting
+  nicrestart: done
+    tree:   {5A0ED028-0028-0003-736D-7567612D6C62} : lasting
+    tree:     DohInterfaceSettings : lasting
+    tree:       Doh : lasting
+    tree:         9.9.9.9 : lasting
+  close: the adapter removed
+  end: adapter removed; the key deleted (error 0)
+
+== 01:27:46 Run 4: nothing wrong: the product's remedy must do nothing
+  exit 0
+  identity {5A0ED028-0028-0004-736D-7567612D6C62}
+  create: done
+  up: done
+  address 10.5.0.2/32: Windows says 0
+  report: the adapter's key is absent
+  productcall: first call: done
+    stored:   {5A0ED028-0028-0004-736D-7567612D6C62} : lasting
+    stored:     DohInterfaceSettings : lasting
+    stored:       Doh : lasting
+    stored:         9.9.9.9 : lasting
+    tree:   {5A0ED028-0028-0004-736D-7567612D6C62} : lasting
+    tree:     DohInterfaceSettings : lasting
+    tree:       Doh : lasting
+    tree:         9.9.9.9 : lasting
+  close: the adapter removed
+  end: adapter removed; the key deleted (error 0)
+
+RAN TO THE END
+
+== 01:27:46 Put the virtual machine back as it was
+  the virtual machine is Off, restored to 'before-doh-wgnt-lab', which is then removed
+

@@ -1,0 +1,35 @@
+# Experiment 028: why Windows refused the product's DNS-over-HTTPS setting
+# on the tunnel adapter (error 1021, "Cannot create a stable subkey under
+# a volatile parent key"), and whether making the adapter's key a lasting
+# one first mends it. Run in the virtual machine only.
+# Standalone: an experiment, never a dependency of the product.
+[workspace]
+
+[package]
+name = "smuga-dohlab"
+version = "0.0.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[[bin]]
+name = "dohlab"
+path = "main.rs"
+
+[dependencies]
+anyhow = "1"
+windows-sys = { version = "0.61", features = [
+  "Win32_Foundation",
+  "Win32_NetworkManagement_IpHelper",
+  "Win32_NetworkManagement_Ndis",
+  "Win32_Networking_WinSock",
+  "Win32_System_LibraryLoader",
+  "Win32_Security",
+  "Win32_System_Registry",
+] }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"

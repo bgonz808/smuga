@@ -218,3 +218,4 @@ winhttp.dll!WinHttpReceiveResponse
 winhttp.dll!WinHttpSendRequest
 winhttp.dll!WinHttpSetOption
 winhttp.dll!WinHttpSetTimeouts
+winhttp.dll!WinHttpWriteData

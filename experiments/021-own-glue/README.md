@@ -3870,6 +3870,18 @@ resolver of our own. A line in `data\options`:
 out), the registry removal (new; its name check is tested, the removal
 itself is not). Nothing is installed.
 
+**Tried on the owner's computer, 2026-12-04: it failed** (experiment
+028). Installed as `7240df2`, every connection attempt, 90 in a row,
+was torn down a second after the handshake: Windows refused the
+setting with error 1021, "Cannot create a stable subkey under a
+volatile parent key". When the laptop woke from sleep that morning,
+the adapter's own key under `Dnscache\InterfaceSpecificParameters` had
+been made volatile (with nine other adapters'), and stays so until a
+restart. Remedy, 2026-12-05: on 1021 the service makes that key a
+lasting one (`dns_https::make_parent_lasting`) and calls again once,
+and logs it. Proved in the virtual machine with the key made volatile
+by hand; not yet tried in a connection.
+
 Looked up for choosing a resolver (each from the operator's own pages,
 2026-11-30): Cloudflare and DNS.SB say they do not pass the asker's
 network on to the servers they ask (RFC 7871), and Quad9's 9.9.9.9
