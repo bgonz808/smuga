@@ -774,6 +774,20 @@ fn tell_lasting(shared: &Mutex<Shared>, text: &str) {
     }
 }
 
+/// Said when the cities were timed from the servers built into this
+/// program for want of Nord's list; withdrawn when the list comes.
+const NO_LIST_YET: &str = "Timed with the servers built into this program, one for each city Nord had machines in when it was made: there is no copy of Nord's own list yet. It comes through the VPN after a first connection; or `smuga locate --fetch-list`, from an administrator's prompt, fetches it now from this network, which shows this network the name of Nord's API.";
+
+/// A message that is no longer true taken away, if it is the one shown;
+/// the lasting one, if any, back in its place (as `disconnected` does).
+/// Status kept "there is no copy of Nord's own list yet" after the list
+/// had come through the tunnel (2026-12-05).
+fn withdraw(s: &mut Shared, text: &str) {
+    if s.last_notice.as_ref().is_some_and(|(_, said)| said == text) {
+        s.last_notice = s.lasting_notice.clone();
+    }
+}
+
 /// What clients see once the person has chosen Disconnect.
 fn disconnected(s: &mut Shared) {
     s.phase = Phase::Disconnected;
@@ -883,6 +897,7 @@ pub(crate) fn run(commands: mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>)
             After::Skip => continue,
             After::Stop => return,
         }
+        worker.list_news();
         worker.network_moved(by_backstop);
         worker.attempt();
         worker.tunnel_news(by_backstop);
@@ -1641,7 +1656,15 @@ impl Worker {
             return decline("Timing found no city from this network: either nothing answered, or something on the network answered in the servers' place. The log has the detail.");
         }
         if !crate::store::have_nords() {
-            decline("Timed with the servers built into this program, one for each city Nord had machines in when it was made: there is no copy of Nord's own list yet. It comes through the VPN after a first connection; or `smuga locate --fetch-list`, from an administrator's prompt, fetches it now from this network, which shows this network the name of Nord's API.");
+            decline(NO_LIST_YET);
+        }
+    }
+
+    /// Nord's list has come (`store::RENEWED`): the message that it had
+    /// not is no longer true.
+    fn list_news(&mut self) {
+        if crate::store::RENEWED.swap(false, std::sync::atomic::Ordering::SeqCst) {
+            update(&self.shared, &|s| withdraw(s, NO_LIST_YET));
         }
     }
 
@@ -1977,5 +2000,29 @@ mod tests {
         // A later Disconnect with nothing more said keeps it too.
         update(&shared, &disconnected);
         assert_eq!(said(&shared), Some((1001, "please update smuga".into())));
+    }
+
+    #[test]
+    fn the_list_coming_withdraws_the_message_that_it_had_not() {
+        // As on the owner's computer: cities timed with no list, then the
+        // list renewed through the tunnel.
+        let shared = fresh();
+        update(&shared, &|s| s.notice = Some(NO_LIST_YET.into()));
+        update(&shared, &|s| withdraw(s, NO_LIST_YET));
+        assert_eq!(said(&shared), None, "status still says there is no list");
+
+        // A lasting message under it comes back, under its own number.
+        let shared = fresh();
+        tell_lasting(&shared, "please update smuga");
+        update(&shared, &|s| s.notice = Some(NO_LIST_YET.into()));
+        update(&shared, &|s| withdraw(s, NO_LIST_YET));
+        assert_eq!(said(&shared), Some((1001, "please update smuga".into())));
+
+        // Anything said since is left alone: only that message goes.
+        let shared = fresh();
+        update(&shared, &|s| s.notice = Some(NO_LIST_YET.into()));
+        update(&shared, &|s| s.notice = Some("VPN connection lost.".into()));
+        update(&shared, &|s| withdraw(s, NO_LIST_YET));
+        assert_eq!(said(&shared), Some((1002, "VPN connection lost.".into())));
     }
 }

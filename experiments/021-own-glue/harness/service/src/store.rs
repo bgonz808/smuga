@@ -263,6 +263,10 @@ pub(crate) fn virtual_countries(servers: &[Pick]) -> String {
 /// address.
 pub(crate) static TUNNEL_UP: AtomicBool = AtomicBool::new(false);
 static FETCHING: AtomicBool = AtomicBool::new(false);
+/// Set when a fetch has put Nord's list on disk, by either way; the
+/// worker takes it (`list_news`), to withdraw a message that there was
+/// no list.
+pub(crate) static RENEWED: AtomicBool = AtomicBool::new(false);
 /// When a fetch was last started, so that a failing one is not tried
 /// again within the hour.
 static LAST_TRY: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
@@ -315,6 +319,8 @@ fn renew(through_tunnel: bool) -> anyhow::Result<(usize, usize)> {
     let part = path().with_extension("part");
     std::fs::write(&part, &bytes).and_then(|()| std::fs::rename(&part, path())).map_err(|e| anyhow::anyhow!("the list could not be written: {e}"))?;
     let _ = std::fs::write(virtual_path(), virtual_countries(&servers));
+    RENEWED.store(true, Ordering::SeqCst);
+    crate::worker::wake();
     Ok((servers.len(), bytes.len()))
 }
 

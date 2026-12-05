@@ -5031,4 +5031,15 @@ forged answer.
 Its note was stale in another way: "there is no copy of Nord's own
 list yet", left from a timing at 11:03, while the log shows the list
 renewed through the tunnel at 12:47:20. A message about the list,
-not the connection; Disconnect now clears it. Not changed.
+not the connection; Disconnect now clears it (seen so on the owner's
+computer, after the owner's Disconnect).
+
+Fixed for the next build, at the owner's word ("Clear the stale list
+note too in the next build"): a fetch that puts Nord's list on disk,
+through the tunnel or by `smuga locate --fetch-list`, sets
+`store::RENEWED` and wakes the worker, which withdraws that message if
+it is still the one shown (`worker::withdraw`, the lasting message, if
+any, back in its place). Unit test
+`worker::tests::the_list_coming_withdraws_the_message_that_it_had_not`;
+it fails with the withdrawing removed. Not built for release or
+installed yet.
