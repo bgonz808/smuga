@@ -17,4 +17,22 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
 command -v zizmor >/dev/null || { echo "zizmor is not installed (checks.yml installs it by checksum)" >&2; exit 2; }
 zizmor --version
+
+# First, that it can fail: a workflow with three known faults must be
+# refused, each fault named. Otherwise a pass below means nothing.
+set +e
+refused="$(zizmor --offline --color=never "$here/scripts/testdata/zizmor-must-fail.yml" 2>&1)"
+code=$?
+set -e
+missing=""
+for audit in template-injection unpinned-uses artipacked; do
+    grep -q "$audit" <<<"$refused" || missing="$missing $audit"
+done
+if [ "$code" -lt 11 ] || [ "$code" -gt 14 ] || [ -n "$missing" ]; then
+    echo "zizmor did not refuse scripts/testdata/zizmor-must-fail.yml as it should (exit $code; not named:${missing:- none})" >&2
+    echo "$refused" >&2
+    exit 1
+fi
+echo "the faulty example was refused (exit $code), all three faults named"
+
 zizmor --offline "$here/.github"

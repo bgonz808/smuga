@@ -1,0 +1,18 @@
+# NOT A WORKFLOW THAT RUNS: it lives outside .github/workflows on
+# purpose. scripts/check-workflows.sh hands it to zizmor and requires
+# zizmor to refuse it, so a check that passes our real workflows is
+# known to be able to fail. Its faults, each a finding zizmor names:
+#
+#   - template-injection: an issue's title, typed by anyone, pasted into
+#     a shell command
+#   - unpinned-uses: an action named by a tag, which can be moved
+#   - artipacked: the checkout's credentials left on disk
+name: must-fail
+on: issues
+permissions: write-all
+jobs:
+  bad:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: echo "${{ github.event.issue.title }}"
