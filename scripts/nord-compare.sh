@@ -6,23 +6,80 @@
 #   scripts/nord-compare.sh record    and add them to docs/dev/nord-compare.md
 #   scripts/nord-compare.sh version   Nord's newest version only (updates.sh
 #                                     asks, to tell when the record is stale)
+#   scripts/nord-compare.sh files     what Nord's installer holds: fetched,
+#                                     unpacked and summed up. For a GitHub
+#                                     runner (nord-files.yml), not for a
+#                                     development computer
+#   scripts/nord-compare.sh keep <run>
+#                                     put the summary that run printed into
+#                                     docs/dev/nord-files/<version>.txt
 #
 # Nord's side:
 #   - the newest version, its release date, its installer's address and
 #     SHA-256, from winget's manifest (microsoft/winget-pkgs on GitHub,
 #     read with git: no API, no token);
-#   - the installer's length, as Nord's server states it. The installer
-#     is asked about, not downloaded.
+#   - the installer's length, as Nord's server states it. Only `files`
+#     downloads it, and then checks it against that SHA-256.
 # Ours: the programs `scripts/build.sh winhttp` left in built/winhttp.
 #
-# Not measured here: the files inside Nord's installer (it is Inno Setup
-# 6.3.0, which innoextract 1.9 cannot read; see docs/dev/nord-compare.md).
-# An installer is compressed and our programs are not, so the comparison
-# as it stands flatters Nord.
+# An installer is compressed and our programs are not, so the first two
+# compare unlike things, in Nord's favour. `files` gives what the
+# installer unpacks to. Nothing of Nord's is ever run.
 set -euo pipefail
 repo="$(cd "$(dirname "$0")/.." && pwd)"
 record="$repo/docs/dev/nord-compare.md"
+kept="$repo/docs/dev/nord-files"
 package=manifests/n/NordSecurity/NordVPN
+mb() { awk -v b="$1" 'BEGIN { printf "%.1f", b / 1048576 }'; }
+
+if [ "${1:-}" = keep ]; then
+    run="${2:?the number of a run of nord-files.yml}"
+    # A line of a run's log is: job, step, then the time and the text.
+    summary="$(gh run view "$run" --log | cut -f3- | sed -E 's/^[0-9TZ:.-]+ //' | sed -n '/^=== nord files: begin /,/^=== nord files: end/p')"
+    version="$(printf '%s\n' "$summary" | sed -n '1s/^=== nord files: begin //p')"
+    [ -n "$version" ] || { echo "nord-compare: run $run printed no summary" >&2; exit 1; }
+    mkdir -p "$kept"
+    printf '%s\n' "$summary" | sed '1d;$d' >"$kept/$version.txt"
+    echo "kept: ${kept#"$repo"/}/$version.txt"
+    exit 0
+fi
+
+# What a folder of unpacked files comes to. $1 the folder, then what to
+# say of where they came from.
+summarise() {
+    local dir="$1" list
+    list="$(cd "$dir" && find . -type f -printf '%s\t%P\n' | LC_ALL=C sort -t "$(printf '\t')" -k2)"
+    echo "$2"
+    echo "$3"
+    printf '%s\n' "$list" | awk -F'\t' '{ n++; b += $1 } END { printf "files: %d; unpacked: %d bytes (%.1f MB)\n", n, b, b / 1048576 }'
+    echo
+    echo "By kind (bytes, files):"
+    printf '%s\n' "$list" | awk -F'\t' '
+        { name = $2; sub(/.*\//, "", name); kind = "(none)"
+          if (match(name, /\.[A-Za-z0-9]+$/)) kind = tolower(substr(name, RSTART))
+          bytes[kind] += $1; files[kind]++ }
+        END { for (k in bytes) printf "%12d  %5d  %s\n", bytes[k], files[k], k }' | sort -rn | head -12
+    echo
+    echo "The 25 largest (bytes, path):"
+    printf '%s\n' "$list" | sort -t "$(printf '\t')" -k1,1 -rn | head -25 | awk -F'\t' '{ printf "%12d  %s\n", $1, $2 }'
+    echo
+    echo "Drivers and tunnel libraries (bytes, version in the file, SHA-256, path):"
+    printf '%s\n' "$list" | cut -f2 | grep -iE '\.sys$|wireguard|nordlynx|wintun|tunnel|telio' | while IFS= read -r path; do
+        # The version a Windows program states of itself is text of
+        # two-byte letters: the word FileVersion, then the version. (awk
+        # reads to the end: leaving early would stop `strings` short,
+        # which this script takes for a failure.)
+        stated="$(strings -n 2 -e l "$dir/$path" | awk 'prev == "FileVersion" && !found { stated = $0; found = 1 } { prev = $0 } END { print stated }')"
+        printf '%12d  %-14s  %s  %s\n' "$(stat -c %s "$dir/$path")" "${stated:-(none)}" "$(sha256sum "$dir/$path" | cut -c1-16)" "$path"
+    done
+}
+
+# For trying `summarise` on a folder of one's own.
+if [ "${1:-}" = summarise ]; then
+    summarise "${2:?a folder}" "a folder given by hand" "nothing of it was run"
+    exit 0
+fi
+
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
@@ -33,6 +90,11 @@ version="$(git -C "$work/winget" ls-tree --name-only HEAD "$package/" | sed 's|.
 [ -n "$version" ] || { echo "nord-compare: no version of NordVPN found in winget's manifests" >&2; exit 1; }
 if [ "${1:-}" = version ]; then
     echo "$version"
+    exit 0
+fi
+# The weekly run has nothing more to do once a version is listed.
+if [ "${1:-}" = files ] && [ "${GITHUB_EVENT_NAME:-}" = schedule ] && [ -f "$kept/$version.txt" ]; then
+    echo "nord-compare: $version is already listed (${kept#"$repo"/}/$version.txt)"
     exit 0
 fi
 
@@ -48,6 +110,28 @@ https://downloads.nordcdn.com/*) ;;
 esac
 bytes="$(curl --fail --silent --show-error --head --location --proto '=https' --tlsv1.2 "$url" | tr -d '\r' | awk 'tolower($1) == "content-length:" { n = $2 } END { print n }')"
 [ -n "$bytes" ] || { echo "nord-compare: Nord's server did not say how long the installer is" >&2; exit 1; }
+today="$(date -u +%F)"
+
+if [ "${1:-}" = files ]; then
+    curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 -o "$work/installer.exe" "$url"
+    if [ "$(sha256sum "$work/installer.exe" | cut -d' ' -f1)" != "$sha" ]; then
+        echo "nord-compare: the installer fetched is not the file winget names" >&2
+        exit 1
+    fi
+    inno="$("$repo/scripts/fetch-innoextract.sh" "$work/innoextract")"
+    # Two files of one name (one per kind of processor, say) are both
+    # kept, each under a name that says which.
+    "$inno" --silent --extract --collisions rename-all --output-dir "$work/files" "$work/installer.exe"
+    echo "=== nord files: begin $version"
+    summarise "$work/files" \
+        "NordVPN $version (released ${released:-unknown}): installer $bytes bytes ($(mb "$bytes") MB), SHA-256 $sha" \
+        "unpacked $today on a GitHub runner by innoextract at $(git -C "$work/innoextract/src" rev-parse --short=12 HEAD); nothing of it was run"
+    echo "=== nord files: end"
+    echo "::group::every file (bytes, path)"
+    (cd "$work/files" && find . -type f -printf '%12s  %P\n' | LC_ALL=C sort -k2)
+    echo "::endgroup::"
+    exit 0
+fi
 
 ours="$repo/built/winhttp"
 programs=0
@@ -57,8 +141,6 @@ for exe in smuga-service.exe smuga-tray.exe smuga.exe smuga-setup.exe; do
 done
 driver="$(stat -c %s "$ours/wireguard.dll")"
 commit="$(git -C "$repo" rev-parse --short HEAD)"
-today="$(date -u +%F)"
-mb() { awk -v b="$1" 'BEGIN { printf "%.1f", b / 1048576 }'; }
 
 echo "NordVPN $version (released ${released:-unknown}): installer $bytes bytes ($(mb "$bytes") MB), SHA-256 $sha"
 echo "smuga at $commit: four programs $programs bytes ($(mb "$programs") MB); with wireguard.dll $((programs + driver)) bytes ($(mb $((programs + driver))) MB)"

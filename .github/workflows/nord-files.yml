@@ -1,0 +1,45 @@
+# What Nord's Windows installer holds, listed on a runner, so that
+# nothing of Nord's is fetched to, or unpacked on, a development
+# computer. The work is one script, scripts/nord-compare.sh files; this
+# file only prepares the runner.
+#
+# Weekly it reads Nord's newest version and stops there if that version
+# is already listed (docs/dev/nord-files/). Otherwise, and whenever it
+# is started by hand, it fetches the installer, checks it against
+# winget's SHA-256, builds innoextract from a pinned commit, unpacks,
+# and prints a summary. Nothing of Nord's is run.
+#
+# The summary is put in the repository by a person:
+# scripts/nord-compare.sh keep <run>.
+name: nord files
+
+on:
+  schedule:
+    # Mondays 09:30 UTC, after the checks.
+    - cron: "30 9 * * 1"
+  workflow_dispatch:
+
+# The token this workflow gets can read the repository and nothing else.
+permissions:
+  contents: read
+
+concurrency:
+  group: nord-files
+  cancel-in-progress: true
+
+jobs:
+  files:
+    name: what Nord's installer holds
+    # A named release of the image, not "latest": innoextract is built
+    # with its compiler and its Boost.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Preparation only: what innoextract is built with.
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends cmake g++ make liblzma-dev libboost-iostreams-dev libboost-filesystem-dev libboost-date-time-dev libboost-system-dev libboost-program-options-dev
+      - run: scripts/nord-compare.sh files
