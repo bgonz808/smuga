@@ -58,6 +58,19 @@ jobs:
           fallback: none
       - run: scripts/check-workflows.sh
 
+  leaks:
+    # Shapes only (keys, tokens, tailnet addresses): the owner's own
+    # values are kept on the owner's computer, never here.
+    name: leaks
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 -I -B scripts/leak_check.py self-test
+      - run: python3 -I -B scripts/leak_check.py tree
+
   updates:
     # Weekly and on request only: a newer release upstream is news, not
     # a fault in a push. A failure here is how the owner hears of one.
