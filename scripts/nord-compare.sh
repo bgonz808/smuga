@@ -58,13 +58,16 @@ summarise() {
         { name = $2; sub(/.*\//, "", name); kind = "(none)"
           if (match(name, /\.[A-Za-z0-9]+$/)) kind = tolower(substr(name, RSTART))
           bytes[kind] += $1; files[kind]++ }
-        END { for (k in bytes) printf "%12d  %5d  %s\n", bytes[k], files[k], k }' | sort -rn | head -12
+        END { for (k in bytes) printf "%12d  %5d  %s\n", bytes[k], files[k], k }' | sort -rn | awk 'NR <= 12'
     echo
+    # The first lines are taken by awk, which reads to the end. `head`
+    # would leave early and stop `sort` short, which this script takes
+    # for a failure (as it did on the first run, with 806 files).
     echo "The 25 largest (bytes, path):"
-    printf '%s\n' "$list" | sort -t "$(printf '\t')" -k1,1 -rn | head -25 | awk -F'\t' '{ printf "%12d  %s\n", $1, $2 }'
+    printf '%s\n' "$list" | sort -t "$(printf '\t')" -k1,1 -rn | awk -F'\t' 'NR <= 25 { printf "%12d  %s\n", $1, $2 }'
     echo
     echo "Drivers and tunnel libraries (bytes, version in the file, SHA-256, path):"
-    printf '%s\n' "$list" | cut -f2 | grep -iE '\.sys$|wireguard|nordlynx|wintun|tunnel|telio' | while IFS= read -r path; do
+    printf '%s\n' "$list" | cut -f2 | { grep -iE '\.sys$|wireguard|nordlynx|wintun|tunnel|telio' || true; } | while IFS= read -r path; do
         # The version a Windows program states of itself is text of
         # two-byte letters: the word FileVersion, then the version. (awk
         # reads to the end: leaving early would stop `strings` short,
