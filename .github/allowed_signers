@@ -1,0 +1,11 @@
+# Who may sign commits and tags here: the owner's SSH signing keys, as
+# registered on the GitHub account (Settings > SSH and GPG keys), one line
+# each. Public keys only. Used by scripts/check-signatures.sh, and by
+#   git -c gpg.ssh.allowedSignersFile=.github/allowed_signers log --show-signature
+# A new signing key goes here in the same commit that first uses it.
+# RJG Desktop (signing) (added to the account 2026-02-02)
+3029651+bgonz808@users.noreply.github.com namespaces="git" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINPFho1gAlLZgDaQS+F6EHZux5GRZaxR3cgVzpXKQAiW
+# bgonz808 git signing DESKTOP (added to the account 2026-05-29)
+3029651+bgonz808@users.noreply.github.com namespaces="git" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIM0QIFvbi3LZVVrzKUaSTmzXJ6LzraYIuYEsI/VKBe2g
+# hp-thermal signing, laptop, 2026-11 (added to the account 2026-11-10)
+3029651+bgonz808@users.noreply.github.com namespaces="git" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKvlIX66vz8nInOEyM255ml4yHNTIww9CfrvW+bdnp0+
