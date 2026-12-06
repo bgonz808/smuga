@@ -75,6 +75,20 @@ summarise() {
         stated="$(strings -n 2 -e l "$dir/$path" | awk 'prev == "FileVersion" && !found { stated = $0; found = 1 } { prev = $0 } END { print stated }')"
         printf '%12d  %-14s  %s  %s\n' "$(stat -c %s "$dir/$path")" "${stated:-(none)}" "$(sha256sum "$dir/$path" | cut -c1-16)" "$path"
     done
+    echo
+    # WireGuard-NT need not be a file of its own name: a program can
+    # carry wireguard.dll inside it. So: every file that holds the
+    # library's name or the first call of its interface, in one-byte or
+    # two-byte letters, and every version stated anywhere inside it. (A
+    # copy that is compressed inside another file would not show.)
+    echo "Files that name WireGuard-NT (bytes, path, [each description and version stated inside]):"
+    (cd "$dir" && {
+        LC_ALL=C grep -rlaiE 'WireGuardCreateAdapter|wireguard\.dll' . || true
+        LC_ALL=C grep -rlaiP 'w\x00i\x00r\x00e\x00g\x00u\x00a\x00r\x00d\x00\.\x00d\x00l\x00l\x00' . || true
+    } | sed 's|^\./||' | LC_ALL=C sort -u) | while IFS= read -r path; do
+        inside="$(strings -n 2 -e l "$dir/$path" | awk 'prev == "FileDescription" { what = $0 } prev == "FileVersion" { printf "%s%s %s", sep, what, $0; sep = "; " } { prev = $0 }')"
+        printf '%12d  %s  [%s]\n' "$(stat -c %s "$dir/$path")" "$path" "${inside:-no version stated}"
+    done
 }
 
 # For trying `summarise` on a folder of one's own.
