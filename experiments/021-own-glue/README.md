@@ -1,7 +1,11 @@
 # Experiment 021: our own glue in place of `telio-core`
 
-Status: installed and run once on the owner's machine. Not part of the
-product.
+Status: installed and run once on the owner's machine. The product grew
+here; on 2026-12-06 it moved out to `crates/` (the workspace, from
+`harness/`) and `scripts/` (`build.sh`, `check.sh`, `slim.py` and the
+scripts they use), with `rules.toml` in `crates/`. Paths below are as
+they were then. What stays here is the experiment's record and its own
+lab scripts.
 
 ## Question
 

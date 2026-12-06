@@ -1,6 +1,6 @@
 # Policy for the crates this experiment builds from, checked by
 # `cargo deny check` (from this folder). As experiment 021's
-# (../../021-own-glue/harness/deny.toml), with what differs said.
+# (../../../crates/deny.toml), with what differs said.
 [graph]
 targets = ["x86_64-pc-windows-msvc"]
 all-features = true

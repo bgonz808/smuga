@@ -32,7 +32,7 @@
 //! The rules belong to a dynamic session: Windows removes them when
 //! this program ends, however it ends.
 
-#[path = "../../../021-own-glue/harness/shared/http.rs"]
+#[path = "../../../../crates/shared/http.rs"]
 #[allow(dead_code)]
 mod http;
 

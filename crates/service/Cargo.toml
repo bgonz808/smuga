@@ -31,12 +31,12 @@ small = ["blake3/pure", "blake3/no_avx512", "blake3/no_avx2", "blake3/no_sse41",
 blake3 = { version = "1.8", default-features = false }
 # Nord's libtelio v8.1.1, but not its core: the WireGuard adapter and the
 # post-quantum exchange, used directly (see src/client.rs).
-telio-wg = { path = "../../../../third_party/libtelio-v8.1.1/crates/telio-wg" }
-telio-pq = { path = "../../../../third_party/libtelio-v8.1.1/crates/telio-pq" }
-telio-sockets = { path = "../../../../third_party/libtelio-v8.1.1/crates/telio-sockets" }
-telio-task = { path = "../../../../third_party/libtelio-v8.1.1/crates/telio-task" }
-telio-crypto = { path = "../../../../third_party/libtelio-v8.1.1/crates/telio-crypto" }
-telio-model = { path = "../../../../third_party/libtelio-v8.1.1/crates/telio-model" }
+telio-wg = { path = "../../third_party/libtelio-v8.1.1/crates/telio-wg" }
+telio-pq = { path = "../../third_party/libtelio-v8.1.1/crates/telio-pq" }
+telio-sockets = { path = "../../third_party/libtelio-v8.1.1/crates/telio-sockets" }
+telio-task = { path = "../../third_party/libtelio-v8.1.1/crates/telio-task" }
+telio-crypto = { path = "../../third_party/libtelio-v8.1.1/crates/telio-crypto" }
+telio-model = { path = "../../third_party/libtelio-v8.1.1/crates/telio-model" }
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros"] }
 # The service's requests to Nord's API go either through its own HTTP
 # and TLS (`own-tls`, the default, proven under the kill switch in
@@ -85,4 +85,4 @@ windows-sys = { version = "0.61", features = [
 
 [dev-dependencies]
 # For src/neptun_tests.rs only. telio-pq is what uses it in the service.
-neptun = { path = "../../../../third_party/neptun-v3.0.8/neptun" }
+neptun = { path = "../../third_party/neptun-v3.0.8/neptun" }

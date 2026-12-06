@@ -6,7 +6,7 @@ and does it differ from server to server?
 A measurement, not part of any program (owner, 2026-11-30: "should we
 consider looking up the IP addresses ... to ensure we don't land
 somewhere with actively bad reputation?"). It takes the servers built
-into the service (`harness/service/bootstrap.txt`) and asks, for each
+into the service (`crates/service/bootstrap.txt`) and asks, for each
 address:
 
 - five lists that are asked by DNS (a name made of the address
@@ -80,7 +80,7 @@ def forum_spam(address: str) -> tuple[int, str] | None:
 def main() -> None:
     here = pathlib.Path(__file__).resolve().parent.parent
     most = int(sys.argv[1]) if len(sys.argv) > 1 else 120
-    servers = [line.split("\t") for line in (here / "harness" / "service" / "bootstrap.txt").read_text(encoding="utf-8").splitlines() if not line.startswith("#")][:most]
+    servers = [line.split("\t") for line in (here.parent.parent / "crates" / "service" / "bootstrap.txt").read_text(encoding="utf-8").splitlines() if not line.startswith("#")][:most]
     answering = [zone for zone, _ in LISTS if listed(TEST_ADDRESS, zone)]
     print(f"lists that answer when asked through a public resolver: {len(answering)} of {len(LISTS)}: {', '.join(answering)}")
 

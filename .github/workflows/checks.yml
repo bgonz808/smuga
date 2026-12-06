@@ -1,4 +1,4 @@
-# Runs the same script a person runs by hand: experiments/021-own-glue/check.sh.
+# Runs the same script a person runs by hand: scripts/check.sh.
 # No check is defined here; this file only prepares the runner.
 #
 # Every action is pinned to a commit, not a tag: a tag can be moved to
@@ -42,7 +42,7 @@ jobs:
           # from the list would quietly come from cargo-binstall instead
           # (prebuilt by whoever, and handed the workflow's token).
           fallback: none
-      - run: experiments/021-own-glue/check.sh deps
+      - run: scripts/check.sh deps
 
   workflows:
     name: workflows (zizmor)
@@ -70,6 +70,7 @@ jobs:
           persist-credentials: false
       - run: python3 -I -B scripts/leak_check.py self-test
       - run: python3 -I -B scripts/leak_check.py tree
+
   signatures:
     # Every commit signed by a key in .github/allowed_signers, or made
     # and verified by GitHub itself (a merge on the website, Dependabot).
@@ -97,7 +98,6 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           GH_TOKEN: ${{ github.token }}
 
-
   updates:
     # Weekly and on request only: a newer release upstream is news, not
     # a fault in a push. A failure here is how the owner hears of one.
@@ -109,7 +109,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: experiments/021-own-glue/check.sh updates
+      - run: scripts/check.sh updates
 
   build:
     name: build and test (Windows)
@@ -133,22 +133,22 @@ jobs:
       # file (build.sh itself builds offline).
       - name: fetch what the build is made from
         run: |
-          experiments/021-own-glue/scripts/fetch-libtelio.sh
-          experiments/021-own-glue/scripts/fetch-neptun.sh
-          experiments/021-own-glue/scripts/fetch-wireguard.sh
-          (cd experiments/021-own-glue/harness && rustup toolchain install)
-          experiments/021-own-glue/build.sh fetch
+          scripts/fetch-libtelio.sh
+          scripts/fetch-neptun.sh
+          scripts/fetch-wireguard.sh
+          (cd crates && rustup toolchain install)
+          scripts/build.sh fetch
           # The advisory database, where cargo audit keeps it: the build
           # writes a VEX document that names advisories by crate.
           [ -d ~/.cargo/advisory-db ] || git clone --quiet https://github.com/RustSec/advisory-db.git ~/.cargo/advisory-db
-      - run: experiments/021-own-glue/check.sh test
-      - run: experiments/021-own-glue/build.sh winhttp
-      - run: experiments/021-own-glue/check.sh programs
+      - run: scripts/check.sh test
+      - run: scripts/build.sh winhttp
+      - run: scripts/check.sh programs
       - name: what was built
-        run: sha256sum experiments/021-own-glue/built/winhttp/*
+        run: sha256sum built/winhttp/*
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: smuga-winhttp-unsigned
-          path: experiments/021-own-glue/built/winhttp/
+          path: built/winhttp/
           retention-days: 7
           if-no-files-found: error

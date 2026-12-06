@@ -16,7 +16,7 @@ import sys
 import tomllib
 
 HERE = pathlib.Path(__file__).resolve().parent
-THIRD_PARTY = HERE.parents[1] / "third_party"
+THIRD_PARTY = HERE.parent / "third_party"
 # Each tree, and the key in rules.toml that names the commit its rules
 # were written against.
 TREES = {"libtelio": (THIRD_PARTY / "libtelio-v8.1.1", "commit"), "neptun": (THIRD_PARTY / "neptun-v3.0.8", "neptun_commit")}
@@ -32,7 +32,7 @@ def main():
     only = None
     if "--only" in args:
         only = set(args[args.index("--only") + 1].split(","))
-    spec = tomllib.loads((HERE / "rules.toml").read_text(encoding="utf-8"))
+    spec = tomllib.loads((HERE.parent / "crates" / "rules.toml").read_text(encoding="utf-8"))
     rules = [r for r in spec["rule"] if only is None or r["name"] in only]
     # A file is known by its tree and its path in it.
     for r in rules:

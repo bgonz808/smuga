@@ -29,15 +29,15 @@ else's.
 ## What the programs are built from
 
 The repository holds none of the following. The build fetches each at a
-pinned commit or version (`experiments/021-own-glue/scripts/fetch-*.sh`,
-`harness/Cargo.lock`).
+pinned commit or version (`scripts/fetch-*.sh`,
+`crates/Cargo.lock`).
 
 | Part | Licence | In |
 |---|---|---|
 | libtelio (Nord Security) | GPL-3.0-only | the service |
 | NepTUN (Nord Security; from Cloudflare's BoringTun) | BSD-3-Clause | the service |
 | wireguard-nt-rust-wrapper, wireguard-uapi (Nord Security) | MIT | the service |
-| crates from crates.io | mostly MIT or Apache-2.0; the full list is what `cargo deny check licenses` accepts (`harness/deny.toml`) | all three programs |
+| crates from crates.io | mostly MIT or Apache-2.0; the full list is what `cargo deny check licenses` accepts (`crates/deny.toml`) | all three programs |
 | Natural Earth map data | public domain | the tray |
 
 Because the service program contains libtelio, the service program as
@@ -47,7 +47,7 @@ to the service through a pipe.
 
 ### libtelio and NepTUN are changed at build time
 
-`experiments/021-own-glue/rules.toml` lists every change the build
+`crates/rules.toml` lists every change the build
 makes to libtelio and NepTUN, each with its reason; `slim.py` applies
 them and takes them off again. Each change leaves a comment beginning
 `// smuga:` at the place it was made. The rules quote short passages of
@@ -74,7 +74,7 @@ from is licensed GPL-2.0 (https://git.zx2c4.com/wireguard-nt/).
   `wireguard.h`, which is what that licence permits when the file is
   passed on beside other software.
 - The build and the service both refuse any file whose SHA-256 is not
-  the one in `harness/service/src/verify.rs`, and the build also
+  the one in `crates/service/src/verify.rs`, and the build also
   requires a valid signature by WireGuard LLC.
 - That licence does not let WireGuard's name be used to endorse or
   promote this project, and nothing here is meant to.

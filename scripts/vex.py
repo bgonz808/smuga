@@ -6,7 +6,7 @@ Run by build.sh, with the rules of rules.toml applied, after a build.
 
 An SBOM says what a program is made of. A VEX document says, for each
 known vulnerability in those parts, whether the program is affected and
-why. Ours has one statement per advisory that harness/deny.toml lists as
+why. Ours has one statement per advisory that crates/deny.toml lists as
 a known exception: those are the advisories we have looked at and
 decided about, and deny.toml stays the one place where that decision is
 written.
@@ -32,7 +32,7 @@ import subprocess
 import sys
 import tomllib
 
-HARNESS = pathlib.Path(__file__).resolve().parent.parent / "harness"
+HARNESS = pathlib.Path(__file__).resolve().parent.parent / "crates"
 TARGET = "x86_64-pc-windows-msvc"
 ADVISORY_DB = pathlib.Path.home() / ".cargo" / "advisory-db"
 

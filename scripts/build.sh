@@ -1,34 +1,34 @@
 #!/usr/bin/env bash
-# Build experiment 021 on libtelio v8.1.1 (third_party/libtelio-v8.1.1),
-# with the few changes listed in rules.toml.
+# Build smuga (crates/) on libtelio v8.1.1 (third_party/libtelio-v8.1.1),
+# with the few changes listed in crates/rules.toml.
 #
-#   ./build.sh winhttp     the service on Windows' HTTP client, the set-up
+#   scripts/build.sh winhttp     the service on Windows' HTTP client, the set-up
 #                          program and the tray
-#   ./build.sh             the service on its own HTTP and TLS, and the tray
-#   ./build.sh test [name] the tests of all four programs
-#   ./build.sh test-one <program> [name]
+#   scripts/build.sh             the service on its own HTTP and TLS, and the tray
+#   scripts/build.sh test [name] the tests of all four programs
+#   scripts/build.sh test-one <program> [name]
 #                          the tests of one (not the service)
-#   ./build.sh fetch       download the crates in the lock file
-#   ./build.sh bloat [fn]  where the service's bytes are
+#   scripts/build.sh fetch       download the crates in the lock file
+#   scripts/build.sh bloat [fn]  where the service's bytes are
 #
 # Where things go:
 #
 #   <repo>/target/                 cargo's working files, shared by every
 #                                  experiment that builds this way. Safe
 #                                  to delete; the next build remakes it.
-#   built/<variant>/               the finished programs and wireguard.dll.
+#   <repo>/built/<variant>/        the finished programs and wireguard.dll.
 #                                  The installer is run from here. Nothing
 #                                  but this script writes to it, so a stray
 #                                  cargo command cannot replace what is
 #                                  waiting to be installed.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
-repo="$(cd "$here/../.." && pwd)"
+repo="$(cd "$here/.." && pwd)"
 # The changes in rules.toml go onto libtelio for the build and come off
 # again after it, whether or not the build succeeds.
 python -I "$here/slim.py" apply
 trap 'python -I "$here/slim.py" revert' EXIT
-cd "$here/harness"
+cd "$repo/crates"
 export BYPASS_LLT_SECRETS=1
 export LIBCLANG_PATH='C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Tools\Llvm\x64\bin'
 export PATH="$repo/.tools/protoc/bin:$repo/.tools/go/bin:$PATH"
@@ -36,7 +36,7 @@ export PATH="$repo/.tools/protoc/bin:$repo/.tools/go/bin:$PATH"
 # outside, it lets two builds of different commits that should be the
 # same (a move of files, say) be compared byte for byte.
 export SMUGA_COMMIT="${SMUGA_COMMIT:-$(git -C "$repo" rev-parse --short HEAD)}"
-# Also set in harness/.cargo/config.toml, for cargo run by hand.
+# Also set in crates/.cargo/config.toml, for cargo run by hand.
 # SMUGA_TARGET_DIR points a build at another folder, to build a second
 # time from nothing and compare the results.
 export CARGO_TARGET_DIR="${SMUGA_TARGET_DIR:-$repo/target}"
@@ -45,7 +45,7 @@ triple=x86_64-pc-windows-msvc
 # program (for panic messages). Those paths name this computer's user
 # folder, so they are shortened: the repository to "smuga", cargo's and
 # rustup's folders to "cargo" and "rustup". Added to the flags in
-# harness/.cargo/config.toml, not in place of them.
+# crates/.cargo/config.toml, not in place of them.
 remap=""
 for pair in "$repo=smuga" "${CARGO_HOME:-$HOME/.cargo}=cargo" "${RUSTUP_HOME:-$HOME/.rustup}=rustup"; do
     remap="$remap'--remap-path-prefix=$(cygpath -w "${pair%%=*}")=${pair#*=}', "
@@ -63,7 +63,7 @@ std=(-Z build-std=std,panic_abort -Z build-std-features=optimize_for_size)
 # Copy the named programs out of cargo's folder, with wireguard.dll (as
 # shipped by Nord; the service loads it from beside itself).
 keep() {
-    local to="$here/built/$1"
+    local to="$repo/built/$1"
     shift
     mkdir -p "$to"
     for program in "$@"; do
@@ -72,12 +72,12 @@ keep() {
     cp "$dll" "$to/"
     # What is known about known vulnerabilities, for this build. Dated
     # by the commit, so that building twice gives the same file.
-    python -I "$here/scripts/vex.py" "$to/smuga.openvex.json" "$SMUGA_COMMIT" "$(git -C "$repo" log -1 --format=%ct)" "${vex_features[@]}"
+    python -I "$here/vex.py" "$to/smuga.openvex.json" "$SMUGA_COMMIT" "$(git -C "$repo" log -1 --format=%ct)" "${vex_features[@]}"
     ls -l "$to"
 }
 
 # wireguard.dll must be the file the service is built to accept (the
-# hash in harness/service/src/verify.rs), and must carry a valid
+# hash in crates/service/src/verify.rs), and must carry a valid
 # signature by WireGuard LLC. The service checks the hash again itself;
 # the signature is checked here, where PowerShell is at hand.
 #
@@ -108,7 +108,7 @@ case "${WG_NT:-1.1}" in
     exit 2
     ;;
 esac
-want="$(grep -o "const $wg_name: &str = \"[0-9a-f]*\"" "$here/harness/service/src/verify.rs" | grep -o '[0-9a-f]\{64\}')"
+want="$(grep -o "const $wg_name: &str = \"[0-9a-f]*\"" "$repo/crates/service/src/verify.rs" | grep -o '[0-9a-f]\{64\}')"
 have="$(sha256sum "$dll" | cut -d' ' -f1)"
 [ -n "$want" ] && [ "$want" = "$have" ] || { echo "wireguard.dll: SHA-256 $have is not the $want in verify.rs" >&2; exit 1; }
 signed="$(DLL="$(cygpath -w "$dll")" pwsh -NoProfile -Command '$s = Get-AuthenticodeSignature $env:DLL; "{0}|{1}" -f $s.Status, $s.SignerCertificate.Subject')"

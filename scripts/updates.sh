@@ -13,7 +13,7 @@
 # changed, and either move the pin (see which rules of rules.toml still
 # match, run the tests) or decide to stay.
 #
-# "Looked at" is written down in harness/updates-seen.txt: a release
+# "Looked at" is written down in crates/updates-seen.txt: a release
 # named there, with what was decided, no longer fails this check. So a
 # decision to stay behind is recorded, and the check goes back to
 # telling us about the next one. (The first version of this script
@@ -40,8 +40,8 @@ report() {
         echo "updates: $name: $have is the newest"
     elif [ "$(printf '%s\n%s\n' "$have" "$latest" | sort -V | tail -1)" != "$latest" ]; then
         echo "updates: $name: we build from $have, the newest listed is $latest (older?)"
-    elif awk -v n="$name" -v v="$latest" '$1 == n && $2 == v { found = 1 } END { exit !found }' "$here/harness/updates-seen.txt"; then
-        echo "updates: $name: $latest exists (we build from $have); looked at, see harness/updates-seen.txt"
+    elif awk -v n="$name" -v v="$latest" '$1 == n && $2 == v { found = 1 } END { exit !found }' "$here/crates/updates-seen.txt"; then
+        echo "updates: $name: $latest exists (we build from $have); looked at, see crates/updates-seen.txt"
     else
         echo "updates: $name: NEWER, NOT LOOKED AT: $latest (we build from $have)"
         newer=1
@@ -68,8 +68,8 @@ report "WireGuard-NT" "$have" "$(printf '%s' "$page" | grep -oE 'wireguard-nt-[0
 
 # Under the rules, like everything that reads the lock file.
 python="$(command -v python || command -v python3)"
-"$python" -I "$here/slim.py" apply >/dev/null
-trap "'$python' -I '$here/slim.py' revert >/dev/null" EXIT
-count="$(cd "$here/harness" && cargo update --dry-run 2>&1 | grep -cE '^\s+(Updating|Adding|Removing) ' || true)"
-echo "updates: $count changes to the lock file are on offer from crates.io (cargo update --dry-run, in harness/, lists them)"
+"$python" -I "$here/scripts/slim.py" apply >/dev/null
+trap "'$python' -I '$here/scripts/slim.py' revert >/dev/null" EXIT
+count="$(cd "$here/crates" && cargo update --dry-run 2>&1 | grep -cE '^\s+(Updating|Adding|Removing) ' || true)"
+echo "updates: $count changes to the lock file are on offer from crates.io (cargo update --dry-run, in crates/, lists them)"
 exit $newer

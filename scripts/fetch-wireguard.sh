@@ -7,10 +7,10 @@
 #
 # Nothing here decides whether the file is the right one. build.sh does:
 # it refuses any file whose SHA-256 is not the one in
-# harness/service/src/verify.rs, and any without a valid signature by
+# crates/service/src/verify.rs, and any without a valid signature by
 # WireGuard LLC. A wrong or tampered download fails the build.
 set -euo pipefail
-repo="$(cd "$(dirname "$0")/../../.." && pwd)"
+repo="$(cd "$(dirname "$0")/.." && pwd)"
 version=1.1
 zip="$repo/third_party/wireguard-nt-upstream/wireguard-nt-$version.zip"
 [ -f "$zip" ] && exit 0

@@ -2,9 +2,9 @@
 
     python -I -B scripts/make_bootstrap.py [folder for the download]
 
-Writes `harness/service/bootstrap.bin` (what the service compiles in, in
+Writes `crates/service/bootstrap.bin` (what the service compiles in, in
 the form `store.rs` reads: its test checks it) and
-`harness/service/bootstrap.txt` (the same servers in words, for whoever
+`crates/service/bootstrap.txt` (the same servers in words, for whoever
 reviews the change). Both are committed: the build fetches nothing.
 
 What it is for (owner, 2026-11-30): a service that has never connected
@@ -170,7 +170,7 @@ def main() -> None:
     listed = json.loads(got.read_text(encoding="utf-8"))
     servers = [s for s in (usable(d, today) for d in listed) if s]
     chosen = choose(servers)
-    target = here / "harness" / "service"
+    target = here / "crates" / "service"
     (target / "bootstrap.bin").write_bytes(pack(chosen, int(time.time())))
     lines = [f"# Made {today} by scripts/make_bootstrap.py from {len(listed)} servers Nord listed, {len(servers)} of them ordinary and where they say.", "# name, address, place, made"]
     lines += [f'{s["name"]}\t{".".join(map(str, s["address"]))}\t{s["place"]}\t{s["made"]}' for s in chosen]

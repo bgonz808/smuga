@@ -4,7 +4,7 @@
 # fresh checkout (GitHub's runner, a new computer) has to fetch it.
 # Where it is already present, this only checks the commit.
 set -euo pipefail
-repo="$(cd "$(dirname "$0")/../../.." && pwd)"
+repo="$(cd "$(dirname "$0")/.." && pwd)"
 dir="$repo/third_party/libtelio-v8.1.1"
 commit=0fc0172ac15fbf5f74d3801e6b937cf82f97c4c4
 # ".git" may be a folder or, in a linked checkout, a file: ask git.

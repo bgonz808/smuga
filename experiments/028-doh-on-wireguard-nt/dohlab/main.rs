@@ -42,7 +42,7 @@ use std::ffi::c_void;
 
 /// The product's module, unchanged.
 #[allow(dead_code)]
-#[path = "../../021-own-glue/harness/shared/dns_https.rs"]
+#[path = "../../../crates/shared/dns_https.rs"]
 mod dns_https;
 
 use windows_sys::Win32::Foundation::ERROR_SUCCESS;

@@ -1,8 +1,8 @@
 # One folder of cargo's working files for the whole repository, not one
-# per experiment (each was several GB). Relative to this harness folder.
+# per experiment (each was several GB). Relative to this folder (crates/).
 # build.sh copies the finished programs out to ../built/.
 [build]
-target-dir = "../../../target"
+target-dir = "../target"
 
 # A clean Windows has no VCRUNTIME140.dll (experiment 013), so the C
 # runtime is linked in.

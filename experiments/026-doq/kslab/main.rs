@@ -37,9 +37,9 @@
 // The product's modules have more than this tool calls.
 #![allow(dead_code, unused_imports)]
 
-#[path = "../../021-own-glue/harness/service/src/wfp.rs"]
+#[path = "../../../crates/service/src/wfp.rs"]
 mod wfp;
-#[path = "../../021-own-glue/harness/shared/wfp_engine.rs"]
+#[path = "../../../crates/shared/wfp_engine.rs"]
 mod wfp_engine;
 
 mod log {

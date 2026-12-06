@@ -1,4 +1,6 @@
-# Standalone workspace: an experiment, never a dependency of the product.
+# smuga's own workspace: the service, the tray, the set-up program and
+# the command line. Grown in experiment 021 (experiments/021-own-glue),
+# moved here on 2026-12-06. Nothing here depends on experiments/.
 [workspace]
 members = ["cli", "service", "setup", "tray"]
 resolver = "3"

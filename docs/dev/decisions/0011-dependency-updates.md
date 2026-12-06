@@ -15,7 +15,7 @@ But a version that fixes a vulnerability should not wait. The owner's
 condition for taking one early (2026-11-27): "audit deltas to ensure
 we're JUST getting the fix and nothing bad added on".
 
-`cargo vet` (set up in `experiments/021-own-glue/harness/supply-chain/`)
+`cargo vet` (set up in `crates/supply-chain/`)
 can show the difference between two versions of a crate and record that
 someone read it.
 
@@ -49,7 +49,7 @@ someone read it.
    the fix alone as a patch.
 
 4. **`cargo deny check` and `cargo vet` gate every push** (see
-   `experiments/021-own-glue/check.sh`). An advisory we have decided to
+   `scripts/check.sh`). An advisory we have decided to
    wait on is listed in `deny.toml` with its reason, so the gate stays
    meaningful.
 

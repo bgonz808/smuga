@@ -107,7 +107,7 @@ pub(crate) mod netsh;
 # One of them touches something we do use: SecretKey::public() derived
 # the public key through crypto_box. It now does the same X25519
 # multiplication through x25519-dalek, which telio-crypto already uses
-# for shared secrets. harness/service/src/net_tests.rs checks the result
+# for shared secrets. crates/service/src/net_tests.rs checks the result
 # against the published values of RFC 7748, and passed before this
 # change and after it.
 

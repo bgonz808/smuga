@@ -1,7 +1,7 @@
 """What does each dependency's build script do?
 
-    python -I scripts/build_scripts.py            (from experiments/021-own-glue)
-    python -I scripts/build_scripts.py <harness folder> [cargo tree arguments]
+    python -I scripts/build_scripts.py            (from the repository's top)
+    python -I scripts/build_scripts.py <workspace folder> [cargo tree arguments]
                                                   another experiment's crates
 
 A crate's `build.rs` is an ordinary program that cargo compiles and runs
@@ -22,7 +22,7 @@ import re
 import subprocess
 import sys
 
-HARNESS = pathlib.Path(__file__).resolve().parent.parent / "harness"
+HARNESS = pathlib.Path(__file__).resolve().parent.parent / "crates"
 # What `cargo tree` is asked for, once for each program.
 PROGRAMS = (["-p", "smuga-service", "--no-default-features", "--features", "winhttp,small"], ["-p", "smuga-tray"])
 TARGET = "x86_64-pc-windows-msvc"

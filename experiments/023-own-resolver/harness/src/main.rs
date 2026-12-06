@@ -29,7 +29,7 @@
 //! <resolvers>: of cloudflare, quad9, dnssb, with commas between.
 //! Nothing here touches an adapter, a route or the firewall.
 
-#[path = "../../../021-own-glue/harness/shared/http.rs"]
+#[path = "../../../../crates/shared/http.rs"]
 #[allow(dead_code)]
 mod http;
 

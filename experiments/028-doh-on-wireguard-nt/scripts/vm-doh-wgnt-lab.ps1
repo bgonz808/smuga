@@ -43,7 +43,7 @@ try {
         catch { if ((Get-Date) -gt $deadline) { throw 'the guest did not answer within 10 minutes' }; Start-Sleep -Seconds 5 }
     }
     $dohlab = Join-Path $Repo 'experiments\028-doh-on-wireguard-nt\dohlab\target\release\dohlab.exe'
-    $dll = Join-Path $Repo 'experiments\021-own-glue\built\winhttp\wireguard.dll'
+    $dll = Join-Path $Repo 'built\winhttp\wireguard.dll'
     foreach ($f in @($dohlab, $dll)) { Say ("  {0}: SHA-256 {1}" -f $f.Substring($Repo.Length), (Get-FileHash $f -Algorithm SHA256).Hash.ToLower()) }
     Invoke-Command -Session $session { New-Item -ItemType Directory -Force C:\smuga\doh | Out-Null }
     Copy-Item -ToSession $session -Path $dohlab, $dll -Destination 'C:\smuga\doh\'

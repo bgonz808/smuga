@@ -3,6 +3,6 @@
 # no longer fails `./check.sh updates`; the next one will.
 #
 # One per line: name (as updates.sh prints it), version, then the note.
-# The reading itself is in experiments/021-own-glue/README.md.
+# The reading itself is in experiments/021-own-glue/README.md (the experiment the product grew in).
 
 wireguard-nt-wrapper  v1.6.0  2026-11-29: one line changed (a newer wireguard-uapi). Staying on v1.5.0, which libtelio v8.1.1 names.
