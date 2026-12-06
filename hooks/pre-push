@@ -1,0 +1,22 @@
+#!/bin/sh
+# Refuses a push that would send a key, a token, a tailnet address or
+# name, a hardware address or one of the owner's own values: in any
+# version of any file, in a commit message, or in the name or address a
+# commit says it is by (a computer where git was never set up signs as
+# user@its-own-name). The last look before anything leaves this
+# computer, and the only one at commits made where the other hooks were
+# not installed or were passed over.
+#
+# Installed for this clone with:   git config core.hooksPath hooks
+# To push anyway, once and knowingly:   git push --no-verify
+remote="$1"
+python="$(command -v python || command -v python3)"
+status=0
+while read -r local_ref local_sha remote_ref remote_sha; do
+    case "$local_sha" in *[!0]*) ;; *) continue ;; esac # a deletion sends nothing
+    case "$remote_sha" in
+    *[!0]*) "$python" -I -B scripts/leak_check.py history "$remote_sha..$local_sha" || status=1 ;;
+    *) "$python" -I -B scripts/leak_check.py history "$local_sha" --not "--remotes=$remote" || status=1 ;;
+    esac
+done
+exit $status

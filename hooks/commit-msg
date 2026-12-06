@@ -1,0 +1,9 @@
+#!/bin/sh
+# Refuses a commit whose message carries a key, a token, a tailnet
+# address or name, a hardware address or one of the owner's own values
+# (scripts/leak_check.py says which, masked). A message is committed
+# like any file, and hooks/pre-commit does not see it.
+#
+# Installed for this clone with:   git config core.hooksPath hooks
+# To commit anyway, once and knowingly:   git commit --no-verify
+exec "$(command -v python || command -v python3)" -I -B scripts/leak_check.py message "$1"

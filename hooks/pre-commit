@@ -1,7 +1,8 @@
 #!/bin/sh
-# Refuses a commit that carries a key, a token, a tailnet address or one
-# of the owner's own values (scripts/leak_check.py says which, masked).
+# Refuses a commit that carries a key, a token, a tailnet address or
+# name, a hardware address or one of the owner's own values, anywhere in
+# a file it changes (scripts/leak_check.py says which, masked).
 #
 # Installed for this clone with:   git config core.hooksPath hooks
 # To commit anyway, once and knowingly:   git commit --no-verify
-exec python -I -B scripts/leak_check.py staged
+exec "$(command -v python || command -v python3)" -I -B scripts/leak_check.py staged
