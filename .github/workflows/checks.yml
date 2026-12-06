@@ -59,8 +59,9 @@ jobs:
       - run: scripts/check-workflows.sh
 
   leaks:
-    # Shapes only (keys, tokens, tailnet addresses): the owner's own
-    # values are kept on the owner's computer, never here.
+    # Shapes only (keys, tokens, tailnet addresses and names, hardware
+    # addresses): the owner's own values are kept on the owner's
+    # computer, never here.
     name: leaks
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -72,9 +73,11 @@ jobs:
       - run: python3 -I -B scripts/leak_check.py tree
 
   signatures:
-    # Every commit signed by a key in .github/allowed_signers, or made
-    # and verified by GitHub itself (a merge on the website, Dependabot).
+    # The main line only. On a pull request the branch's own commits are
+    # not ours to have signed: the merge, made and signed by the owner,
+    # is what vouches for them (scripts/check-signatures.sh says how).
     name: signed commits
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -82,21 +85,10 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      # First that it can fail: with nobody allowed, every commit must
-      # be refused.
-      - run: |
-          if SIGNERS=/dev/null scripts/check-signatures.sh "${HEAD_SHA:-HEAD}" >/dev/null 2>&1; then
-            echo "check-signatures.sh passed with nobody allowed" >&2
-            exit 1
-          fi
-        env:
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-      # On a pull request, the branch's own commits, not the merge GitHub
-      # makes to test it, which nobody signed.
-      - run: scripts/check-signatures.sh "${HEAD_SHA:-HEAD}"
-        env:
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          GH_TOKEN: ${{ github.token }}
+      # First what the check must pass and must refuse, on a repository
+      # and keys made for the purpose.
+      - run: scripts/check-signatures-test.sh
+      - run: scripts/check-signatures.sh
 
   updates:
     # Weekly and on request only: a newer release upstream is news, not
