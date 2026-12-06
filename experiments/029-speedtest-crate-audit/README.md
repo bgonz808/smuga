@@ -149,6 +149,40 @@ license. Corrected by `scripts/sbom_fix.py`: limited to what
 named by its crates.io purl instead of a path on this computer. The
 lists of crates built: `out/*.built.txt`.
 
+### The SBOM tool itself, for CycloneDX 1.7
+
+CycloneDX 1.7 came out in October 2025 (ECMA-424, 2nd edition,
+December 2025). The SBOMs above are 1.5 because the installed
+cargo-cyclonedx 0.5.9 goes no further; that was not said when they
+were made, and should have been. 0.5.10 (2026-11-06) writes 1.6 and
+1.7, through cyclonedx-bom 0.9.0. Before building it here, the same
+checks, against the 0.5.9 already installed:
+
+- Both .crate files match crates.io's sha256; published by the
+  project's automation account (`cdx-automation`); owners include the
+  project's lead.
+- Against the repo at the commit each names (both merges signed by
+  GitHub's web key): cargo-cyclonedx 0.5.10, 17 files identical;
+  cyclonedx-bom 0.9.0, 344. `LICENSE` differs only as a link in the
+  repo (`../LICENSE`), packaged as the file it points to (identical).
+  The tag `cargo-cyclonedx-0.5.10` is four days later, a descendant,
+  differing only in the release workflow and the root manifest.
+- Lockfile, 0.5.9 to 0.5.10 (`scripts/lock_diff.py`): 4 crates added
+  (env_filter, serde_core, toml_parser, toml_writer), 4 removed, 18 at
+  other versions; all from crates.io, from the serde, toml, cargo and
+  env_logger authors.
+- Advisories: `time` 0.3.36 (RUSTSEC-2026-0009, denial of service) and
+  `url` 2.5.4 (RUSTSEC-2026-0592, stack overflow in `Url::origin()`),
+  and warnings for anyhow, rand, humantime, xml-rs: **the same in
+  0.5.9's lockfile**, so updating adds none. Neither crate's own code
+  calls `Url::origin()`; `time` parses only date-times in a BOM.
+
+Found on the way: `provenance.py` read files by `git show <sha>:<path>`,
+which first asks whether its argument names a file; with a full hash,
+a long path and a deep folder that passed Windows' 260 characters
+("Filename too long"). Now `git cat-file blob`; the speed tests'
+comparisons give the same result by it.
+
 ## Not done, and why
 
 - **cackle**: builds the tree, running every build script and

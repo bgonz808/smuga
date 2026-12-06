@@ -12,9 +12,15 @@ import sys
 from pathlib import Path
 
 crate, repo = Path(sys.argv[1]), sys.argv[2]
-sha = json.loads((crate / ".cargo_vcs_info.json").read_text())["git"]["sha1"]
-tree = set(subprocess.run(["git", "-C", repo, "ls-tree", "-r", "--name-only", sha],
-                          capture_output=True, text=True, check=True).stdout.splitlines())
+vcs = json.loads((crate / ".cargo_vcs_info.json").read_text())
+sha = vcs["git"]["sha1"]
+# A crate packaged from a workspace sits in a folder of the repo.
+sub = vcs.get("path_in_vcs", "").strip("/")
+listing = subprocess.run(["git", "-C", repo, "ls-tree", "-r", "--name-only", sha] + ([sub] if sub else []),
+                         capture_output=True, text=True, check=True).stdout.splitlines()
+tree = {p[len(sub) + 1:] if sub else p for p in listing}
+if sub:
+    print(f"package from {sub}/ of the repo")
 generated = {"Cargo.toml", ".cargo_vcs_info.json"}
 same = crlf = 0
 for f in sorted(p for p in crate.rglob("*") if p.is_file()):
@@ -28,7 +34,19 @@ for f in sorted(p for p in crate.rglob("*") if p.is_file()):
     if src not in tree:
         print(f"NOT IN REPO AT {sha[:12]}: {rel}" + ("  (cargo writes it when the repo has none)" if rel == "Cargo.lock" else ""))
         continue
-    blob = subprocess.run(["git", "-C", repo, "show", f"{sha}:{src}"], capture_output=True, check=True).stdout
+    # cat-file, not show: `git show <sha>:<path>` first asks whether its
+    # argument names a file here, and with a full hash, a long path and a
+    # deep folder that passed Windows' 260 characters: "Filename too
+    # long" (2026-12-05). A blobless clone fetches each blob on demand,
+    # hence the second and third try.
+    for attempt in range(3):
+        got = subprocess.run(["git", "-C", repo, "cat-file", "blob", f"{sha}:{sub + '/' if sub else ''}{src}"],
+                             capture_output=True)
+        if got.returncode == 0:
+            break
+    else:
+        sys.exit(f"git could not give {src} at {sha[:12]}: {got.stderr.decode(errors='replace').strip()}")
+    blob = got.stdout
     mine = f.read_bytes()
     if mine == blob:
         same += 1
