@@ -1,0 +1,44 @@
+=== cfspeedtest
+  description: Unofficial CLI for speed.cloudflare.com
+  repository: https://github.com/code-inflation/cfspeedtest/
+  homepage: None
+  documentation: None
+  created_at: 2023-02-26T19:11:13.468695Z
+  updated_at: 2026-12-01T23:28:00.474182Z
+  downloads: 51072
+  recent_downloads: 1954
+  max_version: 2.3.1
+  max_stable_version: 2.3.1
+  newest_version: 2.3.1
+  owners: [('code-inflation', 'user', 'https://github.com/code-inflation')]
+  reverse dependencies: 0
+  versions: 35, yanked: []
+  published by: {'code-inflation': 35}
+   2.3.1    2026-12-01 license=MIT size=65888 bins=['cfspeedtest'] lib=True rust=None by=code-inflation trusted_publishing=- sha256=6951644bee53ac1555b184e5efaf6c1e7f12b0ade2a6252483ddfc7351e584e4
+   2.3.0    2026-11-29 license=MIT size=62387 bins=['cfspeedtest'] lib=True rust=None by=code-inflation trusted_publishing=- sha256=9d16ad9478f3810819b03d8972eca517984daaaff085b8efe58b46959e0308ed
+   2.2.2    2026-04-04 license=MIT size=32731 bins=['cfspeedtest'] lib=True rust=None by=code-inflation trusted_publishing=- sha256=983448a253412955cd591a01e107e9fc3d4b39a83114b1e36d7a80cb86cce62e
+   2.2.1    2026-03-14 license=MIT size=31432 bins=['cfspeedtest'] lib=True rust=None by=code-inflation trusted_publishing=- sha256=6e845bb6ff95a85e1d611c1967861a79e9c5e8d78356a623ad86c856b4a2a7dc
+   2.2.0    2026-02-16 license=MIT size=30481 bins=['cfspeedtest'] lib=True rust=None by=code-inflation trusted_publishing=- sha256=2d5b4a451fbc98390f8c4ef6b5ef7d23ac494a8bd1a5209831000dc16db5ebde
+   2.1.0    2026-01-13 license=MIT size=25801 bins=['cfspeedtest'] lib=True rust=None by=code-inflation trusted_publishing=- sha256=8ac4e074f36566f53c7bc45f086a5f0fbe63ff8d78b75f06a255337864e4f34f
+=== cf_speedtest
+  description: A command-line internet speed test tool
+  repository: https://github.com/12932/cf_speedtest
+  homepage: None
+  documentation: None
+  created_at: 2023-11-11T06:24:11.150537Z
+  updated_at: 2026-08-16T06:19:12.663123Z
+  downloads: 8931
+  recent_downloads: 65
+  max_version: 0.8.1
+  max_stable_version: 0.8.1
+  newest_version: 0.8.1
+  owners: [('12932', 'user', 'https://github.com/12932')]
+  reverse dependencies: 0
+  versions: 14, yanked: []
+  published by: {'12932': 14}
+   0.8.1    2026-08-16 license=MIT size=30778 bins=['cf_speedtest'] lib=False rust=None by=12932 trusted_publishing=- sha256=fa7cda272cda0f31b8f1d2ab8969c22d97d6c15586371940169af2cff4f9c778
+   0.8.0    2026-04-28 license=MIT size=30724 bins=['cf_speedtest'] lib=False rust=None by=12932 trusted_publishing=- sha256=1e21eb1587d5bea86401bb72a281a4ef6260b02dfb5566c1b584845174b9393c
+   0.6.3    2026-03-11 license=MIT size=26421 bins=['cf_speedtest'] lib=False rust=None by=12932 trusted_publishing=- sha256=de81607ebba487873086dbda47bfdf2c96e2e78d9f5e83492ed8f1c47682062b
+   0.6.1    2025-11-12 license=MIT size=27024 bins=['cf_speedtest'] lib=False rust=None by=12932 trusted_publishing=- sha256=fe4bf0c182a2b9f4cabcbd4fecb5a605ac4bf5c9cb8757d75809fd2c930a5678
+   0.5.5    2025-11-03 license=MIT size=24765 bins=['cf_speedtest'] lib=False rust=None by=12932 trusted_publishing=- sha256=b1143b947b61fdeb2a6eed7cc19eaffe8f46a7b53c7ab25daa0f042376973609
+   0.5.4    2025-07-13 license=MIT size=24369 bins=['cf_speedtest'] lib=False rust=None by=12932 trusted_publishing=- sha256=c84b760b3d6cc35891fe521a5a986a69a890d14ea75ee2a2eb3c4f54cf6800a9

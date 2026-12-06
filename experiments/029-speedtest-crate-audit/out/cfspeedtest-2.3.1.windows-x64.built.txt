@@ -1,0 +1,318 @@
+cfspeedtest v2.3.1
+clap v4.6.10
+clap_builder v4.6.10
+anstream v1.0.0
+anstyle v1.0.14
+anstyle-parse v1.0.0
+utf8parse v0.2.2
+anstyle-query v1.1.5
+windows-sys v0.61.2
+windows-link v0.2.1
+anstyle-wincon v3.0.11
+anstyle v1.0.14
+once_cell_polyfill v1.70.2
+windows-sys v0.61.2 (*)
+colorchoice v1.0.5
+is_terminal_polyfill v1.70.2
+utf8parse v0.2.2
+anstyle v1.0.14
+clap_lex v1.1.2
+strsim v0.11.1
+clap_derive v4.6.9 (proc-macro)
+heck v0.5.0
+proc-macro2 v1.0.107
+unicode-ident v1.0.27
+quote v1.0.47
+proc-macro2 v1.0.107 (*)
+syn v3.0.10
+proc-macro2 v1.0.107 (*)
+quote v1.0.47 (*)
+unicode-ident v1.0.27
+clap_complete v4.6.12
+clap v4.6.10 (*)
+console v0.16.6
+encode_unicode v1.0.0
+libc v0.2.191
+unicode-width v0.2.3
+windows-sys v0.61.2 (*)
+csv v1.4.0
+csv-core v0.1.13
+memchr v2.8.3
+itoa v1.0.19
+ryu v1.0.23
+serde_core v1.0.229
+ctrlc v3.5.3
+windows-sys v0.61.2 (*)
+env_logger v0.11.12
+anstream v1.0.0 (*)
+anstyle v1.0.14
+env_filter v2.1.0
+log v0.4.35
+regex v1.13.2
+aho-corasick v1.1.5
+memchr v2.8.3
+memchr v2.8.3
+regex-automata v0.4.19
+aho-corasick v1.1.5 (*)
+memchr v2.8.3
+regex-syntax v0.8.12
+regex-syntax v0.8.12
+jiff v1.0.3
+jiff-core v1.0.2
+jiff-tzdb-platform v1.0.0
+jiff-tzdb v1.0.0
+windows-link v0.2.1
+log v0.4.35
+httpdate v1.0.3
+indexmap v2.14.2
+equivalent v1.0.3
+hashbrown v0.17.2
+indicatif v0.18.6
+console v0.16.6 (*)
+portable-atomic v1.15.0
+unicode-width v0.2.3
+unit-prefix v0.5.2
+jiff v1.0.3 (*)
+log v0.4.35
+regex v1.13.2 (*)
+reqwest v0.13.5
+base64 v0.23.1
+bytes v1.12.2
+cookie v0.18.3
+percent-encoding v2.3.2
+time v0.3.55
+deranged v0.5.9
+num-conv v0.2.2
+powerfmt v0.2.1
+time-core v0.1.9
+time-macros v0.2.32 (proc-macro)
+num-conv v0.2.2
+time-core v0.1.9
+version_check v0.9.5
+cookie_store v0.22.1
+cookie v0.18.3 (*)
+document-features v0.2.12 (proc-macro)
+litrs v1.0.1
+idna v1.1.0
+idna_adapter v1.2.2
+icu_normalizer v2.4.0
+icu_collections v2.4.0
+displaydoc v0.2.7 (proc-macro)
+proc-macro2 v1.0.107 (*)
+quote v1.0.47 (*)
+syn v3.0.10 (*)
+potential_utf v0.1.6
+zerovec v0.11.9
+yoke v0.8.4
+stable_deref_trait v1.2.1
+yoke-derive v0.8.4 (proc-macro)
+proc-macro2 v1.0.107 (*)
+quote v1.0.47 (*)
+syn v3.0.10 (*)
+synstructure v0.14.0
+proc-macro2 v1.0.107 (*)
+quote v1.0.47 (*)
+syn v3.0.10 (*)
+zerofrom v0.1.8
+zerofrom-derive v0.1.8 (proc-macro)
+proc-macro2 v1.0.107 (*)
+quote v1.0.47 (*)
+syn v3.0.10 (*)
+synstructure v0.14.0 (*)
+zerofrom v0.1.8 (*)
+zerovec-derive v0.11.7 (proc-macro)
+proc-macro2 v1.0.107 (*)
+quote v1.0.47 (*)
+syn v3.0.10 (*)
+utf8_iter v1.1.0
+utf_types v1.0.0
+yoke v0.8.4 (*)
+zerofrom v0.1.8 (*)
+zerovec v0.11.9 (*)
+icu_normalizer_data v2.4.0
+icu_provider v2.4.0
+displaydoc v0.2.7 (proc-macro) (*)
+icu_locale_core v2.4.0
+displaydoc v0.2.7 (proc-macro) (*)
+litemap v0.8.3
+tinystr v0.8.5
+displaydoc v0.2.7 (proc-macro) (*)
+zerovec v0.11.9 (*)
+writeable v0.6.4
+zerovec v0.11.9 (*)
+writeable v0.6.4
+yoke v0.8.4 (*)
+zerofrom v0.1.8 (*)
+zerotrie v0.2.5
+displaydoc v0.2.7 (proc-macro) (*)
+yoke v0.8.4 (*)
+zerofrom v0.1.8 (*)
+zerovec v0.11.9 (*)
+smallvec v1.16.6
+zerovec v0.11.9 (*)
+icu_properties v2.4.0
+displaydoc v0.2.7 (proc-macro) (*)
+icu_collections v2.4.0 (*)
+icu_locale_core v2.4.0 (*)
+icu_properties_data v2.4.0
+icu_provider v2.4.0 (*)
+zerotrie v0.2.5 (*)
+zerovec v0.11.9 (*)
+smallvec v1.16.6
+utf8_iter v1.1.0 (*)
+log v0.4.35
+publicsuffix v2.3.0
+idna v1.1.0 (*)
+psl-types v2.0.11
+serde v1.0.229
+serde_core v1.0.229
+serde_derive v1.0.229 (proc-macro)
+proc-macro2 v1.0.107 (*)
+quote v1.0.47 (*)
+syn v3.0.10 (*)
+serde_derive v1.0.229 (proc-macro) (*)
+serde_json v1.0.154
+foldhash v0.2.0
+indexmap v2.14.2 (*)
+itoa v1.0.19
+memchr v2.8.3
+serde_core v1.0.229
+zmij v1.0.23
+time v0.3.55 (*)
+url v2.5.9
+form_urlencoded v1.2.3
+percent-encoding v2.3.2
+idna v1.1.0 (*)
+percent-encoding v2.3.2
+futures-channel v0.3.34
+futures-core v0.3.34
+futures-sink v0.3.34
+futures-core v0.3.34
+futures-util v0.3.34
+futures-core v0.3.34
+futures-io v0.3.34
+futures-sink v0.3.34
+futures-task v0.3.34
+memchr v2.8.3
+pin-project-lite v0.2.18
+slab v0.4.12
+http v1.5.0
+bytes v1.12.2
+itoa v1.0.19
+http-body v1.1.0
+bytes v1.12.2
+http v1.5.0 (*)
+http-body-util v0.1.5
+bytes v1.12.2
+futures-core v0.3.34
+http v1.5.0 (*)
+http-body v1.1.0 (*)
+pin-project-lite v0.2.18
+hyper v1.12.0
+atomic-waker v1.1.2
+bytes v1.12.2
+futures-core v0.3.34
+http v1.5.0 (*)
+http-body v1.1.0 (*)
+httparse v1.10.1
+itoa v1.0.19
+pin-project-lite v0.2.18
+smallvec v1.16.6
+tokio v1.54.1
+bytes v1.12.2
+mio v1.2.5
+windows-sys v0.61.2 (*)
+pin-project-lite v0.2.18
+socket2 v0.6.5
+windows-sys v0.61.2 (*)
+windows-sys v0.61.2 (*)
+want v0.3.2
+try-lock v0.2.5
+hyper-rustls v0.27.10
+http v1.5.0 (*)
+hyper v1.12.0 (*)
+hyper-util v0.1.21
+base64 v0.23.1
+bytes v1.12.2
+futures-channel v0.3.34 (*)
+futures-util v0.3.34 (*)
+http v1.5.0 (*)
+http-body v1.1.0 (*)
+httparse v1.10.1
+hyper v1.12.0 (*)
+ipnet v2.12.2
+libc v0.2.191
+percent-encoding v2.3.2
+pin-project-lite v0.2.18
+socket2 v0.6.5 (*)
+tokio v1.54.1 (*)
+tower-service v0.3.3
+tracing v0.1.44
+pin-project-lite v0.2.18
+tracing-core v0.1.36
+once_cell v1.21.4
+rustls v0.23.46
+aws-lc-rs v1.19.0
+aws-lc-sys v0.47.0
+cc v1.11.3
+find-msvc-tools v0.1.15
+jobserver v0.1.35
+getrandom v0.4.3
+cfg-if v1.0.5
+shlex v2.0.1
+cmake v0.1.58
+cc v1.11.3 (*)
+dunce v1.0.5
+fs_extra v1.3.0
+zeroize v1.9.2
+once_cell v1.21.4
+rustls-pki-types v1.16.0
+zeroize v1.9.2
+rustls-webpki v0.103.17
+aws-lc-rs v1.19.0 (*)
+rustls-pki-types v1.16.0 (*)
+untrusted v0.9.0
+subtle v2.6.1
+zeroize v1.9.2
+tokio v1.54.1 (*)
+tokio-rustls v0.26.6
+rustls v0.23.46 (*)
+tokio v1.54.1 (*)
+tower-service v0.3.3
+hyper-util v0.1.21 (*)
+log v0.4.35
+percent-encoding v2.3.2
+pin-project-lite v0.2.18
+rustls v0.23.46 (*)
+rustls-pki-types v1.16.0 (*)
+rustls-platform-verifier v0.7.1
+log v0.4.35
+rustls v0.23.46 (*)
+windows-sys v0.61.2 (*)
+sync_wrapper v1.0.2
+futures-core v0.3.34
+tokio v1.54.1 (*)
+tokio-rustls v0.26.6 (*)
+tower v0.5.3
+futures-core v0.3.34
+futures-util v0.3.34 (*)
+pin-project-lite v0.2.18
+sync_wrapper v1.0.2 (*)
+tokio v1.54.1 (*)
+tower-layer v0.3.3
+tower-service v0.3.3
+tower-http v0.6.11
+bitflags v2.13.2
+bytes v1.12.2
+futures-util v0.3.34 (*)
+http v1.5.0 (*)
+http-body v1.1.0 (*)
+pin-project-lite v0.2.18
+tower v0.5.3 (*)
+tower-layer v0.3.3
+tower-service v0.3.3
+url v2.5.9 (*)
+tower-service v0.3.3
+url v2.5.9 (*)
+serde v1.0.229 (*)
+serde_json v1.0.154 (*)

@@ -1,0 +1,21 @@
+built for the platform: 152; in the program: 127; only at build time: 25
+
+in the program:
+  build scripts: aws-lc-rs (links aws_lc_rs_1_19_0_sys), aws-lc-sys (links aws_lc_0_47_0), cookie, httparse, icu_normalizer_data, icu_properties_data, libc, portable-atomic, rustls, serde, serde_core, serde_json, zmij
+  proc-macros: none
+  net: cookie_store(1), hyper-rustls(2), hyper-util(52), ipnet(48), log(22), mio(290), reqwest(29), rustls(7), rustls-pki-types(28), rustls-platform-verifier(2), rustls-webpki(1), serde(1), serde_core(1), serde_json(5), socket2(49), tokio(602), tokio-rustls(5), tower-http(2), url(4)
+  fs: aho-corasick(1), anstream(6), anstyle-wincon(1), aws-lc-rs(2), bytes(1), clap_complete(3), console(7), csv(8), indicatif(12), is_terminal_polyfill(1), jiff(33), mio(5), once_cell(2), regex-automata(4), reqwest(38), rustls(8), rustls-pki-types(2), serde(2), serde_core(2), serde_json(5), tokio(284), tower-http(19)
+  process: clap(7), clap_builder(383), clap_complete(12), httparse(2), libc(5), portable-atomic(6), serde(2), serde_core(2), tokio(78), zmij(1)
+  env: anstyle-query(8), aws-lc-rs(8), clap(3), clap_builder(15), clap_complete(20), clap_lex(1), console(13), env_filter(4), env_logger(1), httparse(6), hyper-util(4), icu_normalizer_data(1), icu_properties_data(1), jiff(6), libc(19), once_cell(1), portable-atomic(22), reqwest(2), rustls(1), serde(4), serde_core(5), serde_json(3), time(1), tokio(5), tower(3), zmij(3)
+  ffi: aws-lc-rs(6), aws-lc-sys(39375), ctrlc(2), hyper(12), jiff(6), libc(588), portable-atomic(16), reqwest(3), rustls-platform-verifier(3), time(3), tokio(7), tower-http(1), windows-link(2), windows-sys(3605)
+  unsafe, total occurrences: 30635 | top: windows-sys(12530), aws-lc-sys(11254), tokio(1103), libc(810), portable-atomic(727), hashbrown(494)
+
+only at build time:
+  build scripts: getrandom, proc-macro2, quote
+  proc-macros: clap_derive, displaydoc, document-features, serde_derive, time-macros, yoke-derive, zerofrom-derive, zerovec-derive
+  net: none
+  fs: cc(15), cmake(4), document-features(2), dunce(2), find-msvc-tools(3), fs_extra(7), jobserver(4), proc-macro2(4), syn(4), version_check(2)
+  process: cc(27), clap_derive(6), cmake(8), find-msvc-tools(6), jobserver(6), proc-macro2(2), quote(2), version_check(2)
+  env: cc(17), clap_derive(3), cmake(8), document-features(1), find-msvc-tools(3), getrandom(1), jobserver(2), proc-macro2(9), quote(2), syn(1), version_check(6)
+  ffi: cc(2), cmake(1), find-msvc-tools(13), getrandom(18), jobserver(3), syn(7)
+  unsafe, total occurrences: 395 | top: getrandom(114), syn(97), find-msvc-tools(55), jobserver(39), cc(36), yoke-derive(12)

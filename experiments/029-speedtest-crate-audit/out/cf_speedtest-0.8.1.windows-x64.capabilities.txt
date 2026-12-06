@@ -1,0 +1,21 @@
+built for the platform: 53; in the program: 39; only at build time: 14
+
+in the program:
+  build scripts: crc32fast, httparse, num-traits, ring (links ring_core_0_17_14_), rustls, serde, serde_core
+  proc-macros: none
+  net: log(22), rustls(7), rustls-pki-types(28), rustls-webpki(1), serde(1), serde_core(1), ureq(34)
+  fs: adler2(2), bytes(1), chrono(17), flate2(10), once_cell(2), ring(6), rustls(5), rustls-pki-types(2), serde(2), serde_core(2), ureq(7)
+  process: crc32fast(2), httparse(2), ring(2), serde(2), serde_core(2)
+  env: argh(4), chrono(4), crc32fast(1), httparse(6), once_cell(1), ring(16), rustls(1), serde(4), serde_core(5), ureq(2)
+  ffi: ctrlc(2), flate2(4), getrandom(13), ring(38), windows-link(2), windows-sys(3605)
+  unsafe, total occurrences: 13413 | top: windows-sys(12530), ring(230), bytes(151), httparse(79), http(65), base64(63)
+
+only at build time:
+  build scripts: proc-macro2, quote
+  proc-macros: argh_derive, phf_macros, serde_derive
+  net: none
+  fs: autocfg(2), cc(9), find-msvc-tools(3), proc-macro2(4), syn(4), syn(4)
+  process: autocfg(7), cc(20), find-msvc-tools(6), proc-macro2(2), quote(2)
+  env: autocfg(17), cc(9), find-msvc-tools(3), proc-macro2(9), quote(2), syn(1), syn(1)
+  ffi: cc(2), find-msvc-tools(13), syn(4), syn(7)
+  unsafe, total occurrences: 264 | top: syn(97), syn(78), find-msvc-tools(55), cc(19), shlex(7), proc-macro2(6)

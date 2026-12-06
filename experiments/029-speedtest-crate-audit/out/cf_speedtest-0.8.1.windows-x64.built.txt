@@ -1,0 +1,83 @@
+cf_speedtest v0.8.1
+argh v0.1.19
+argh_derive v0.1.19 (proc-macro)
+argh_shared v0.1.19
+proc-macro2 v1.0.107
+unicode-ident v1.0.24
+quote v1.0.47
+proc-macro2 v1.0.107 (*)
+syn v2.0.119
+proc-macro2 v1.0.107 (*)
+quote v1.0.47 (*)
+unicode-ident v1.0.24
+argh_shared v0.1.19
+serde v1.0.229
+serde_core v1.0.229
+serde_derive v1.0.229 (proc-macro)
+proc-macro2 v1.0.107 (*)
+quote v1.0.47 (*)
+syn v3.0.3
+proc-macro2 v1.0.107 (*)
+quote v1.0.47 (*)
+unicode-ident v1.0.24
+chrono v0.4.45
+num-traits v0.2.19
+autocfg v1.5.1
+windows-link v0.2.1
+ctrlc v3.5.2
+windows-sys v0.61.2
+windows-link v0.2.1
+phf v0.14.0
+phf_macros v0.14.0 (proc-macro)
+phf_generator v0.14.0
+fastrand v2.5.0
+phf_shared v0.14.0
+siphasher v1.0.3
+phf_shared v0.14.0 (*)
+proc-macro2 v1.0.107 (*)
+quote v1.0.47 (*)
+syn v2.0.119 (*)
+phf_shared v0.14.0
+siphasher v1.0.3
+rustls v0.23.43
+log v0.4.33
+once_cell v1.21.4
+ring v0.17.14
+cfg-if v1.0.4
+getrandom v0.2.17
+cfg-if v1.0.4
+untrusted v0.9.0
+cc v1.4.3
+find-msvc-tools v0.1.11
+shlex v2.0.1
+rustls-pki-types v1.15.1
+zeroize v1.9.0
+rustls-webpki v0.103.14
+ring v0.17.14 (*)
+rustls-pki-types v1.15.1 (*)
+untrusted v0.9.0
+subtle v2.6.1
+zeroize v1.9.0
+ureq v3.4.0
+base64 v0.23.1
+flate2 v1.1.9
+crc32fast v1.5.0
+cfg-if v1.0.4
+miniz_oxide v0.8.9
+adler2 v2.0.1
+simd-adler32 v0.3.10
+log v0.4.33
+percent-encoding v2.3.2
+rustls v0.23.43 (*)
+rustls-pki-types v1.15.1 (*)
+ureq-proto v0.6.1
+base64 v0.23.1
+http v1.5.0
+bytes v1.12.1
+itoa v1.0.18
+httparse v1.10.1
+log v0.4.33
+utf8-zero v0.8.1
+webpki-roots v1.0.9
+rustls-pki-types v1.15.1 (*)
+webpki-roots v1.0.9 (*)
