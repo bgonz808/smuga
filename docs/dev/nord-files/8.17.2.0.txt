@@ -1,0 +1,70 @@
+NordVPN 8.17.2.0 (released 2026-12-03): installer 98448136 bytes (93.9 MB), SHA-256 442ebe27b343a85a0154c3d93a92dc998f8f23dbd2aa2449790521f7ce5bff89
+unpacked 2026-12-06 on a GitHub runner by innoextract at 6e9e34ed0876; nothing of it was run
+files: 806; unpacked: 439960802 bytes (419.6 MB)
+
+By kind (bytes, files):
+   406296080    710  .dll
+    23921088     19  .exe
+     6065626     27  .json
+     1456880     12  .sys
+     1218048      1  .msi
+      393662      1  .gz
+      329815      3  .ico
+      121844      8  .cat
+       88859      3  .config
+       29328      8  .inf
+       23040      6  .xslt
+       12277      5  .png
+
+The 25 largest (bytes, path):
+    47149840  app/NordSec ThreatProtection/8.17.10.0/pdfium.dll
+    24421432  app/NordSec ThreatProtection/8.17.10.0/Microsoft.Windows.SDK.NET.dll
+    24421432  app/8.17.2.0/Microsoft.Windows.SDK.NET.dll
+    15657408  app/8.17.2.0/NordSecurity.Telio.dll
+    14910032  app/NordSec ThreatProtection/8.17.10.0/onnxruntime.dll
+    11277760  app/8.17.2.0/NordVPNApp.dll
+     9589008  app/NordSec ThreatProtection/8.17.10.0/nshield.dll
+     9414216  app/8.17.2.0/libSkiaSharp.dll
+     8681232  app/NordSec ThreatProtection/8.17.10.0/libmangler.dll
+     7636752  app/NordSec ThreatProtection/8.17.10.0/bastet.dll
+     7599136  app/Diagnostics/System.Management.Automation.dll
+     7599136  app/8.17.2.0/System.Management.Automation.dll
+     7065872  app/NordSec ThreatProtection/8.17.10.0/stick.dll
+     6836672  app/8.17.2.0/Modules/ThreatProtection/NordSecurity.NordVpn.ThreatProtection.UI.dll
+     6412448  app/Diagnostics/Microsoft.CodeAnalysis.CSharp.dll
+     6412448  app/8.17.2.0/Microsoft.CodeAnalysis.CSharp.dll
+     5883398  app/8.17.2.0/Resources/servers_v2.json
+     5644048  app/NordSec ThreatProtection/8.17.10.0/nordguardian.dll
+     5498304  app/8.17.2.0/quench.dll
+     5406656  app/8.17.2.0/Resources/Binaries/64bit/libcrypto-3-x64.dll
+     5227968  app/8.17.2.0/norddrop.dll
+     4505072  app/NordUpdaterSetup.exe
+     4505072  app/Extras/NordUpdaterSetup.exe
+     3785152  app/8.17.2.0/nordtls.dll
+     3652424  app/8.17.2.0/nudler.dll
+
+Drivers and tunnel libraries (bytes, version in the file, SHA-256, path):
+      291880  1.53.0.4826 03d108e7  3ec72bc1444eb83c  app/8.17.2.0/Drivers/NDivert.sys
+       53088  9.27.0 9/27     90935f8fcb9be449  app/8.17.2.0/Drivers/tapnordvpn.sys
+       99984  1.3.3           1e4ec5ee85c6d79b  app/8.17.2.0/Drivers/win10/ovpn-dco.sys
+      101008  1.3.3           53fa831f29147233  app/8.17.2.0/Drivers/win11/ovpn-dco.sys
+      101240  2.2             78dadbedc92ad240  app/8.17.2.0/NordDivert1064.sys
+      131544  0.10.12.65      a01004dfe9e8c862  app/8.17.2.0/NordNat.sys
+      166848  8.17.2.0        8c02743dcdfe776d  app/8.17.2.0/NordSecurity.NordVpn.Connection.Providers.NordLynx.dll
+      145344  8.17.2.0        844c4f4609b10a1b  app/8.17.2.0/NordSecurity.NordVpn.Connection.Telio.dll
+      671168  0.14            7b5249406db8a3d8  app/8.17.2.0/NordSecurity.NordVpn.WinTun.dll
+    15657408  7.0.10          497d957e04444a6e  app/8.17.2.0/NordSecurity.Telio.dll
+      291880  1.53.0.4826 03d108e7  3ec72bc1444eb83c  app/Diagnostics/Drivers/NDivert.sys
+       53088  9.27.0 9/27     90935f8fcb9be449  app/Diagnostics/Drivers/tapnordvpn.sys
+       99984  1.3.3           1e4ec5ee85c6d79b  app/Diagnostics/Drivers/win10/ovpn-dco.sys
+      101008  1.3.3           53fa831f29147233  app/Diagnostics/Drivers/win11/ovpn-dco.sys
+       46632  3.5.0.2546 8981b315  f7dca667325e939e  app/NordSec ThreatProtection/8.17.10.0/mshield.sys
+       85544  3.5.1.1039 484c6431  c9aa71e85133266b  app/NordSec ThreatProtection/8.17.10.0/travis.sys
+        1553  (none)          b4a8b7cc8632fdf0  commonappdata/NordVPN/FeatureConfigs/LibTelio.json
+
+Files that name WireGuard-NT (bytes, path, [each description and version stated inside]):
+       44480  app/8.17.2.0/Modules/ThreatProtection/NordSecurity.NordVpn.LegacyConnection.Common.dll  [2	 8.17.2.0]
+      166848  app/8.17.2.0/NordSecurity.NordVpn.Connection.Providers.NordLynx.dll  [2	 8.17.2.0]
+      145344  app/8.17.2.0/NordSecurity.NordVpn.Connection.Telio.dll  [2	 8.17.2.0]
+       44480  app/8.17.2.0/NordSecurity.NordVpn.LegacyConnection.Common.dll  [2	 8.17.2.0]
+    15657408  app/8.17.2.0/NordSecurity.Telio.dll  [ 7.0.10; WireGuard Driver 0.10; WireGuard Driver 0.10; WireGuard API Library 0.10.1; NordSecurity.Telio 9.2.5.0]
