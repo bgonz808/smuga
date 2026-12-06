@@ -1,0 +1,39 @@
+# Experiment 030, the ECH lab: one small HTTPS client on rustls and
+# aws-lc, built with and without Encrypted Client Hello, and with
+# aws-lc's assembly from its crate's prebuilt objects or from NASM of our
+# own. For sizes and a proof on the wire. Standalone: an experiment,
+# never a dependency of the product.
+[workspace]
+
+[package]
+name = "smuga-ech-lab"
+version = "0.0.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[[bin]]
+name = "echlab"
+path = "src/main.rs"
+
+[features]
+# The HTTPS record read for its ECH configuration, and the handshake
+# made with it. Off: the same program without them.
+ech = []
+
+[dependencies]
+anyhow = "1"
+# As experiment 026's aws-lc build has it (same lock, same versions).
+rustls = { version = "0.23.47", default-features = false, features = ["std", "aws_lc_rs", "prefer-post-quantum"] }
+rustls-platform-verifier = "0.7.1"
+
+# As the product's, so that sizes compare.
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+
+[profile.dev]
+incremental = false
+debug = "line-tables-only"

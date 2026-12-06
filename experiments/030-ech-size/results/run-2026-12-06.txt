@@ -1,0 +1,43 @@
+mode: plain
+rustls: ECH NotOffered
+rustls: key exchange X25519MLKEM768
+watcher: api.nordvpn.com in the 1675 bytes sent: yes
+http: HTTP/1.1 200 OK
+server: http=http/1.1
+server: tls=TLSv1.3
+server: sni=plaintext
+server: kex=X25519MLKEM768
+as expected
+
+mode: plain
+rustls: ECH NotOffered
+rustls: key exchange X25519MLKEM768
+watcher: api.nordvpn.com in the 1675 bytes sent: yes
+http: HTTP/1.1 200 OK
+server: http=http/1.1
+server: tls=TLSv1.3
+server: sni=plaintext
+server: kex=X25519MLKEM768
+as expected
+
+offered: ECH, 71 bytes of configuration, public name cloudflare-ech.com
+mode: ech
+rustls: ECH Accepted
+rustls: key exchange X25519MLKEM768
+watcher: api.nordvpn.com in the 2092 bytes sent: no
+watcher: cloudflare-ech.com in the bytes sent: yes
+http: HTTP/1.1 200 OK
+server: http=http/1.1
+server: tls=TLSv1.3
+server: sni=encrypted
+server: kex=X25519MLKEM768
+as expected
+
+offered: ECH, 71 bytes of configuration, public name cloudflare-ech.com
+mode: ech-broken
+rustls: ECH Rejected
+rustls: key exchange X25519MLKEM768
+watcher: api.nordvpn.com in the 1890 bytes sent: no
+watcher: cloudflare-ech.com in the bytes sent: yes
+failed: peer is incompatible: ServerRejectedEncryptedClientHello
+as expected

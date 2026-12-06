@@ -1,0 +1,51 @@
+# Policy for the crates this experiment builds from, checked by
+# `cargo deny check` (from this folder; ../build.sh deny). Experiment
+# 026's aws-lc policy (../../026-doq/harness/deny-aws-lc.toml), less
+# what this lab has no use for (hickory, quinn, tokio).
+[graph]
+targets = ["x86_64-pc-windows-msvc"]
+
+[advisories]
+ignore = []
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+
+[bans]
+multiple-versions = "warn"
+wildcards = "allow"
+deny = [
+    { crate = "openssl-sys" },
+    # One cryptography library per build (decision 0014): aws-lc in this
+    # one, so ring must not come in by another way.
+    { crate = "ring", reason = "one cryptography library per build: aws-lc in this one" },
+    # aws-lc only through these (aws-lc-sys only through aws-lc-rs).
+    { crate = "aws-lc-rs", wrappers = ["rustls", "rustls-webpki"], reason = "only TLS may use aws-lc" },
+    { crate = "aws-lc-sys", wrappers = ["aws-lc-rs"], reason = "only through aws-lc-rs" },
+    # No runtime, no HTTP library: the lab speaks HTTP/1.1 by hand.
+    { crate = "tokio" },
+    { crate = "h2" },
+]
+
+[licenses]
+confidence-threshold = 0.9
+allow = [
+    "Apache-2.0", "Apache-2.0 WITH LLVM-exception", "BSD-2-Clause", "BSD-3-Clause", "BSL-1.0", "CC0-1.0",
+    "GPL-3.0-only", "GPL-3.0-or-later", "ISC", "MIT", "MIT-0", "MPL-2.0", "Unicode-3.0", "Unlicense", "Zlib",
+]
+
+[bans.build]
+executables = "deny"
+interpreted = "warn"
+include-dependencies = true
+# Each read where it was first allowed (experiments 021, 023 and 026),
+# and no others: a build script that is not on this list fails the
+# check, to be read before it is added.
+allow-build-scripts = [
+    "anyhow", "getrandom", "windows_x86_64_msvc", "rustls",
+    # Read 2026-12-04 (026's README) and again 2026-12-06 for how it
+    # chooses between NASM and its ready-made objects (030's README).
+    "aws-lc-rs", "aws-lc-sys",
+]
