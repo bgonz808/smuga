@@ -82,12 +82,35 @@ summarise() {
     # two-byte letters, and every version stated anywhere inside it. (A
     # copy that is compressed inside another file would not show.)
     echo "Files that name WireGuard-NT (bytes, path, [each description and version stated inside]):"
-    (cd "$dir" && {
+    local naming
+    naming="$(cd "$dir" && {
         LC_ALL=C grep -rlaiE 'WireGuardCreateAdapter|wireguard\.dll' . || true
         LC_ALL=C grep -rlaiP 'w\x00i\x00r\x00e\x00g\x00u\x00a\x00r\x00d\x00\.\x00d\x00l\x00l\x00' . || true
-    } | sed 's|^\./||' | LC_ALL=C sort -u) | while IFS= read -r path; do
+    } | sed 's|^\./||' | LC_ALL=C sort -u)"
+    printf '%s\n' "$naming" | while IFS= read -r path; do
+        [ -n "$path" ] || continue
         inside="$(strings -n 2 -e l "$dir/$path" | awk 'prev == "FileDescription" { what = $0 } prev == "FileVersion" { printf "%s%s %s", sep, what, $0; sep = "; " } { prev = $0 }')"
         printf '%12d  %s  [%s]\n' "$(stat -c %s "$dir/$path")" "$path" "${inside:-no version stated}"
+    done
+    echo
+    # A version stated is what a copy says of itself. So each program
+    # held whole inside those files is cut out and hashed
+    # (scripts/inside.py), and named if it is, byte for byte, a
+    # wireguard.dll that WireGuard published: the two whose SHA-256 the
+    # service's verify.rs holds.
+    local python known=() name digest
+    python="$(command -v python3 || command -v python)"
+    while read -r name digest; do
+        known+=("WireGuard's own wireguard.dll $name for x64=$digest")
+    done < <(sed -n 's/^const WIREGUARD_DLL_\([0-9_]*\): &str = "\([0-9a-f]\{64\}\)";.*/\1 \2/p' "$repo/crates/service/src/verify.rs" | tr -d '\r' | tr _ .)
+    [ "${#known[@]}" -ge 2 ] || { echo "nord-compare: verify.rs no longer names WireGuard's own files as this script reads them" >&2; exit 1; }
+    echo "Programs held whole inside them (where it starts, bytes, SHA-256, processor, [the version it states]):"
+    printf '%s\n' "$naming" | while IFS= read -r path; do
+        [ -n "$path" ] || continue
+        found="$("$python" -I -B "$repo/scripts/inside.py" "$dir/$path" "${known[@]}" | tr -d '\r')"
+        [ -n "$found" ] || continue
+        echo "  $path"
+        printf '%s\n' "$found" | sed 's/^/  /'
     done
 }
 

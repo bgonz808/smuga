@@ -61,6 +61,11 @@ programs() {
     "$python" -I "$here/imports.py" check "$repo/built/winhttp/smuga-tray.exe" "$repo/crates/imports-tray.txt"
     "$python" -I "$here/imports.py" check "$repo/built/winhttp/smuga-setup.exe" "$repo/crates/imports-setup.txt"
     "$python" -I "$here/imports.py" check "$repo/built/winhttp/smuga.exe" "$repo/crates/imports-cli.txt"
+    # scripts/inside.py (which says whether the wireguard.dll inside
+    # another maker's file is WireGuard's own) still finds a signed
+    # program whole inside another file, and still tells one changed
+    # byte.
+    "$python" -I -B "$here/inside.py" self-test "$repo/built/winhttp/wireguard.dll"
     # The standard library is compiled into the programs (scripts/build.sh), and
     # has dependencies of its own that are in no lock file of ours and
     # so not in the list inside each program. Advisories against them,
