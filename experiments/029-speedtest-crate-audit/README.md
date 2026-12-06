@@ -235,7 +235,15 @@ network:
   off. cargo-acl is no longer installed there; reinstalling it builds
   its own tree, and sandboxing theirs wants bubblewrap (apt, sudo). It
   would also judge the Linux build, not Windows'. On the owner's word.
-- **cargo geiger**: builds too.
+- **cargo geiger**: builds too (it runs `cargo clean` then `cargo
+  check`). Only `--forbid-only`, which just reads whether each crate
+  declares `#![forbid(unsafe_code)]`, does not.
+- **cargo-scan** (an effects audit): not static either, though its
+  name suggests so. It loads the tree through rust-analyzer with build
+  scripts run and proc-macros expanded by the sysroot's server
+  (`src/resolution/name_resolution.rs`, `LoadCargoConfig` with
+  `ProcMacroServerChoice::Sysroot`, read 2026-12-05). A virtual machine
+  at best.
 - **Release binaries** (what most people run): not fetched. capa
   (`.tools/capa`) could read them without running them; whether they
   were built by CI from the tagged commit is a separate question.
