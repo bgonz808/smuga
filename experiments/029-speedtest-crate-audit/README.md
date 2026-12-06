@@ -203,6 +203,31 @@ a long path and a deep folder that passed Windows' 260 characters
 ("Filename too long"). Now `git cat-file blob`; the speed tests'
 comparisons give the same result by it.
 
+### Ourselves, the same way (2026-12-05)
+
+The owner: "we gotta check ourselves in case we accidentally picked up
+anything suspicious too". `scripts/self_check.py`, read-only, no
+network:
+
+- **Cargo configuration:** none for the user; the repo's 14
+  `.cargo/config.toml` set only `target-dir` and our own `rustflags`
+  (static CRT; the product's also `/Brepro`, Control Flow Guard,
+  `/DEPENDENTLOADFLAG:0x800` and soft-crypto `cfg`s). No wrapper, source
+  replacement, runner, alias or `[env]`.
+- **Environment:** no variable cargo or rustc obeys is set.
+- **~/.cargo/bin:** every program accounted for by `cargo install
+  --list` or rustup. Installed: the audit tools, cargo-binstall,
+  cargo-update, cargo-nextest, cargo-outdated, cargo-bloat, and
+  tauri-cli and create-tauri-app (not this project's).
+- **git:** no hooks; nothing in the repo's or the global configuration
+  that runs code; the system's has git-lfs's filters and a credential
+  helper (Git for Windows' own).
+- **Files for AI agents in our dependencies:** of 543 crates pinned by
+  our 20 lockfiles, three ship an `AGENTS.md` (smawk 0.3.3, textwrap
+  0.16.4, zerocopy 0.8.63): how to build, test and write for each
+  project, nothing reaching outside it. All three only in experiments
+  007 to 020, none in the product's (021).
+
 ## Not done, and why
 
 - **cackle**: builds the tree, running every build script and
