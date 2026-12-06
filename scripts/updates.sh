@@ -66,6 +66,21 @@ have="$(sed -n 's/^version=//p' "$here/scripts/fetch-wireguard.sh")"
 page="$(curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 https://download.wireguard.com/wireguard-nt/ || true)"
 report "WireGuard-NT" "$have" "$(printf '%s' "$page" | grep -oE 'wireguard-nt-[0-9]+(\.[0-9]+)+\.zip' | sed 's/wireguard-nt-//; s/\.zip//' | sort -uV | tail -1)"
 
+# Nord's own Windows app. Nothing of ours is built from it; but what we
+# say of its size is a dated record (docs/dev/nord-compare.md), and a
+# record of an older version than Nord now ships is a claim gone stale.
+measured="$(grep -E '^\| [0-9]{4}-[0-9]{2}-[0-9]{2} \|' "$here/docs/dev/nord-compare.md" | tail -1 | awk -F' *[|] *' '{ print $3 }')"
+latest="$("$here/scripts/nord-compare.sh" version || true)"
+if [ -z "$latest" ]; then
+    echo "updates: NordVPN (Nord's app): the newest version could not be read" >&2
+    newer=1
+elif [ "$latest" = "$measured" ]; then
+    echo "updates: NordVPN (Nord's app): $latest is the newest, and the one docs/dev/nord-compare.md measures"
+else
+    echo "updates: NordVPN (Nord's app): NEWER THAN OUR RECORD: $latest (docs/dev/nord-compare.md measures ${measured:-none}); scripts/nord-compare.sh record"
+    newer=1
+fi
+
 # Under the rules, like everything that reads the lock file.
 python="$(command -v python || command -v python3)"
 "$python" -I "$here/scripts/slim.py" apply >/dev/null
