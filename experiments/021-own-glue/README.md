@@ -478,8 +478,9 @@ target's number instead.
 `cargo deny check` from `harness/`: all four checks pass.
 
 - Sources: crates.io and Nord's own GitHub repositories only.
-- Banned: OpenSSL and aws-lc (TLS must not bring a second cryptography
-  library).
+- Kept out of this build: OpenSSL and aws-lc. Not a ban on either: one
+  cryptography library per build (decision 0014), so TLS must not bring
+  a second.
 - Licences: the 14 present today are listed; any other fails.
 - Advisories: the one `url` finding above is listed as an exception,
   with the reason, until the lock file is updated.

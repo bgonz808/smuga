@@ -93,7 +93,8 @@ compile them.
 
 - quinn, rustls and tokio are allowed. h2 is still banned, because DoQ
   needs no HTTP.
-- aws-lc-rs and aws-lc-sys are both banned. `cargo tree` finds no aws-lc
+- aws-lc-rs and aws-lc-sys are kept out of this build (one cryptography
+  library per build; here it is ring). `cargo tree` finds no aws-lc
   in the Windows build: hickory, quinn, rustls-platform-verifier and
   this manifest all switch rustls's defaults off.
 - ring may be used by rustls, rustls-webpki and quinn-proto, as well as
@@ -422,14 +423,17 @@ some on aws-lc."
   `dnssec-*`), TLS and QUIC (hickory's `quic-*`, and rustls) together.
   `ask.rs` refuses to compile with both.
 - **Each build has its own policy:**
-  - `deny.toml` (ring) bans aws-lc.
-  - `deny-aws-lc.toml` bans ring, and lets aws-lc in only through
+  - `deny.toml` (the ring build) keeps aws-lc out.
+  - `deny-aws-lc.toml` (the aws-lc build) keeps ring out, and lets
+    aws-lc in only through
     hickory, rustls, webpki and quinn-proto (aws-lc-sys only through
     aws-lc-rs).
   - `./build.sh deny` checks each build against its own, and both pass.
 - **`cargo tree` agrees:** the aws-lc build has no ring, and the ring
   build no aws-lc.
-- **This is the lab only.** The product's policy still bans aws-lc.
+- **This is the lab only.** The product's default build keeps aws-lc
+  out for the same reason: one library per build, and its one is
+  Windows' own (decision 0014). aws-lc is the opt-in build's.
 
 ### New crates, and what their build scripts do
 

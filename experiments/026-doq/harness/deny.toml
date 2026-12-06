@@ -26,7 +26,8 @@ deny = [
     # 023 bans tokio, rustls, h2 and quinn. This lab is for quinn, rustls
     # and tokio (DoQ needs no HTTP), so only h2 stays out.
     { crate = "h2", reason = "DoQ needs no HTTP of our own" },
-    # rustls only with ring: its default would bring aws-lc (banned above).
+    # rustls only with ring: its default would bring aws-lc, a second
+    # cryptography library in the same build.
     { crate = "aws-lc-rs", reason = "one cryptography library: ring" },
     # The tables for international names: left out by pinning
     # idna_adapter to 1.0.0 (its own README's way). A `cargo update`
