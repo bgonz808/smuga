@@ -32,7 +32,10 @@ cd "$here/harness"
 export BYPASS_LLT_SECRETS=1
 export LIBCLANG_PATH='C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Tools\Llvm\x64\bin'
 export PATH="$repo/.tools/protoc/bin:$repo/.tools/go/bin:$PATH"
-export SMUGA_COMMIT="$(git -C "$repo" rev-parse --short HEAD)"
+# The programs carry the commit they were built from. Named from
+# outside, it lets two builds of different commits that should be the
+# same (a move of files, say) be compared byte for byte.
+export SMUGA_COMMIT="${SMUGA_COMMIT:-$(git -C "$repo" rev-parse --short HEAD)}"
 # Also set in harness/.cargo/config.toml, for cargo run by hand.
 # SMUGA_TARGET_DIR points a build at another folder, to build a second
 # time from nothing and compare the results.
