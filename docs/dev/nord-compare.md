@@ -30,7 +30,7 @@ puts the run's summary in `nord-files/`.
 
 | Nord version | Files | Unpacked, bytes | Driver files (`.sys`) | WireGuard-NT | Summary |
 |---|---|---|---|---|---|
-| 8.17.2.0 | 806 | 439960802 | 12 (8 different) | 0.10.1, inside `NordSecurity.Telio.dll` | [nord-files/8.17.2.0.txt](nord-files/8.17.2.0.txt) |
+| 8.17.2.0 | 806 | 439960802 | 12 (8 different) | WireGuard's own 0.10.1 by SHA-256, inside `NordSecurity.Telio.dll` | [nord-files/8.17.2.0.txt](nord-files/8.17.2.0.txt) |
 
 - **Against ours:** 439,960,802 bytes to 3,654,240 (with
   `wireguard.dll`), about 120 times.
@@ -42,11 +42,21 @@ puts the run's summary in `nord-files/`.
 - **WireGuard-NT, how it is known:**
   - 8.16.1.0, as installed on 2026-11-21: a file `wireguard.dll`, by
     SHA-256 the one in WireGuard's own 0.10.1 (experiment 021).
-  - 8.17.2.0: no file of that name. `NordSecurity.Telio.dll` states
-    inside it "WireGuard Driver 0.10" twice and "WireGuard API Library
-    0.10.1", exactly as WireGuard's 0.10.1 `wireguard.dll` does. This
-    is by the versions stated, not by SHA-256: the copy inside was not
-    cut out and compared.
+  - 8.17.2.0: no file of that name. `NordSecurity.Telio.dll` holds it
+    whole: 1,340,728 bytes starting at byte 14,301,028, by SHA-256
+    (`d2ad6ce25634776f...`) WireGuard's own 0.10.1 for x64, its
+    signature included. Found and hashed on the runner by
+    `scripts/inside.py` (run 47711840521).
+  - So in both versions the library is WireGuard's as published: an
+    old one (October 2021), not a changed one.
+  - The same file holds `telio.dll` 7.0.10 whole (13,984,072 bytes,
+    SHA-256 `fccad1b2e84c2d51...`): the very file 8.16.1.0 installed
+    under its own name. Between the two versions the packing changed,
+    not the tunnel code.
+  - libtelio's public source opens `wireguard.dll` by that name
+    (`crates/telio-wg/src/adapter/windows_native_wg.rs`), so a copy
+    held inside another file has to be written out before it is used.
+    Where to, is seen only by running the app. Not done.
 - **What each does.** Nord's app does more than ours. The numbers say
   how much there is, not whether it is needed.
 

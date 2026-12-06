@@ -20,7 +20,8 @@ same".
 
 Not found: a copy that is compressed or otherwise rewritten inside its
 holder. The file itself (a program that starts at 0) is not listed.
-Nothing is run.
+Nothing is run, and nothing is written out: each program is hashed
+where it lies.
 """
 
 import hashlib

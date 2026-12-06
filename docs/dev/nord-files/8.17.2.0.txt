@@ -68,3 +68,11 @@ Files that name WireGuard-NT (bytes, path, [each description and version stated 
       145344  app/8.17.2.0/NordSecurity.NordVpn.Connection.Telio.dll  [2	 8.17.2.0]
        44480  app/8.17.2.0/NordSecurity.NordVpn.LegacyConnection.Common.dll  [2	 8.17.2.0]
     15657408  app/8.17.2.0/NordSecurity.Telio.dll  [ 7.0.10; WireGuard Driver 0.10; WireGuard Driver 0.10; WireGuard API Library 0.10.1; NordSecurity.Telio 9.2.5.0]
+
+Programs held whole inside them (where it starts, bytes, SHA-256, processor, [the version it states]):
+  app/8.17.2.0/NordSecurity.Telio.dll
+        316948    13984072  fccad1b2e84c2d5117566ab28d627376def7fa7670a93057a48ba2d705112d07  x64    [telio 7.0.10]
+      14301028     1340728  d2ad6ce25634776f5067fd9d5750a5e3d2add1adde98eb1f56a2df194d0e9cbb  x64    [WireGuard API Library 0.10.1]  = WireGuard's own wireguard.dll 0.10.1 for x64
+      14536796      489368  94def0c6290dbc32ebb9a6e72d2f76d0ffe66365606efeef952834768e47f1d8  x64    [WireGuard Driver 0.10]
+      15038300      468376  9ffbe56a169a5241a9e71499016137bfced0367791e5eb6ab464f69606bde1d1  arm64  [WireGuard Driver 0.10]
+      15506676      111440  f7077dc6d89b0d1851c5d5efcb6036087903d234b36ac0eb63f141a50ef40905  arm64  [no version stated]
