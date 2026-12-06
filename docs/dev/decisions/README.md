@@ -26,6 +26,7 @@ Status values:
 | [0013](0013-resolver-of-our-own.md) | A resolver of our own, in a program of its own: HTTP/3 promoted off the hot path, strict, with statistics | Accepted, not implemented |
 | [0014](0014-crypto-per-build.md) | One cryptography library per build: Windows' CNG in the default, aws-lc in the opt-in | Accepted, not implemented |
 | [0015](0015-local-names.md) | Local names are answered on the local network, and never enter the tunnel | Accepted, not implemented |
+| [0016](0016-single-file-setup.md) | Setup is one file: it carries the other programs, packed by Windows' own LZMS in one block | Accepted, not implemented |
 
 ## Template
 
