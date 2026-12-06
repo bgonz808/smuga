@@ -1,5 +1,9 @@
 # 016: can the proven pieces be assembled into a usable tray program?
 
+Code removed 2026-12-06: what it grew into is in `crates/`. This file and
+the results stay; paths below are as they were. The code as it last
+stood: `git checkout 539247e -- experiments/016-tray-poc`.
+
 Status: first version run by the owner on 2026-11-25: it connected and
 switched server. A second version (regions, cities, map, held kill
 switch on switching) is built and not yet run. 6.4 MB with the C runtime

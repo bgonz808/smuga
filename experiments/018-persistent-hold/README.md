@@ -1,5 +1,9 @@
 # Experiment 018: rules that outlive the service
 
+Code removed 2026-12-06: what it grew into is in `crates/`. This file and
+the results stay; paths below are as they were. The code as it last
+stood: `git checkout 539247e -- experiments/018-persistent-hold`.
+
 Status: installed and run on the owner's machine 2026-11-26. The kill
 and resume case is measured (see Result); the other planned checks are
 not run.

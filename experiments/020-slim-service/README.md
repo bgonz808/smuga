@@ -1,5 +1,9 @@
 # Experiment 020: a slim service
 
+Code removed 2026-12-06: what it grew into is in `crates/`. This file and
+the results stay; paths below are as they were. The code as it last
+stood: `git checkout 539247e -- experiments/020-slim-service`.
+
 Status: installed and run on the owner's machine (connect, disconnect). The
 menu rework is built and not yet seen. Not part of the product.
 

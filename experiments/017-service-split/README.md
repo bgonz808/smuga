@@ -1,5 +1,9 @@
 # Experiment 017: service and tray, split by privilege
 
+Code removed 2026-12-06: what it grew into is in `crates/`. This file and
+the results stay; paths below are as they were. The code as it last
+stood: `git checkout 539247e -- experiments/017-service-split`.
+
 Status: installed and running on the owner's machine; pipe checks pass; no connection made through it yet.
 
 ## Question
