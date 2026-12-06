@@ -1,0 +1,89 @@
+Experiment 031, 2026-12-06. Programs: scripts/build.sh winhttp at b4394fc.
+Windows side on Windows 10.0.26300; zopfli side in WSL (Ubuntu 24.04) on
+the same computer, 20 cores.
+
+== python -I -B pack.py measure ../../built/winhttp
+
+Windows 10.0.26300; the payload is smuga-service.exe, smuga-tray.exe, smuga.exe, wireguard.dll, end to end
+  3377248  as they are
+  1980954  Windows XPRESS
+  1724328  Windows XPRESS_HUFF
+  1532184  Windows MSZIP
+  1425576  Windows LZMS, as it comes
+  1247326  Windows LZMS, each file on its own, one block each
+  1017220  Windows LZMS, one block (packed in 1.2 s, unpacked in 43 ms)
+  1531023  zlib's best deflate, one stream
+   985220  LZMA (not in Windows; for scale)
+
+LZMS, one block, packed twice: the same bytes both times: True; SHA-256 begins daa74288e3456ac1
+LZMS, one block, one bit changed, 400 places: refused 256; unpacked to something else with no error 144; unpacked to the payload all the same 0
+
+Is MSZIP plain deflate?
+  Windows' own block starts b'CK'; zlib reads the rest as plain deflate: True
+  zlib's plain deflate with 'CK' before it, read by Windows: True (error 0)
+  the same without 'CK': False (error 605)
+  one deflate stream of 200,000 bytes with 'CK': False (error 111)
+  a second block that points back into the first: True (error 0)
+
+== ./zopfli.sh knee 120 0.1
+
+zopfli 1.0.3 (Ubuntu's libzopfli1_1.0.3-2_amd64.deb)
+3377248 bytes in; 104 blocks; zlib's best cut the same way: 1533535; 20 cores
+iterations      bytes  under zlib's best    clock s
+         1    1474944    58591 (3.82%)        5.9  run
+        33    1469867    63668 (4.15%)       10.6  run
+       614    1468965    64570 (4.21%)       87.8  run: the most that fits 120 s
+read off that one run (its own last step left out: +873 bytes at 614):
+         1    1475975    57560 (3.75%)       ~5.9
+         2    1472766    60769 (3.96%)       ~6.1
+         3    1471946    61589 (4.02%)       ~6.2
+         5    1471531    62004 (4.04%)       ~6.5
+        10    1471267    62268 (4.06%)       ~7.1  the knee
+        15    1471078    62457 (4.07%)       ~7.8
+        30    1470826    62709 (4.09%)       ~9.8
+        60    1470485    63050 (4.11%)      ~13.8
+       100    1470262    63273 (4.13%)      ~19.2
+       200    1470078    63457 (4.14%)      ~32.5
+       400    1469912    63623 (4.15%)      ~59.2
+       614    1469838    63697 (4.15%)      ~87.8
+        10    1470292    63243 (4.12%)        6.7  run: the knee for real (+1327 bytes against 614 iterations)
+the knee: 10 iterations, the fewest within 0.1% of what 614 give; counts run: 4, of 614 read
+
+(The count aimed at 120 s came in at 87.8 s: the two short runs that set
+the line overstate what an iteration costs. It fits; it is not the most
+that would.)
+
+== ./zopfli.sh at 1 15 60, and the same with nosplit
+   (an earlier form of the script, which also printed processor seconds)
+
+iterations      bytes  under zlib's best   clock s  processor s
+         1    1474944    58591 (3.82%)      8.4      131.6
+        15    1470084    63451 (4.14%)     11.1      179.9
+        60    1469594    63941 (4.17%)     18.1      304.9
+         1    1495517    38018 (2.48%)      1.4       20.8  no cutting inside a block
+        15    1491886    41649 (2.72%)      2.4       41.4  no cutting inside a block
+        60    1491533    42002 (2.74%)      6.6      117.4  no cutting inside a block
+
+== The first sweep: eight counts, each a run of its own on one core
+   (iterations, bytes, zlib's best cut the same way, processor seconds)
+
+1	1474944	1533535	123.7
+2	1471796	1533535	130.6
+3	1470912	1533535	126.6
+5	1470550	1533535	134.4
+10	1470292	1533535	141.9
+15	1470084	1533535	146.1
+30	1469895	1533535	156.4
+60	1469594	1533535	176.0
+
+== ./zopfli.sh write 10, then python -I -B pack.py read built/payload.zopfli-mszip
+
+1470292 bytes in 104 blocks, 6.5 s; with each block's two lengths: 1471124
+1471124 bytes (each block's two lengths among them), read by Windows' MSZIP in 36 ms: the payload again: True
+one bit changed, 400 places: refused 100; unpacked to something else with no error 300; unpacked to the payload all the same 0
+
+== 7-Zip's strongest deflate (7z a -tgzip -mx=9 -mfb=258 -mpass=15), on
+   all five built files in one tar (3,665,920 bytes; setup among them, so
+   not the payload above)
+
+1613402 bytes; zlib's best on the same: 1672630; LZMA: 1027344; Windows LZMS, one block: 1064582
