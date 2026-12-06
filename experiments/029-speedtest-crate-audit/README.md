@@ -142,12 +142,29 @@ Neither speed test itself has been reviewed by any of them.
 ### SBOM
 
 `out/cfspeedtest-2.3.1.windows-x64.cdx.json` and
-`out/cf_speedtest-0.8.1.windows-x64.cdx.json`: CycloneDX 1.5, from
-`cargo cyclonedx` 0.5.9, every component with purl, SHA-256 and
-license. Corrected by `scripts/sbom_fix.py`: limited to what
-`cargo tree` builds (cfspeedtest's came with the 17 above), and the root
-named by its crates.io purl instead of a path on this computer. The
-lists of crates built: `out/*.built.txt`.
+`out/cf_speedtest-0.8.1.windows-x64.cdx.json`: **CycloneDX 1.7**, from
+`cargo cyclonedx` 0.5.10 (first made as 1.5 by 0.5.9; below), every
+component with purl, SHA-256, license and structured `authors`.
+Corrected by `scripts/sbom_fix.py`: limited to what `cargo tree`
+builds (cfspeedtest's came with the 17 above), and the root named by
+its crates.io purl instead of a path on this computer. The lists of
+crates built: `out/*.built.txt`.
+
+**Valid against the official 1.7 schema** (`scripts/cdx_validate.py`,
+Draft 7, offline), both as generated and as corrected, with every schema
+it references, fetched from cyclonedx.org on 2026-12-05:
+
+| Schema | sha256 |
+|---|---|
+| bom-1.7.schema.json | `71152f97948eeeca2fd4a1434a9d29aab35d377be11828b504d029dfeeb1925a` |
+| spdx.schema.json | `33863a360fc4d348e183d89c1ca7aa0877f481e7eb55be2d4102a30386188a10` |
+| jsf-0.82.schema.json | `2faf5eb3651f2ae5f46091a131770d8d847bbd121139d19c85fc7051bfa58c46` |
+| cryptography-defs.schema.json | `95897594e42f7229523fd7a03272da284e0591b1c49550a8b62a355df6357249` |
+
+And it refuses: copies spoiled three ways (a component of type
+"virus", a hash named MD4, no `bomFormat`) each failed with that fault
+named. `metadata.tools` is still the array form (deprecated since 1.5,
+allowed in 1.7).
 
 ### The SBOM tool itself, for CycloneDX 1.7
 
@@ -176,6 +193,9 @@ checks, against the 0.5.9 already installed:
   and warnings for anyhow, rand, humantime, xml-rs: **the same in
   0.5.9's lockfile**, so updating adds none. Neither crate's own code
   calls `Url::origin()`; `time` parses only date-times in a BOM.
+- Installed on the owner's word, `cargo install --locked` (its own
+  audited lockfile; cargo checks the package against the index's hash),
+  1 min 30 s, replacing 0.5.9.
 
 Found on the way: `provenance.py` read files by `git show <sha>:<path>`,
 which first asks whether its argument names a file; with a full hash,

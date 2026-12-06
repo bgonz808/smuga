@@ -1,15 +1,15 @@
 {
   "bomFormat": "CycloneDX",
-  "specVersion": "1.5",
+  "specVersion": "1.7",
   "version": 1,
-  "serialNumber": "urn:uuid:f69c9c53-4ffd-4c43-9878-f4bc211c4084",
+  "serialNumber": "urn:uuid:9c4cc753-496f-4ab3-b878-481802d19a91",
   "metadata": {
-    "timestamp": "2026-12-06T01:00:51.429880800Z",
+    "timestamp": "2026-12-06T01:22:32.292532100Z",
     "tools": [
       {
         "vendor": "CycloneDX",
         "name": "cargo-cyclonedx",
-        "version": "0.5.9"
+        "version": "0.5.10"
       }
     ],
     "authors": [
@@ -20,7 +20,6 @@
     "component": {
       "type": "application",
       "bom-ref": "pkg:cargo/cf_speedtest@0.8.1",
-      "author": "https://github.com/12932",
       "name": "cf_speedtest",
       "version": "0.8.1",
       "description": "A command-line internet speed test tool",
@@ -43,7 +42,17 @@
           "bom-ref": "pkg:cargo/cf_speedtest@0.8.1 bin-target-0",
           "name": "cf_speedtest",
           "version": "0.8.1",
+          "licenses": [
+            {
+              "expression": "MIT"
+            }
+          ],
           "purl": "pkg:cargo/cf_speedtest@0.8.1#src/main.rs"
+        }
+      ],
+      "authors": [
+        {
+          "name": "https://github.com/12932"
         }
       ]
     },
@@ -62,7 +71,6 @@
     {
       "type": "library",
       "bom-ref": "registry+https://github.com/rust-lang/crates.io-index#adler2@2.0.1",
-      "author": "Jonas Schievink <jonasschievink@gmail.com>, oyvindln <oyvindln@users.noreply.github.com>",
       "name": "adler2",
       "version": "2.0.1",
       "description": "A simple clean-room implementation of the Adler-32 checksum",
@@ -88,12 +96,21 @@
           "type": "vcs",
           "url": "https://github.com/oyvindln/adler2"
         }
+      ],
+      "authors": [
+        {
+          "name": "Jonas Schievink",
+          "email": "jonasschievink@gmail.com"
+        },
+        {
+          "name": "oyvindln",
+          "email": "oyvindln@users.noreply.github.com"
+        }
       ]
     },
     {
       "type": "library",
       "bom-ref": "registry+https://github.com/rust-lang/crates.io-index#argh@0.1.19",
-      "author": "Taylor Cramer <cramertj@google.com>, Benjamin Brittain <bwb@google.com>, Erick Tryzelaar <etryzelaar@google.com>",
       "name": "argh",
       "version": "0.1.19",
       "description": "Derive-based argument parsing optimized for code size",
@@ -115,12 +132,25 @@
           "type": "vcs",
           "url": "https://github.com/google/argh"
         }
+      ],
+      "authors": [
+        {
+          "name": "Taylor Cramer",
+          "email": "cramertj@google.com"
+        },
+        {
+          "name": "Benjamin Brittain",
+          "email": "bwb@google.com"
+        },
+        {
+          "name": "Erick Tryzelaar",
+          "email": "etryzelaar@google.com"
+        }
       ]
     },
     {
       "type": "library",
       "bom-ref": "registry+https://github.com/rust-lang/crates.io-index#argh_derive@0.1.19",
-      "author": "Taylor Cramer <cramertj@google.com>, Benjamin Brittain <bwb@google.com>, Erick Tryzelaar <etryzelaar@google.com>",
       "name": "argh_derive",
       "version": "0.1.19",
       "description": "Derive-based argument parsing optimized for code size",
@@ -142,12 +172,25 @@
           "type": "vcs",
           "url": "https://github.com/google/argh"
         }
+      ],
+      "authors": [
+        {
+          "name": "Taylor Cramer",
+          "email": "cramertj@google.com"
+        },
+        {
+          "name": "Benjamin Brittain",
+          "email": "bwb@google.com"
+        },
+        {
+          "name": "Erick Tryzelaar",
+          "email": "etryzelaar@google.com"
+        }
       ]
     },
     {
       "type": "library",
       "bom-ref": "registry+https://github.com/rust-lang/crates.io-index#argh_shared@0.1.19",
-      "author": "Taylor Cramer <cramertj@google.com>, Benjamin Brittain <bwb@google.com>, Erick Tryzelaar <etryzelaar@google.com>",
       "name": "argh_shared",
       "version": "0.1.19",
       "description": "Derive-based argument parsing optimized for code size",
@@ -169,12 +212,25 @@
           "type": "vcs",
           "url": "https://github.com/google/argh"
         }
+      ],
+      "authors": [
+        {
+          "name": "Taylor Cramer",
+          "email": "cramertj@google.com"
+        },
+        {
+          "name": "Benjamin Brittain",
+          "email": "bwb@google.com"
+        },
+        {
+          "name": "Erick Tryzelaar",
+          "email": "etryzelaar@google.com"
+        }
       ]
     },
     {
       "type": "library",
       "bom-ref": "registry+https://github.com/rust-lang/crates.io-index#autocfg@1.5.1",
-      "author": "Josh Stone <cuviper@gmail.com>",
       "name": "autocfg",
       "version": "1.5.1",
       "description": "Automatic cfg for Rust compiler features",
@@ -200,12 +256,17 @@
           "type": "vcs",
           "url": "https://github.com/cuviper/autocfg"
         }
+      ],
+      "authors": [
+        {
+          "name": "Josh Stone",
+          "email": "cuviper@gmail.com"
+        }
       ]
     },
     {
       "type": "library",
       "bom-ref": "registry+https://github.com/rust-lang/crates.io-index#base64@0.23.1",
-      "author": "Marshall Pierce <marshall@mpierce.org>",
       "name": "base64",
       "version": "0.23.1",
       "description": "encodes and decodes base64 as bytes or utf8",
@@ -231,12 +292,17 @@
           "type": "vcs",
           "url": "https://github.com/marshallpierce/rust-base64"
         }
+      ],
+      "authors": [
+        {
+          "name": "Marshall Pierce",
+          "email": "marshall@mpierce.org"
+        }
       ]
     },
     {
       "type": "library",
       "bom-ref": "registry+https://github.com/rust-lang/crates.io-index#bytes@1.12.1",
-      "author": "Carl Lerche <me@carllerche.com>, Sean McArthur <sean@seanmonstar.com>",
       "name": "bytes",
       "version": "1.12.1",
       "description": "Types and traits for working with bytes",
@@ -257,6 +323,16 @@
         {
           "type": "vcs",
           "url": "https://github.com/tokio-rs/bytes"
+        }
+      ],
+      "authors": [
+        {
+          "name": "Carl Lerche",
+          "email": "me@carllerche.com"
+        },
+        {
+          "name": "Sean McArthur",
+          "email": "sean@seanmonstar.com"
         }
       ]
     },
@@ -297,7 +373,6 @@
     {
       "type": "library",
       "bom-ref": "registry+https://github.com/rust-lang/crates.io-index#cfg-if@1.0.4",
-      "author": "Alex Crichton <alex@alexcrichton.com>",
       "name": "cfg-if",
       "version": "1.0.4",
       "description": "A macro to ergonomically define an item depending on a large number of #[cfg] parameters. Structured like an if-else chain, the first matching branch is the item that gets emitted. ",
@@ -318,6 +393,12 @@
         {
           "type": "vcs",
           "url": "https://github.com/rust-lang/cfg-if"
+        }
+      ],
+      "authors": [
+        {
+          "name": "Alex Crichton",
+          "email": "alex@alexcrichton.com"
         }
       ]
     },
@@ -358,7 +439,6 @@
     {
       "type": "library",
       "bom-ref": "registry+https://github.com/rust-lang/crates.io-index#crc32fast@1.5.0",
-      "author": "Sam Rijs <srijs@airpost.net>, Alex Crichton <alex@alexcrichton.com>",
       "name": "crc32fast",
       "version": "1.5.0",
       "description": "Fast, SIMD-accelerated CRC32 (IEEE) checksum computation",
@@ -380,12 +460,21 @@
           "type": "vcs",
           "url": "https://github.com/srijs/rust-crc32fast"
         }
+      ],
+      "authors": [
+        {
+          "name": "Sam Rijs",
+          "email": "srijs@airpost.net"
+        },
+        {
+          "name": "Alex Crichton",
+          "email": "alex@alexcrichton.com"
+        }
       ]
     },
     {
       "type": "library",
       "bom-ref": "registry+https://github.com/rust-lang/crates.io-index#ctrlc@3.5.2",
-      "author": "Antti Keränen <detegr@gmail.com>",
       "name": "ctrlc",
       "version": "3.5.2",
       "description": "Easy Ctrl-C handler for Rust projects",
@@ -415,12 +504,17 @@
           "type": "vcs",
           "url": "https://github.com/Detegr/rust-ctrlc.git"
         }
+      ],
+      "authors": [
+        {
+          "name": "Antti Keränen",
+          "email": "detegr@gmail.com"
+        }
       ]
     },
     {
       "type": "library",
       "bom-ref": "registry+https://github.com/rust-lang/crates.io-index#fastrand@2.5.0",
-      "author": "Stjepan Glavina <stjepang@gmail.com>",
       "name": "fastrand",
       "version": "2.5.0",
       "description": "A simple and fast random number generator",
@@ -441,6 +535,12 @@
         {
           "type": "vcs",
           "url": "https://github.com/smol-rs/fastrand"
+        }
+      ],
+      "authors": [
+        {
+          "name": "Stjepan Glavina",
+          "email": "stjepang@gmail.com"
         }
       ]
     },
@@ -477,7 +577,6 @@
     {
       "type": "library",
       "bom-ref": "registry+https://github.com/rust-lang/crates.io-index#flate2@1.1.9",
-      "author": "Alex Crichton <alex@alexcrichton.com>, Josh Triplett <josh@joshtriplett.org>",
       "name": "flate2",
       "version": "1.1.9",
       "description": "DEFLATE compression and decompression exposed as Read/BufRead/Write streams. Supports miniz_oxide and multiple zlib implementations. Supports zlib, gzip, and raw deflate streams. ",
@@ -507,12 +606,21 @@
           "type": "vcs",
           "url": "https://github.com/rust-lang/flate2-rs"
         }
+      ],
+      "authors": [
+        {
+          "name": "Alex Crichton",
+          "email": "alex@alexcrichton.com"
+        },
+        {
+          "name": "Josh Triplett",
+          "email": "josh@joshtriplett.org"
+        }
       ]
     },
     {
       "type": "library",
       "bom-ref": "registry+https://github.com/rust-lang/crates.io-index#getrandom@0.2.17",
-      "author": "The Rand Project Developers",
       "name": "getrandom",
       "version": "0.2.17",
       "description": "A small cross-platform library for retrieving random data from system source",
@@ -538,12 +646,16 @@
           "type": "vcs",
           "url": "https://github.com/rust-random/getrandom"
         }
+      ],
+      "authors": [
+        {
+          "name": "The Rand Project Developers"
+        }
       ]
     },
     {
       "type": "library",
       "bom-ref": "registry+https://github.com/rust-lang/crates.io-index#http@1.5.0",
-      "author": "Alex Crichton <alex@alexcrichton.com>, Carl Lerche <me@carllerche.com>, Sean McArthur <sean@seanmonstar.com>",
       "name": "http",
       "version": "1.5.0",
       "description": "A set of types for representing HTTP requests and responses. ",
@@ -569,12 +681,25 @@
           "type": "vcs",
           "url": "https://github.com/hyperium/http"
         }
+      ],
+      "authors": [
+        {
+          "name": "Alex Crichton",
+          "email": "alex@alexcrichton.com"
+        },
+        {
+          "name": "Carl Lerche",
+          "email": "me@carllerche.com"
+        },
+        {
+          "name": "Sean McArthur",
+          "email": "sean@seanmonstar.com"
+        }
       ]
     },
     {
       "type": "library",
       "bom-ref": "registry+https://github.com/rust-lang/crates.io-index#httparse@1.10.1",
-      "author": "Sean McArthur <sean@seanmonstar.com>",
       "name": "httparse",
       "version": "1.10.1",
       "description": "A tiny, safe, speedy, zero-copy HTTP/1.x parser.",
@@ -600,12 +725,17 @@
           "type": "vcs",
           "url": "https://github.com/seanmonstar/httparse"
         }
+      ],
+      "authors": [
+        {
+          "name": "Sean McArthur",
+          "email": "sean@seanmonstar.com"
+        }
       ]
     },
     {
       "type": "library",
       "bom-ref": "registry+https://github.com/rust-lang/crates.io-index#itoa@1.0.18",
-      "author": "David Tolnay <dtolnay@gmail.com>",
       "name": "itoa",
       "version": "1.0.18",
       "description": "Fast integer primitive to string conversion",
@@ -631,12 +761,17 @@
           "type": "vcs",
           "url": "https://github.com/dtolnay/itoa"
         }
+      ],
+      "authors": [
+        {
+          "name": "David Tolnay",
+          "email": "dtolnay@gmail.com"
+        }
       ]
     },
     {
       "type": "library",
       "bom-ref": "registry+https://github.com/rust-lang/crates.io-index#log@0.4.33",
-      "author": "The Rust Project Developers",
       "name": "log",
       "version": "0.4.33",
       "description": "A lightweight logging facade for Rust ",
@@ -662,12 +797,16 @@
           "type": "vcs",
           "url": "https://github.com/rust-lang/log"
         }
+      ],
+      "authors": [
+        {
+          "name": "The Rust Project Developers"
+        }
       ]
     },
     {
       "type": "library",
       "bom-ref": "registry+https://github.com/rust-lang/crates.io-index#miniz_oxide@0.8.9",
-      "author": "Frommi <daniil.liferenko@gmail.com>, oyvindln <oyvindln@users.noreply.github.com>, Rich Geldreich richgel99@gmail.com",
       "name": "miniz_oxide",
       "version": "0.8.9",
       "description": "DEFLATE compression and decompression library rewritten in Rust based on miniz",
@@ -697,12 +836,24 @@
           "type": "vcs",
           "url": "https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide"
         }
+      ],
+      "authors": [
+        {
+          "name": "Frommi",
+          "email": "daniil.liferenko@gmail.com"
+        },
+        {
+          "name": "oyvindln",
+          "email": "oyvindln@users.noreply.github.com"
+        },
+        {
+          "name": "Rich Geldreich richgel99@gmail.com"
+        }
       ]
     },
     {
       "type": "library",
       "bom-ref": "registry+https://github.com/rust-lang/crates.io-index#num-traits@0.2.19",
-      "author": "The Rust Project Developers",
       "name": "num-traits",
       "version": "0.2.19",
       "description": "Numeric traits for generic mathematics",
@@ -732,12 +883,16 @@
           "type": "vcs",
           "url": "https://github.com/rust-num/num-traits"
         }
+      ],
+      "authors": [
+        {
+          "name": "The Rust Project Developers"
+        }
       ]
     },
     {
       "type": "library",
       "bom-ref": "registry+https://github.com/rust-lang/crates.io-index#once_cell@1.21.4",
-      "author": "Aleksey Kladov <aleksey.kladov@gmail.com>",
       "name": "once_cell",
       "version": "1.21.4",
       "description": "Single assignment cells and lazy values.",
@@ -763,12 +918,17 @@
           "type": "vcs",
           "url": "https://github.com/matklad/once_cell"
         }
+      ],
+      "authors": [
+        {
+          "name": "Aleksey Kladov",
+          "email": "aleksey.kladov@gmail.com"
+        }
       ]
     },
     {
       "type": "library",
       "bom-ref": "registry+https://github.com/rust-lang/crates.io-index#percent-encoding@2.3.2",
-      "author": "The rust-url developers",
       "name": "percent-encoding",
       "version": "2.3.2",
       "description": "Percent encoding and decoding",
@@ -790,12 +950,16 @@
           "type": "vcs",
           "url": "https://github.com/servo/rust-url/"
         }
+      ],
+      "authors": [
+        {
+          "name": "The rust-url developers"
+        }
       ]
     },
     {
       "type": "library",
       "bom-ref": "registry+https://github.com/rust-lang/crates.io-index#phf@0.14.0",
-      "author": "Steven Fackler <sfackler@gmail.com>",
       "name": "phf",
       "version": "0.14.0",
       "description": "Runtime support for perfect hash function data structures",
@@ -817,12 +981,17 @@
           "type": "vcs",
           "url": "https://github.com/rust-phf/rust-phf"
         }
+      ],
+      "authors": [
+        {
+          "name": "Steven Fackler",
+          "email": "sfackler@gmail.com"
+        }
       ]
     },
     {
       "type": "library",
       "bom-ref": "registry+https://github.com/rust-lang/crates.io-index#phf_generator@0.14.0",
-      "author": "Steven Fackler <sfackler@gmail.com>",
       "name": "phf_generator",
       "version": "0.14.0",
       "description": "PHF generation logic",
@@ -844,12 +1013,17 @@
           "type": "vcs",
           "url": "https://github.com/rust-phf/rust-phf"
         }
+      ],
+      "authors": [
+        {
+          "name": "Steven Fackler",
+          "email": "sfackler@gmail.com"
+        }
       ]
     },
     {
       "type": "library",
       "bom-ref": "registry+https://github.com/rust-lang/crates.io-index#phf_macros@0.14.0",
-      "author": "Steven Fackler <sfackler@gmail.com>",
       "name": "phf_macros",
       "version": "0.14.0",
       "description": "Macros to generate types in the phf crate",
@@ -871,12 +1045,17 @@
           "type": "vcs",
           "url": "https://github.com/rust-phf/rust-phf"
         }
+      ],
+      "authors": [
+        {
+          "name": "Steven Fackler",
+          "email": "sfackler@gmail.com"
+        }
       ]
     },
     {
       "type": "library",
       "bom-ref": "registry+https://github.com/rust-lang/crates.io-index#phf_shared@0.14.0",
-      "author": "Steven Fackler <sfackler@gmail.com>",
       "name": "phf_shared",
       "version": "0.14.0",
       "description": "Support code shared by PHF libraries",
@@ -898,12 +1077,17 @@
           "type": "vcs",
           "url": "https://github.com/rust-phf/rust-phf"
         }
+      ],
+      "authors": [
+        {
+          "name": "Steven Fackler",
+          "email": "sfackler@gmail.com"
+        }
       ]
     },
     {
       "type": "library",
       "bom-ref": "registry+https://github.com/rust-lang/crates.io-index#proc-macro2@1.0.107",
-      "author": "David Tolnay <dtolnay@gmail.com>, Alex Crichton <alex@alexcrichton.com>",
       "name": "proc-macro2",
       "version": "1.0.107",
       "description": "A substitute implementation of the compiler's `proc_macro` API to decouple token-based libraries from the procedural macro use case.",
@@ -929,12 +1113,21 @@
           "type": "vcs",
           "url": "https://github.com/dtolnay/proc-macro2"
         }
+      ],
+      "authors": [
+        {
+          "name": "David Tolnay",
+          "email": "dtolnay@gmail.com"
+        },
+        {
+          "name": "Alex Crichton",
+          "email": "alex@alexcrichton.com"
+        }
       ]
     },
     {
       "type": "library",
       "bom-ref": "registry+https://github.com/rust-lang/crates.io-index#quote@1.0.47",
-      "author": "David Tolnay <dtolnay@gmail.com>",
       "name": "quote",
       "version": "1.0.47",
       "description": "Quasi-quoting macro quote!(...)",
@@ -959,6 +1152,12 @@
         {
           "type": "vcs",
           "url": "https://github.com/dtolnay/quote"
+        }
+      ],
+      "authors": [
+        {
+          "name": "David Tolnay",
+          "email": "dtolnay@gmail.com"
         }
       ]
     },
@@ -1085,7 +1284,6 @@
     {
       "type": "library",
       "bom-ref": "registry+https://github.com/rust-lang/crates.io-index#serde@1.0.229",
-      "author": "Erick Tryzelaar <erick.tryzelaar@gmail.com>, David Tolnay <dtolnay@gmail.com>",
       "name": "serde",
       "version": "1.0.229",
       "description": "A generic serialization/deserialization framework",
@@ -1115,12 +1313,21 @@
           "type": "vcs",
           "url": "https://github.com/serde-rs/serde"
         }
+      ],
+      "authors": [
+        {
+          "name": "Erick Tryzelaar",
+          "email": "erick.tryzelaar@gmail.com"
+        },
+        {
+          "name": "David Tolnay",
+          "email": "dtolnay@gmail.com"
+        }
       ]
     },
     {
       "type": "library",
       "bom-ref": "registry+https://github.com/rust-lang/crates.io-index#serde_core@1.0.229",
-      "author": "Erick Tryzelaar <erick.tryzelaar@gmail.com>, David Tolnay <dtolnay@gmail.com>",
       "name": "serde_core",
       "version": "1.0.229",
       "description": "Serde traits only, with no support for derive -- use the `serde` crate instead",
@@ -1150,12 +1357,21 @@
           "type": "vcs",
           "url": "https://github.com/serde-rs/serde"
         }
+      ],
+      "authors": [
+        {
+          "name": "Erick Tryzelaar",
+          "email": "erick.tryzelaar@gmail.com"
+        },
+        {
+          "name": "David Tolnay",
+          "email": "dtolnay@gmail.com"
+        }
       ]
     },
     {
       "type": "library",
       "bom-ref": "registry+https://github.com/rust-lang/crates.io-index#serde_derive@1.0.229",
-      "author": "Erick Tryzelaar <erick.tryzelaar@gmail.com>, David Tolnay <dtolnay@gmail.com>",
       "name": "serde_derive",
       "version": "1.0.229",
       "description": "Macros 1.1 implementation of #[derive(Serialize, Deserialize)]",
@@ -1185,12 +1401,21 @@
           "type": "vcs",
           "url": "https://github.com/serde-rs/serde"
         }
+      ],
+      "authors": [
+        {
+          "name": "Erick Tryzelaar",
+          "email": "erick.tryzelaar@gmail.com"
+        },
+        {
+          "name": "David Tolnay",
+          "email": "dtolnay@gmail.com"
+        }
       ]
     },
     {
       "type": "library",
       "bom-ref": "registry+https://github.com/rust-lang/crates.io-index#shlex@2.0.1",
-      "author": "comex <comexk@gmail.com>, Fenhl <fenhl@fenhl.net>, Adrian Taylor <adetaylor@chromium.org>, Alex Touchet <alextouchet@outlook.com>, Daniel Parks <dp+git@oxidized.org>, Garrett Berg <googberg@gmail.com>",
       "name": "shlex",
       "version": "2.0.1",
       "description": "Split a string into shell words, like Python's shlex.",
@@ -1212,12 +1437,37 @@
           "type": "vcs",
           "url": "https://github.com/comex/rust-shlex"
         }
+      ],
+      "authors": [
+        {
+          "name": "comex",
+          "email": "comexk@gmail.com"
+        },
+        {
+          "name": "Fenhl",
+          "email": "fenhl@fenhl.net"
+        },
+        {
+          "name": "Adrian Taylor",
+          "email": "adetaylor@chromium.org"
+        },
+        {
+          "name": "Alex Touchet",
+          "email": "alextouchet@outlook.com"
+        },
+        {
+          "name": "Daniel Parks",
+          "email": "dp+git@oxidized.org"
+        },
+        {
+          "name": "Garrett Berg",
+          "email": "googberg@gmail.com"
+        }
       ]
     },
     {
       "type": "library",
       "bom-ref": "registry+https://github.com/rust-lang/crates.io-index#simd-adler32@0.3.10",
-      "author": "Marvin Countryman <me@maar.vin>",
       "name": "simd-adler32",
       "version": "0.3.10",
       "description": "A SIMD-accelerated Adler-32 hash algorithm implementation.",
@@ -1239,12 +1489,17 @@
           "type": "vcs",
           "url": "https://github.com/mcountryman/simd-adler32"
         }
+      ],
+      "authors": [
+        {
+          "name": "Marvin Countryman",
+          "email": "me@maar.vin"
+        }
       ]
     },
     {
       "type": "library",
       "bom-ref": "registry+https://github.com/rust-lang/crates.io-index#siphasher@1.0.3",
-      "author": "Frank Denis <github@pureftpd.org>",
       "name": "siphasher",
       "version": "1.0.3",
       "description": "SipHash-2-4, SipHash-1-3 and 128-bit variants in pure Rust",
@@ -1274,12 +1529,17 @@
           "type": "vcs",
           "url": "https://github.com/jedisct1/rust-siphash"
         }
+      ],
+      "authors": [
+        {
+          "name": "Frank Denis",
+          "email": "github@pureftpd.org"
+        }
       ]
     },
     {
       "type": "library",
       "bom-ref": "registry+https://github.com/rust-lang/crates.io-index#subtle@2.6.1",
-      "author": "Isis Lovecruft <isis@patternsinthevoid.net>, Henry de Valence <hdevalence@hdevalence.ca>",
       "name": "subtle",
       "version": "2.6.1",
       "description": "Pure-Rust traits and utilities for constant-time cryptographic implementations.",
@@ -1309,12 +1569,21 @@
           "type": "vcs",
           "url": "https://github.com/dalek-cryptography/subtle"
         }
+      ],
+      "authors": [
+        {
+          "name": "Isis Lovecruft",
+          "email": "isis@patternsinthevoid.net"
+        },
+        {
+          "name": "Henry de Valence",
+          "email": "hdevalence@hdevalence.ca"
+        }
       ]
     },
     {
       "type": "library",
       "bom-ref": "registry+https://github.com/rust-lang/crates.io-index#syn@2.0.119",
-      "author": "David Tolnay <dtolnay@gmail.com>",
       "name": "syn",
       "version": "2.0.119",
       "description": "Parser for Rust source code",
@@ -1340,12 +1609,17 @@
           "type": "vcs",
           "url": "https://github.com/dtolnay/syn"
         }
+      ],
+      "authors": [
+        {
+          "name": "David Tolnay",
+          "email": "dtolnay@gmail.com"
+        }
       ]
     },
     {
       "type": "library",
       "bom-ref": "registry+https://github.com/rust-lang/crates.io-index#syn@3.0.3",
-      "author": "David Tolnay <dtolnay@gmail.com>",
       "name": "syn",
       "version": "3.0.3",
       "description": "Parser for Rust source code",
@@ -1371,12 +1645,17 @@
           "type": "vcs",
           "url": "https://github.com/dtolnay/syn"
         }
+      ],
+      "authors": [
+        {
+          "name": "David Tolnay",
+          "email": "dtolnay@gmail.com"
+        }
       ]
     },
     {
       "type": "library",
       "bom-ref": "registry+https://github.com/rust-lang/crates.io-index#unicode-ident@1.0.24",
-      "author": "David Tolnay <dtolnay@gmail.com>",
       "name": "unicode-ident",
       "version": "1.0.24",
       "description": "Determine whether characters have the XID_Start or XID_Continue properties according to Unicode Standard Annex #31",
@@ -1402,12 +1681,17 @@
           "type": "vcs",
           "url": "https://github.com/dtolnay/unicode-ident"
         }
+      ],
+      "authors": [
+        {
+          "name": "David Tolnay",
+          "email": "dtolnay@gmail.com"
+        }
       ]
     },
     {
       "type": "library",
       "bom-ref": "registry+https://github.com/rust-lang/crates.io-index#untrusted@0.9.0",
-      "author": "Brian Smith <brian@briansmith.org>",
       "name": "untrusted",
       "version": "0.9.0",
       "description": "Safe, fast, zero-panic, zero-crashing, zero-allocation parsing of untrusted inputs in Rust.",
@@ -1433,12 +1717,17 @@
           "type": "vcs",
           "url": "https://github.com/briansmith/untrusted"
         }
+      ],
+      "authors": [
+        {
+          "name": "Brian Smith",
+          "email": "brian@briansmith.org"
+        }
       ]
     },
     {
       "type": "library",
       "bom-ref": "registry+https://github.com/rust-lang/crates.io-index#ureq-proto@0.6.1",
-      "author": "Martin Algesten <martin@algesten.se>",
       "name": "ureq-proto",
       "version": "0.6.1",
       "description": "ureq support crate",
@@ -1460,12 +1749,17 @@
           "type": "vcs",
           "url": "https://github.com/algesten/ureq-proto"
         }
+      ],
+      "authors": [
+        {
+          "name": "Martin Algesten",
+          "email": "martin@algesten.se"
+        }
       ]
     },
     {
       "type": "library",
       "bom-ref": "registry+https://github.com/rust-lang/crates.io-index#ureq@3.4.0",
-      "author": "Martin Algesten <martin@algesten.se>, Jacob Hoffman-Andrews <ureq@hoffman-andrews.com>",
       "name": "ureq",
       "version": "3.4.0",
       "description": "Simple, safe HTTP client",
@@ -1487,12 +1781,21 @@
           "type": "vcs",
           "url": "https://github.com/algesten/ureq"
         }
+      ],
+      "authors": [
+        {
+          "name": "Martin Algesten",
+          "email": "martin@algesten.se"
+        },
+        {
+          "name": "Jacob Hoffman-Andrews",
+          "email": "ureq@hoffman-andrews.com"
+        }
       ]
     },
     {
       "type": "library",
       "bom-ref": "registry+https://github.com/rust-lang/crates.io-index#utf8-zero@0.8.1",
-      "author": "Simon Sapin <simon.sapin@exyr.org>, Martin Algesten <martin@algesten.se>",
       "name": "utf8-zero",
       "version": "0.8.1",
       "description": "Zero-copy, incremental UTF-8 decoding with error handling",
@@ -1513,6 +1816,16 @@
         {
           "type": "vcs",
           "url": "https://github.com/algesten/utf8-zero"
+        }
+      ],
+      "authors": [
+        {
+          "name": "Simon Sapin",
+          "email": "simon.sapin@exyr.org"
+        },
+        {
+          "name": "Martin Algesten",
+          "email": "martin@algesten.se"
         }
       ]
     },
@@ -1601,7 +1914,6 @@
     {
       "type": "library",
       "bom-ref": "registry+https://github.com/rust-lang/crates.io-index#zeroize@1.9.0",
-      "author": "The RustCrypto Project Developers",
       "name": "zeroize",
       "version": "1.9.0",
       "description": "Securely clear secrets from memory with a simple trait built on stable Rust primitives which guarantee memory is zeroed using an operation will not be 'optimized away' by the compiler. Uses a portable pure Rust implementation that works everywhere, even WASM! ",
@@ -1626,6 +1938,11 @@
         {
           "type": "vcs",
           "url": "https://github.com/RustCrypto/utils"
+        }
+      ],
+      "authors": [
+        {
+          "name": "The RustCrypto Project Developers"
         }
       ]
     }
