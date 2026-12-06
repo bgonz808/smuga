@@ -1,0 +1,25 @@
+# Dependabot, for the actions our workflows use, and nothing else.
+#
+# Crates are left out on purpose: decision 0011
+# (docs/dev/decisions/0011-dependency-updates.md) has a new version
+# wait 14 days, or be taken early only with its difference read and
+# recorded by cargo vet. A bot's pull request would skip that.
+#
+# For actions the same wait applies: a new release is not proposed until
+# it has been out 14 days, time for a hijacked one to be noticed and
+# pulled. Dependabot keeps the full-commit pins (and the "# vX.Y.Z"
+# comment beside each), which this repository requires since 2026-12-06.
+# It opens a pull request; nothing is merged without the owner.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 14
+    # One pull request a week for all of them, not one each.
+    groups:
+      actions:
+        patterns: ["*"]
