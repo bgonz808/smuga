@@ -185,7 +185,15 @@ mod tests {
         assert!(!secret_only(&ordinary), "{ordinary}");
         // We made the folder, so we may set who can open it, and read
         // that back, even when the answer no longer includes us.
-        icacls(&["/inheritance:r", "/grant:r", "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-545:(OI)(CI)RX"]);
+        // Two calls, not one. In one call (`/inheritance:r /grant:r ...`)
+        // GitHub's runner (Windows Server 2025, 10.0.26100, as the built-in
+        // Administrator, elevated) kept the inherited entries as explicit
+        // ones, SYSTEM, Administrators and the account itself, like
+        // `/inheritance:d`; removing first and granting after gave exactly
+        // the two entries asked for (run 47626669423, 2026-12-06). This
+        // computer (10.0.26300, not elevated) gave the two either way.
+        icacls(&["/inheritance:r"]);
+        icacls(&["/grant:r", "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-545:(OI)(CI)RX"]);
         let read = permissions(&dir);
         icacls(&["/reset"]);
         let _ = std::fs::remove_dir_all(&dir);
