@@ -1049,7 +1049,7 @@ mod tests {
     /// The first question in a session (a connection to set up) against
     /// the ten after it (the connection kept), by each HTTP, and against
     /// plain DNS:
-    ///     ./build.sh test-one smuga-tray live_what_a_kept -- --ignored
+    ///     scripts/build.sh test-one smuga-tray live_what_a_kept -- --ignored
     #[test]
     #[ignore]
     fn live_what_a_kept_connection_saves() {
@@ -1106,7 +1106,7 @@ mod tests {
     /// A connection left idle: after each wait, is the next question as
     /// quick as on a kept connection, or as slow as the first? All the
     /// resolvers at once; about nine minutes.
-    ///     ./build.sh test-one smuga-tray live_how_long_an_idle -- --ignored
+    ///     scripts/build.sh test-one smuga-tray live_how_long_an_idle -- --ignored
     #[test]
     #[ignore]
     fn live_how_long_an_idle_connection_is_kept() {
@@ -1140,7 +1140,7 @@ mod tests {
     /// 120 s, whoever the resolver (the test above, 2026-11-30). Windows
     /// can be told to send a ping on an idle one. Does a ping each 30 s
     /// keep it for 150 s? All at once; under three minutes.
-    ///     ./build.sh test-one smuga-tray live_a_ping_keeps -- --ignored
+    ///     scripts/build.sh test-one smuga-tray live_a_ping_keeps -- --ignored
     #[test]
     #[ignore]
     fn live_a_ping_keeps_an_idle_connection() {
@@ -1206,7 +1206,7 @@ mod tests {
     }
 
     /// Against the real services, so not part of the ordinary run:
-    ///     ./build.sh test live_ -- --ignored
+    ///     scripts/build.sh test live_ -- --ignored
     /// Nord's API must come out pinned (which also shows that the keys
     /// above are computed here as they were when read), and a site of
     /// another authority public but not pinned.

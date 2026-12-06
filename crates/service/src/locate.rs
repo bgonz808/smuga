@@ -904,7 +904,7 @@ mod tests {
     /// of twelve cities (the six nearest and six far apart), all
     /// cities at once as the search does it, and ten echoes to the
     /// same servers. The floor is the quickest of the forty.
-    ///     ./build.sh test live_how_many_tries -- --ignored
+    ///     scripts/build.sh test live_how_many_tries -- --ignored
     #[test]
     #[ignore]
     fn live_how_many_tries_find_the_floor() {
@@ -964,7 +964,7 @@ mod tests {
     }
 
     /// Against Nord's real servers, so not part of the ordinary run:
-    ///     ./build.sh test live_the_near_city -- --ignored
+    ///     scripts/build.sh test live_the_near_city -- --ignored
     /// Fetches Nord's list as the service does, times its cities from
     /// here, and prints each round and what Nord itself recommends.
     #[test]

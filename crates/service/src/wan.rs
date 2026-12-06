@@ -524,7 +524,7 @@ mod tests {
         assert_eq!(text.lines().count(), NETWORKS);
     }
 
-    /// Run by hand: `./build.sh test live_the_first_public_router -- --ignored`.
+    /// Run by hand: `scripts/build.sh test live_the_first_public_router -- --ignored`.
     /// Prints how long it took and whether one answered, never the address.
     #[test]
     #[ignore]

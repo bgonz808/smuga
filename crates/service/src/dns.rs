@@ -325,7 +325,7 @@ mod tests {
     }
 
     /// Against the real resolvers, so not part of the ordinary run:
-    ///     ./build.sh test live_the_resolvers_offered -- --ignored
+    ///     scripts/build.sh test live_the_resolvers_offered -- --ignored
     /// Each resolver offered, at each of its two addresses, answers a
     /// question over HTTPS under the name its template gives.
     // By Windows' HTTP client, which only that build has.

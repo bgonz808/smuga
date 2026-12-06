@@ -36,3 +36,24 @@ still be named `nord-lite`.
   `libtelio` is GPL-3.0; both are fetched or copied per machine.
 - No secrets in the tree. The access token and private key live in the OS
   secret store.
+- Nothing that says where the owner is or what the owner's network is
+  called: no address of the home connection or the tailnet, no computer,
+  gateway or Wi-Fi name. `scripts/leak_check.py` refuses these at
+  commit, at push and in CI.
+- Every commit on `main` is signed by one of the owner's keys
+  (`scripts/check-signatures.sh`).
+
+## A new clone
+
+Two settings are per clone, and git does not copy them:
+
+```
+git config core.hooksPath hooks
+git config gpg.ssh.allowedSignersFile "$(pwd)/.github/allowed_signers"
+```
+
+The first turns on the three hooks in `hooks/` (the leak check before a
+commit, on its message, and before a push). The second lets
+`git log --show-signature` say whose signature a commit carries. The
+owner's own values for the leak check are added on each computer with
+`python -I -B scripts/leak_check.py remember`; they are never committed.

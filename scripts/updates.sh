@@ -3,7 +3,7 @@
 # nothing. Run by hand, and weekly by GitHub (checks.yml), where a
 # failure is what tells the owner.
 #
-#   ./check.sh updates
+#   scripts/check.sh updates
 #
 # Fails (exit 1) when something newer exists that nobody has looked at:
 # a tag of libtelio, NepTUN or Nord's WireGuard-NT wrapper, or a release
@@ -21,7 +21,7 @@
 #
 # Crates from crates.io that have newer versions are counted and do not
 # fail the check: there are always some, and advisories against the
-# versions we have are caught by `./check.sh deps`.
+# versions we have are caught by `scripts/check.sh deps`.
 #
 # Not watched here: the compiler (a pinned nightly, moved by hand), and
 # what is on WireGuard-NT's main branch but in no release.
