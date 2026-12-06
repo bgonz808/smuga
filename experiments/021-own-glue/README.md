@@ -2053,8 +2053,9 @@ capture.
   Not verified on this build of Windows.
 - rustls does, as a client (the version in our lock file, 0.23.46,
   cites RFC 9849), but only with an HPKE implementation, which rustls
-  ships for its aws-lc provider and not for ring. aws-lc is a C library
-  we have banned.
+  ships for its aws-lc provider and not for ring. aws-lc is in the
+  opt-in build only (one cryptography library per build, decision
+  0014).
 - So ECH for us means the `own-tls` build (rustls) plus an HPKE
   library, plus fetching the HTTPS record ourselves over an encrypted
   resolver, since an ordinary lookup of that record names the host in

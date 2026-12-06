@@ -25,8 +25,9 @@ rustls and tokio never enter 023's lock file or its checks. 023 declares
 the feature empty, and switching it on there does not compile.
 
 - **The client** is hickory-net 0.26.4's own (`QuicClientStream`,
-  feature `quic-ring`), on quinn and rustls. It uses ring only: the ban
-  on aws-lc stands (see "Post-quantum" below). It allows TLS 1.3 only,
+  feature `quic-ring`), on quinn and rustls. This build uses ring only:
+  one cryptography library per build (decision 0014; the aws-lc build
+  is under "Post-quantum" below). It allows TLS 1.3 only,
   which QUIC requires anyway. Windows checks the certificate, through
   `rustls-platform-verifier`.
 - **Threads and connections:** each DoQ resolver has a tokio runtime
