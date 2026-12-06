@@ -168,11 +168,46 @@ mod tests {
         assert_eq!(changed_files("", on_disk), ["no record of what was installed"]);
     }
 
+    /// A protected, empty access list on `dir`: nothing inherited, nobody
+    /// let in. Set as the set-up program sets its folders (a descriptor
+    /// made from SDDL), not by `icacls /inheritance:r`, which on GitHub's
+    /// runner (Windows Server 2025, 10.0.26100, the built-in
+    /// Administrator, elevated) kept the inherited entries as explicit
+    /// ones instead of removing them, on a new folder in the profile's
+    /// TEMP only; in `D:\a\_temp` it removed them (runs 47626669423 and
+    /// 47627540401, 2026-12-06). This way read back the same in all three
+    /// places tried there.
+    fn protect_empty(dir: &Path) {
+        use windows_sys::Win32::Security::{
+            Authorization::{ConvertStringSecurityDescriptorToSecurityDescriptorW, SetNamedSecurityInfoW},
+            GetSecurityDescriptorDacl, PROTECTED_DACL_SECURITY_INFORMATION,
+        };
+        let mut descriptor = std::ptr::null_mut();
+        // SAFETY: NUL-terminated strings; the access list points into the
+        // descriptor, which is freed after its last use.
+        unsafe {
+            assert!(ConvertStringSecurityDescriptorToSecurityDescriptorW(crate::wide("D:P").as_ptr(), 1, &mut descriptor, std::ptr::null_mut()) != 0);
+            let (mut present, mut defaulted, mut list) = (0, 0, std::ptr::null_mut());
+            assert!(GetSecurityDescriptorDacl(descriptor, &mut present, &mut list, &mut defaulted) != 0 && present != 0);
+            let status = SetNamedSecurityInfoW(
+                crate::wide(&dir.to_string_lossy()).as_ptr(),
+                SE_FILE_OBJECT,
+                DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                list,
+                std::ptr::null(),
+            );
+            LocalFree(descriptor);
+            assert_eq!(status, 0, "protecting {}", dir.display());
+        }
+    }
+
     /// The text Windows itself gives for a folder with exactly those
-    /// permissions, made here with Windows' own `icacls`: so that the
-    /// comparison above is against what Windows writes, not against what
-    /// I expect it to write. Then a folder as Windows makes it by
-    /// default, which must not pass.
+    /// permissions, the two entries written by Windows' own `icacls`: so
+    /// that the comparison above is against what Windows writes (the
+    /// access masks included), not against what I expect it to write.
+    /// Then a folder as Windows makes it by default, which must not pass.
     #[test]
     fn a_real_folder_reads_as_expected() {
         let dir = std::env::temp_dir().join(format!("smuga-intact-test-{}", std::process::id()));
@@ -185,14 +220,7 @@ mod tests {
         assert!(!secret_only(&ordinary), "{ordinary}");
         // We made the folder, so we may set who can open it, and read
         // that back, even when the answer no longer includes us.
-        // Two calls, not one. In one call (`/inheritance:r /grant:r ...`)
-        // GitHub's runner (Windows Server 2025, 10.0.26100, as the built-in
-        // Administrator, elevated) kept the inherited entries as explicit
-        // ones, SYSTEM, Administrators and the account itself, like
-        // `/inheritance:d`; removing first and granting after gave exactly
-        // the two entries asked for (run 47626669423, 2026-12-06). This
-        // computer (10.0.26300, not elevated) gave the two either way.
-        icacls(&["/inheritance:r"]);
+        protect_empty(&dir);
         icacls(&["/grant:r", "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-545:(OI)(CI)RX"]);
         let read = permissions(&dir);
         icacls(&["/reset"]);
