@@ -855,14 +855,20 @@ mod tests {
             })
         };
         let stagger = Duration::from_millis(300);
+        // Where the wait between tries must NOT run out, it is made
+        // long (ten seconds) and the limit half of it, so that a busy
+        // computer is not taken for a fault: on a shared runner the
+        // third case below once took 387 ms, with the wait at 300 ms
+        // and the limit at 250 (2026-12-06).
+        let long = Duration::from_secs(10);
         // The first answers before the second is due: it is the answer.
-        assert_eq!(first_of(vec![slow(20, 1), slow(0, 2)], stagger).unwrap(), 1);
+        assert_eq!(first_of(vec![slow(20, 1), slow(0, 2)], long).unwrap(), 1);
         // The first is slow: the second, started later, comes in first.
-        assert_eq!(first_of(vec![slow(2000, 1), slow(20, 2)], stagger).unwrap(), 2);
+        assert_eq!(first_of(vec![slow(10_000, 1), slow(20, 2)], stagger).unwrap(), 2);
         // The first fails at once: the second is not kept waiting.
         let started = Instant::now();
-        assert_eq!(first_of(vec![fails(0), slow(20, 2)], stagger).unwrap(), 2);
-        assert!(started.elapsed() < Duration::from_millis(250), "{:?}", started.elapsed());
+        assert_eq!(first_of(vec![fails(0), slow(20, 2)], long).unwrap(), 2);
+        assert!(started.elapsed() < long / 2, "{:?}", started.elapsed());
         // All fail, or there is nothing to try.
         assert!(first_of(vec![fails(0), fails(50)], stagger).is_err());
         assert!(first_of(Vec::<Try>::new(), stagger).is_err());
