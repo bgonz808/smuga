@@ -233,6 +233,14 @@ fn answer(request: Request, who: pipe::Caller, shared: &Mutex<Shared>, commands:
         let stops = command.stops_a_wait();
         if stops {
             net::stop_is_waiting();
+            // When it was asked, by the service's own clock: with the
+            // worker's lines that follow, how long the asking took to
+            // be acted on.
+            log::event("asked", match command {
+                Command::Disconnect => "to disconnect",
+                Command::KillSwitch(false) => "to turn the kill switch off",
+                _ => "to stop",
+            });
         }
         match commands.lock().map(|tx| tx.send(command)) {
             Ok(Ok(())) => Response::Accepted,

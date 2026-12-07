@@ -63,8 +63,9 @@ fn any(count: &AtomicUsize) -> bool {
     count.load(Ordering::SeqCst) > 0
 }
 
-/// What a wait says when it was given up for that reason.
-const CUT_SHORT: &str = "the wait for the server was given up: a request to disconnect, to stop, or to turn the kill switch off is waiting";
+/// What a wait says when it was given up for that reason: a wait for a
+/// server's handshake, or for Nord's API to say which server.
+const CUT_SHORT: &str = "the wait was given up: a request to disconnect, to stop, or to turn the kill switch off is waiting";
 
 /// Whether an attempt ended for that reason, and not because of the
 /// server: nothing is then concluded about the server.
@@ -73,7 +74,10 @@ pub(crate) fn cut_short(e: &anyhow::Error) -> bool {
 }
 
 /// How often a wait for a handshake looks whether it should go on.
-const WAIT_LOOK: Duration = Duration::from_millis(200);
+/// (Not woken from outside instead: that would mean putting something
+/// into the channel the tunnel's own news comes by, which a live
+/// session reads too.)
+const WAIT_LOOK: Duration = Duration::from_millis(25);
 
 /// Wait until the server has answered (`true` on `events`): until
 /// `limit` after `started`, or until `stop` says a request to stop is
@@ -429,11 +433,17 @@ fn api_get(path: &str, query: &[(&str, String)]) -> Result<ApiReply> {
                 }) as Box<dyn FnOnce() -> Result<ApiReply> + Send>
             })
             .collect();
-        match crate::http::first_of(tries, Duration::from_millis(500)) {
+        // Given up as soon as a request to stop is waiting: the tries
+        // begun are left to end by themselves, and nothing of theirs is
+        // used.
+        match crate::http::first_of_unless(tries, Duration::from_millis(500), &stop_waits) {
             Ok(reply) => return Ok(reply),
             Err(e) => e,
         }
     };
+    if stop_waits() {
+        bail!("{CUT_SHORT}");
+    }
     #[cfg(not(feature = "winhttp"))]
     let mut last = {
         let mut last = anyhow!("no address to try for Nord's API");
@@ -450,7 +460,10 @@ fn api_get(path: &str, query: &[(&str, String)]) -> Result<ApiReply> {
     // internet closed too: they let this program out.
     #[cfg(feature = "winhttp")]
     {
-        let found: Vec<Ipv4Addr> = crate::http::lookup(API_HOST, false).into_iter().filter(|ip| !known.contains(ip)).collect();
+        let found: Vec<Ipv4Addr> = crate::http::lookup_unless(API_HOST, false, &stop_waits).into_iter().filter(|ip| !known.contains(ip)).collect();
+        if stop_waits() {
+            bail!("{CUT_SHORT}");
+        }
         if !found.is_empty() {
             crate::log::event("api", "none of the kept addresses answered; trying the ones a public resolver gives over HTTPS");
             if let Ok(mut kept) = FOUND.lock() {
@@ -470,12 +483,18 @@ fn api_get(path: &str, query: &[(&str, String)]) -> Result<ApiReply> {
             }
         }
         for ip in found.iter().copied().take(2) {
+            if stop_waits() {
+                bail!("{CUT_SHORT}");
+            }
             match api_get_at(ip, path, query) {
                 Ok(reply) => return Ok(reply),
                 Err(e) => last = e,
             }
         }
         known.extend(found);
+    }
+    if stop_waits() {
+        bail!("{CUT_SHORT}");
     }
     if LOOKUPS_WORK.load(Ordering::Relaxed) {
         let looked_up: Vec<Ipv4Addr> = (API_HOST, 443)

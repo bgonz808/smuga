@@ -16,6 +16,11 @@
 #      for a server that will not answer, to disconnect: how long until
 #      a connection out is made. E0 with the package of an earlier
 #      commit (built/before, see build.sh), E1 with the present one.
+#   F0, F1. the same, asked while the service waits for Nord's API,
+#      which does not answer: the addresses it keeps for the API are
+#      first set to four from the range kept for documents (192.0.2.0/24,
+#      which leads nowhere), so that it waits out their time limit.
+#      F0 with the package kept in built/before, F1 with the present one.
 #
 # -Runs names the ones to do, with commas (all of them if not given).
 #
@@ -40,7 +45,8 @@
 #
 # Run 2026-12-07 (results/run-2026-12-07.txt). Mended since: Windows'
 # list of our rules was not read (see Lab-Rules). Runs E0 and E1 added,
-# and run with A the same day (results/run-2026-12-07-more.txt).
+# and run with A the same day (results/run-2026-12-07-more.txt). Runs F0
+# and F1 added since, NOT YET RUN.
 param(
     [Parameter(Mandatory)] [string] $Repo,
     [Parameter(Mandatory)] [string] $PasswordFile,
@@ -48,7 +54,7 @@ param(
     [string] $VmName = 'smuga-clean',
     [string] $User = 'smuga',
     [string] $Checkpoint = 'before-block-lab',
-    [string] $Runs = 'A,B,C,D,E0,E1'
+    [string] $Runs = 'A,B,C,D,E0,E1,F0,F1'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -199,17 +205,31 @@ $library = {
     # installation. (Which server it tried is not what is asked here.)
     function Lab-Lines([string] $when, [int] $last = 8) {
         $said = @(Lab-Run 'cmd.exe' ('/c type "{0}\log\service.log"' -f $global:LabData) 60 'system')
-        $text = @($said | Select-Object -Skip 1 | Where-Object { "$_" -match ' (kill-switch|resume|installation|key|user): | attempt \d+ given up ' })
+        $text = @($said | Select-Object -Skip 1 | Where-Object { "$_" -match ' (kill-switch|resume|installation|key|user|asked): | attempt \d+ given up ' })
         "  ${when}: the service's log ($($said[0])), of the kill switch, its key and taking up again; the last ${last} of $($text.Count):"
         $text | Select-Object -Last $last | ForEach-Object { "      $_" }
     }
     function Lab-Cli([string] $arguments, [int] $seconds = 30) { Lab-Run (Join-Path $global:LabAt 'smuga.exe') $arguments $seconds 'system' }
+    # By the service's own clock: from its line that says it was asked to
+    # disconnect to its line that says the rules were released.
+    function Lab-Took {
+        $said = @(Lab-Run 'cmd.exe' ('/c type "{0}\log\service.log"' -f $global:LabData) 60 'system' | Select-Object -Skip 1)
+        $asked = @($said | Where-Object { "$_" -match ' asked: to disconnect' }) | Select-Object -Last 1
+        if (-not $asked) { return "  by the service's own clock: it has no line for when it was asked (a version before that line was written)" }
+        $after = $false
+        $released = $null
+        foreach ($line in $said) { if ($line -eq $asked) { $after = $true; continue }; if ($after -and "$line" -match ' kill-switch: released') { $released = $line; break } }
+        if (-not $released) { return "  by the service's own clock: asked, and no release after it yet" }
+        $stamp = { param($l) if ("$l" -match 'utc=(\S+)') { [datetime]::Parse($Matches[1], [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind) } }
+        "  by the service's own clock: from asked to released, $([int]((& $stamp $released) - (& $stamp $asked)).TotalMilliseconds) ms"
+    }
     function Lab-Status([string] $when) { "  ${when}: smuga status, as SYSTEM: " + (Lab-Said (Lab-Cli 'status')) }
 }
 
 $putOption = @'
 param([string] $Path, [string] $Line)
-try { Set-Content -Path $Path -Value $Line -Encoding Ascii -ErrorAction Stop; "written: $Line" } catch { "COULD NOT BE WRITTEN: $($_.Exception.Message)" }
+# Several lines are given as one, with semicolons between.
+try { Set-Content -Path $Path -Value ($Line -split ';') -Encoding Ascii -ErrorAction Stop; "written: $Line" } catch { "COULD NOT BE WRITTEN: $($_.Exception.Message)" }
 '@
 
 function Open-Guest {
@@ -242,7 +262,9 @@ function Back-To-Checkpoint {
 # $kill: the service is ended by force. $remove: the package is removed.
 # $disconnect: the service is asked to disconnect while it waits for a
 # server. $from: the folder under built/ the package is taken from.
-function Run([string] $label, [string] $what, [bool] $lever, [bool] $kill, [bool] $remove, [bool] $disconnect, [string] $from) {
+# $deadApi: the addresses the service keeps for Nord's API are first set
+# to ones that lead nowhere, so that the wait it is in is for the API.
+function Run([string] $label, [string] $what, [bool] $lever, [bool] $kill, [bool] $remove, [bool] $disconnect, [string] $from, [bool] $deadApi) {
     Step "Run ${label}: $what"
     Start-VM $VmName
     Open-Guest
@@ -275,23 +297,30 @@ function Run([string] $label, [string] $what, [bool] $lever, [bool] $kill, [bool
         Guest { '  as SYSTEM: ' + (Lab-Said (Lab-Run 'powershell.exe' "-NoProfile -ExecutionPolicy Bypass -File $global:LabDir\put-option.ps1 -Path $global:LabData\options -Line block_outlives_service=1" 60 'system' | Select-Object -Skip 1)) }
     }
 
+    if ($deadApi) {
+        Step "Run ${label}: the addresses kept for Nord's API are set to four that lead nowhere"
+        Guest { '  as SYSTEM: ' + (Lab-Said (Lab-Run 'powershell.exe' "-NoProfile -ExecutionPolicy Bypass -File $global:LabDir\put-option.ps1 -Path $global:LabData\api-addresses -Line 192.0.2.1;192.0.2.2;192.0.2.3;192.0.2.4" 60 'system' | Select-Object -Skip 1)) }
+    }
+
     Step "Run ${label}: the service is asked to connect"
-    Guest { param($brief)
+    Guest { param($brief, $dead)
         # What the program says back names a place, so only how it ended
         # is kept. It is not waited for long: no tunnel will come. Brief,
         # where a disconnect is to find the service in its first wait
         # for a server (45 s from about the first second).
-        '  smuga connect fastest, as SYSTEM: ' + (Lab-Cli 'connect fastest' $(if ($brief) { 4 } else { 20 }) | Select-Object -First 1)
+        '  smuga connect fastest, as SYSTEM: ' + (Lab-Cli 'connect fastest' $(if ($dead) { 2 } elseif ($brief) { 4 } else { 20 }) | Select-Object -First 1)
         if (-not $brief) { Start-Sleep -Seconds 6 }
-        Lab-Lines 'holding'
+        # With the API not answering, the wait to be met is short (about
+        # ten seconds): nothing is looked at first.
+        if (-not $dead) { Lab-Lines 'holding' }
         if (-not $brief) { Lab-Rules 'holding' }
         Lab-Out 'holding'
-    } $disconnect
+    } @($disconnect, $deadApi)
 
     if ($disconnect) {
-        Step "Run ${label}: the service is asked to disconnect, while it waits for a server"
-        Guest {
-            Lab-Status 'before disconnect'
+        Step "Run ${label}: the service is asked to disconnect, while it waits for $(if ($deadApi) { "Nord's API" } else { 'a server' })"
+        Guest { param($dead)
+            if (-not $dead) { Lab-Status 'before disconnect' }
             # From the moment the program that asks is started: a try at
             # a connection out four times a second, for a minute.
             $asked = Get-Date
@@ -300,10 +329,11 @@ function Run([string] $label, [string] $what, [bool] $lever, [bool] $kill, [bool
             $made = Lab-Try
             while (-not $made -and ((Get-Date) - $asked).TotalSeconds -lt 60) { Start-Sleep -Milliseconds 250; $made = Lab-Try }
             '  after disconnect was asked: a connection out: ' + $(if ($made) { "MADE, $([math]::Round(((Get-Date) - $asked).TotalSeconds, 1)) s after" } else { 'not made in 60 s' })
-            Lab-Lines 'after disconnect' 6
+            Lab-Took
+            Lab-Lines 'after disconnect' 8
             Lab-Rules 'after disconnect'
             Lab-Status 'after disconnect'
-        }
+        } $deadApi
     }
 
     if ($kill) {
@@ -363,7 +393,9 @@ try {
         @{ Label = 'C'; What = 'the package removed while the service runs and holds'; Lever = $false; Kill = $false; Remove = $true; Disconnect = $false; From = '' },
         @{ Label = 'D'; What = 'the service ended by force, the package left, Windows restarted'; Lever = $false; Kill = $true; Remove = $false; Disconnect = $false; From = '' },
         @{ Label = 'E0'; What = 'disconnect while waiting for a server, with the package of an earlier commit'; Lever = $false; Kill = $false; Remove = $false; Disconnect = $true; From = 'before' },
-        @{ Label = 'E1'; What = 'disconnect while waiting for a server, with the present package'; Lever = $false; Kill = $false; Remove = $false; Disconnect = $true; From = '' }
+        @{ Label = 'E1'; What = 'disconnect while waiting for a server, with the present package'; Lever = $false; Kill = $false; Remove = $false; Disconnect = $true; From = '' },
+        @{ Label = 'F0'; What = "disconnect while waiting for Nord's API, with the package of an earlier commit"; Lever = $false; Kill = $false; Remove = $false; Disconnect = $true; From = 'before'; DeadApi = $true },
+        @{ Label = 'F1'; What = "disconnect while waiting for Nord's API, with the present package"; Lever = $false; Kill = $false; Remove = $false; Disconnect = $true; From = ''; DeadApi = $true }
     )
     # (Not kept under the name $runs: to PowerShell that is the
     # parameter -Runs, which is text; 2026-12-07.)
@@ -391,7 +423,7 @@ try {
 
     $ended = 0
     foreach ($run in $todo) {
-        try { Run $run.Label $run.What $run.Lever $run.Kill $run.Remove $run.Disconnect $run.From; $ended++ }
+        try { Run $run.Label $run.What $run.Lever $run.Kill $run.Remove $run.Disconnect $run.From ([bool] $run.DeadApi); $ended++ }
         catch { Say "`nRun $($run.Label) FAILED: $($_.Exception.Message)"; Say $_.ScriptStackTrace }
         Step "Run $($run.Label): the virtual machine is put back"
         Back-To-Checkpoint

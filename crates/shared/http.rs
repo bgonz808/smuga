@@ -733,10 +733,56 @@ const RESOLVER_STAGGER: std::time::Duration = std::time::Duration::from_millis(1
 /// only slow, a second request is made that turns out not to have been
 /// needed.
 pub(crate) fn first_of<T: Send + 'static>(tries: Vec<Box<dyn FnOnce() -> Result<T> + Send>>, stagger: std::time::Duration) -> Result<T> {
+    first_of_unless(tries, stagger, &|| false)
+}
+
+/// What `first_of_unless` says when it was given up.
+pub(crate) const GIVEN_UP: &str = "no longer waited for: asked to stop";
+
+/// How often a wait that can be given up looks whether it is to be.
+const LOOK: std::time::Duration = std::time::Duration::from_millis(25);
+
+/// As `first_of`, and given up as soon as `stop` says so: no further try
+/// is begun and none is waited for. Those already begun are left to
+/// finish or time out on their own, like the ones that lose, and what
+/// they bring is dropped. So whoever waits is free at once, and nothing
+/// of Windows' is closed under a request that is still using it.
+pub(crate) fn first_of_unless<T: Send + 'static>(tries: Vec<Box<dyn FnOnce() -> Result<T> + Send>>, stagger: std::time::Duration, stop: &dyn Fn() -> bool) -> Result<T> {
+    enum Waited<T> {
+        Got(Result<T>),
+        NotYet,
+        Stopped,
+        NoneLeft,
+    }
     let (done, results) = std::sync::mpsc::channel();
+    // One result: waited for until `until` (or for as long as it takes),
+    // with a look at `stop` every `LOOK`.
+    let wait = |until: Option<std::time::Instant>| loop {
+        if stop() {
+            return Waited::Stopped;
+        }
+        let slice = match until {
+            Some(until) => {
+                let left = until.saturating_duration_since(std::time::Instant::now());
+                if left.is_zero() {
+                    return Waited::NotYet;
+                }
+                left.min(LOOK)
+            }
+            None => LOOK,
+        };
+        match results.recv_timeout(slice) {
+            Ok(result) => return Waited::Got(result),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return Waited::NoneLeft,
+        }
+    };
     let mut last = anyhow::anyhow!("nothing to try");
     let mut running = 0usize;
     for attempt in tries {
+        if stop() {
+            bail!("{GIVEN_UP}");
+        }
         let done = done.clone();
         std::thread::spawn(move || {
             let _ = done.send(attempt());
@@ -744,21 +790,23 @@ pub(crate) fn first_of<T: Send + 'static>(tries: Vec<Box<dyn FnOnce() -> Result<
         running += 1;
         // Until the next is due: an answer ends it, a failure brings the
         // next forward.
-        match results.recv_timeout(stagger) {
-            Ok(Ok(found)) => return Ok(found),
-            Ok(Err(e)) => {
+        match wait(Some(std::time::Instant::now() + stagger)) {
+            Waited::Got(Ok(found)) => return Ok(found),
+            Waited::Got(Err(e)) => {
                 running -= 1;
                 last = e;
             }
-            Err(_) => {}
+            Waited::Stopped => bail!("{GIVEN_UP}"),
+            Waited::NotYet | Waited::NoneLeft => {}
         }
     }
     drop(done);
     while running > 0 {
-        match results.recv() {
-            Ok(Ok(found)) => return Ok(found),
-            Ok(Err(e)) => last = e,
-            Err(_) => break,
+        match wait(None) {
+            Waited::Got(Ok(found)) => return Ok(found),
+            Waited::Got(Err(e)) => last = e,
+            Waited::Stopped => bail!("{GIVEN_UP}"),
+            Waited::NotYet | Waited::NoneLeft => break,
         }
         running -= 1;
     }
@@ -768,6 +816,12 @@ pub(crate) fn first_of<T: Send + 'static>(tries: Vec<Box<dyn FnOnce() -> Result<
 /// The IPv4 addresses a public resolver gives for `name`, or none.
 #[allow(dead_code)]
 pub(crate) fn lookup(name: &str, user_proxy: bool) -> Vec<Ipv4Addr> {
+    lookup_unless(name, user_proxy, &|| false)
+}
+
+/// As `lookup`, and given up (with none) as soon as `stop` says so.
+#[allow(dead_code)]
+pub(crate) fn lookup_unless(name: &str, user_proxy: bool, stop: &dyn Fn() -> bool) -> Vec<Ipv4Addr> {
     // Only ever called with a name of ours; a name is also all that may
     // go into the request.
     if name.is_empty() || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-') {
@@ -787,7 +841,7 @@ pub(crate) fn lookup(name: &str, user_proxy: bool) -> Vec<Ipv4Addr> {
             }) as Box<dyn FnOnce() -> Result<Vec<Ipv4Addr>> + Send>
         })
         .collect();
-    first_of(tries, RESOLVER_STAGGER).unwrap_or_default()
+    first_of_unless(tries, RESOLVER_STAGGER, stop).unwrap_or_default()
 }
 
 /// One resolver asked once: the addresses it gave, and how the exchange
@@ -1002,6 +1056,28 @@ mod tests {
         // All fail, or there is nothing to try.
         assert!(first_of(vec![fails(0), fails(50)], stagger).is_err());
         assert!(first_of(Vec::<Try>::new(), stagger).is_err());
+
+        // Asked to stop 200 ms in, with two tries that would take ten
+        // seconds: given up at once, and said to be so.
+        let started = Instant::now();
+        let e = first_of_unless(vec![slow(10_000, 1), slow(10_000, 2)], stagger, &|| started.elapsed() >= Duration::from_millis(200)).unwrap_err();
+        assert!(started.elapsed() < Duration::from_secs(3), "still waited {:?}", started.elapsed());
+        assert!(format!("{e:#}").contains(GIVEN_UP), "{e:#}");
+        // Asked before anything began: nothing is begun.
+        let begun = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let mark = begun.clone();
+        let tries: Vec<Try> = vec![Box::new(move || {
+            mark.store(true, std::sync::atomic::Ordering::SeqCst);
+            Ok(1)
+        })];
+        assert!(first_of_unless(tries, stagger, &|| true).is_err());
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(!begun.load(std::sync::atomic::Ordering::SeqCst), "a try was begun though asked to stop");
+        // The same two slow tries without the asking: still waiting well
+        // after the moment the other gave up (the second answers at 900 ms).
+        let started = Instant::now();
+        assert_eq!(first_of_unless(vec![slow(10_000, 1), slow(600, 2)], stagger, &|| false).unwrap(), 2);
+        assert!(started.elapsed() >= Duration::from_millis(600), "{:?}", started.elapsed());
     }
 
     /// A real answer's shape: a question, an alias whose name is a

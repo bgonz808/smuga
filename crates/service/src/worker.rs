@@ -1392,6 +1392,15 @@ impl Worker {
         // A server Nord's API has just named for us, if that is what is tried.
         let mut named_by_nord = None;
         let chosen = self.choose(conn, &target, switching);
+        // Asked meanwhile to disconnect, to stop or to turn the kill
+        // switch off: no adapter is made and no server tried. (Whatever
+        // `choose` came back with: it falls back on a kept server when
+        // Nord cannot be asked, and being told to stop looks like that.)
+        if net::stop_waits() {
+            survived_an_attempt();
+            log::event("attempt", &format!("conn={conn} attempt {attempt} given up after {} ms, before a server was tried: a request to disconnect, to stop, or to turn the kill switch off is waiting", started.elapsed().as_millis()));
+            return;
+        }
         let from_kept = chosen.as_ref().ok().filter(|(_, limit)| *limit == REMEMBERED_HANDSHAKE).map(|(pick, _)| pick.station);
         let result = chosen.and_then(|(pick, limit)| {
             if limit == net::HANDSHAKE_TIMEOUT {
