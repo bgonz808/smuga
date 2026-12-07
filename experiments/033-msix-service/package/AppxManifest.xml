@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Experiment 033: a package whose only purpose is one service, run as
+     LocalSystem, that asks WireGuard's library for an adapter. The
+     element and attribute names are those of Microsoft's schema pages
+     (read 2026-12-06): desktop6:Extension with Category windows.service,
+     under the application; desktop6:Service with Name, StartupType and
+     StartAccount; the restricted capabilities packagedServices and
+     localSystemServices. Publisher must be the signing certificate's
+     subject, letter for letter (build.sh makes that certificate). -->
+<Package
+  xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:uap10="http://schemas.microsoft.com/appx/manifest/uap/windows10/10"
+  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+  xmlns:desktop6="http://schemas.microsoft.com/appx/manifest/desktop/windows10/6"
+  IgnorableNamespaces="uap uap10 rescap desktop6">
+  <Identity Name="SmugaMsixLab" Version="1.0.0.0" Publisher="CN=smuga msix lab" ProcessorArchitecture="x64" />
+  <Properties>
+    <DisplayName>smuga MSIX lab</DisplayName>
+    <PublisherDisplayName>smuga lab</PublisherDisplayName>
+    <Description>A test: a service in a package that asks WireGuard's library for an adapter</Description>
+    <Logo>images\logo50.png</Logo>
+  </Properties>
+  <Resources>
+    <Resource Language="en-us" />
+  </Resources>
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.19041.0" MaxVersionTested="10.0.26100.0" />
+  </Dependencies>
+  <Capabilities>
+    <rescap:Capability Name="runFullTrust" />
+    <rescap:Capability Name="packagedServices" />
+    <rescap:Capability Name="localSystemServices" />
+  </Capabilities>
+  <Applications>
+    <Application Id="Lab" Executable="msixlab.exe" uap10:RuntimeBehavior="packagedClassicApp" uap10:TrustLevel="mediumIL">
+      <uap:VisualElements DisplayName="smuga MSIX lab" Description="A test service" Square150x150Logo="images\logo150.png" Square44x44Logo="images\logo44.png" BackgroundColor="transparent" AppListEntry="none" />
+      <Extensions>
+        <desktop6:Extension Category="windows.service" Executable="msixlab.exe" EntryPoint="Windows.FullTrustApplication">
+          <desktop6:Service Name="smugamsixlab" StartupType="manual" StartAccount="localSystem" />
+        </desktop6:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+</Package>
