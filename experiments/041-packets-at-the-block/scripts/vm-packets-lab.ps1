@@ -58,6 +58,8 @@ function Mask([string] $text) {
     $spare = if ($version) { '(?!' + [regex]::Escape($version) + '\b)' } else { '' }
     $text = [regex]::Replace($text, '\b' + $spare + '\d{1,3}(?:\.\d{1,3}){3}\b', '<address>')
     $text = [regex]::Replace($text, '\b[a-z]{2}\d+\.nordvpn\.com\b', '<server>')
+    # Hardware addresses: the packet monitor writes each packet's.
+    $text = [regex]::Replace($text, '\b[0-9A-Fa-f]{2}([-:])[0-9A-Fa-f]{2}(?:\1[0-9A-Fa-f]{2}){4}\b', '<hardware address>')
     if ($script:guestName) { $text = $text -replace [regex]::Escape($script:guestName), '<guest>' }
     $text
 }
