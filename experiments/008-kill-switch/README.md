@@ -3,6 +3,13 @@
 Status: run on 2026-11-23 and 2026-11-24. **The kill switch holds**, inbound
 and outbound, with Tailscale connected (no exit node), for up to 196 s.
 
+The code this ran with was an early form of the service and of its kill
+switch, and is no longer kept here: what it showed went into the
+product (`crates/service/src/wfp.rs`). It is in the history as it
+stood, at commit `6734f29`; `git worktree add <folder> 6734f29` brings
+back the whole tree of that day. Where this page says `harness/` or
+`scripts/`, it means that code.
+
 ## Question
 
 Using the Windows Filtering Platform (WFP), can we block everything except

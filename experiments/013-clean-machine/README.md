@@ -3,6 +3,11 @@
 Status: run on 2026-11-24. **Yes**, with one change to how we build: the
 C runtime must be linked in. See "Result" below.
 
+This test ran the programs of experiments 007 and 011. Their code, an
+early form of the service, is no longer kept in those folders; it is in
+the history, at commits `67ba25d` and `8328c08`. To run this again as
+it was, build them from a worktree of commit `8328c08`, which has both.
+
 ## Question
 
 Every run so far was on a machine where Nord's client had already

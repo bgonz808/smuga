@@ -2,6 +2,13 @@
 
 Status: run on 2026-11-22 (local time). Both modes pass.
 
+The code this ran with was an early form of the service, and is no
+longer kept here: what it showed went into the product
+(`crates/service`). It is in the history as it stood, at commit
+`67ba25d`; `git worktree add <folder> 67ba25d` brings back the whole
+tree of that day. Where this page says `harness/` or `scripts/`, it
+means that code.
+
 ## Question
 
 1. Does `libtelio`, built from source, complete a NordLynx handshake on

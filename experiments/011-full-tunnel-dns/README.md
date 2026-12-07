@@ -3,6 +3,13 @@
 Status: run on 2026-11-24. **Yes to both.** One DNS leak was found in the
 first run, fixed, and the rerun passed.
 
+The code this ran with was an early form of the service, and is no
+longer kept here: what it showed went into the product
+(`crates/service`). It is in the history as it stood, at commit
+`8328c08`; `git worktree add <folder> 8328c08` brings back the whole
+tree of that day. Where this page says `harness/` or `scripts/`, it
+means that code.
+
 ## Question
 
 Experiments 007 and 008 routed one address through the tunnel. With every

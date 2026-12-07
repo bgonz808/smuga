@@ -3,6 +3,13 @@
 Status: run on 2026-11-24. **Yes, for DNS over HTTPS.** The first run's
 control was contaminated; the rerun, with the fix, passed both ways.
 
+The code this ran with was an early form of the service (experiment
+011's, extended), and is no longer kept here: what it showed went into
+the product (`crates/shared/dns_https.rs`). It is in the history as it
+stood, at commit `e9d06d4`; `git worktree add <folder> e9d06d4` brings
+back the whole tree of that day. Where this page says `harness/` or
+`scripts/`, it means that code.
+
 ## Question
 
 [Decision 0009](../../docs/dev/decisions/0009-dns-choices.md) offers a

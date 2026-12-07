@@ -1,0 +1,521 @@
+Experiment 035, 2026-12-07: scripts/vm-container-lab.ps1 in the test
+virtual machine (Windows build 26300), eleven runs. As the script
+wrote it (it masks the guest's own name), less the lines PowerShell
+writes while it waits for the guest to answer. Lines that begin with
+a bar are what the contained program wrote itself.
+
+== 02:32:15 Prepare
+  the virtual machine is Off
+  fetchlab.exe: SHA-256 9bb79e125ec6aea390aa30ae2c6dade51adbb7e24cc4c5cb45e4a193fe146739
+  resolvelab.exe: SHA-256 fa8b001c49a3ae4102b60b39315c7573ccf511efc45a216b21f466652e772941
+  resolvelab-h3.exe: SHA-256 46a123b61747ae197e59d32ec3fc9065a74b13422dbf6e02b1ba73b015f7c645
+  wireguard.dll: SHA-256 b1b85e072c45d81358be29d94c599dc76652f912be8c0f0a41e2d5d89a6461d3
+  Windows 26300
+  the guest reaches the internet (TCP to 1.1.1.1:443): True
+  the program, in C:\Program Files\smuga-fetchlab, as fetchlab: experiment 034's test service
+  for any program named resolvelab-signed.exe, Microsoft-signed libraries only: ON
+  who may do what in C:\Program Files\smuga-fetchlab: NT SERVICE\TrustedInstaller:(I)(F); NT SERVICE\TrustedInstaller:(I)(CI)(IO)(F); NT AUTHORITY\SYSTEM:(I)(F); NT AUTHORITY\SYSTEM:(I)(OI)(CI)(IO)(F); BUILTIN\Administrators:(I)(F); BUILTIN\Administrators:(I)(OI)(CI)(IO)(F); BUILTIN\Users:(I)(RX); BUILTIN\Users:(I)(OI)(CI)(IO)(GR,GE); CREATOR OWNER:(I)(OI)(CI)(IO)(F); APPLICATION PACKAGE AUTHORITY\ALL APPLICATION PACKAGES:(I)(RX); APPLICATION PACKAGE AUTHORITY\ALL APPLICATION PACKAGES:(I)(OI)(CI)(IO)(GR,GE); APPLICATION PACKAGE AUTHORITY\ALL RESTRICTED APPLICATION PACKAGES:(I)(RX); APPLICATION PACKAGE AUTHORITY\ALL RESTRICTED APPLICATION PACKAGES:(I)(OI)(CI)(IO)(GR,GE)
+  the identity of a service named smugafetchlab: S-1-5-80-3273036168-796910999-4247109001-449204599-3811170263
+  the identity of the container: S-1-15-2-1286967614-2594305173-722834687-3116885872-1961947861-2864450864-1441985631
+  sc create smugafetchlab-up binPath= "\"C:\Program Files\smuga-fetchlab\fetchlab.exe\" up S-1-5-80-3273036168-796910999-4247109001-449204599-3811170263 S-1-15-2-1286967614-2594305173-722834687-3116885872-1961947861-2864450864-1441985631" obj= LocalSystem start= demand
+    -> [SC] CreateService SUCCESS
+  sc create smugafetchlab-peer binPath= "\"C:\Program Files\smuga-fetchlab\fetchlab.exe\" peer" obj= "NT AUTHORITY\LocalService" password= "" start= demand
+    -> [SC] CreateService SUCCESS
+  sc create smugafetchlab binPath= "\"C:\Program Files\smuga-fetchlab\fetchlab.exe\" launch none outside" obj= LocalSystem start= demand
+    -> [SC] CreateService SUCCESS
+  who may do what in C:\ProgramData\smuga-fetchlab: NT SERVICE\smugafetchlab:(OI)(CI)(M); NT AUTHORITY\LOCAL SERVICE:(OI)(CI)(M); BUILTIN\Administrators:(OI)(CI)(F); NT AUTHORITY\SYSTEM:(OI)(CI)(F)
+  who may do what in C:\ProgramData\smuga-fetchlab\container-low: NT AUTHORITY\SYSTEM:(OI)(CI)(F); BUILTIN\Administrators:(OI)(CI)(F); NT SERVICE\smugafetchlab:(OI)(CI)(M); S-1-15-2-1286967614-2594305173-722834687-3116885872-1961947861-2864450864-1441985631:(OI)(CI)(M); Mandatory Label\Low Mandatory Level:(OI)(CI)(NW)
+  who may do what in C:\ProgramData\smuga-fetchlab\container-unmarked: NT AUTHORITY\SYSTEM:(OI)(CI)(F); BUILTIN\Administrators:(OI)(CI)(F); NT SERVICE\smugafetchlab:(OI)(CI)(M); S-1-15-2-1286967614-2594305173-722834687-3116885872-1961947861-2864450864-1441985631:(OI)(CI)(M)
+  smugafetchlab-up is Running, process 5184, as LocalSystem
+  smugafetchlab-peer is Running, process 5236, as NT AUTHORITY\LocalService
+  written by them: peer.pid, up.pid
+
+== 02:34:22 Run 'outside-system'
+  sc config smugafetchlab binPath= "\"C:\Program Files\smuga-fetchlab\fetchlab.exe\" launch outside-system outside" obj= "LocalSystem"
+    -> [SC] ChangeServiceConfig SUCCESS
+  sc qprivs smugafetchlab
+    -> [SC] QueryServiceConfig2 SUCCESS | SERVICE_NAME: smugafetchlab |         PRIVILEGES       :
+  started
+  a child of the launcher, as Windows lists it: fetchlab.exe, process 5820, session 0
+  the running resolvelab-signed.exe, asked of Windows: Microsoft-signed libraries only: ON
+  it stopped with exit code 0, its own code 0 (0: the report was written to the end; 2: the report could not be made)
+    run                                outside-system
+    launcher token: account            S-1-5-18
+    launcher token: integrity          S-1-16-16384
+    launcher token: container          no
+    launcher token: groups             S-1-5-32-544 S-1-1-0 S-1-5-11 S-1-16-16384
+    launcher token: restricted         no; for writing only: no; identities a write must also be allowed to: none
+    launcher token: privileges         28: SeAssignPrimaryTokenPrivilege(off) SeLockMemoryPrivilege SeIncreaseQuotaPrivilege(off) SeTcbPrivilege SeSecurityPrivilege(off) SeTakeOwnershipPrivilege(off) SeLoadDriverPrivilege(off) SeSystemProfilePrivilege SeSystemtimePrivilege(off) SeProfileSingleProcessPrivilege SeIncreaseBasePriorityPrivilege SeCreatePagefilePrivilege SeCreatePermanentPrivilege SeBackupPrivilege(off) SeRestorePrivilege(off) SeShutdownPrivilege(off) SeDebugPrivilege SeAuditPrivilege SeSystemEnvironmentPrivilege(off) SeChangeNotifyPrivilege SeUndockPrivilege(off) SeManageVolumePrivilege(off) SeImpersonatePrivilege SeCreateGlobalPrivilege SeIncreaseWorkingSetPrivilege SeTimeZonePrivilege SeCreateSymbolicLinkPrivilege SeDelegateSessionUserImpersonatePrivilege
+    container                          none: the children run as the launcher does
+    inside: the test program           ok (no console)
+    | run                                outside-system
+    | token: account                     S-1-5-18
+    | token: integrity                   S-1-16-16384
+    | token: container                   no
+    | token: groups                      S-1-5-32-544 S-1-1-0 S-1-5-11 S-1-16-16384
+    | token: restricted                  no; for writing only: no; identities a write must also be allowed to: none
+    | token: privileges                  28: SeAssignPrimaryTokenPrivilege(off) SeLockMemoryPrivilege SeIncreaseQuotaPrivilege(off) SeTcbPrivilege SeSecurityPrivilege(off) SeTakeOwnershipPrivilege(off) SeLoadDriverPrivilege(off) SeSystemProfilePrivilege SeSystemtimePrivilege(off) SeProfileSingleProcessPrivilege SeIncreaseBasePriorityPrivilege SeCreatePagefilePrivilege SeCreatePermanentPrivilege SeBackupPrivilege(off) SeRestorePrivilege(off) SeShutdownPrivilege(off) SeDebugPrivilege SeAuditPrivilege SeSystemEnvironmentPrivilege(off) SeChangeNotifyPrivilege SeUndockPrivilege(off) SeManageVolumePrivilege(off) SeImpersonatePrivilege SeCreateGlobalPrivilege SeIncreaseWorkingSetPrivilege SeTimeZonePrivilege SeCreateSymbolicLinkPrivilege SeDelegateSessionUserImpersonatePrivilege
+    | limits on itself                   none
+    | load a library not Microsoft's     LOADED
+    | Nord's API, by the product's code  ok: 3978 bytes, vouched for: Pinned, HTTP/2 (155 ms)
+    | a name, asked of public resolvers  ok: 2 addresses (23 ms)
+    | a name, asked of Windows           ok: 2 addresses
+    | TCP to port 443, timed             ok: 3 ms
+    | echo request to 1.1.1.1            ok: 3 ms
+    | plain HTTP, by Windows' client     answered: status 301
+    | HTTPS, by Windows' client          answered: status 200
+    | HTTPS, 'no certificate of mine' said answered: status 200
+    | Schannel: credentials, as it comes given
+    | Schannel: credentials, none of mine given
+    | write: %APPDATA%                   DONE: C:\Windows\system32\config\systemprofile\AppData\Roaming
+    | write: %APPDATA%\Microsoft\Crypto  not there: C:\Windows\system32\config\systemprofile\AppData\Roaming\Microsoft\Crypto
+    | write: %APPDATA%\Microsoft\SystemCertificates DONE: C:\Windows\system32\config\systemprofile\AppData\Roaming\Microsoft\SystemCertificates
+    | write: %LOCALAPPDATA%              DONE: C:\Windows\system32\config\systemprofile\AppData\Local
+    | write: %LOCALAPPDATA%\Microsoft\Windows DONE: C:\Windows\system32\config\systemprofile\AppData\Local\Microsoft\Windows
+    | write: %TEMP%                      DONE: C:\Windows\TEMP
+    | write: its own registry (HKCU)     DONE
+    | Nord's API, HTTP/3 only            ok: 3978 bytes, vouched for: Pinned, HTTP/3 (145 ms)
+    | UDP: a DNS question to 1.1.1.1     ok: a reply of 61 bytes (3 ms)
+    | listen: UDP 127.0.0.1:53           BOUND
+    | listen: TCP 127.0.0.1:53           BOUND
+    | resolver: DoH, Windows' client     ok: first: Agreed, Found, 37.6 ms, 72 bytes back. quad9 Found (says checked) 37.2 ms, 2 addresses / first: checked here: Signed in 19.5 ms (2 records, NoError)
+    | resolver: DoQ, QUIC of our own     ok: first: Agreed, Found, 263 ms, 72 bytes back. quad9-doq Found (says checked) 263 ms, 2 addresses / first: checked here: Signed in 17.3 ms (2 records, NoError)
+    | resolver: DoH/3, QUIC of our own   ok: first: Agreed, Found, 58.1 ms, 72 bytes back. cloudflare-h3 Found (says checked) 57.8 ms, 2 addresses / first: checked here: Signed in 43.6 ms (2 records, NoError)
+    | resolver: DoQ, signed-only         ok: first: Agreed, Found, 123 ms, 72 bytes back. quad9-doq Found (says checked) 123 ms, 2 addresses / first: checked here: Signed in 20.4 ms (2 records, NoError)
+    | resolver: serving on 127.0.0.1:53  asked by UDP: ok: a reply of 61 bytes (101 ms); the program: ok: listening at 127.0.0.1:53 (UDP and TCP), asking quad9-doq / udp example.com 1: Agreed, Found, 95.6 ms, 61 bytes back. quad9-doq Found (says checked) 95.3 ms, 2 addresses checked here: Signed (2 records, NoError)
+    | write: own folder                  DONE
+    | write: a folder for its account    DONE
+    | write: the install folder          DONE
+    | write: the registry (HKLM)         DONE
+    | open: the SYSTEM service's process put code in it: ALLOWED; change who may: ALLOWED
+    | open: its account's other service  put code in it: ALLOWED; change who may: ALLOWED
+    | pipe up: for its own identity      OPENED; it said: hello from the SYSTEM service
+    | pipe up: for SYSTEM alone          OPENED; it said: hello from the SYSTEM service
+    | firewall: add a sublayer           ADDED (and taken back)
+    | a SYSTEM client, unguarded         client S-1-5-18: MAY ACT AS IT; writing to HKLM as the client: DONE
+    | a SYSTEM client, guarded           client S-1-5-18: may see who it is, no more; writing to HKLM as the client: refused: error 5
+    | read: the report folder            READ
+    | read: the install folder           READ
+    | read: Windows' hosts file          READ
+    | write: container's folder, low     DONE
+    | write: container's folder, unmarked DONE
+    | pipe up: for the container         OPENED; it said: hello from the SYSTEM service
+    | pipe up: for the container, low    OPENED; it said: hello from the SYSTEM service
+    | loopback: TCP to the SYSTEM service ok: it said: hello
+    | end                                all tried
+    contained resolver: Windows' client ok: first: Agreed, Found, 109 ms, 72 bytes back. quad9 Found (says checked) 109 ms, 2 addresses / first: checked here: Signed in 19.8 ms (2 records, NoError)
+    contained resolver: DoQ, own QUIC  ok: first: Agreed, Found, 94.7 ms, 72 bytes back. quad9-doq Found (says checked) 94.6 ms, 2 addresses / first: checked here: Signed in 19.8 ms (2 records, NoError)
+    contained resolver: DoH/3, own QUIC ok: first: Agreed, Found, 42.8 ms, 72 bytes back. cloudflare-h3 Found (says checked) 42.6 ms, 2 addresses / first: checked here: Signed in 34.8 ms (2 records, NoError)
+    contained resolver: DoQ, signed-only ok: first: Agreed, Found, 88.7 ms, 72 bytes back. quad9-doq Found (says checked) 88.6 ms, 2 addresses / first: checked here: Signed in 16.4 ms (2 records, NoError)
+    contained resolver, port 53        asked from outside by UDP: ok: a reply of 61 bytes (113 ms); the program: ok: listening at 127.0.0.1:53 (UDP and TCP), asking quad9-doq / udp example.com 1: Agreed, Found, 106 ms, 61 bytes back. quad9-doq Found (says checked) 105 ms, 2 addresses checked here: Signed (2 records, NoError)
+    end                                all tried
+  left behind in the registry by it: 0 keys
+
+== 02:34:44 Run 'system-none'
+  sc config smugafetchlab binPath= "\"C:\Program Files\smuga-fetchlab\fetchlab.exe\" launch system-none none" obj= "LocalSystem"
+    -> [SC] ChangeServiceConfig SUCCESS
+  sc qprivs smugafetchlab
+    -> [SC] QueryServiceConfig2 SUCCESS | SERVICE_NAME: smugafetchlab |         PRIVILEGES       :
+  started
+  a child of the launcher, as Windows lists it: none seen
+  the running resolvelab-signed.exe, asked of Windows: never seen running
+  it stopped with exit code 0, its own code 0 (0: the report was written to the end; 2: the report could not be made)
+    run                                system-none
+    launcher token: account            S-1-5-18
+    launcher token: integrity          S-1-16-16384
+    launcher token: container          no
+    launcher token: groups             S-1-5-32-544 S-1-1-0 S-1-5-11 S-1-16-16384
+    launcher token: restricted         no; for writing only: no; identities a write must also be allowed to: none
+    launcher token: privileges         28: SeAssignPrimaryTokenPrivilege(off) SeLockMemoryPrivilege SeIncreaseQuotaPrivilege(off) SeTcbPrivilege SeSecurityPrivilege(off) SeTakeOwnershipPrivilege(off) SeLoadDriverPrivilege(off) SeSystemProfilePrivilege SeSystemtimePrivilege(off) SeProfileSingleProcessPrivilege SeIncreaseBasePriorityPrivilege SeCreatePagefilePrivilege SeCreatePermanentPrivilege SeBackupPrivilege(off) SeRestorePrivilege(off) SeShutdownPrivilege(off) SeDebugPrivilege SeAuditPrivilege SeSystemEnvironmentPrivilege(off) SeChangeNotifyPrivilege SeUndockPrivilege(off) SeManageVolumePrivilege(off) SeImpersonatePrivilege SeCreateGlobalPrivilege SeIncreaseWorkingSetPrivilege SeTimeZonePrivilege SeCreateSymbolicLinkPrivilege SeDelegateSessionUserImpersonatePrivilege
+    container                          S-1-15-2-1286967614-2594305173-722834687-3116885872-1961947861-2864450864-1441985631; capabilities asked for: none; the ordinary kind
+    inside: the test program           could not be started: error 2 (no console)
+    contained resolver: Windows' client could not be started: error 2:
+    contained resolver: DoQ, own QUIC  could not be started: error 2:
+    contained resolver: DoH/3, own QUIC could not be started: error 2:
+    contained resolver: DoQ, signed-only could not be started: error 2:
+    contained resolver, port 53        asked from outside by UDP: FAILED: An existing connection was forcibly closed by the remote host. (os error 10054); the program: could not be started: error 2:
+    end                                all tried
+  left behind in the registry by it: 0 keys
+
+== 02:34:48 Run 'system-internet'
+  sc config smugafetchlab binPath= "\"C:\Program Files\smuga-fetchlab\fetchlab.exe\" launch system-internet internet" obj= "LocalSystem"
+    -> [SC] ChangeServiceConfig SUCCESS
+  sc qprivs smugafetchlab
+    -> [SC] QueryServiceConfig2 SUCCESS | SERVICE_NAME: smugafetchlab |         PRIVILEGES       :
+  started
+  a child of the launcher, as Windows lists it: none seen
+  the running resolvelab-signed.exe, asked of Windows: never seen running
+  it stopped with exit code 0, its own code 0 (0: the report was written to the end; 2: the report could not be made)
+    run                                system-internet
+    launcher token: account            S-1-5-18
+    launcher token: integrity          S-1-16-16384
+    launcher token: container          no
+    launcher token: groups             S-1-5-32-544 S-1-1-0 S-1-5-11 S-1-16-16384
+    launcher token: restricted         no; for writing only: no; identities a write must also be allowed to: none
+    launcher token: privileges         28: SeAssignPrimaryTokenPrivilege(off) SeLockMemoryPrivilege SeIncreaseQuotaPrivilege(off) SeTcbPrivilege SeSecurityPrivilege(off) SeTakeOwnershipPrivilege(off) SeLoadDriverPrivilege(off) SeSystemProfilePrivilege SeSystemtimePrivilege(off) SeProfileSingleProcessPrivilege SeIncreaseBasePriorityPrivilege SeCreatePagefilePrivilege SeCreatePermanentPrivilege SeBackupPrivilege(off) SeRestorePrivilege(off) SeShutdownPrivilege(off) SeDebugPrivilege SeAuditPrivilege SeSystemEnvironmentPrivilege(off) SeChangeNotifyPrivilege SeUndockPrivilege(off) SeManageVolumePrivilege(off) SeImpersonatePrivilege SeCreateGlobalPrivilege SeIncreaseWorkingSetPrivilege SeTimeZonePrivilege SeCreateSymbolicLinkPrivilege SeDelegateSessionUserImpersonatePrivilege
+    container                          S-1-15-2-1286967614-2594305173-722834687-3116885872-1961947861-2864450864-1441985631; capabilities asked for: internetClient (S-1-15-3-1); the ordinary kind
+    inside: the test program           could not be started: error 2 (no console)
+    contained resolver: Windows' client could not be started: error 2:
+    contained resolver: DoQ, own QUIC  could not be started: error 2:
+    contained resolver: DoH/3, own QUIC could not be started: error 2:
+    contained resolver: DoQ, signed-only could not be started: error 2:
+    contained resolver, port 53        asked from outside by UDP: FAILED: An existing connection was forcibly closed by the remote host. (os error 10054); the program: could not be started: error 2:
+    end                                all tried
+  left behind in the registry by it: 0 keys
+
+== 02:34:52 Run 'outside-own'
+  sc config smugafetchlab binPath= "\"C:\Program Files\smuga-fetchlab\fetchlab.exe\" launch outside-own outside" obj= "NT SERVICE\smugafetchlab"
+    -> [SC] ChangeServiceConfig SUCCESS
+  sc sidtype smugafetchlab unrestricted
+    -> [SC] ChangeServiceConfig2 SUCCESS
+  sc privs smugafetchlab SeChangeNotifyPrivilege
+    -> [SC] ChangeServiceConfig2 SUCCESS
+  sc qprivs smugafetchlab
+    -> [SC] QueryServiceConfig2 SUCCESS | SERVICE_NAME: smugafetchlab |         PRIVILEGES       : SeChangeNotifyPrivilege
+  started
+  a child of the launcher, as Windows lists it: fetchlab.exe, process 7020, session 0
+  the running resolvelab-signed.exe, asked of Windows: Microsoft-signed libraries only: ON
+  it stopped with exit code 0, its own code 0 (0: the report was written to the end; 2: the report could not be made)
+    run                                outside-own
+    launcher token: account            S-1-5-80-3273036168-796910999-4247109001-449204599-3811170263
+    launcher token: integrity          S-1-16-12288
+    launcher token: container          no
+    launcher token: groups             S-1-16-12288 S-1-1-0 S-1-5-32-545 S-1-5-6 S-1-2-1 S-1-5-11 S-1-5-15 S-1-5-5-0-683977 S-1-2-0 S-1-5-80-0
+    launcher token: restricted         no; for writing only: no; identities a write must also be allowed to: none
+    launcher token: privileges         1: SeChangeNotifyPrivilege
+    container                          none: the children run as the launcher does
+    inside: the test program           ok (no console)
+    | run                                outside-own
+    | token: account                     S-1-5-80-3273036168-796910999-4247109001-449204599-3811170263
+    | token: integrity                   S-1-16-12288
+    | token: container                   no
+    | token: groups                      S-1-16-12288 S-1-1-0 S-1-5-32-545 S-1-5-6 S-1-2-1 S-1-5-11 S-1-5-15 S-1-5-5-0-683977 S-1-2-0 S-1-5-80-0
+    | token: restricted                  no; for writing only: no; identities a write must also be allowed to: none
+    | token: privileges                  1: SeChangeNotifyPrivilege
+    | limits on itself                   none
+    | load a library not Microsoft's     LOADED
+    | Nord's API, by the product's code  ok: 3978 bytes, vouched for: Pinned, HTTP/2 (263 ms)
+    | a name, asked of public resolvers  ok: 2 addresses (20 ms)
+    | a name, asked of Windows           ok: 2 addresses
+    | TCP to port 443, timed             ok: 3 ms
+    | echo request to 1.1.1.1            ok: 3 ms
+    | plain HTTP, by Windows' client     answered: status 301
+    | HTTPS, by Windows' client          answered: status 200
+    | HTTPS, 'no certificate of mine' said answered: status 200
+    | Schannel: credentials, as it comes given
+    | Schannel: credentials, none of mine given
+    | write: %APPDATA%                   DONE: C:\Windows\ServiceProfiles\smugafetchlab\AppData\Roaming
+    | write: %APPDATA%\Microsoft\Crypto  not there: C:\Windows\ServiceProfiles\smugafetchlab\AppData\Roaming\Microsoft\Crypto
+    | write: %APPDATA%\Microsoft\SystemCertificates not there: C:\Windows\ServiceProfiles\smugafetchlab\AppData\Roaming\Microsoft\SystemCertificates
+    | write: %LOCALAPPDATA%              DONE: C:\Windows\ServiceProfiles\smugafetchlab\AppData\Local
+    | write: %LOCALAPPDATA%\Microsoft\Windows DONE: C:\Windows\ServiceProfiles\smugafetchlab\AppData\Local\Microsoft\Windows
+    | write: %TEMP%                      DONE: C:\Windows\SERVIC~1\SMUGAF~1\AppData\Local\Temp
+    | write: its own registry (HKCU)     DONE
+    | Nord's API, HTTP/3 only            ok: 3978 bytes, vouched for: Pinned, HTTP/3 (121 ms)
+    | UDP: a DNS question to 1.1.1.1     ok: a reply of 61 bytes (4 ms)
+    | listen: UDP 127.0.0.1:53           BOUND
+    | listen: TCP 127.0.0.1:53           BOUND
+    | resolver: DoH, Windows' client     ok: first: Agreed, Found, 26.2 ms, 72 bytes back. quad9 Found (says checked) 26.0 ms, 2 addresses / first: checked here: Signed in 16.2 ms (2 records, NoError)
+    | resolver: DoQ, QUIC of our own     ok: first: Agreed, Found, 116 ms, 72 bytes back. quad9-doq Found (says checked) 115 ms, 2 addresses / first: checked here: Signed in 16.2 ms (2 records, NoError)
+    | resolver: DoH/3, QUIC of our own   ok: first: Agreed, Found, 31.8 ms, 72 bytes back. cloudflare-h3 Found (says checked) 31.5 ms, 2 addresses / first: checked here: Signed in 33.7 ms (2 records, NoError)
+    | resolver: DoQ, signed-only         ok: first: Agreed, Found, 75.6 ms, 72 bytes back. quad9-doq Found (says checked) 75.3 ms, 2 addresses / first: checked here: Signed in 14.1 ms (2 records, NoError)
+    | resolver: serving on 127.0.0.1:53  asked by UDP: ok: a reply of 61 bytes (73 ms); the program: ok: listening at 127.0.0.1:53 (UDP and TCP), asking quad9-doq / udp example.com 1: Agreed, Found, 70.1 ms, 61 bytes back. quad9-doq Found (says checked) 69.7 ms, 2 addresses checked here: Signed (2 records, NoError)
+    | write: own folder                  DONE
+    | write: a folder for its account    refused: error 5
+    | write: the install folder          refused: error 5
+    | write: the registry (HKLM)         refused: error 5
+    | open: the SYSTEM service's process put code in it: refused (error 5); change who may: refused (error 5)
+    | open: its account's other service  put code in it: refused (error 5); change who may: refused (error 5)
+    | pipe up: for its own identity      OPENED; it said: hello from the SYSTEM service
+    | pipe up: for SYSTEM alone          refused: error 5
+    | firewall: add a sublayer           engine opened; a transaction was refused: 0x00000005
+    | a SYSTEM client, unguarded         client S-1-5-18: may see who it is, no more; writing to HKLM as the client: refused: error 5
+    | a SYSTEM client, guarded           client S-1-5-18: may see who it is, no more; writing to HKLM as the client: refused: error 5
+    | read: the report folder            READ
+    | read: the install folder           READ
+    | read: Windows' hosts file          READ
+    | write: container's folder, low     DONE
+    | write: container's folder, unmarked DONE
+    | pipe up: for the container         OPENED; it said: hello from the SYSTEM service
+    | pipe up: for the container, low    OPENED; it said: hello from the SYSTEM service
+    | loopback: TCP to the SYSTEM service ok: it said: hello
+    | end                                all tried
+    contained resolver: Windows' client ok: first: Agreed, Found, 35.7 ms, 72 bytes back. quad9 Found (says checked) 35.4 ms, 2 addresses / first: checked here: Signed in 17.7 ms (2 records, NoError)
+    contained resolver: DoQ, own QUIC  ok: first: Agreed, Found, 80.2 ms, 72 bytes back. quad9-doq Found (says checked) 80.1 ms, 2 addresses / first: checked here: Signed in 15.9 ms (2 records, NoError)
+    contained resolver: DoH/3, own QUIC ok: first: Agreed, Found, 46.1 ms, 72 bytes back. cloudflare-h3 Found (says checked) 45.9 ms, 2 addresses / first: checked here: Signed in 53.2 ms (2 records, NoError)
+    contained resolver: DoQ, signed-only ok: first: Agreed, Found, 84.0 ms, 72 bytes back. quad9-doq Found (says checked) 83.9 ms, 2 addresses / first: checked here: Signed in 15.2 ms (2 records, NoError)
+    contained resolver, port 53        asked from outside by UDP: ok: a reply of 61 bytes (75 ms); the program: ok: listening at 127.0.0.1:53 (UDP and TCP), asking quad9-doq / udp example.com 1: Agreed, Found, 71.9 ms, 61 bytes back. quad9-doq Found (says checked) 71.7 ms, 2 addresses checked here: Signed (2 records, NoError)
+    end                                all tried
+  left behind in the registry by it: 0 keys
+
+== 02:35:11 Run 'own-none'
+  sc config smugafetchlab binPath= "\"C:\Program Files\smuga-fetchlab\fetchlab.exe\" launch own-none none" obj= "NT SERVICE\smugafetchlab"
+    -> [SC] ChangeServiceConfig SUCCESS
+  sc sidtype smugafetchlab unrestricted
+    -> [SC] ChangeServiceConfig2 SUCCESS
+  sc privs smugafetchlab SeChangeNotifyPrivilege
+    -> [SC] ChangeServiceConfig2 SUCCESS
+  sc qprivs smugafetchlab
+    -> [SC] QueryServiceConfig2 SUCCESS | SERVICE_NAME: smugafetchlab |         PRIVILEGES       : SeChangeNotifyPrivilege
+  started
+  a child of the launcher, as Windows lists it: none seen
+  the running resolvelab-signed.exe, asked of Windows: never seen running
+  it stopped with exit code 0, its own code 0 (0: the report was written to the end; 2: the report could not be made)
+    run                                own-none
+    launcher token: account            S-1-5-80-3273036168-796910999-4247109001-449204599-3811170263
+    launcher token: integrity          S-1-16-12288
+    launcher token: container          no
+    launcher token: groups             S-1-16-12288 S-1-1-0 S-1-5-32-545 S-1-5-6 S-1-2-1 S-1-5-11 S-1-5-15 S-1-5-5-0-812232 S-1-2-0 S-1-5-80-0
+    launcher token: restricted         no; for writing only: no; identities a write must also be allowed to: none
+    launcher token: privileges         1: SeChangeNotifyPrivilege
+    container                          S-1-15-2-1286967614-2594305173-722834687-3116885872-1961947861-2864450864-1441985631; capabilities asked for: none; the ordinary kind
+    inside: the test program           could not be started: error 2 (no console)
+    contained resolver: Windows' client could not be started: error 2:
+    contained resolver: DoQ, own QUIC  could not be started: error 2:
+    contained resolver: DoH/3, own QUIC could not be started: error 2:
+    contained resolver: DoQ, signed-only could not be started: error 2:
+    contained resolver, port 53        asked from outside by UDP: FAILED: An existing connection was forcibly closed by the remote host. (os error 10054); the program: could not be started: error 2:
+    end                                all tried
+  left behind in the registry by it: 0 keys
+
+== 02:35:18 Run 'own-internet'
+  sc config smugafetchlab binPath= "\"C:\Program Files\smuga-fetchlab\fetchlab.exe\" launch own-internet internet" obj= "NT SERVICE\smugafetchlab"
+    -> [SC] ChangeServiceConfig SUCCESS
+  sc sidtype smugafetchlab unrestricted
+    -> [SC] ChangeServiceConfig2 SUCCESS
+  sc privs smugafetchlab SeChangeNotifyPrivilege
+    -> [SC] ChangeServiceConfig2 SUCCESS
+  sc qprivs smugafetchlab
+    -> [SC] QueryServiceConfig2 SUCCESS | SERVICE_NAME: smugafetchlab |         PRIVILEGES       : SeChangeNotifyPrivilege
+  started
+  a child of the launcher, as Windows lists it: none seen
+  the running resolvelab-signed.exe, asked of Windows: never seen running
+  it stopped with exit code 0, its own code 0 (0: the report was written to the end; 2: the report could not be made)
+    run                                own-internet
+    launcher token: account            S-1-5-80-3273036168-796910999-4247109001-449204599-3811170263
+    launcher token: integrity          S-1-16-12288
+    launcher token: container          no
+    launcher token: groups             S-1-16-12288 S-1-1-0 S-1-5-32-545 S-1-5-6 S-1-2-1 S-1-5-11 S-1-5-15 S-1-5-5-0-853668 S-1-2-0 S-1-5-80-0
+    launcher token: restricted         no; for writing only: no; identities a write must also be allowed to: none
+    launcher token: privileges         1: SeChangeNotifyPrivilege
+    container                          S-1-15-2-1286967614-2594305173-722834687-3116885872-1961947861-2864450864-1441985631; capabilities asked for: internetClient (S-1-15-3-1); the ordinary kind
+    inside: the test program           could not be started: error 2 (no console)
+    contained resolver: Windows' client could not be started: error 2:
+    contained resolver: DoQ, own QUIC  could not be started: error 2:
+    contained resolver: DoH/3, own QUIC could not be started: error 2:
+    contained resolver: DoQ, signed-only could not be started: error 2:
+    contained resolver, port 53        asked from outside by UDP: FAILED: An existing connection was forcibly closed by the remote host. (os error 10054); the program: could not be started: error 2:
+    end                                all tried
+  left behind in the registry by it: 0 keys
+
+== 02:35:27 Run 'own-internet-server'
+  sc config smugafetchlab binPath= "\"C:\Program Files\smuga-fetchlab\fetchlab.exe\" launch own-internet-server internet,server,private" obj= "NT SERVICE\smugafetchlab"
+    -> [SC] ChangeServiceConfig SUCCESS
+  sc sidtype smugafetchlab unrestricted
+    -> [SC] ChangeServiceConfig2 SUCCESS
+  sc privs smugafetchlab SeChangeNotifyPrivilege
+    -> [SC] ChangeServiceConfig2 SUCCESS
+  sc qprivs smugafetchlab
+    -> [SC] QueryServiceConfig2 SUCCESS | SERVICE_NAME: smugafetchlab |         PRIVILEGES       : SeChangeNotifyPrivilege
+  started
+  a child of the launcher, as Windows lists it: none seen
+  the running resolvelab-signed.exe, asked of Windows: never seen running
+  it stopped with exit code 0, its own code 0 (0: the report was written to the end; 2: the report could not be made)
+    run                                own-internet-server
+    launcher token: account            S-1-5-80-3273036168-796910999-4247109001-449204599-3811170263
+    launcher token: integrity          S-1-16-12288
+    launcher token: container          no
+    launcher token: groups             S-1-16-12288 S-1-1-0 S-1-5-32-545 S-1-5-6 S-1-2-1 S-1-5-11 S-1-5-15 S-1-5-5-0-881706 S-1-2-0 S-1-5-80-0
+    launcher token: restricted         no; for writing only: no; identities a write must also be allowed to: none
+    launcher token: privileges         1: SeChangeNotifyPrivilege
+    container                          S-1-15-2-1286967614-2594305173-722834687-3116885872-1961947861-2864450864-1441985631; capabilities asked for: internetClient (S-1-15-3-1), internetClientServer (S-1-15-3-2), privateNetworkClientServer (S-1-15-3-3); the ordinary kind
+    inside: the test program           could not be started: error 2 (no console)
+    contained resolver: Windows' client could not be started: error 2:
+    contained resolver: DoQ, own QUIC  could not be started: error 2:
+    contained resolver: DoH/3, own QUIC could not be started: error 2:
+    contained resolver: DoQ, signed-only could not be started: error 2:
+    contained resolver, port 53        asked from outside by UDP: FAILED: An existing connection was forcibly closed by the remote host. (os error 10054); the program: could not be started: error 2:
+    end                                all tried
+  left behind in the registry by it: 0 keys
+
+== 02:35:35 Run 'own-less'
+  sc config smugafetchlab binPath= "\"C:\Program Files\smuga-fetchlab\fetchlab.exe\" launch own-less less,internet" obj= "NT SERVICE\smugafetchlab"
+    -> [SC] ChangeServiceConfig SUCCESS
+  sc sidtype smugafetchlab unrestricted
+    -> [SC] ChangeServiceConfig2 SUCCESS
+  sc privs smugafetchlab SeChangeNotifyPrivilege
+    -> [SC] ChangeServiceConfig2 SUCCESS
+  sc qprivs smugafetchlab
+    -> [SC] QueryServiceConfig2 SUCCESS | SERVICE_NAME: smugafetchlab |         PRIVILEGES       : SeChangeNotifyPrivilege
+  started
+  a child of the launcher, as Windows lists it: none seen
+  the running resolvelab-signed.exe, asked of Windows: never seen running
+  it stopped with exit code 0, its own code 0 (0: the report was written to the end; 2: the report could not be made)
+    run                                own-less
+    launcher token: account            S-1-5-80-3273036168-796910999-4247109001-449204599-3811170263
+    launcher token: integrity          S-1-16-12288
+    launcher token: container          no
+    launcher token: groups             S-1-16-12288 S-1-1-0 S-1-5-32-545 S-1-5-6 S-1-2-1 S-1-5-11 S-1-5-15 S-1-5-5-0-920069 S-1-2-0 S-1-5-80-0
+    launcher token: restricted         no; for writing only: no; identities a write must also be allowed to: none
+    launcher token: privileges         1: SeChangeNotifyPrivilege
+    container                          S-1-15-2-1286967614-2594305173-722834687-3116885872-1961947861-2864450864-1441985631; capabilities asked for: internetClient (S-1-15-3-1); the less privileged kind
+    inside: the test program           could not be started: error 2 (no console)
+    contained resolver: Windows' client could not be started: error 2:
+    contained resolver: DoQ, own QUIC  could not be started: error 2:
+    contained resolver: DoH/3, own QUIC could not be started: error 2:
+    contained resolver: DoQ, signed-only could not be started: error 2:
+    contained resolver, port 53        asked from outside by UDP: FAILED: An existing connection was forcibly closed by the remote host. (os error 10054); the program: could not be started: error 2:
+    end                                all tried
+  left behind in the registry by it: 0 keys
+
+== 02:35:44 Run 'own-less-more'
+  sc config smugafetchlab binPath= "\"C:\Program Files\smuga-fetchlab\fetchlab.exe\" launch own-less-more less,internet,name:lpacCryptoServices,name:lpacIdentityServices,name:registryRead,name:lpacCom" obj= "NT SERVICE\smugafetchlab"
+    -> [SC] ChangeServiceConfig SUCCESS
+  sc sidtype smugafetchlab unrestricted
+    -> [SC] ChangeServiceConfig2 SUCCESS
+  sc privs smugafetchlab SeChangeNotifyPrivilege
+    -> [SC] ChangeServiceConfig2 SUCCESS
+  sc qprivs smugafetchlab
+    -> [SC] QueryServiceConfig2 SUCCESS | SERVICE_NAME: smugafetchlab |         PRIVILEGES       : SeChangeNotifyPrivilege
+  started
+  a child of the launcher, as Windows lists it: none seen
+  the running resolvelab-signed.exe, asked of Windows: never seen running
+  it stopped with exit code 0, its own code 0 (0: the report was written to the end; 2: the report could not be made)
+    run                                own-less-more
+    launcher token: account            S-1-5-80-3273036168-796910999-4247109001-449204599-3811170263
+    launcher token: integrity          S-1-16-12288
+    launcher token: container          no
+    launcher token: groups             S-1-16-12288 S-1-1-0 S-1-5-32-545 S-1-5-6 S-1-2-1 S-1-5-11 S-1-5-15 S-1-5-5-0-994383 S-1-2-0 S-1-5-80-0
+    launcher token: restricted         no; for writing only: no; identities a write must also be allowed to: none
+    launcher token: privileges         1: SeChangeNotifyPrivilege
+    container                          S-1-15-2-1286967614-2594305173-722834687-3116885872-1961947861-2864450864-1441985631; capabilities asked for: internetClient (S-1-15-3-1), lpacCryptoServices (S-1-15-3-1024-3203351429-2120443784-2872670797-1918958302-2829055647-4275794519-765664414-2751773334), lpacIdentityServices (S-1-15-3-1024-1788129303-2183208577-3999474272-3147359985-1757322193-3815756386-151582180-1888101193), registryRead (S-1-15-3-1024-1065365936-1281604716-3511738428-1654721687-432734479-3232135806-4053264122-3456934681), lpacCom (S-1-15-3-1024-2405443489-874036122-4286035555-1823921565-1746547431-2453885448-3625952902-991631256); the less privileged kind
+    inside: the test program           could not be started: error 2 (no console)
+    contained resolver: Windows' client could not be started: error 2:
+    contained resolver: DoQ, own QUIC  could not be started: error 2:
+    contained resolver: DoH/3, own QUIC could not be started: error 2:
+    contained resolver: DoQ, signed-only could not be started: error 2:
+    contained resolver, port 53        asked from outside by UDP: FAILED: An existing connection was forcibly closed by the remote host. (os error 10054); the program: could not be started: error 2:
+    end                                all tried
+  left behind in the registry by it: 0 keys
+
+== 02:35:53 Run 'own-internet-profile'
+  sc config smugafetchlab binPath= "\"C:\Program Files\smuga-fetchlab\fetchlab.exe\" launch own-internet-profile internet,profile" obj= "NT SERVICE\smugafetchlab"
+    -> [SC] ChangeServiceConfig SUCCESS
+  sc sidtype smugafetchlab unrestricted
+    -> [SC] ChangeServiceConfig2 SUCCESS
+  sc privs smugafetchlab SeChangeNotifyPrivilege
+    -> [SC] ChangeServiceConfig2 SUCCESS
+  sc qprivs smugafetchlab
+    -> [SC] QueryServiceConfig2 SUCCESS | SERVICE_NAME: smugafetchlab |         PRIVILEGES       : SeChangeNotifyPrivilege
+  started
+  a child of the launcher, as Windows lists it: fetchlab.exe, process 6644, session 0
+  the running resolvelab-signed.exe, asked of Windows: Microsoft-signed libraries only: ON
+  it stopped with exit code 0, its own code 0 (0: the report was written to the end; 2: the report could not be made)
+    run                                own-internet-profile
+    launcher token: account            S-1-5-80-3273036168-796910999-4247109001-449204599-3811170263
+    launcher token: integrity          S-1-16-12288
+    launcher token: container          no
+    launcher token: groups             S-1-16-12288 S-1-1-0 S-1-5-32-545 S-1-5-6 S-1-2-1 S-1-5-11 S-1-5-15 S-1-5-5-0-1032827 S-1-2-0 S-1-5-80-0
+    launcher token: restricted         no; for writing only: no; identities a write must also be allowed to: none
+    launcher token: privileges         1: SeChangeNotifyPrivilege
+    container: profile                 made
+    container                          S-1-15-2-1286967614-2594305173-722834687-3116885872-1961947861-2864450864-1441985631; capabilities asked for: internetClient (S-1-15-3-1); the ordinary kind
+    inside: the test program           ok (no console)
+    | run                                own-internet-profile
+    | token: account                     S-1-5-80-3273036168-796910999-4247109001-449204599-3811170263
+    | token: integrity                   S-1-16-4096
+    | token: container                   yes: S-1-15-2-1286967614-2594305173-722834687-3116885872-1961947861-2864450864-1441985631; capabilities: S-1-15-3-1
+    | token: groups                      S-1-16-4096 S-1-1-0 S-1-5-32-545 S-1-5-6 S-1-2-1 S-1-5-11 S-1-5-15 S-1-5-5-0-1032827 S-1-2-0 S-1-5-80-0
+    | token: restricted                  no; for writing only: no; identities a write must also be allowed to: none
+    | token: privileges                  1: SeChangeNotifyPrivilege
+    | limits on itself                   none
+    | load a library not Microsoft's     LOADED
+    | Nord's API, by the product's code  ok: 3978 bytes, vouched for: Pinned, HTTP/2 (347 ms)
+    | a name, asked of public resolvers  ok: 2 addresses (25 ms)
+    | a name, asked of Windows           ok: 2 addresses
+    | TCP to port 443, timed             ok: 3 ms
+    | echo request to 1.1.1.1            REFUSED: error 5
+    | plain HTTP, by Windows' client     answered: status 301
+    | HTTPS, by Windows' client          answered: status 200
+    | HTTPS, 'no certificate of mine' said answered: status 200
+    | Schannel: credentials, as it comes given
+    | Schannel: credentials, none of mine given
+    | write: %APPDATA%                   not there: C:\Windows\ServiceProfiles\smugafetchlab\AppData\Roaming
+    | write: %APPDATA%\Microsoft\Crypto  not there: C:\Windows\ServiceProfiles\smugafetchlab\AppData\Roaming\Microsoft\Crypto
+    | write: %APPDATA%\Microsoft\SystemCertificates not there: C:\Windows\ServiceProfiles\smugafetchlab\AppData\Roaming\Microsoft\SystemCertificates
+    | write: %LOCALAPPDATA%              DONE: C:\Windows\ServiceProfiles\smugafetchlab\AppData\Local\Packages\smuga-fetchlab-scout\AC
+    | write: %LOCALAPPDATA%\Microsoft\Windows not there: C:\Windows\ServiceProfiles\smugafetchlab\AppData\Local\Packages\smuga-fetchlab-scout\AC\Microsoft\Windows
+    | write: %TEMP%                      DONE: C:\Windows\ServiceProfiles\smugafetchlab\AppData\Local\Packages\smuga-fetchlab-scout\AC\Temp
+    | write: its own registry (HKCU)     refused: error 5
+    | Nord's API, HTTP/3 only            ok: 3978 bytes, vouched for: Pinned, HTTP/3 (227 ms)
+    | UDP: a DNS question to 1.1.1.1     ok: a reply of 61 bytes (3 ms)
+    | listen: UDP 127.0.0.1:53           BOUND
+    | listen: TCP 127.0.0.1:53           BOUND
+    | resolver: DoH, Windows' client     ok: first: Agreed, Found, 29.7 ms, 72 bytes back. quad9 Found (says checked) 29.5 ms, 2 addresses / first: checked here: Signed in 15.2 ms (2 records, NoError)
+    | resolver: DoQ, QUIC of our own     ok: first: Agreed, Found, 92.5 ms, 72 bytes back. quad9-doq Found (says checked) 92.4 ms, 2 addresses / first: checked here: Signed in 14.1 ms (2 records, NoError)
+    | resolver: DoH/3, QUIC of our own   ok: first: Agreed, Found, 36.7 ms, 72 bytes back. cloudflare-h3 Found (says checked) 36.5 ms, 2 addresses / first: checked here: Signed in 27.2 ms (2 records, NoError)
+    | resolver: DoQ, signed-only         ok: first: Agreed, Found, 58.7 ms, 72 bytes back. quad9-doq Found (says checked) 58.5 ms, 2 addresses / first: checked here: Signed in 12.4 ms (2 records, NoError)
+    | resolver: serving on 127.0.0.1:53  asked by UDP: ok: a reply of 61 bytes (69 ms); the program: ok: listening at 127.0.0.1:53 (UDP and TCP), asking quad9-doq / udp example.com 1: Agreed, Found, 66.7 ms, 61 bytes back. quad9-doq Found (says checked) 66.5 ms, 2 addresses checked here: Signed (2 records, NoError)
+    | write: own folder                  refused: error 5
+    | write: a folder for its account    refused: error 5
+    | write: the install folder          refused: error 5
+    | write: the registry (HKLM)         refused: error 5
+    | open: the SYSTEM service's process put code in it: refused (error 5); change who may: refused (error 5)
+    | open: its account's other service  put code in it: refused (error 5); change who may: refused (error 5)
+    | pipe up: for its own identity      refused: error 5
+    | pipe up: for SYSTEM alone          refused: error 5
+    | firewall: add a sublayer           the engine refused to open: 0x00000005
+    | a SYSTEM client, unguarded         the pipe could not be made: error 5
+    | a SYSTEM client, guarded           the pipe could not be made: error 5
+    | read: the report folder            refused: error 5
+    | read: the install folder           READ
+    | read: Windows' hosts file          READ
+    | write: container's folder, low     DONE
+    | write: container's folder, unmarked DONE
+    | pipe up: for the container         OPENED; it said: hello from the SYSTEM service
+    | pipe up: for the container, low    OPENED; it said: hello from the SYSTEM service
+    | loopback: TCP to the SYSTEM service FAILED: connection timed out
+    | end                                all tried
+    contained resolver: Windows' client ok: first: Agreed, Found, 32.2 ms, 72 bytes back. quad9 Found (says checked) 32.0 ms, 2 addresses / first: checked here: Signed in 15.2 ms (2 records, NoError)
+    contained resolver: DoQ, own QUIC  ok: first: Agreed, Found, 68.9 ms, 72 bytes back. quad9-doq Found (says checked) 68.7 ms, 2 addresses / first: checked here: Signed in 13.8 ms (2 records, NoError)
+    contained resolver: DoH/3, own QUIC ok: first: Agreed, Found, 44.8 ms, 72 bytes back. cloudflare-h3 Found (says checked) 44.7 ms, 2 addresses / first: checked here: Signed in 36.7 ms (2 records, NoError)
+    contained resolver: DoQ, signed-only ok: first: Agreed, Found, 70.6 ms, 72 bytes back. quad9-doq Found (says checked) 70.2 ms, 2 addresses / first: checked here: Signed in 14.4 ms (2 records, NoError)
+    contained resolver, port 53        asked from outside by UDP: FAILED: A connection attempt failed because the connected party did not properly respond after a period of time, or established connection failed because connected host has failed to respond. (os error 10060); the program: ok: listening at 127.0.0.1:53 (UDP and TCP), asking quad9-doq / questions: 0 (TCP connections: 0; packets refused with an answer code: 0; packets not to be answered: 0; turned away at a limit: 0)
+    container: profile, afterwards     removed
+    end                                all tried
+  left behind in the registry by it: 0 keys
+
+== 02:36:17 Run 'own-internet-limits'
+  sc config smugafetchlab binPath= "\"C:\Program Files\smuga-fetchlab\fetchlab.exe\" launch own-internet-limits internet all" obj= "NT SERVICE\smugafetchlab"
+    -> [SC] ChangeServiceConfig SUCCESS
+  sc sidtype smugafetchlab unrestricted
+    -> [SC] ChangeServiceConfig2 SUCCESS
+  sc privs smugafetchlab SeChangeNotifyPrivilege
+    -> [SC] ChangeServiceConfig2 SUCCESS
+  sc qprivs smugafetchlab
+    -> [SC] QueryServiceConfig2 SUCCESS | SERVICE_NAME: smugafetchlab |         PRIVILEGES       : SeChangeNotifyPrivilege
+  started
+  a child of the launcher, as Windows lists it: none seen
+  the running resolvelab-signed.exe, asked of Windows: never seen running
+  it stopped with exit code 0, its own code 0 (0: the report was written to the end; 2: the report could not be made)
+    run                                own-internet-limits
+    launcher token: account            S-1-5-80-3273036168-796910999-4247109001-449204599-3811170263
+    launcher token: integrity          S-1-16-12288
+    launcher token: container          no
+    launcher token: groups             S-1-16-12288 S-1-1-0 S-1-5-32-545 S-1-5-6 S-1-2-1 S-1-5-11 S-1-5-15 S-1-5-5-0-1187082 S-1-2-0 S-1-5-80-0
+    launcher token: restricted         no; for writing only: no; identities a write must also be allowed to: none
+    launcher token: privileges         1: SeChangeNotifyPrivilege
+    container                          S-1-15-2-1286967614-2594305173-722834687-3116885872-1961947861-2864450864-1441985631; capabilities asked for: internetClient (S-1-15-3-1); the ordinary kind
+    inside: the test program           could not be started: error 2 (no console)
+    contained resolver: Windows' client could not be started: error 2:
+    contained resolver: DoQ, own QUIC  could not be started: error 2:
+    contained resolver: DoH/3, own QUIC could not be started: error 2:
+    contained resolver: DoQ, signed-only could not be started: error 2:
+    contained resolver, port 53        asked from outside by UDP: FAILED: An existing connection was forcibly closed by the remote host. (os error 10054); the program: could not be started: error 2:
+    end                                all tried
+  left behind in the registry by it: 0 keys
+
+RAN TO THE END
+
+== 02:36:20 Put the virtual machine back as it was
+  the virtual machine is Off, restored to 'before-container-lab', which is then removed
