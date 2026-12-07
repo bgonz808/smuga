@@ -85,6 +85,11 @@ Pages: `services/localsystem-account`, `services/localservice-account`,
   service set up several ways in turn: these six on 2026-12-06, and
   twelve (these and six more, further down) on 2026-12-07.
 
+The test service has since been given more to do, for experiment 035
+(`launch`, `inside`, `sid`, and a few more things tried by `fetch`). As
+built now it is not the file the results below were made with; their
+SHA-256 is at the head of each results file.
+
 | Run | Account | Own identity | Privileges |
 |---|---|---|---|
 | `system` | LocalSystem | none | as they come |

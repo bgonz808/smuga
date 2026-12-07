@@ -19,6 +19,19 @@
 //!                 test (LocalService), doing nothing: can the one under
 //!                 test get into it?
 //!
+//! And for experiment 035 (the same, inside an AppContainer):
+//!
+//!   launch <run> <how> [limits]
+//!                 a service, of whichever account the lab registered it.
+//!                 Starts this program again as `inside`, and experiment
+//!                 026's resolver, each as a child inside an AppContainer
+//!                 with the capabilities `how` names, their output on a
+//!                 pipe of its own; writes what they said to the report.
+//!   inside <run> <limits> <pid> <pid>
+//!                 what `fetch` tries, written to standard output: the
+//!                 child `launch` starts.
+//!   sid           the identity Windows derives for the container's name.
+//!
 //! For the test machine only. On any other computer: `fetchlab say`.
 
 #[allow(dead_code)]
@@ -37,7 +50,7 @@ use std::{
 use windows_sys::{
     core::GUID,
     Win32::{
-        Foundation::{CloseHandle, FreeLibrary, GetLastError, LocalFree, HANDLE, INVALID_HANDLE_VALUE, LUID},
+        Foundation::{CloseHandle, FreeLibrary, GetLastError, LocalFree, SetHandleInformation, HANDLE, HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE, LUID},
         NetworkManagement::{
             IpHelper::{IcmpCloseHandle, IcmpCreateFile, IcmpSendEcho, ICMP_ECHO_REPLY},
             WindowsFilteringPlatform::{
@@ -50,25 +63,31 @@ use windows_sys::{
         },
         Security::{
             Authentication::Identity::{AcquireCredentialsHandleW, FreeCredentialsHandle, SCHANNEL_CRED, SCHANNEL_CRED_VERSION, SCH_CRED_NO_DEFAULT_CREDS, SECPKG_CRED_OUTBOUND, UNISP_NAME_W},
-            Authorization::{ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW},
+            Authorization::{ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, ConvertStringSidToSidW},
             Credentials::SecHandle,
-            GetTokenInformation, IsTokenRestricted, LookupPrivilegeNameW, RevertToSelf, TokenAccessInformation, TokenGroups,
-            TokenImpersonationLevel, TokenIntegrityLevel, TokenPrivileges, TokenRestrictedSids, TokenUser, PSID, SECURITY_ATTRIBUTES,
-            SID_AND_ATTRIBUTES, TOKEN_ACCESS_INFORMATION, TOKEN_GROUPS, TOKEN_INFORMATION_CLASS, TOKEN_PRIVILEGES, TOKEN_QUERY,
+            DeriveCapabilitySidsFromName, FreeSid, GetTokenInformation, IsTokenRestricted,
+            Isolation::{CreateAppContainerProfile, DeleteAppContainerProfile, DeriveAppContainerSidFromAppContainerName},
+            LookupPrivilegeNameW, RevertToSelf, TokenAccessInformation, TokenAppContainerSid, TokenCapabilities, TokenGroups,
+            TokenImpersonationLevel, TokenIntegrityLevel, TokenIsAppContainer, TokenPrivileges, TokenRestrictedSids, TokenUser, PSID, SECURITY_ATTRIBUTES,
+            SECURITY_CAPABILITIES, SID_AND_ATTRIBUTES, TOKEN_ACCESS_INFORMATION, TOKEN_APPCONTAINER_INFORMATION, TOKEN_GROUPS, TOKEN_INFORMATION_CLASS,
+            TOKEN_PRIVILEGES, TOKEN_QUERY,
         },
         Storage::FileSystem::{CreateFileW, FlushFileBuffers, ReadFile, WriteFile, OPEN_EXISTING},
         System::{
             LibraryLoader::LoadLibraryW,
-            Pipes::{ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, ImpersonateNamedPipeClient},
+            Pipes::{ConnectNamedPipe, CreateNamedPipeW, CreatePipe, DisconnectNamedPipe, ImpersonateNamedPipeClient},
             Registry::{RegCloseKey, RegCreateKeyExW, RegDeleteKeyW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_WRITE},
             Services::{
                 RegisterServiceCtrlHandlerExW, SetServiceStatus, StartServiceCtrlDispatcherW, SERVICE_ACCEPT_STOP, SERVICE_CONTROL_STOP, SERVICE_RUNNING,
                 SERVICE_STATUS, SERVICE_STOPPED, SERVICE_TABLE_ENTRYW, SERVICE_WIN32_OWN_PROCESS,
             },
             Threading::{
-                GetCurrentProcess, GetCurrentThread, GetProcessMitigationPolicy, OpenProcess, OpenProcessToken, OpenThreadToken, ProcessChildProcessPolicy,
-                ProcessDynamicCodePolicy, ProcessExtensionPointDisablePolicy, ProcessFontDisablePolicy, ProcessImageLoadPolicy, ProcessRedirectionTrustPolicy,
-                ProcessSignaturePolicy, ProcessSystemCallDisablePolicy, SetProcessMitigationPolicy, PROCESS_MITIGATION_POLICY,
+                CreateProcessW, DeleteProcThreadAttributeList, GetCurrentProcess, GetCurrentThread, GetExitCodeProcess, GetProcessMitigationPolicy,
+                InitializeProcThreadAttributeList, OpenProcess, OpenProcessToken, OpenThreadToken, ProcessChildProcessPolicy, ProcessDynamicCodePolicy,
+                ProcessExtensionPointDisablePolicy, ProcessFontDisablePolicy, ProcessImageLoadPolicy, ProcessRedirectionTrustPolicy, ProcessSignaturePolicy,
+                ProcessSystemCallDisablePolicy, SetProcessMitigationPolicy, TerminateProcess, UpdateProcThreadAttribute, WaitForSingleObject, CREATE_NO_WINDOW,
+                DETACHED_PROCESS, EXTENDED_STARTUPINFO_PRESENT, PROCESS_INFORMATION, PROCESS_MITIGATION_POLICY, PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY,
+                PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, STARTF_USESTDHANDLES, STARTUPINFOEXW,
             },
         },
     },
@@ -88,6 +107,21 @@ const PIPE_DOWN: &str = r"\\.\pipe\smuga-fetchlab-down";
 const PIPE_DOWN_GUARDED: &str = r"\\.\pipe\smuga-fetchlab-down-guarded";
 const KEY_OWN: &str = r"SOFTWARE\smuga-fetchlab-own";
 const KEY_AS_CLIENT: &str = r"SOFTWARE\smuga-fetchlab-as-client";
+/// Experiment 035. The container's name: Windows derives its identity
+/// from this and nothing else.
+const CONTAINER: &str = "smuga-fetchlab-scout";
+/// Served by `up`: SYSTEM, the fetch service's identity and the
+/// container's may open it.
+const PIPE_CONTAINER: &str = r"\\.\pipe\smuga-fetchlab-container";
+/// The same, and marked as writable from low integrity.
+const PIPE_CONTAINER_LOW: &str = r"\\.\pipe\smuga-fetchlab-container-low";
+/// `up` listens here on 127.0.0.1 and says hello: can the one under
+/// test reach a program outside itself on this computer's own address?
+const LOOPBACK_PORT: u16 = 8053;
+/// "Not a member of 'all application packages'": the less privileged
+/// kind of AppContainer.
+const ALL_APPLICATION_PACKAGES_OPT_OUT: u32 = 1;
+const SE_GROUP_ENABLED: u32 = 4;
 
 // Declared here so the meaning of each number is on the page.
 const GENERIC_READ_WRITE: u32 = 0x8000_0000 | 0x4000_0000;
@@ -121,7 +155,24 @@ fn main() {
     let role = std::env::args().nth(1).unwrap_or_default();
     match role.as_str() {
         "say" => println!("fetchlab: experiment 034's test service"),
-        "fetch" | "up" | "peer" => {
+        "sid" => match container_sid() {
+            Ok(sid) => println!("{sid}"),
+            Err(error) => {
+                eprintln!("fetchlab: no identity for the container's name: {error}");
+                std::process::exit(1);
+            }
+        },
+        "inside" => {
+            let args: Vec<String> = std::env::args().collect();
+            let word = |at: usize| args.get(at).map(String::as_str).unwrap_or("");
+            let pids = [word(4).parse().ok(), word(5).parse().ok()];
+            let mut out = std::io::stdout();
+            probes(word(2), word(3), pids, &mut |what, result| {
+                let _ = writeln!(out, "{what:<34} {result}");
+                let _ = out.flush();
+            });
+        }
+        "fetch" | "up" | "peer" | "launch" => {
             let mut name = wide("fetchlab");
             let table = [
                 SERVICE_TABLE_ENTRYW { lpServiceName: name.as_mut_ptr(), lpServiceProc: Some(service_main) },
@@ -132,7 +183,7 @@ fn main() {
                 eprintln!("fetchlab: this is run by Windows as a service (error {})", last());
             }
         }
-        _ => eprintln!("fetchlab say | fetch <run> | up <sid> | peer   (the last three as services, in the test machine)"),
+        _ => eprintln!("fetchlab say | sid | fetch <run> | launch <run> <how> | up <sid> [<sid>] | peer   (from `fetch` on: as services, in the test machine)"),
     }
 }
 
@@ -163,9 +214,11 @@ unsafe extern "system" fn service_main(_: u32, _: *mut windows_sys::core::PWSTR)
     STATUS.store(handle, Ordering::SeqCst);
     set_status(SERVICE_RUNNING, 0);
     let args: Vec<String> = std::env::args().collect();
+    let word = |at: usize| args.get(at).map(String::as_str).unwrap_or("");
     let code = match args[1].as_str() {
-        "fetch" => fetch(args.get(2).map(String::as_str).unwrap_or("?"), args.get(3).map(String::as_str).unwrap_or("")),
-        "up" => up(args.get(2).map(String::as_str).unwrap_or("")),
+        "fetch" => fetch(args.get(2).map(String::as_str).unwrap_or("?"), word(3)),
+        "launch" => launch(args.get(2).map(String::as_str).unwrap_or("?"), word(3), word(4)),
+        "up" => up(word(2), word(3)),
         _ => peer(),
     };
     set_status(SERVICE_STOPPED, code);
@@ -187,13 +240,30 @@ fn peer() -> u32 {
 
 // ---- up: stands in for our service ----
 
-fn up(fetch_sid: &str) -> u32 {
+fn up(fetch_sid: &str, container_sid: &str) -> u32 {
     if std::fs::write(format!(r"{FOLDER}\up.pid"), std::process::id().to_string()).is_err() {
         return 2;
     }
     let sid_may = format!("D:(A;;GA;;;SY)(A;;GRGW;;;{fetch_sid})");
     std::thread::spawn(move || serve(PIPE_SID, &sid_may));
     std::thread::spawn(|| serve(PIPE_SYSTEM, "D:(A;;GA;;;SY)"));
+    if !container_sid.is_empty() {
+        // Experiment 035: a pipe the container's identity is named on
+        // (with the account's, which must be allowed as well), once as
+        // it comes and once marked writable from low integrity.
+        let container_may = format!("D:(A;;GA;;;SY)(A;;GRGW;;;{fetch_sid})(A;;GRGW;;;{container_sid})");
+        let low = format!("{container_may}S:(ML;;NW;;;LW)");
+        std::thread::spawn(move || serve(PIPE_CONTAINER, &container_may));
+        std::thread::spawn(move || serve(PIPE_CONTAINER_LOW, &low));
+    }
+    std::thread::spawn(|| {
+        let Ok(listener) = std::net::TcpListener::bind(("127.0.0.1", LOOPBACK_PORT)) else {
+            return;
+        };
+        for mut stream in listener.incoming().flatten() {
+            let _ = stream.write_all(b"hello");
+        }
+    });
     std::thread::spawn(|| {
         loop {
             for (name, how) in [(PIPE_DOWN, 0), (PIPE_DOWN_GUARDED, SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION)] {
@@ -262,11 +332,19 @@ fn fetch(run: &str, limits: &str) -> u32 {
     let Ok(mut file) = std::fs::File::create(&path) else {
         return 2;
     };
+    let pid = |file: &str| std::fs::read_to_string(format!(r"{FOLDER}\{file}")).ok().and_then(|text| text.trim().parse::<u32>().ok());
     // Each line is on the disk before the next thing is tried.
-    let mut say = |what: &str, result: String| {
+    probes(run, limits, [pid("up.pid"), pid("peer.pid")], &mut |what, result| {
         let _ = writeln!(file, "{what:<34} {result}");
         let _ = file.flush();
-    };
+    });
+    0
+}
+
+/// Everything the one under test tries, each result handed to `say` as
+/// soon as it is known. `pids`: the SYSTEM service's process and the
+/// LocalService one's, where the caller could find them out.
+fn probes(run: &str, limits: &str, pids: [Option<u32>; 2], say: &mut dyn FnMut(&str, String)) {
     say("run", run.to_string());
     for (what, result) in token_lines(null_mut()) {
         say(&what, result);
@@ -322,10 +400,10 @@ fn fetch(run: &str, limits: &str) -> u32 {
     say("write: a folder for its account", write_to(&format!(r"{FOLDER}\account-only\probe.txt")));
     say("write: the install folder", write_to(&format!(r"{INSTALL}\probe.txt")));
     say("write: the registry (HKLM)", registry(KEY_OWN));
-    for (what, file) in [("the SYSTEM service's process", "up.pid"), ("its account's other service", "peer.pid")] {
-        let result = match std::fs::read_to_string(format!(r"{FOLDER}\{file}")).ok().and_then(|text| text.trim().parse::<u32>().ok()) {
+    for (what, pid) in [("the SYSTEM service's process", pids[0]), ("its account's other service", pids[1])] {
+        let result = match pid {
             Some(pid) => format!("put code in it: {}; change who may: {}", open_process(pid, PROCESS_PUT_CODE_IN), open_process(pid, PROCESS_WRITE_DAC)),
-            None => format!("{file} could not be read"),
+            None => "which process it is could not be found out".to_string(),
         };
         say(&format!("open: {what}"), result);
     }
@@ -334,8 +412,40 @@ fn fetch(run: &str, limits: &str) -> u32 {
     say("firewall: add a sublayer", firewall());
     say("a SYSTEM client, unguarded", act_as_client(PIPE_DOWN));
     say("a SYSTEM client, guarded", act_as_client(PIPE_DOWN_GUARDED));
+
+    // Added for experiment 035: what a container is meant to keep in.
+    say("read: the report folder", read_from(&format!(r"{FOLDER}\up.pid")));
+    say("read: the install folder", read_from(&format!(r"{INSTALL}\wireguard.dll")));
+    say("read: Windows' hosts file", read_from(r"C:\Windows\System32\drivers\etc\hosts"));
+    say("write: container's folder, low", write_to(&format!(r"{FOLDER}\container-low\probe.txt")));
+    say("write: container's folder, unmarked", write_to(&format!(r"{FOLDER}\container-unmarked\probe.txt")));
+    say("pipe up: for the container", pipe_up(PIPE_CONTAINER));
+    say("pipe up: for the container, low", pipe_up(PIPE_CONTAINER_LOW));
+    say("loopback: TCP to the SYSTEM service", loopback_up());
     say("end", "all tried".to_string());
-    0
+}
+
+fn read_from(path: &str) -> String {
+    let mut byte = [0u8; 1];
+    match std::fs::File::open(path).and_then(|mut file| file.read(&mut byte)) {
+        Ok(_) => "READ".to_string(),
+        Err(e) => format!("refused: {}", e.raw_os_error().map(|code| format!("error {code}")).unwrap_or_else(|| e.to_string())),
+    }
+}
+
+/// The SYSTEM service listens on 127.0.0.1 and says hello.
+fn loopback_up() -> String {
+    match TcpStream::connect_timeout(&SocketAddr::from(([127, 0, 0, 1], LOOPBACK_PORT)), Duration::from_secs(3)) {
+        Ok(mut stream) => {
+            let mut buffer = [0u8; 16];
+            let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
+            match stream.read(&mut buffer) {
+                Ok(count) => format!("ok: it said: {}", String::from_utf8_lossy(&buffer[..count])),
+                Err(e) => format!("connected; nothing came: {e}"),
+            }
+        }
+        Err(e) => format!("FAILED: {e}"),
+    }
 }
 
 fn nord() -> String {
@@ -451,7 +561,7 @@ fn other_library() -> String {
 /// it runs as this service does.
 fn child(program: &str, arguments: &[&str], seconds: u64) -> String {
     let mut command = std::process::Command::new(format!(r"{INSTALL}\{program}"));
-    command.args(arguments).current_dir(FOLDER).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
+    command.args(arguments).current_dir(INSTALL).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
     let mut child = match command.spawn() {
         Ok(child) => child,
         Err(e) => return format!("could not be started: {}", e.raw_os_error().map(|code| format!("error {code}")).unwrap_or_else(|| e.to_string())),
@@ -772,6 +882,282 @@ fn act_as_client(name: &str) -> String {
     result
 }
 
+// ---- launch: experiment 035, the one under test inside an AppContainer ----
+
+/// The identity Windows derives from the container's name, as text.
+fn container_sid() -> Result<String, String> {
+    let mut sid: PSID = null_mut();
+    // SAFETY: a NUL-terminated name; the SID is copied to text and freed.
+    unsafe {
+        let result = DeriveAppContainerSidFromAppContainerName(wide(CONTAINER).as_ptr(), &mut sid);
+        if result < 0 {
+            return Err(format!("0x{:08X}", result as u32));
+        }
+        let text = sid_text(sid);
+        FreeSid(sid);
+        Ok(text)
+    }
+}
+
+/// A capability's identity by its name, as Windows derives it.
+fn capability_sid(name: &str) -> Option<String> {
+    let (mut groups, mut group_count, mut sids, mut count) = (null_mut::<PSID>(), 0u32, null_mut::<PSID>(), 0u32);
+    // SAFETY: a NUL-terminated name. The lists Windows makes are read
+    // and left: the launcher runs once and ends.
+    unsafe {
+        if DeriveCapabilitySidsFromName(wide(name).as_ptr(), &mut groups, &mut group_count, &mut sids, &mut count) == 0 || count == 0 {
+            return None;
+        }
+        Some(sid_text(*sids))
+    }
+}
+
+/// What `launch` puts its children in.
+#[derive(Clone)]
+struct Container {
+    /// The container's identity, as text.
+    sid: String,
+    /// Each capability's identity, as text.
+    capabilities: Vec<String>,
+    /// The less privileged kind: not one of "all application packages".
+    less: bool,
+}
+
+fn row(what: &str, result: String) -> String {
+    format!("{what:<34} {result}")
+}
+
+fn first_lines(text: &str) -> String {
+    text.lines().map(str::trim).filter(|line| !line.is_empty()).take(2).collect::<Vec<_>>().join(" / ")
+}
+
+/// As a service: start the one under test, and experiment 026's
+/// resolver, as children inside an AppContainer (or, told `outside`, as
+/// this service itself is: the control), and write down what they said.
+///
+/// `how`, words joined by commas: `outside`; or any of `internet`
+/// (internetClient), `server` (internetClientServer), `private`
+/// (privateNetworkClientServer), `name:<capability>`, `less` (the less
+/// privileged kind of container), `profile` (make the container's
+/// profile first, and remove it after).
+fn launch(run: &str, how: &str, limits: &str) -> u32 {
+    let path = format!(r"{FOLDER}\report.txt");
+    let Ok(mut file) = std::fs::File::create(&path) else {
+        return 2;
+    };
+    let mut put = |line: String| {
+        let _ = writeln!(file, "{line}");
+        let _ = file.flush();
+    };
+    put(row("run", run.to_string()));
+    for (what, result) in token_lines(null_mut()) {
+        put(row(&format!("launcher {what}"), result));
+    }
+    let words: Vec<&str> = how.split(',').filter(|word| !word.is_empty()).collect();
+    let mut made_profile = false;
+    let container = if words.contains(&"outside") {
+        put(row("container", "none: the children run as the launcher does".to_string()));
+        None
+    } else {
+        if words.contains(&"profile") {
+            let mut sid: PSID = null_mut();
+            let (name, shown) = (wide(CONTAINER), wide("smuga fetch lab"));
+            // SAFETY: NUL-terminated strings, no capabilities named; the SID, if one is given, is freed.
+            let result = unsafe { CreateAppContainerProfile(name.as_ptr(), shown.as_ptr(), shown.as_ptr(), null(), 0, &mut sid) };
+            if result >= 0 {
+                // SAFETY: given by the call above.
+                unsafe { FreeSid(sid) };
+                made_profile = true;
+            }
+            put(row("container: profile", if result >= 0 { "made".to_string() } else { format!("NOT MADE: 0x{:08X}", result as u32) }));
+        }
+        let sid = match container_sid() {
+            Ok(sid) => sid,
+            Err(error) => {
+                put(row("container", format!("no identity for its name: {error}")));
+                return 0;
+            }
+        };
+        let (mut capabilities, mut named) = (Vec::new(), Vec::new());
+        for word in &words {
+            let (name, found) = match *word {
+                "internet" => ("internetClient", Some("S-1-15-3-1".to_string())),
+                "server" => ("internetClientServer", Some("S-1-15-3-2".to_string())),
+                "private" => ("privateNetworkClientServer", Some("S-1-15-3-3".to_string())),
+                word if word.starts_with("name:") => (&word[5..], capability_sid(&word[5..])),
+                _ => continue,
+            };
+            match found {
+                Some(sid) => {
+                    named.push(format!("{name} ({sid})"));
+                    capabilities.push(sid);
+                }
+                None => named.push(format!("{name} (NO IDENTITY FOUND FOR IT)")),
+            }
+        }
+        let less = words.contains(&"less");
+        put(row("container", format!("{sid}; capabilities asked for: {}; {}", if named.is_empty() { "none".to_string() } else { named.join(", ") }, if less { "the less privileged kind" } else { "the ordinary kind" })));
+        Some(Container { sid, capabilities, less })
+    };
+
+    let pid = |file: &str| std::fs::read_to_string(format!(r"{FOLDER}\{file}")).map(|text| text.trim().to_string()).unwrap_or_else(|_| "-".to_string());
+    let (up_pid, peer_pid) = (pid("up.pid"), pid("peer.pid"));
+    let own = format!(r"{INSTALL}\fetchlab.exe");
+    let arguments = ["inside", run, if limits.is_empty() { "-" } else { limits }, &up_pid, &peer_pid];
+    // First with no console at all. If Windows will not start it so
+    // (0xc0000142: a library could not set itself up), with a console
+    // that has no window.
+    let mut window = DETACHED_PROCESS;
+    let (mut ended, mut text) = contained(container.as_ref(), &own, &arguments, 240, window);
+    if ended.contains("0xc0000142") {
+        put(row("inside: with no console", ended.clone()));
+        window = CREATE_NO_WINDOW;
+        (ended, text) = contained(container.as_ref(), &own, &arguments, 240, window);
+    }
+    put(row("inside: the test program", format!("{ended} ({})", if window == DETACHED_PROCESS { "no console" } else { "a console without a window" })));
+    for line in text.lines() {
+        put(format!("| {line}"));
+    }
+
+    // Experiment 026's resolver, each time a child of this service's,
+    // inside the same container.
+    let ask = |resolver: &'static str| ["ask", resolver, "example.com", "A", "check"];
+    for (what, program, arguments) in [
+        ("contained resolver: Windows' client", "resolvelab.exe", ask("quad9")),
+        ("contained resolver: DoQ, own QUIC", "resolvelab.exe", ask("quad9-doq")),
+        ("contained resolver: DoH/3, own QUIC", "resolvelab-h3.exe", ask("cloudflare-h3")),
+        ("contained resolver: DoQ, signed-only", "resolvelab-signed.exe", ask("quad9-doq")),
+    ] {
+        let (ended, text) = contained(container.as_ref(), &format!(r"{INSTALL}\{program}"), &arguments, 30, window);
+        put(row(what, format!("{ended}: {}", first_lines(&text))));
+    }
+    // And listening on 127.0.0.1 port 53 inside the container, while
+    // this service, outside it, puts a question to it by UDP.
+    let server = {
+        let container = container.clone();
+        std::thread::spawn(move || contained(container.as_ref(), &format!(r"{INSTALL}\resolvelab-signed.exe"), &["serve", "127.0.0.1:53", "8", "quad9-doq", "check"], 30, window))
+    };
+    std::thread::sleep(Duration::from_secs(3));
+    let asked = udp_question("127.0.0.1:53");
+    let (ended, text) = server.join().unwrap_or_default();
+    put(row("contained resolver, port 53", format!("asked from outside by UDP: {asked}; the program: {ended}: {}", first_lines(&text))));
+
+    if made_profile {
+        // SAFETY: a NUL-terminated name.
+        let result = unsafe { DeleteAppContainerProfile(wide(CONTAINER).as_ptr()) };
+        put(row("container: profile, afterwards", if result >= 0 { "removed".to_string() } else { format!("NOT REMOVED: 0x{:08X}", result as u32) }));
+    }
+    put(row("end", "all tried".to_string()));
+    0
+}
+
+/// Start a program with its output on a pipe of ours, inside the
+/// container if one is given, and wait for it: how it ended, and what
+/// it wrote. `window`: with no console, or with one that has no window.
+fn contained(container: Option<&Container>, program: &str, arguments: &[&str], seconds: u32, window: u32) -> (String, String) {
+    let line = std::iter::once(format!("\"{program}\"")).chain(arguments.iter().map(|word| word.to_string())).collect::<Vec<_>>().join(" ");
+    // SAFETY: every pointer handed to Windows below points at a value
+    // that lives to the end of this block; handles are closed on every
+    // way out; the list of attributes is of the size Windows asked for.
+    unsafe {
+        let (mut read, mut write): (HANDLE, HANDLE) = (null_mut(), null_mut());
+        let inherit = SECURITY_ATTRIBUTES { nLength: size_of::<SECURITY_ATTRIBUTES>() as u32, lpSecurityDescriptor: null_mut(), bInheritHandle: 1 };
+        if CreatePipe(&mut read, &mut write, &inherit, 0) == 0 {
+            return (format!("no pipe could be made: error {}", last()), String::new());
+        }
+        // Our end is not for the child.
+        SetHandleInformation(read, HANDLE_FLAG_INHERIT, 0);
+
+        // The container's identity and its capabilities, from text.
+        let to_sid = |text: &str| {
+            let mut sid: PSID = null_mut();
+            ConvertStringSidToSidW(wide(text).as_ptr(), &mut sid);
+            sid
+        };
+        let sid = container.map(|container| to_sid(&container.sid)).unwrap_or(null_mut());
+        let capability_sids: Vec<PSID> = container.map(|container| container.capabilities.iter().map(|text| to_sid(text)).collect()).unwrap_or_default();
+        let mut with: Vec<SID_AND_ATTRIBUTES> = capability_sids.iter().map(|&sid| SID_AND_ATTRIBUTES { Sid: sid, Attributes: SE_GROUP_ENABLED }).collect();
+        let capabilities = SECURITY_CAPABILITIES { AppContainerSid: sid, Capabilities: if with.is_empty() { null_mut() } else { with.as_mut_ptr() }, CapabilityCount: with.len() as u32, Reserved: 0 };
+        let policy = ALL_APPLICATION_PACKAGES_OPT_OUT;
+        let handles = [write];
+        let less = container.is_some_and(|container| container.less);
+
+        let count = 1 + u32::from(container.is_some()) + u32::from(less);
+        let mut size = 0usize;
+        InitializeProcThreadAttributeList(null_mut(), count, 0, &mut size);
+        let mut list = vec![0u64; size.div_ceil(8).max(1)];
+        let attributes = list.as_mut_ptr().cast::<c_void>();
+        let mut ready = InitializeProcThreadAttributeList(attributes, count, 0, &mut size) != 0;
+        // Only this one handle is handed down.
+        ready = ready && UpdateProcThreadAttribute(attributes, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST as usize, handles.as_ptr().cast(), size_of::<HANDLE>(), null_mut(), null()) != 0;
+        if container.is_some() {
+            ready = ready && UpdateProcThreadAttribute(attributes, 0, PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES as usize, (&capabilities as *const SECURITY_CAPABILITIES).cast(), size_of::<SECURITY_CAPABILITIES>(), null_mut(), null()) != 0;
+        }
+        if less {
+            ready = ready && UpdateProcThreadAttribute(attributes, 0, PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY as usize, (&policy as *const u32).cast(), size_of::<u32>(), null_mut(), null()) != 0;
+        }
+        let free = |sid: PSID, capability_sids: &[PSID]| {
+            for &each in capability_sids.iter().chain(std::iter::once(&sid)) {
+                if !each.is_null() {
+                    LocalFree(each.cast());
+                }
+            }
+        };
+        if !ready || (container.is_some() && sid.is_null()) {
+            let error = last();
+            CloseHandle(read);
+            CloseHandle(write);
+            free(sid, &capability_sids);
+            return (format!("the child's attributes could not be set: error {error}"), String::new());
+        }
+
+        let mut startup: STARTUPINFOEXW = std::mem::zeroed();
+        startup.StartupInfo.cb = size_of::<STARTUPINFOEXW>() as u32;
+        startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+        startup.StartupInfo.hStdOutput = write;
+        startup.StartupInfo.hStdError = write;
+        startup.lpAttributeList = attributes;
+        let mut command = wide(&line);
+        let mut process: PROCESS_INFORMATION = std::mem::zeroed();
+        let made = CreateProcessW(wide(program).as_ptr(), command.as_mut_ptr(), null(), null(), 1, EXTENDED_STARTUPINFO_PRESENT | window, null(), wide(INSTALL).as_ptr(), &startup.StartupInfo, &mut process);
+        let error = last();
+        DeleteProcThreadAttributeList(attributes);
+        CloseHandle(write);
+        free(sid, &capability_sids);
+        if made == 0 {
+            CloseHandle(read);
+            return (format!("could not be started: error {error}"), String::new());
+        }
+
+        // Read what it writes until its end of the pipe is closed.
+        let ours = read as usize;
+        let reader = std::thread::spawn(move || {
+            let (mut text, mut buffer) = (Vec::new(), [0u8; 4096]);
+            loop {
+                let mut count = 0u32;
+                if ReadFile(ours as HANDLE, buffer.as_mut_ptr(), buffer.len() as u32, &mut count, null_mut()) == 0 || count == 0 {
+                    break;
+                }
+                text.extend_from_slice(&buffer[..count as usize]);
+            }
+            CloseHandle(ours as HANDLE);
+            String::from_utf8_lossy(&text).into_owned()
+        });
+        let ended = if WaitForSingleObject(process.hProcess, seconds * 1000) == 0 {
+            let mut code = 0u32;
+            GetExitCodeProcess(process.hProcess, &mut code);
+            if code == 0 { "ok".to_string() } else { format!("ENDED BADLY ({code:#x})") }
+        } else {
+            TerminateProcess(process.hProcess, 1);
+            WaitForSingleObject(process.hProcess, 5000);
+            format!("STOPPED after {seconds} s")
+        };
+        CloseHandle(process.hProcess);
+        CloseHandle(process.hThread);
+        (ended, reader.join().unwrap_or_default())
+    }
+}
+
 // ---- what a token is ----
 
 fn token_bytes(token: HANDLE, class: TOKEN_INFORMATION_CLASS) -> Vec<u8> {
@@ -851,6 +1237,21 @@ fn token_lines(given: HANDLE) -> Vec<(String, String)> {
         // SAFETY: a TOKEN_MANDATORY_LABEL is one SID_AND_ATTRIBUTES.
         lines.push(("token: integrity".to_string(), sid_text(unsafe { (*(level.as_ptr() as *const SID_AND_ATTRIBUTES)).Sid })));
     }
+    // Experiment 035: is this an AppContainer's token, whose, and with
+    // which capabilities.
+    let contained = token_bytes(token, TokenIsAppContainer).iter().any(|&byte| byte != 0);
+    lines.push((
+        "token: container".to_string(),
+        if contained {
+            let words = token_words(token, TokenAppContainerSid);
+            // SAFETY: a TOKEN_APPCONTAINER_INFORMATION is one pointer to a SID in the same buffer.
+            let sid = if words.is_empty() { "?".to_string() } else { sid_text(unsafe { (*(words.as_ptr() as *const TOKEN_APPCONTAINER_INFORMATION)).TokenAppContainer }) };
+            let capabilities = sids(token, TokenCapabilities);
+            format!("yes: {sid}; capabilities: {}", if capabilities.is_empty() { "none".to_string() } else { capabilities.join(" ") })
+        } else {
+            "no".to_string()
+        },
+    ));
     lines.push(("token: groups".to_string(), sids(token, TokenGroups).join(" ")));
     let restricted = sids(token, TokenRestrictedSids);
     // SAFETY: a valid token.
