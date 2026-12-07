@@ -6,7 +6,21 @@ the same process it also asks Nord's API and public resolvers, and reads
 what they answer. Could that part be a second service, of an account
 that can do none of the first?
 
-**Built, and not yet run in the test machine.**
+Run in the test machine 2026-12-06. In short:
+
+- **As LocalService, yes.** The product's own requests went through as
+  they do for SYSTEM, also with one privilege in place of eleven.
+- **With its identity restricted, no.** Every HTTPS request by Windows'
+  HTTP client then failed (error 12185). Plain TCP, an echo request and
+  a name asked of Windows still worked.
+- **Without the restriction, one privilege is not enough.** The service
+  may still change who may get into another LocalService service's
+  process, and such a service, as Windows gives the account, holds the
+  privilege this one gave up.
+
+So the proposal as first put (LocalService, restricted, one privilege)
+does not work with Windows' HTTP client as it stands. What to try next
+is at the end.
 
 ## What the accounts are, by Microsoft's pages (read 2026-12-06)
 
@@ -86,6 +100,74 @@ what is proposed.
 | The pipe for SYSTEM alone | must be refused |
 | Add a sublayer to the firewall (and take it back) | not on Microsoft's page |
 | Act as a SYSTEM client that opened its pipe, unguarded and guarded | what `SeImpersonatePrivilege` is worth to it |
+
+## Results
+
+Whole output: `results/run-2026-12-06.txt`.
+
+| | `system` | `localservice` | `sid` | `restricted-only` | `one-privilege` | `restricted` |
+|---|---|---|---|---|---|---|
+| Privileges in its token | 28 | 11 | 11 | 11 | 1 | 1 |
+| Has `SeImpersonatePrivilege` | yes | yes | yes | yes | no | no |
+| Token restricted, for writing | no | no | no | yes | no | yes |
+| Nord's API, by the product's code | ok | ok | ok | **failed, 12185** | ok | **failed, 12185** |
+| A name, asked of public resolvers over HTTPS | ok | ok | ok | **no answer** | ok | **no answer** |
+| A name, asked of Windows | ok | ok | ok | ok | ok | ok |
+| TCP to port 443; an echo request | ok | ok | ok | ok | ok | ok |
+| Write: its own folder | done | done | done | done | done | done |
+| Write: a folder for LocalService only | done | done | done | refused | done | refused |
+| Write: the install folder; HKLM | done | refused | refused | refused | refused | refused |
+| Open the SYSTEM service's process | allowed | refused | refused | refused | refused | refused |
+| Another LocalService service: put code in it | allowed | refused | refused | refused | refused | refused |
+| Another LocalService service: change who may | allowed | **allowed** | **allowed** | refused | **allowed** | refused |
+| The pipe for its own identity | opened | refused | opened | opened | opened | opened |
+| The pipe for SYSTEM alone | opened | refused | refused | refused | refused | refused |
+| Firewall: add a sublayer | added | refused | refused | refused | refused | refused |
+| Act as a SYSTEM client that opened its pipe unguarded: write to HKLM | done | **done** | **done** | **done** | refused | refused |
+| The same, the client guarded | refused | refused | refused | refused | refused | refused |
+
+- **The control holds.** As SYSTEM, everything a lesser account is meant
+  to be refused was done. So a "refused" in the other columns is the
+  account's doing.
+- **LocalService can make the product's requests.** Nord's API by
+  address with the authority checked (3,978 bytes, HTTP/2, "Pinned"),
+  and a name from public resolvers over HTTPS.
+- **It cannot do the service's work.** The install folder, HKLM, the
+  SYSTEM process and the pipe for SYSTEM alone were all refused. The
+  firewall engine opened and then refused a transaction (error 5): what
+  Microsoft's page leaves unsaid.
+- **A pipe that names the service's own identity keeps the rest of
+  LocalService out.** Refused without that identity in the token,
+  opened with it.
+- **`SeImpersonatePrivilege` is the way up.** As Windows gives the
+  account, the test service wrote to HKLM in the name of a SYSTEM
+  program that had merely opened its pipe. With the privilege removed
+  (`sc privs`), it could see who the client was and no more. A client
+  that guards itself is safe either way.
+- **One account, many services.** Unrestricted, the test service was
+  allowed to change who may open another LocalService service's
+  process (both run as the one account). A neighbour, as Windows gives
+  the account, still holds the privilege this one gave up. Restricted,
+  that was refused.
+- **Restricted, Windows' HTTP client fails.** `WinHttpSendRequest`
+  returned 12185 (`ERROR_WINHTTP_CLIENT_CERT_NO_PRIVATE_KEY`) on every
+  request, with eleven privileges and with one. Why was not found here.
+- **LocalService runs at the same integrity level as SYSTEM**
+  (S-1-16-16384). Nothing but permissions stands between them.
+
+## What this does not show, and what to try next
+
+- **Why the restricted identity breaks HTTPS**, and whether granting
+  that identity something would mend it.
+- **A service account of its own** (`NT SERVICE\<name>`, which Windows
+  makes for a service that asks): shared with nothing, so no neighbour
+  to borrow from, and not restricted. Not tried.
+- **A TLS of our own** in place of Windows' (decision 0014's opt-in
+  build): plain TCP worked restricted, so that should; not tried.
+- **An AppContainer.** Microsoft's servicing criteria name it a
+  boundary; they name no service account.
+- **The requests while the kill switch holds**, when the rule that lets
+  them out would have to name this program.
 
 ## To run
 

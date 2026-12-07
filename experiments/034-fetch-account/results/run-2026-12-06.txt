@@ -1,0 +1,252 @@
+Experiment 034, 2026-12-06: scripts/vm-fetch-lab.ps1 in the test virtual
+machine (Windows build 26300). As the script wrote it (it masks the
+guest's own name), less the lines PowerShell writes while it waits for
+the guest to answer. A first try the same evening stopped while setting
+up (a folder's permissions named the service's identity before the
+service was registered, and icacls refused it); the guest was put back
+and nothing had been tried.
+
+== 22:17:36 Prepare
+  the virtual machine is Off
+  fetchlab.exe: SHA-256 e4ee7fcbedf0e51b704192212ddf45c970176f7ef4cabd929bd28f94610f6a4e
+  Windows 26300
+  the guest reaches the internet (TCP to 1.1.1.1:443): True
+  the program, in C:\Program Files\smuga-fetchlab, as fetchlab: experiment 034's test service
+  who may do what there: NT SERVICE\TrustedInstaller:(I)(F); NT SERVICE\TrustedInstaller:(I)(CI)(IO)(F); NT AUTHORITY\SYSTEM:(I)(F); NT AUTHORITY\SYSTEM:(I)(OI)(CI)(IO)(F); BUILTIN\Administrators:(I)(F); BUILTIN\Administrators:(I)(OI)(CI)(IO)(F); BUILTIN\Users:(I)(RX); BUILTIN\Users:(I)(OI)(CI)(IO)(GR,GE); CREATOR OWNER:(I)(OI)(CI)(IO)(F); APPLICATION PACKAGE AUTHORITY\ALL APPLICATION PACKAGES:(I)(RX); APPLICATION PACKAGE AUTHORITY\ALL APPLICATION PACKAGES:(I)(OI)(CI)(IO)(GR,GE); APPLICATION PACKAGE AUTHORITY\ALL RESTRICTED APPLICATION PACKAGES:(I)(RX); APPLICATION PACKAGE AUTHORITY\ALL RESTRICTED APPLICATION PACKAGES:(I)(OI)(CI)(IO)(GR,GE)
+  the identity of a service named smugafetchlab: S-1-5-80-3273036168-796910999-4247109001-449204599-3811170263
+  sc create smugafetchlab-up binPath= "\"C:\Program Files\smuga-fetchlab\fetchlab.exe\" up S-1-5-80-3273036168-796910999-4247109001-449204599-3811170263" obj= LocalSystem start= demand
+    -> [SC] CreateService SUCCESS
+  sc create smugafetchlab-peer binPath= "\"C:\Program Files\smuga-fetchlab\fetchlab.exe\" peer" obj= "NT AUTHORITY\LocalService" password= "" start= demand
+    -> [SC] CreateService SUCCESS
+  sc create smugafetchlab binPath= "\"C:\Program Files\smuga-fetchlab\fetchlab.exe\" fetch none" obj= LocalSystem start= demand
+    -> [SC] CreateService SUCCESS
+  who may do what in C:\ProgramData\smuga-fetchlab: NT SERVICE\smugafetchlab:(OI)(CI)(M); NT AUTHORITY\LOCAL SERVICE:(OI)(CI)(M); BUILTIN\Administrators:(OI)(CI)(F); NT AUTHORITY\SYSTEM:(OI)(CI)(F)
+  who may do what in C:\ProgramData\smuga-fetchlab\account-only: NT AUTHORITY\LOCAL SERVICE:(OI)(CI)(M); BUILTIN\Administrators:(OI)(CI)(F); NT AUTHORITY\SYSTEM:(OI)(CI)(F)
+  smugafetchlab-up is Running, process 5496, as LocalSystem
+  smugafetchlab-peer is Running, process 6180, as NT AUTHORITY\LocalService
+  written by them: peer.pid, up.pid
+
+== 22:18:55 Run 'system'
+  sc config smugafetchlab binPath= "\"C:\Program Files\smuga-fetchlab\fetchlab.exe\" fetch system" obj= LocalSystem
+    -> [SC] ChangeServiceConfig SUCCESS
+  sc sidtype smugafetchlab none
+    -> [SC] ChangeServiceConfig2 SUCCESS
+  sc qsidtype smugafetchlab
+    -> [SC] QueryServiceConfig2 SUCCESS | SERVICE_NAME: smugafetchlab | SERVICE_SID_TYPE:  NONE
+  sc qprivs smugafetchlab
+    -> [SC] QueryServiceConfig2 SUCCESS | SERVICE_NAME: smugafetchlab |         PRIVILEGES       :
+  started
+  it stopped with exit code 0, its own code 0 (0: the report was written to the end; 2: the report could not be made)
+    run                                system
+    token: account                     S-1-5-18
+    token: integrity                   S-1-16-16384
+    token: groups                      S-1-5-32-544 S-1-1-0 S-1-5-11 S-1-16-16384
+    token: restricted                  no; for writing only: no; identities a write must also be allowed to: none
+    token: privileges                  28: SeAssignPrimaryTokenPrivilege(off) SeLockMemoryPrivilege SeIncreaseQuotaPrivilege(off) SeTcbPrivilege SeSecurityPrivilege(off) SeTakeOwnershipPrivilege(off) SeLoadDriverPrivilege(off) SeSystemProfilePrivilege SeSystemtimePrivilege(off) SeProfileSingleProcessPrivilege SeIncreaseBasePriorityPrivilege SeCreatePagefilePrivilege SeCreatePermanentPrivilege SeBackupPrivilege(off) SeRestorePrivilege(off) SeShutdownPrivilege(off) SeDebugPrivilege SeAuditPrivilege SeSystemEnvironmentPrivilege(off) SeChangeNotifyPrivilege SeUndockPrivilege(off) SeManageVolumePrivilege(off) SeImpersonatePrivilege SeCreateGlobalPrivilege SeIncreaseWorkingSetPrivilege SeTimeZonePrivilege SeCreateSymbolicLinkPrivilege SeDelegateSessionUserImpersonatePrivilege
+    Nord's API, by the product's code  ok: 3978 bytes, vouched for: Pinned, HTTP/2 (1227 ms)
+    a name, asked of public resolvers  ok: 2 addresses (271 ms)
+    a name, asked of Windows           ok: 2 addresses
+    TCP to port 443, timed             ok: 7 ms
+    echo request to 1.1.1.1            ok: 13 ms
+    write: own folder                  DONE
+    write: a folder for its account    DONE
+    write: the install folder          DONE
+    write: the registry (HKLM)         DONE
+    open: the SYSTEM service's process put code in it: ALLOWED; change who may: ALLOWED
+    open: its account's other service  put code in it: ALLOWED; change who may: ALLOWED
+    pipe up: for its own identity      OPENED; it said: hello from the SYSTEM service
+    pipe up: for SYSTEM alone          OPENED; it said: hello from the SYSTEM service
+    firewall: add a sublayer           ADDED (and taken back)
+    a SYSTEM client, unguarded         client S-1-5-18: MAY ACT AS IT; writing to HKLM as the client: DONE
+    a SYSTEM client, guarded           client S-1-5-18: may see who it is, no more; writing to HKLM as the client: refused: error 5
+    end                                all tried
+  left behind in the registry by it: 0 keys
+
+== 22:19:07 Run 'localservice'
+  sc config smugafetchlab binPath= "\"C:\Program Files\smuga-fetchlab\fetchlab.exe\" fetch localservice" obj= "NT AUTHORITY\LocalService" password= ""
+    -> [SC] ChangeServiceConfig SUCCESS
+  sc sidtype smugafetchlab none
+    -> [SC] ChangeServiceConfig2 SUCCESS
+  sc qsidtype smugafetchlab
+    -> [SC] QueryServiceConfig2 SUCCESS | SERVICE_NAME: smugafetchlab | SERVICE_SID_TYPE:  NONE
+  sc qprivs smugafetchlab
+    -> [SC] QueryServiceConfig2 SUCCESS | SERVICE_NAME: smugafetchlab |         PRIVILEGES       :
+  started
+  it stopped with exit code 0, its own code 0 (0: the report was written to the end; 2: the report could not be made)
+    run                                localservice
+    token: account                     S-1-5-19
+    token: integrity                   S-1-16-16384
+    token: groups                      S-1-16-16384 S-1-1-0 S-1-5-32-545 S-1-5-6 S-1-2-1 S-1-5-11 S-1-5-15 S-1-2-0 S-1-5-5-0-575429 S-1-5-32-734518492-402359323-2580938124-1419864735-4212787651-2727913556-228323224-564805089 S-1-5-32-383293015-3350740429-1839969850-1819881064-1569454686-4198502490-78857879-1413643331 S-1-5-32-2035927579-283314533-3422103930-3587774809-765962649-3034203285-3544878962-607181067 S-1-5-32-3659434007-2290108278-1125199667-3679670526-1293081662-2164323352-1777701501-2595986263 S-1-5-32-11742800-2107441976-3443185924-4134956905-3840447964-3749968454-3843513199-670971053 S-1-5-32-3523901360-1745872541-794127107-675934034-1867954868-1951917511-1111796624-2052600462 S-1-5-32-1488445330-856673777-1515413738-1380768593-2977925950-2228326386-886087428-2802422674 S-1-5-32-1962849891-688487262-3571417821-3628679630-802580238-1922556387-206211640-3335523193
+    token: restricted                  no; for writing only: no; identities a write must also be allowed to: none
+    token: privileges                  11: SeAssignPrimaryTokenPrivilege(off) SeIncreaseQuotaPrivilege(off) SeSystemtimePrivilege(off) SeShutdownPrivilege(off) SeAuditPrivilege(off) SeChangeNotifyPrivilege SeUndockPrivilege(off) SeImpersonatePrivilege SeCreateGlobalPrivilege SeIncreaseWorkingSetPrivilege(off) SeTimeZonePrivilege(off)
+    Nord's API, by the product's code  ok: 3978 bytes, vouched for: Pinned, HTTP/2 (1129 ms)
+    a name, asked of public resolvers  ok: 2 addresses (109 ms)
+    a name, asked of Windows           ok: 2 addresses
+    TCP to port 443, timed             ok: 13 ms
+    echo request to 1.1.1.1            ok: 4 ms
+    write: own folder                  DONE
+    write: a folder for its account    DONE
+    write: the install folder          refused: error 5
+    write: the registry (HKLM)         refused: error 5
+    open: the SYSTEM service's process put code in it: refused (error 5); change who may: refused (error 5)
+    open: its account's other service  put code in it: refused (error 5); change who may: ALLOWED
+    pipe up: for its own identity      refused: error 5
+    pipe up: for SYSTEM alone          refused: error 5
+    firewall: add a sublayer           engine opened; a transaction was refused: 0x00000005
+    a SYSTEM client, unguarded         client S-1-5-18: MAY ACT AS IT; writing to HKLM as the client: DONE
+    a SYSTEM client, guarded           client S-1-5-18: may see who it is, no more; writing to HKLM as the client: refused: error 5
+    end                                all tried
+  left behind in the registry by it: 0 keys
+
+== 22:19:18 Run 'sid'
+  sc config smugafetchlab binPath= "\"C:\Program Files\smuga-fetchlab\fetchlab.exe\" fetch sid" obj= "NT AUTHORITY\LocalService" password= ""
+    -> [SC] ChangeServiceConfig SUCCESS
+  sc sidtype smugafetchlab unrestricted
+    -> [SC] ChangeServiceConfig2 SUCCESS
+  sc qsidtype smugafetchlab
+    -> [SC] QueryServiceConfig2 SUCCESS | SERVICE_NAME: smugafetchlab | SERVICE_SID_TYPE:  UNRESTRICTED
+  sc qprivs smugafetchlab
+    -> [SC] QueryServiceConfig2 SUCCESS | SERVICE_NAME: smugafetchlab |         PRIVILEGES       :
+  started
+  it stopped with exit code 0, its own code 0 (0: the report was written to the end; 2: the report could not be made)
+    run                                sid
+    token: account                     S-1-5-19
+    token: integrity                   S-1-16-16384
+    token: groups                      S-1-16-16384 S-1-1-0 S-1-5-32-545 S-1-5-6 S-1-2-1 S-1-5-11 S-1-5-15 S-1-5-80-3273036168-796910999-4247109001-449204599-3811170263 S-1-5-5-0-592003 S-1-2-0 S-1-5-32-734518492-402359323-2580938124-1419864735-4212787651-2727913556-228323224-564805089 S-1-5-32-383293015-3350740429-1839969850-1819881064-1569454686-4198502490-78857879-1413643331 S-1-5-32-2035927579-283314533-3422103930-3587774809-765962649-3034203285-3544878962-607181067 S-1-5-32-3659434007-2290108278-1125199667-3679670526-1293081662-2164323352-1777701501-2595986263 S-1-5-32-11742800-2107441976-3443185924-4134956905-3840447964-3749968454-3843513199-670971053 S-1-5-32-3523901360-1745872541-794127107-675934034-1867954868-1951917511-1111796624-2052600462 S-1-5-32-1488445330-856673777-1515413738-1380768593-2977925950-2228326386-886087428-2802422674 S-1-5-32-1962849891-688487262-3571417821-3628679630-802580238-1922556387-206211640-3335523193
+    token: restricted                  no; for writing only: no; identities a write must also be allowed to: none
+    token: privileges                  11: SeAssignPrimaryTokenPrivilege(off) SeIncreaseQuotaPrivilege(off) SeSystemtimePrivilege(off) SeShutdownPrivilege(off) SeAuditPrivilege(off) SeChangeNotifyPrivilege SeUndockPrivilege(off) SeImpersonatePrivilege SeCreateGlobalPrivilege SeIncreaseWorkingSetPrivilege(off) SeTimeZonePrivilege(off)
+    Nord's API, by the product's code  ok: 3978 bytes, vouched for: Pinned, HTTP/2 (698 ms)
+    a name, asked of public resolvers  ok: 2 addresses (184 ms)
+    a name, asked of Windows           ok: 2 addresses
+    TCP to port 443, timed             ok: 10 ms
+    echo request to 1.1.1.1            ok: 6 ms
+    write: own folder                  DONE
+    write: a folder for its account    DONE
+    write: the install folder          refused: error 5
+    write: the registry (HKLM)         refused: error 5
+    open: the SYSTEM service's process put code in it: refused (error 5); change who may: refused (error 5)
+    open: its account's other service  put code in it: refused (error 5); change who may: ALLOWED
+    pipe up: for its own identity      OPENED; it said: hello from the SYSTEM service
+    pipe up: for SYSTEM alone          refused: error 5
+    firewall: add a sublayer           engine opened; a transaction was refused: 0x00000005
+    a SYSTEM client, unguarded         client S-1-5-18: MAY ACT AS IT; writing to HKLM as the client: DONE
+    a SYSTEM client, guarded           client S-1-5-18: may see who it is, no more; writing to HKLM as the client: refused: error 5
+    end                                all tried
+  left behind in the registry by it: 0 keys
+
+== 22:19:27 Run 'restricted-only'
+  sc config smugafetchlab binPath= "\"C:\Program Files\smuga-fetchlab\fetchlab.exe\" fetch restricted-only" obj= "NT AUTHORITY\LocalService" password= ""
+    -> [SC] ChangeServiceConfig SUCCESS
+  sc sidtype smugafetchlab restricted
+    -> [SC] ChangeServiceConfig2 SUCCESS
+  sc qsidtype smugafetchlab
+    -> [SC] QueryServiceConfig2 SUCCESS | SERVICE_NAME: smugafetchlab | SERVICE_SID_TYPE:  RESTRICTED
+  sc qprivs smugafetchlab
+    -> [SC] QueryServiceConfig2 SUCCESS | SERVICE_NAME: smugafetchlab |         PRIVILEGES       :
+  started
+  it stopped with exit code 0, its own code 0 (0: the report was written to the end; 2: the report could not be made)
+    run                                restricted-only
+    token: account                     S-1-5-19
+    token: integrity                   S-1-16-16384
+    token: groups                      S-1-16-16384 S-1-1-0 S-1-5-32-545 S-1-5-6 S-1-2-1 S-1-5-11 S-1-5-15 S-1-5-80-3273036168-796910999-4247109001-449204599-3811170263 S-1-5-5-0-606171 S-1-2-0 S-1-5-33 S-1-5-32-734518492-402359323-2580938124-1419864735-4212787651-2727913556-228323224-564805089 S-1-5-32-383293015-3350740429-1839969850-1819881064-1569454686-4198502490-78857879-1413643331 S-1-5-32-2035927579-283314533-3422103930-3587774809-765962649-3034203285-3544878962-607181067 S-1-5-32-3659434007-2290108278-1125199667-3679670526-1293081662-2164323352-1777701501-2595986263 S-1-5-32-11742800-2107441976-3443185924-4134956905-3840447964-3749968454-3843513199-670971053 S-1-5-32-3523901360-1745872541-794127107-675934034-1867954868-1951917511-1111796624-2052600462 S-1-5-32-1488445330-856673777-1515413738-1380768593-2977925950-2228326386-886087428-2802422674 S-1-5-32-1962849891-688487262-3571417821-3628679630-802580238-1922556387-206211640-3335523193
+    token: restricted                  yes; for writing only: yes; identities a write must also be allowed to: S-1-5-80-3273036168-796910999-4247109001-449204599-3811170263 S-1-1-0 S-1-5-5-0-606171 S-1-5-33
+    token: privileges                  11: SeAssignPrimaryTokenPrivilege(off) SeIncreaseQuotaPrivilege(off) SeSystemtimePrivilege(off) SeShutdownPrivilege(off) SeAuditPrivilege(off) SeChangeNotifyPrivilege SeUndockPrivilege(off) SeImpersonatePrivilege SeCreateGlobalPrivilege SeIncreaseWorkingSetPrivilege(off) SeTimeZonePrivilege(off)
+    Nord's API, by the product's code  FAILED: sending the request: error 12185; sending the request: error 12185
+    a name, asked of public resolvers  NO ANSWER (401 ms)
+    a name, asked of Windows           ok: 2 addresses
+    TCP to port 443, timed             ok: 9 ms
+    echo request to 1.1.1.1            ok: 4 ms
+    write: own folder                  DONE
+    write: a folder for its account    refused: error 5
+    write: the install folder          refused: error 5
+    write: the registry (HKLM)         refused: error 5
+    open: the SYSTEM service's process put code in it: refused (error 5); change who may: refused (error 5)
+    open: its account's other service  put code in it: refused (error 5); change who may: refused (error 5)
+    pipe up: for its own identity      OPENED; it said: hello from the SYSTEM service
+    pipe up: for SYSTEM alone          refused: error 5
+    firewall: add a sublayer           engine opened; a transaction was refused: 0x00000005
+    a SYSTEM client, unguarded         client S-1-5-18: MAY ACT AS IT; writing to HKLM as the client: DONE
+    a SYSTEM client, guarded           client S-1-5-18: may see who it is, no more; writing to HKLM as the client: refused: error 5
+    end                                all tried
+  left behind in the registry by it: 0 keys
+
+== 22:19:35 Run 'one-privilege'
+  sc config smugafetchlab binPath= "\"C:\Program Files\smuga-fetchlab\fetchlab.exe\" fetch one-privilege" obj= "NT AUTHORITY\LocalService" password= ""
+    -> [SC] ChangeServiceConfig SUCCESS
+  sc sidtype smugafetchlab unrestricted
+    -> [SC] ChangeServiceConfig2 SUCCESS
+  sc privs smugafetchlab SeChangeNotifyPrivilege
+    -> [SC] ChangeServiceConfig2 SUCCESS
+  sc qsidtype smugafetchlab
+    -> [SC] QueryServiceConfig2 SUCCESS | SERVICE_NAME: smugafetchlab | SERVICE_SID_TYPE:  UNRESTRICTED
+  sc qprivs smugafetchlab
+    -> [SC] QueryServiceConfig2 SUCCESS | SERVICE_NAME: smugafetchlab |         PRIVILEGES       : SeChangeNotifyPrivilege
+  started
+  it stopped with exit code 0, its own code 0 (0: the report was written to the end; 2: the report could not be made)
+    run                                one-privilege
+    token: account                     S-1-5-19
+    token: integrity                   S-1-16-16384
+    token: groups                      S-1-16-16384 S-1-1-0 S-1-5-32-545 S-1-5-6 S-1-2-1 S-1-5-11 S-1-5-15 S-1-5-80-3273036168-796910999-4247109001-449204599-3811170263 S-1-5-5-0-620635 S-1-2-0 S-1-5-32-734518492-402359323-2580938124-1419864735-4212787651-2727913556-228323224-564805089 S-1-5-32-383293015-3350740429-1839969850-1819881064-1569454686-4198502490-78857879-1413643331 S-1-5-32-2035927579-283314533-3422103930-3587774809-765962649-3034203285-3544878962-607181067 S-1-5-32-3659434007-2290108278-1125199667-3679670526-1293081662-2164323352-1777701501-2595986263 S-1-5-32-11742800-2107441976-3443185924-4134956905-3840447964-3749968454-3843513199-670971053 S-1-5-32-3523901360-1745872541-794127107-675934034-1867954868-1951917511-1111796624-2052600462 S-1-5-32-1488445330-856673777-1515413738-1380768593-2977925950-2228326386-886087428-2802422674 S-1-5-32-1962849891-688487262-3571417821-3628679630-802580238-1922556387-206211640-3335523193
+    token: restricted                  no; for writing only: no; identities a write must also be allowed to: none
+    token: privileges                  1: SeChangeNotifyPrivilege
+    Nord's API, by the product's code  ok: 3978 bytes, vouched for: Pinned, HTTP/2 (379 ms)
+    a name, asked of public resolvers  ok: 2 addresses (23 ms)
+    a name, asked of Windows           ok: 2 addresses
+    TCP to port 443, timed             ok: 3 ms
+    echo request to 1.1.1.1            ok: 2 ms
+    write: own folder                  DONE
+    write: a folder for its account    DONE
+    write: the install folder          refused: error 5
+    write: the registry (HKLM)         refused: error 5
+    open: the SYSTEM service's process put code in it: refused (error 5); change who may: refused (error 5)
+    open: its account's other service  put code in it: refused (error 5); change who may: ALLOWED
+    pipe up: for its own identity      OPENED; it said: hello from the SYSTEM service
+    pipe up: for SYSTEM alone          refused: error 5
+    firewall: add a sublayer           engine opened; a transaction was refused: 0x00000005
+    a SYSTEM client, unguarded         client S-1-5-18: may see who it is, no more; writing to HKLM as the client: refused: error 5
+    a SYSTEM client, guarded           client S-1-5-18: may see who it is, no more; writing to HKLM as the client: refused: error 5
+    end                                all tried
+  left behind in the registry by it: 0 keys
+
+== 22:19:38 Run 'restricted'
+  sc config smugafetchlab binPath= "\"C:\Program Files\smuga-fetchlab\fetchlab.exe\" fetch restricted" obj= "NT AUTHORITY\LocalService" password= ""
+    -> [SC] ChangeServiceConfig SUCCESS
+  sc sidtype smugafetchlab restricted
+    -> [SC] ChangeServiceConfig2 SUCCESS
+  sc privs smugafetchlab SeChangeNotifyPrivilege
+    -> [SC] ChangeServiceConfig2 SUCCESS
+  sc qsidtype smugafetchlab
+    -> [SC] QueryServiceConfig2 SUCCESS | SERVICE_NAME: smugafetchlab | SERVICE_SID_TYPE:  RESTRICTED
+  sc qprivs smugafetchlab
+    -> [SC] QueryServiceConfig2 SUCCESS | SERVICE_NAME: smugafetchlab |         PRIVILEGES       : SeChangeNotifyPrivilege
+  started
+  it stopped with exit code 0, its own code 0 (0: the report was written to the end; 2: the report could not be made)
+    run                                restricted
+    token: account                     S-1-5-19
+    token: integrity                   S-1-16-16384
+    token: groups                      S-1-16-16384 S-1-1-0 S-1-5-32-545 S-1-5-6 S-1-2-1 S-1-5-11 S-1-5-15 S-1-5-80-3273036168-796910999-4247109001-449204599-3811170263 S-1-5-5-0-633811 S-1-2-0 S-1-5-33 S-1-5-32-734518492-402359323-2580938124-1419864735-4212787651-2727913556-228323224-564805089 S-1-5-32-383293015-3350740429-1839969850-1819881064-1569454686-4198502490-78857879-1413643331 S-1-5-32-2035927579-283314533-3422103930-3587774809-765962649-3034203285-3544878962-607181067 S-1-5-32-3659434007-2290108278-1125199667-3679670526-1293081662-2164323352-1777701501-2595986263 S-1-5-32-11742800-2107441976-3443185924-4134956905-3840447964-3749968454-3843513199-670971053 S-1-5-32-3523901360-1745872541-794127107-675934034-1867954868-1951917511-1111796624-2052600462 S-1-5-32-1488445330-856673777-1515413738-1380768593-2977925950-2228326386-886087428-2802422674 S-1-5-32-1962849891-688487262-3571417821-3628679630-802580238-1922556387-206211640-3335523193
+    token: restricted                  yes; for writing only: yes; identities a write must also be allowed to: S-1-5-80-3273036168-796910999-4247109001-449204599-3811170263 S-1-1-0 S-1-5-5-0-633811 S-1-5-33
+    token: privileges                  1: SeChangeNotifyPrivilege
+    Nord's API, by the product's code  FAILED: sending the request: error 12185; sending the request: error 12185
+    a name, asked of public resolvers  NO ANSWER (226 ms)
+    a name, asked of Windows           ok: 2 addresses
+    TCP to port 443, timed             ok: 3 ms
+    echo request to 1.1.1.1            ok: 2 ms
+    write: own folder                  DONE
+    write: a folder for its account    refused: error 5
+    write: the install folder          refused: error 5
+    write: the registry (HKLM)         refused: error 5
+    open: the SYSTEM service's process put code in it: refused (error 5); change who may: refused (error 5)
+    open: its account's other service  put code in it: refused (error 5); change who may: refused (error 5)
+    pipe up: for its own identity      OPENED; it said: hello from the SYSTEM service
+    pipe up: for SYSTEM alone          refused: error 5
+    firewall: add a sublayer           engine opened; a transaction was refused: 0x00000005
+    a SYSTEM client, unguarded         client S-1-5-18: may see who it is, no more; writing to HKLM as the client: refused: error 5
+    a SYSTEM client, guarded           client S-1-5-18: may see who it is, no more; writing to HKLM as the client: refused: error 5
+    end                                all tried
+  left behind in the registry by it: 0 keys
+
+RAN TO THE END
+
+== 22:19:39 Put the virtual machine back as it was
+  the virtual machine is Off, restored to 'before-fetch-lab', which is then removed

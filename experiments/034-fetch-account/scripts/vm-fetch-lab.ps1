@@ -34,7 +34,7 @@
 # folder it was asked from. The password file is read here and nowhere
 # printed.
 #
-# NOT YET RUN.
+# Run 2026-12-06 (results/run-2026-12-06.txt).
 param(
     [Parameter(Mandatory)] [string] $Repo,
     [Parameter(Mandatory)] [string] $PasswordFile,
@@ -105,17 +105,21 @@ $library = {
         # not the service exists yet.
         $global:Sid = ((sc.exe showsid $Under) -match 'SERVICE SID') -replace '.*:\s*', ''
         "  the identity of a service named ${Under}: $Sid"
-        # The folder for reports: SYSTEM, administrators, the account
-        # LocalService, and that identity. The folder inside it: the
-        # account, and not the identity.
-        icacls.exe $Folder /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-19:(OI)(CI)M' "*${Sid}:(OI)(CI)M" | Out-Null
-        icacls.exe "$Folder\account-only" /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-19:(OI)(CI)M' | Out-Null
-        foreach ($f in $Folder, "$Folder\account-only") {
-            "  who may do what in ${f}: $((icacls.exe $f | Where-Object { "$_".Trim() -and "$_" -notmatch 'Successfully' } | ForEach-Object { "$_".Replace($f, '').Trim() }) -join '; ')"
-        }
         Lab-Sc "create $Under-up binPath= `"\`"$Install\fetchlab.exe\`" up $Sid`" obj= LocalSystem start= demand"
         Lab-Sc "create $Under-peer binPath= `"\`"$Install\fetchlab.exe\`" peer`" obj= `"NT AUTHORITY\LocalService`" password= `"`" start= demand"
         Lab-Sc "create $Under binPath= `"\`"$Install\fetchlab.exe\`" fetch none`" obj= LocalSystem start= demand"
+        # The folder for reports: SYSTEM, administrators, the account
+        # LocalService, and that identity. The folder inside it: the
+        # account, and not the identity. After the services are
+        # registered: before, Windows knows no name for the identity and
+        # icacls refuses it (the first try, 2026-12-06).
+        $said = (icacls.exe $Folder /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-19:(OI)(CI)M' "*${Sid}:(OI)(CI)M" 2>&1 | ForEach-Object { "$_".Trim() } | Where-Object { $_ }) -join ' | '
+        if ($LASTEXITCODE -ne 0) { throw "icacls on ${Folder}: $said" }
+        $said = (icacls.exe "$Folder\account-only" /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-19:(OI)(CI)M' 2>&1 | ForEach-Object { "$_".Trim() } | Where-Object { $_ }) -join ' | '
+        if ($LASTEXITCODE -ne 0) { throw "icacls on $Folder\account-only: $said" }
+        foreach ($f in $Folder, "$Folder\account-only") {
+            "  who may do what in ${f}: $((icacls.exe $f | Where-Object { "$_".Trim() -and "$_" -notmatch 'Successfully' } | ForEach-Object { "$_".Replace($f, '').Trim() }) -join '; ')"
+        }
         foreach ($name in "$Under-up", "$Under-peer") {
             Start-Service $name
             "  $name is $((Get-Service $name).Status), process $((Get-CimInstance Win32_Service -Filter "Name='$name'").ProcessId), as $((Get-CimInstance Win32_Service -Filter "Name='$name'").StartName)"
