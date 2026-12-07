@@ -17,7 +17,22 @@ This is also the first time the product's own package
 (`scripts/package.sh`, `crates/package/AppxManifest.xml`) is added to a
 Windows.
 
-**Built, not yet run.**
+Run in the test machine, 2026-12-07. In short: **yes to both.**
+
+- **In the service's name, the block went at the restart after the
+  product was gone**, and held until then.
+- **In no service's name, it held after the restart**, with nothing of
+  ours left on the computer: what the change is for.
+- **While the product is there, the block held through the service
+  being ended by force and a restart**; `smuga disconnect` opened it.
+- **A package removed while the service runs: the block went at
+  once.** (The service releases on an orderly stop; that Windows gave
+  it one is concluded from this, not read: the log went with the
+  package.)
+- **The product's own package was added by Windows**, the service in
+  it ran, took a key and held.
+- Windows' own list of our rules was not read: a fault of the lab's
+  script. What is said here is from connections made or not made.
 
 ## What was built
 
@@ -51,7 +66,58 @@ name the provider is in, and how each is marked.
 B is the run that says what the change is worth: the same steps, on the
 rules as they were.
 
-## What this will not show
+## Results
+
+Whole output: `results/run-2026-12-07.txt`.
+
+A connection out, tried by the lab's own PowerShell. In every run it
+was made before anything was asked, and not made once the service held
+(36 rules, by its log).
+
+| Run | The service ended by force | The package removed, no restart yet | After the restart |
+|---|---|---|---|
+| A: in the service's name | not made | not made | **made** |
+| B: in no service's name | not made | not made | **not made** (tried for 90 s; the guest had its address) |
+| C: in the service's name, the service running | | **made** | |
+| D: in the service's name, the package left | not made | | **not made** (tried for 90 s); after `smuga disconnect`: made |
+
+- **A and B differ in the one line of the options and in nothing
+  else**, and in the end: with the rules in the service's name the
+  computer had its internet back after a restart; without, it did not,
+  and nothing of ours was on it any more.
+- **The service said whose name the rules were in**, each time, in its
+  log: "in the name of the service smuga-poc: Windows lets them go at
+  the restart after smuga is removed ..." and, in B, "in no service's
+  name (block_outlives_service=1): they hold whatever becomes of
+  smuga ...".
+- **D: the default does not give the block up to a crash or a
+  restart.** The service was started by Windows, found 37 of its rules
+  still in place and the request it had been given, and held again
+  ("Internet is paused and I keep trying; Disconnect to stop").
+- **C: with the service running, the block went the moment the
+  package was removed.** Nothing but the service removes its rules, and
+  it does so on an orderly stop; so Windows stopped it in order. That
+  is concluded, not read: the service's log went with the package. So
+  a block is left behind only when the service is not running at that
+  moment: it died, or was ended.
+- **The product's own package**: `smuga_0.0.0.389_x64__...`, added by
+  Windows four times. A version that begins 0.0.0 is accepted.
+
+Two faults of the lab's script:
+
+- **Windows' own list of our provider and rules was not read**, at any
+  step. `netsh wfp show state` writes several documents into one file,
+  and the script took it for one. So that the rules were listed as
+  disabled after the restart in A (as experiment 033 saw of its own
+  rule) is not seen here; that they no longer blocked is. Mended in the
+  script, not run again.
+- **In D the service's log was read 3 s after `smuga disconnect` and
+  did not yet have it.** The connection out was made within the 30 s it
+  was then tried for. How long the service took to act on the
+  disconnect while waiting for a handshake is therefore not known, and
+  worth a look.
+
+## What this does not show
 
 - **A real tunnel.** The block is the one held before a tunnel; the
   rules that admit a tunnel are not installed here.

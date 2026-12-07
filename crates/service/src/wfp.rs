@@ -522,7 +522,8 @@ fn add_program_to(engine: HANDLE, app: &std::path::Path, addresses: &[Ipv4Addr])
 // provider's rules in force only while that service is registered to
 // start with Windows: otherwise, at its own next start, it marks the
 // provider and its rules disabled, and they block nothing (experiment
-// 033, Windows build 26300).
+// 033, Windows build 26300; seen of the product itself, both ways, in
+// experiment 040).
 //
 // - Named, which is how it is unless asked otherwise: when smuga is
 //   removed, by whatever means, the block ends at the next restart, and

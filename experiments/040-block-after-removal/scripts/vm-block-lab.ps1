@@ -32,7 +32,8 @@
 # Give every path in full: the elevated window does not start in the
 # folder it was asked from.
 #
-# NOT YET RUN.
+# Run 2026-12-07 (results/run-2026-12-07.txt). Mended since, and not run
+# again: Windows' list of our rules was not read (see Lab-Rules).
 param(
     [Parameter(Mandatory)] [string] $Repo,
     [Parameter(Mandatory)] [string] $PasswordFile,
@@ -144,7 +145,10 @@ $library = {
         Remove-Item $file -Force -ErrorAction SilentlyContinue
         $null = & netsh.exe wfp show state "file=$file" 2>&1
         if (-not (Test-Path $file)) { "  ${when}: Windows' list of firewall rules COULD NOT BE HAD"; return }
-        try { $xml = New-Object xml; $xml.Load($file) } catch { "  ${when}: Windows' list of firewall rules could not be read: $($_.Exception.Message)"; return }
+        # netsh writes several documents into the one file (taken for
+        # one, 2026-12-07, and so not read): they are read together,
+        # under a root of the lab's own.
+        try { $xml = New-Object xml; $xml.LoadXml('<all>' + ([IO.File]::ReadAllText($file) -replace '<\?xml[^>]*\?>', '') + '</all>') } catch { "  ${when}: Windows' list of firewall rules could not be read: $($_.Exception.Message)"; return }
         $ours = '{7d0c3a52-91b4-4e0e-a3a8-5d1f6b2c0018}'
         $items = @($xml.SelectNodes("//*[local-name()='providerKey']") | Where-Object { $_.InnerText.Trim() -ieq $ours } | ForEach-Object { $_.ParentNode })
         $marks = { param($item) $m = @($item.SelectNodes("*[local-name()='flags']/*") | ForEach-Object { $_.InnerText.Trim() } | Where-Object { $_ }); if ($m) { $m -join '+' } else { 'nothing' } }

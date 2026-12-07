@@ -35,6 +35,7 @@ else anything, and goes with the package.
 | Radios | untouched; off until sign-in; off on lock; off on lid | untouched |
 | Who reads the log | nobody but SYSTEM; administrators; users; no log kept | administrators |
 | Keep a key on an unencrypted disk | yes, saying so; refuse | yes, saying so |
+| The block, once smuga is gone from the computer | goes at the next restart; holds until something deletes it | goes (built 2026-12-07: `block_outlives_service`; experiment 040) |
 
 Levels would be named presets over these (three were floated: everyday,
 travel, hostile), each lever still settable alone.
