@@ -44,8 +44,14 @@ use windows_sys::{
                 FwpmEngineClose0, FwpmEngineOpen0, FwpmSubLayerAdd0, FwpmTransactionAbort0, FwpmTransactionBegin0, FWPM_SESSION0, FWPM_SUBLAYER0,
             },
         },
+        Networking::WinHttp::{
+            WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest, WinHttpQueryHeaders, WinHttpReceiveResponse, WinHttpSendRequest, WinHttpSetOption,
+            WinHttpSetTimeouts, WINHTTP_ACCESS_TYPE_NO_PROXY, WINHTTP_FLAG_SECURE, WINHTTP_OPTION_CLIENT_CERT_CONTEXT, WINHTTP_PROTOCOL_FLAG_HTTP3, WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_STATUS_CODE,
+        },
         Security::{
+            Authentication::Identity::{AcquireCredentialsHandleW, FreeCredentialsHandle, SCHANNEL_CRED, SCHANNEL_CRED_VERSION, SCH_CRED_NO_DEFAULT_CREDS, SECPKG_CRED_OUTBOUND, UNISP_NAME_W},
             Authorization::{ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW},
+            Credentials::SecHandle,
             GetTokenInformation, IsTokenRestricted, LookupPrivilegeNameW, RevertToSelf, TokenAccessInformation, TokenGroups,
             TokenImpersonationLevel, TokenIntegrityLevel, TokenPrivileges, TokenRestrictedSids, TokenUser, PSID, SECURITY_ATTRIBUTES,
             SID_AND_ATTRIBUTES, TOKEN_ACCESS_INFORMATION, TOKEN_GROUPS, TOKEN_INFORMATION_CLASS, TOKEN_PRIVILEGES, TOKEN_QUERY,
@@ -53,7 +59,7 @@ use windows_sys::{
         Storage::FileSystem::{CreateFileW, FlushFileBuffers, ReadFile, WriteFile, OPEN_EXISTING},
         System::{
             Pipes::{ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, ImpersonateNamedPipeClient},
-            Registry::{RegCloseKey, RegCreateKeyExW, RegDeleteKeyW, HKEY, HKEY_LOCAL_MACHINE, KEY_WRITE},
+            Registry::{RegCloseKey, RegCreateKeyExW, RegDeleteKeyW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_WRITE},
             Services::{
                 RegisterServiceCtrlHandlerExW, SetServiceStatus, StartServiceCtrlDispatcherW, SERVICE_ACCEPT_STOP, SERVICE_CONTROL_STOP, SERVICE_RUNNING,
                 SERVICE_STATUS, SERVICE_STOPPED, SERVICE_TABLE_ENTRYW, SERVICE_WIN32_OWN_PROCESS,
@@ -271,6 +277,23 @@ fn fetch(run: &str) -> u32 {
     say("TCP to port 443, timed", match TcpStream::connect_timeout(&SocketAddr::from((http::NORD_API_BOOTSTRAP[0], 443)), Duration::from_secs(5)) { Ok(_) => format!("ok: {} ms", started.elapsed().as_millis()), Err(e) => format!("FAILED: {e}") });
     say("echo request to 1.1.1.1", echo());
 
+    // Added for the second round (the first found that with the
+    // identity restricted every HTTPS request fails with 12185): where
+    // does that come from?
+    say("plain HTTP, by Windows' client", bare(false, false));
+    say("HTTPS, by Windows' client", bare(true, false));
+    say("HTTPS, 'no certificate of mine' said", bare(true, true));
+    say("Schannel: credentials, as it comes", schannel(0));
+    say("Schannel: credentials, none of mine", schannel(SCH_CRED_NO_DEFAULT_CREDS));
+    for (what, result) in profile_lines() {
+        say(&what, result);
+    }
+    // What a resolver of our own, or QUIC of our own, would need.
+    say("Nord's API, HTTP/3 only", nord_h3());
+    say("UDP: a DNS question to 1.1.1.1", udp_question());
+    say("listen: UDP 127.0.0.1:53", match std::net::UdpSocket::bind("127.0.0.1:53") { Ok(_) => "BOUND".to_string(), Err(e) => format!("refused: {e}") });
+    say("listen: TCP 127.0.0.1:53", match std::net::TcpListener::bind("127.0.0.1:53") { Ok(_) => "BOUND".to_string(), Err(e) => format!("refused: {e}") });
+
     // What a lesser account is meant to be refused.
     say("write: own folder", write_to(&format!(r"{FOLDER}\probe.txt")));
     say("write: a folder for its account", write_to(&format!(r"{FOLDER}\account-only\probe.txt")));
@@ -307,6 +330,41 @@ fn nord() -> String {
     format!("FAILED: {}", errors.join("; "))
 }
 
+/// The same request, by the product's code, offered in HTTP/3 and in
+/// nothing else. Windows sends HTTP/3 from the kernel: to the firewall
+/// it is System's, not this program's (experiment 026).
+fn nord_h3() -> String {
+    let started = Instant::now();
+    let ask = http::Ask { host: "api.nordvpn.com", path: "/v1/servers/recommendations?limit=1", address: Some(http::NORD_API_BOOTSTRAP[0]), timeout_ms: 8000, user_proxy: false, authorities: &http::NORD_API_AUTHORITIES, accept: None, body: None };
+    match http::Session::open(false, 8000, WINHTTP_PROTOCOL_FLAG_HTTP3, true).and_then(|session| session.get(&ask)) {
+        Ok(reply) => format!("ok: {} bytes, vouched for: {:?}, HTTP/{} ({} ms)", reply.body.len(), reply.trust, reply.http, started.elapsed().as_millis()),
+        Err(e) => format!("FAILED: {e:#}"),
+    }
+}
+
+/// One DNS question (example.com, its address) from a socket of our
+/// own, in the clear: does UDP leave, and does the reply come back?
+fn udp_question() -> String {
+    let mut question = vec![0x12, 0x34, 0x01, 0x00, 0, 1, 0, 0, 0, 0, 0, 0];
+    for label in ["example", "com"] {
+        question.push(label.len() as u8);
+        question.extend_from_slice(label.as_bytes());
+    }
+    question.extend_from_slice(&[0, 0, 1, 0, 1]);
+    let started = Instant::now();
+    let asked = (|| -> std::io::Result<usize> {
+        let socket = std::net::UdpSocket::bind("0.0.0.0:0")?;
+        socket.set_read_timeout(Some(Duration::from_secs(3)))?;
+        socket.send_to(&question, "1.1.1.1:53")?;
+        let mut reply = [0u8; 512];
+        Ok(socket.recv_from(&mut reply)?.0)
+    })();
+    match asked {
+        Ok(length) => format!("ok: a reply of {length} bytes ({} ms)", started.elapsed().as_millis()),
+        Err(e) => format!("FAILED: {e}"),
+    }
+}
+
 fn echo() -> String {
     // SAFETY: the handle is checked and closed; the reply buffer is
     // larger than one reply and its data, and aligned for the struct.
@@ -339,17 +397,104 @@ fn write_to(path: &str) -> String {
 }
 
 fn registry(key: &str) -> String {
+    registry_in(HKEY_LOCAL_MACHINE, key)
+}
+
+fn registry_in(root: HKEY, key: &str) -> String {
     let mut opened: HKEY = null_mut();
     // SAFETY: NUL-terminated name; the key is closed and deleted if made.
     unsafe {
-        let code = RegCreateKeyExW(HKEY_LOCAL_MACHINE, wide(key).as_ptr(), 0, null(), 0, KEY_WRITE, null(), &mut opened, null_mut());
+        let code = RegCreateKeyExW(root, wide(key).as_ptr(), 0, null(), 0, KEY_WRITE, null(), &mut opened, null_mut());
         if code != 0 {
             return format!("refused: error {code}");
         }
         RegCloseKey(opened);
-        RegDeleteKeyW(HKEY_LOCAL_MACHINE, wide(key).as_ptr());
+        RegDeleteKeyW(root, wide(key).as_ptr());
     }
     "DONE".to_string()
+}
+
+/// One request by Windows' HTTP client with nothing of the product's
+/// around it: no address given, no authority checked, redirects not
+/// followed. With `tls`, HTTPS. With `no_certificate`, the request is
+/// first told that this client has no certificate of its own to show
+/// (the error the first round met speaks of one).
+fn bare(tls: bool, no_certificate: bool) -> String {
+    const OPTION_REDIRECT_POLICY: u32 = 88;
+    const REDIRECT_NEVER: u32 = 0;
+    // SAFETY: NUL-terminated strings that outlive the calls; each
+    // handle is checked before use and closed.
+    unsafe {
+        let session = WinHttpOpen(wide("smuga fetch lab").as_ptr(), WINHTTP_ACCESS_TYPE_NO_PROXY, null(), null(), 0);
+        if session.is_null() {
+            return format!("no session: error {}", last());
+        }
+        let connect = WinHttpConnect(session, wide("api.nordvpn.com").as_ptr(), if tls { 443 } else { 80 }, 0);
+        let request = if connect.is_null() { null_mut() } else { WinHttpOpenRequest(connect, wide("GET").as_ptr(), wide("/v1/servers/recommendations?limit=1").as_ptr(), null(), null(), null(), if tls { WINHTTP_FLAG_SECURE } else { 0 }) };
+        let mut result = String::new();
+        if request.is_null() {
+            result = format!("no request: error {}", last());
+        } else {
+            WinHttpSetTimeouts(request, 8000, 8000, 8000, 8000);
+            WinHttpSetOption(request, OPTION_REDIRECT_POLICY, (&REDIRECT_NEVER as *const u32).cast(), 4);
+            if no_certificate && WinHttpSetOption(request, WINHTTP_OPTION_CLIENT_CERT_CONTEXT, null(), 0) == 0 {
+                result = format!("(saying so was refused: error {}) ", last());
+            }
+            if WinHttpSendRequest(request, null(), 0, null(), 0, 0, 0) == 0 {
+                result += &format!("FAILED sending: error {}", last());
+            } else if WinHttpReceiveResponse(request, null_mut()) == 0 {
+                result += &format!("FAILED receiving: error {}", last());
+            } else {
+                let (mut status, mut size) = (0u32, 4u32);
+                WinHttpQueryHeaders(request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, null(), (&mut status as *mut u32).cast(), &mut size, null_mut());
+                result += &format!("answered: status {status}");
+            }
+            WinHttpCloseHandle(request);
+        }
+        if !connect.is_null() {
+            WinHttpCloseHandle(connect);
+        }
+        WinHttpCloseHandle(session);
+        result
+    }
+}
+
+/// Ask Windows' TLS (Schannel) for the credentials a client connects
+/// with: what Windows' HTTP client does before any HTTPS request.
+fn schannel(flags: u32) -> String {
+    // SAFETY: plain-data structs, all-zero valid; the handle is freed
+    // if one is given.
+    unsafe {
+        let mut wanted: SCHANNEL_CRED = std::mem::zeroed();
+        wanted.dwVersion = SCHANNEL_CRED_VERSION;
+        wanted.dwFlags = flags;
+        let mut handle = SecHandle { dwLower: 0, dwUpper: 0 };
+        let mut expiry = 0i64;
+        let status = AcquireCredentialsHandleW(null(), UNISP_NAME_W, SECPKG_CRED_OUTBOUND, null(), (&wanted as *const SCHANNEL_CRED).cast(), None, null(), &mut handle, &mut expiry);
+        if status != 0 {
+            return format!("REFUSED: 0x{:08X}", status as u32);
+        }
+        FreeCredentialsHandle(&handle);
+    }
+    "given".to_string()
+}
+
+/// Where in its own profile the service may write: Windows keeps keys
+/// and certificates there.
+fn profile_lines() -> Vec<(String, String)> {
+    let mut lines = Vec::new();
+    for (name, under) in [("APPDATA", ""), ("APPDATA", r"\Microsoft\Crypto"), ("APPDATA", r"\Microsoft\SystemCertificates"), ("LOCALAPPDATA", ""), ("LOCALAPPDATA", r"\Microsoft\Windows"), ("TEMP", "")] {
+        let result = match std::env::var(name) {
+            Ok(base) => {
+                let folder = format!("{base}{under}");
+                if std::path::Path::new(&folder).is_dir() { format!("{}: {folder}", write_to(&format!(r"{folder}\smuga-fetchlab-probe.txt"))) } else { format!("not there: {folder}") }
+            }
+            Err(_) => "not set".to_string(),
+        };
+        lines.push((format!("write: %{name}%{under}"), result));
+    }
+    lines.push(("write: its own registry (HKCU)".to_string(), registry_in(HKEY_CURRENT_USER, r"Software\smuga-fetchlab-probe")));
+    lines
 }
 
 fn open_process(pid: u32, access: u32) -> String {

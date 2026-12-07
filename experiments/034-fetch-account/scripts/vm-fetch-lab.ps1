@@ -19,7 +19,28 @@
 #   one-privilege     own identity, unrestricted, and one privilege
 #                     (sc privs SeChangeNotifyPrivilege).
 #   restricted        own identity, restricted, and one privilege: what
-#                     is proposed.
+#                     was first proposed.
+#
+# and, added for the second round (the first found that a restricted
+# identity breaks every HTTPS request by Windows' client, and that an
+# unrestricted one is not kept from its account's other services):
+#
+#   own-account       an account of the service's own (NT SERVICE\name),
+#                     which Windows makes for a service that asks:
+#                     shared with no other service. As Windows gives it.
+#   own-account-one-privilege   the same, with one privilege.
+#   own-account-restricted      the same, restricted too.
+#   restricted-profile          as 'restricted', after the service's
+#                     identity is given leave to write in the whole of
+#                     LocalService's profile, files and registry: is
+#                     that where the refusal is?
+#
+# The test service also tries, each time: one request by Windows' HTTP
+# client with nothing of the product's around it, with TLS and without,
+# and with "this client has no certificate" said first; Windows' TLS
+# asked for a client's credentials directly; writing in its own
+# profile; Nord's API in HTTP/3 only; a DNS question by UDP from a
+# socket of its own; and listening on 127.0.0.1 port 53.
 #
 # Elevated, on the host. The guest is put back as it was (a checkpoint
 # taken before and restored after). Nothing on the host is changed. No
@@ -34,7 +55,8 @@
 # folder it was asked from. The password file is read here and nowhere
 # printed.
 #
-# Run 2026-12-06 (results/run-2026-12-06.txt).
+# The first six runs: run 2026-12-06 (results/run-2026-12-06.txt), with
+# an earlier form of the test service. The second round: NOT YET RUN.
 param(
     [Parameter(Mandatory)] [string] $Repo,
     [Parameter(Mandatory)] [string] $PasswordFile,
@@ -42,7 +64,7 @@ param(
     [string] $VmName = 'smuga-clean',
     [string] $User = 'smuga',
     [string] $Checkpoint = 'before-fetch-lab',
-    [string[]] $Runs = @('system', 'localservice', 'sid', 'restricted-only', 'one-privilege', 'restricted')
+    [string[]] $Runs = @('system', 'localservice', 'sid', 'restricted-only', 'own-account', 'one-privilege', 'restricted', 'own-account-one-privilege', 'own-account-restricted', 'restricted-profile')
 )
 
 $ErrorActionPreference = 'Stop'
@@ -133,16 +155,39 @@ $library = {
             'localservice'    { 'NT AUTHORITY\LocalService', 'none', '' }
             'sid'             { 'NT AUTHORITY\LocalService', 'unrestricted', '' }
             'restricted-only' { 'NT AUTHORITY\LocalService', 'restricted', '' }
+            'own-account'     { "NT SERVICE\$Under", 'unrestricted', '' }
             'one-privilege'   { 'NT AUTHORITY\LocalService', 'unrestricted', 'SeChangeNotifyPrivilege' }
             'restricted'      { 'NT AUTHORITY\LocalService', 'restricted', 'SeChangeNotifyPrivilege' }
+            'own-account-one-privilege' { "NT SERVICE\$Under", 'unrestricted', 'SeChangeNotifyPrivilege' }
+            'own-account-restricted'    { "NT SERVICE\$Under", 'restricted', 'SeChangeNotifyPrivilege' }
+            'restricted-profile'        { 'NT AUTHORITY\LocalService', 'restricted', 'SeChangeNotifyPrivilege' }
             default           { throw "no run named '$run'" }
+        }
+        if ($run -eq 'restricted-profile') {
+            # The service's identity is given leave to write in the
+            # account's whole profile, files and registry: does HTTPS
+            # then work restricted? (Far more than a product would
+            # grant; this is to find where the refusal is.)
+            $profile = 'C:\Windows\ServiceProfiles\LocalService'
+            $said = (icacls.exe $profile /grant "*${Sid}:(OI)(CI)M" /T /C /Q 2>&1 | ForEach-Object { "$_".Trim() } | Where-Object { $_ } | Select-Object -Last 2) -join ' | '
+            "  leave to write in ${profile}: icacls exit $LASTEXITCODE; $said"
+            try {
+                $key = [Microsoft.Win32.Registry]::Users.OpenSubKey('S-1-5-19', [Microsoft.Win32.RegistryKeyPermissionCheck]::ReadWriteSubTree, [Security.AccessControl.RegistryRights]::ChangePermissions -bor [Security.AccessControl.RegistryRights]::ReadKey)
+                $acl = $key.GetAccessControl()
+                $acl.AddAccessRule((New-Object Security.AccessControl.RegistryAccessRule((New-Object Security.Principal.SecurityIdentifier($Sid)), 'FullControl', 'ContainerInherit', 'None', 'Allow')))
+                $key.SetAccessControl($acl)
+                $key.Close()
+                '  leave to write in the account''s registry (HKEY_USERS\S-1-5-19): given'
+            } catch { "  leave to write in the account's registry: NOT GIVEN: $($_.Exception.Message)" }
         }
         # The list of privileges, once set, stays for the runs after it:
         # the order above is the order to run them in. What each run
         # really had is in its report (the token's own list).
         Remove-Item "$Folder\report.txt" -ErrorAction SilentlyContinue
-        if ($account -eq 'LocalSystem') { Lab-Sc "config $Under binPath= `"\`"$Install\fetchlab.exe\`" fetch $run`" obj= LocalSystem" }
-        else { Lab-Sc "config $Under binPath= `"\`"$Install\fetchlab.exe\`" fetch $run`" obj= `"$account`" password= `"`"" }
+        # LocalService is given an empty password; LocalSystem and the
+        # service's own account take none.
+        if ($account -eq 'NT AUTHORITY\LocalService') { Lab-Sc "config $Under binPath= `"\`"$Install\fetchlab.exe\`" fetch $run`" obj= `"$account`" password= `"`"" }
+        else { Lab-Sc "config $Under binPath= `"\`"$Install\fetchlab.exe\`" fetch $run`" obj= `"$account`"" }
         Lab-Sc "sidtype $Under $sidtype"
         if ($privileges) { Lab-Sc "privs $Under $privileges" }
         Lab-Sc "qsidtype $Under"

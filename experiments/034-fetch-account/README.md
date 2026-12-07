@@ -169,6 +169,31 @@ Whole output: `results/run-2026-12-06.txt`.
 - **The requests while the kill switch holds**, when the rule that lets
   them out would have to name this program.
 
+## The second round: built, not yet run
+
+Four more runs, and more tried in every run.
+
+| Run | Account | Own identity | Privileges |
+|---|---|---|---|
+| `own-account` | the service's own (`NT SERVICE\<name>`) | yes | as they come |
+| `own-account-one-privilege` | the same | yes | `SeChangeNotifyPrivilege` |
+| `own-account-restricted` | the same | yes, restricted | `SeChangeNotifyPrivilege` |
+| `restricted-profile` | LocalService | yes, restricted | `SeChangeNotifyPrivilege` |
+
+Before `restricted-profile` the service's identity is given leave to
+write in the whole of LocalService's profile, files and registry: far
+more than a product would grant, to find whether that is where the
+refusal is.
+
+| Also tried, each run | Why |
+|---|---|
+| One request by Windows' HTTP client with nothing of the product's around it: without TLS, with it, and with "this client has no certificate" said first | is it TLS, and is it the search for a client's certificate? |
+| Windows' TLS asked directly for a client's credentials, as it comes and with "none of mine" | is the refusal there? |
+| Write in its own profile: where Windows keeps keys and certificates, and its own registry | what a restricted identity loses of its own |
+| Nord's API in HTTP/3 only, by the product's code | Windows sends HTTP/3 from the kernel (experiment 026) |
+| A DNS question by UDP from a socket of our own | what QUIC of our own would need |
+| Listen on 127.0.0.1 port 53, UDP and TCP | what a resolver of our own would need |
+
 ## To run
 
     ./build.sh
