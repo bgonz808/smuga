@@ -1,0 +1,177 @@
+Experiment 038, 2026-12-07: scripts/vm-data-lab.ps1 in the test virtual
+machine (Windows build 26300). As the script wrote it (it masks
+addresses and the guest's own name; two version numbers of Windows'
+own packages were masked with them), less the lines PowerShell writes
+while it waits for the guest to answer.
+
+In step B3, two lines after `smuga key` (the tray's start, and the
+second `smuga status`) repeat that command's words: it was still
+running and held the file the next commands were to write to. So what
+those two commands themselves said is not here. The counts of tray
+processes are the lab's own looking and stand.
+
+== 04:20:51 Prepare
+  the virtual machine is Off
+  datalab.exe: 285184 bytes, SHA-256 5e05451c2924548f4c0058970faa44bedc81d97801f0fff677c8bee47b50c811
+  datalab-1.0.0.0.msix: 151355 bytes, SHA-256 e90c09e4a2459c3a6a9752fe73c370b4200c08d3fd5018084f4380f3c0689a96
+  datalab-1.0.1.0.msix: 151355 bytes, SHA-256 7a18ca927031fa2309740edc7b991265598da896b101dc259caa28d2ec86c231
+  product-1.0.0.0.msix: 1743491 bytes, SHA-256 ea78fbaec507d4da3012f3c67d27efa78b30a5aa8162d811215611b291bac8d0
+  lab.cer: 825 bytes, SHA-256 e65f71eb32fe8c72b6f9846c85601f4b3033d99474bc531f9f2872e2d7c0170a
+
+== 04:21:40 A0. Before anything
+  Windows 26300; the way out is there: True
+  the Windows App SDK, as packages on this computer: Microsoft.WindowsAppRuntime.CBS.1.6 6000.900.156.100, Microsoft.WindowsAppRuntime.CBS.2 <address>, Microsoft.WindowsAppRuntime.2 <address>, Microsoft.WindowsAppRuntime.2 <address>, Microsoft.WindowsAppRuntime.1.8 8000.994.2142.0, Microsoft.WindowsAppRuntime.1.8 8000.994.2142.0
+  trusted in this guest (machine, Trusted People): CN=smuga msix lab
+  before, the places as SYSTEM sees them from outside the package:
+    programdata: folder NOT THERE; no marker  [C:\ProgramData\smuga-datalab]
+    local: folder NOT THERE; no marker  [C:\Windows\system32\config\systemprofile\AppData\Local\smuga-datalab]
+    registry: no marker  [HKLM\SOFTWARE\smuga-datalab]
+
+== 04:21:45 A1. The data lab's package is added (version 1.0.0.0): the first start
+  package: SmugaDataLab_1.0.0.0_x64__b8vrasz3c15da, status Ok, at C:\Program Files\WindowsApps\SmugaDataLab_1.0.0.0_x64__b8vrasz3c15da
+  the package's family name: SmugaDataLab_b8vrasz3c15da
+  the service smugadatalab: Running, start mode Auto, account LocalSystem, process 5880
+    == a start of version 1.0.0.0; package: SmugaDataLab_1.0.0.0_x64__b8vrasz3c15da
+       %LOCALAPPDATA% for this service: C:\Windows\system32\config\systemprofile\AppData\Local
+       beside: C:\Program Files\WindowsApps\SmugaDataLab_1.0.0.0_x64__b8vrasz3c15da\data
+          the folder was there: no; no marker; written now: done
+          the marker really lies at: C:\Program Files\WindowsApps\SmugaDataLab_1.0.0.0_x64__b8vrasz3c15da\data\marker.txt
+          who may do what in the folder: O:SYD:AI(XA;OICIID;0x1200a9;;;BU;(WIN://SYSAPPID Contains "SmugaDataLab_b8vrasz3c15da"))(A;OICIID;0x1200a9;;;S-1-15-3-4233827174-1892344594-3140274112-3492912686-2224583579-1494545308-2616860838)(A;OICIID;FR;;;BU)(A;OICIID;FA;;;S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464)(A;OICIID;0x1200a9;;;S-1-15-3-1024-3635283841-2530182609-996808640-1887759898-3848208603-3313616867-983405619-2501854204)(A;OICIID;FA;;;SY)(A;CIID;0x1200a9;;;BA)(A;OICIID;0x1200a9;;;LS)(A;OICIID;0x1200a9;;;NS)(A;OICIID;0x1200a9;;;RC)
+       programdata: C:\ProgramData\smuga-datalab
+          the folder was there: no; no marker; written now: done
+          the marker really lies at: C:\ProgramData\smuga-datalab\marker.txt
+          who may do what in the folder: O:SYD:AI(A;OICIID;FA;;;SY)(A;OICIID;FA;;;BA)(A;OICIIOID;GA;;;CO)(A;OICIID;0x1200a9;;;BU)(A;CIID;DCLCRPCR;;;BU)
+       local: C:\Windows\system32\config\systemprofile\AppData\Local\smuga-datalab
+          the folder was there: no; no marker; written now: done
+          the marker really lies at: C:\Windows\System32\config\systemprofile\AppData\Local\smuga-datalab\marker.txt
+          who may do what in the folder: O:SYD:AI(A;OICIID;FA;;;SY)(A;OICIID;FA;;;BA)
+       localstate: C:\Windows\system32\config\systemprofile\AppData\Local\Packages\SmugaDataLab_b8vrasz3c15da\LocalState
+          the folder was there: no; no marker; written now: done
+          the marker really lies at: C:\Windows\System32\config\systemprofile\AppData\Local\Packages\SmugaDataLab_b8vrasz3c15da\LocalState\marker.txt
+          who may do what in the folder: O:SYD:AI(A;OICIID;FA;;;SY)(A;OICIID;FA;;;BA)
+       machine: C:\ProgramData\Microsoft\Windows\AppRepository\Families\ApplicationData\SmugaDataLab_b8vrasz3c15da\Machine
+          the folder was there: yes; no marker; written now: done
+          the marker really lies at: C:\ProgramData\Microsoft\Windows\AppRepository\Families\ApplicationData\SmugaDataLab_b8vrasz3c15da\Machine\marker.txt
+          who may do what in the folder: O:SYD:PAI(A;;FA;;;S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464)(A;OICIIO;GA;;;S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464)(A;;FA;;;SY)(A;OICIIO;GA;;;SY)(A;OICI;0x1200a9;;;BA)
+       registry: HKLM\SOFTWARE\smuga-datalab
+          no marker; written now: done
+  with version 1.0.0.0, the places as SYSTEM sees them from outside the package:
+    programdata: folder there; marker: 'written by version 1.0.0.0'  [C:\ProgramData\smuga-datalab]
+    local: folder there; marker: 'written by version 1.0.0.0'  [C:\Windows\system32\config\systemprofile\AppData\Local\smuga-datalab]
+    localstate: folder there; marker: 'written by version 1.0.0.0'  [C:\Windows\system32\config\systemprofile\AppData\Local\Packages\SmugaDataLab_b8vrasz3c15da\LocalState]
+    machine: folder there; marker: 'written by version 1.0.0.0'  [C:\ProgramData\Microsoft\Windows\AppRepository\Families\ApplicationData\SmugaDataLab_b8vrasz3c15da\Machine]
+    registry: marker found: 'written by version 1.0.0.0'  [HKLM\SOFTWARE\smuga-datalab]
+
+== 04:21:49 A2. The next version is added over it (1.0.1.0): what does it find
+  Add-AppxPackage (datalab-1.0.1.0.msix): done
+  package: SmugaDataLab_1.0.1.0_x64__b8vrasz3c15da, status Ok, at C:\Program Files\WindowsApps\SmugaDataLab_1.0.1.0_x64__b8vrasz3c15da
+  the service smugadatalab: Running, start mode Auto, account LocalSystem, process 6192
+    == a start of version 1.0.1.0; package: SmugaDataLab_1.0.1.0_x64__b8vrasz3c15da
+       %LOCALAPPDATA% for this service: C:\Windows\system32\config\systemprofile\AppData\Local
+       beside: C:\Program Files\WindowsApps\SmugaDataLab_1.0.1.0_x64__b8vrasz3c15da\data
+          the folder was there: no; no marker; written now: done
+          the marker really lies at: C:\Program Files\WindowsApps\SmugaDataLab_1.0.1.0_x64__b8vrasz3c15da\data\marker.txt
+          who may do what in the folder: O:SYD:AI(XA;OICIID;0x1200a9;;;BU;(WIN://SYSAPPID Contains "SmugaDataLab_b8vrasz3c15da"))(A;OICIID;0x1200a9;;;S-1-15-3-4233827174-1892344594-3140274112-3492912686-2224583579-1494545308-2616860838)(A;OICIID;FR;;;BU)(A;OICIID;FA;;;S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464)(A;OICIID;0x1200a9;;;S-1-15-3-1024-3635283841-2530182609-996808640-1887759898-3848208603-3313616867-983405619-2501854204)(A;OICIID;FA;;;SY)(A;CIID;0x1200a9;;;BA)(A;OICIID;0x1200a9;;;LS)(A;OICIID;0x1200a9;;;NS)(A;OICIID;0x1200a9;;;RC)
+       programdata: C:\ProgramData\smuga-datalab
+          the folder was there: yes; marker found: 'written by version 1.0.0.0'
+          the marker really lies at: C:\ProgramData\smuga-datalab\marker.txt
+          who may do what in the folder: O:SYD:AI(A;OICIID;FA;;;SY)(A;OICIID;FA;;;BA)(A;OICIIOID;GA;;;CO)(A;OICIID;0x1200a9;;;BU)(A;CIID;DCLCRPCR;;;BU)
+       local: C:\Windows\system32\config\systemprofile\AppData\Local\smuga-datalab
+          the folder was there: yes; marker found: 'written by version 1.0.0.0'
+          the marker really lies at: C:\Windows\System32\config\systemprofile\AppData\Local\smuga-datalab\marker.txt
+          who may do what in the folder: O:SYD:AI(A;OICIID;FA;;;SY)(A;OICIID;FA;;;BA)
+       localstate: C:\Windows\system32\config\systemprofile\AppData\Local\Packages\SmugaDataLab_b8vrasz3c15da\LocalState
+          the folder was there: yes; marker found: 'written by version 1.0.0.0'
+          the marker really lies at: C:\Windows\System32\config\systemprofile\AppData\Local\Packages\SmugaDataLab_b8vrasz3c15da\LocalState\marker.txt
+          who may do what in the folder: O:SYD:AI(A;OICIID;FA;;;SY)(A;OICIID;FA;;;BA)
+       machine: C:\ProgramData\Microsoft\Windows\AppRepository\Families\ApplicationData\SmugaDataLab_b8vrasz3c15da\Machine
+          the folder was there: yes; marker found: 'written by version 1.0.0.0'
+          the marker really lies at: C:\ProgramData\Microsoft\Windows\AppRepository\Families\ApplicationData\SmugaDataLab_b8vrasz3c15da\Machine\marker.txt
+          who may do what in the folder: O:SYD:PAI(A;;FA;;;S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464)(A;OICIIO;GA;;;S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464)(A;;FA;;;SY)(A;OICIIO;GA;;;SY)(A;OICI;0x1200a9;;;BA)
+       registry: HKLM\SOFTWARE\smuga-datalab
+          marker found: 'written by version 1.0.0.0'
+
+== 04:21:53 Restart Windows (the data lab, after a restart)
+  Windows is up again; the way out is there: True
+
+== 04:22:19 A3. After the restart
+  the service smugadatalab: Running, start mode Auto, account LocalSystem, process 3536
+    == a start of version 1.0.1.0; package: SmugaDataLab_1.0.1.0_x64__b8vrasz3c15da
+       %LOCALAPPDATA% for this service: C:\Windows\system32\config\systemprofile\AppData\Local
+       beside: C:\Program Files\WindowsApps\SmugaDataLab_1.0.1.0_x64__b8vrasz3c15da\data
+          the folder was there: yes; marker found: 'written by version 1.0.1.0'
+          the marker really lies at: C:\Program Files\WindowsApps\SmugaDataLab_1.0.1.0_x64__b8vrasz3c15da\data\marker.txt
+          who may do what in the folder: O:SYD:AI(XA;OICIID;0x1200a9;;;BU;(WIN://SYSAPPID Contains "SmugaDataLab_b8vrasz3c15da"))(A;OICIID;0x1200a9;;;S-1-15-3-4233827174-1892344594-3140274112-3492912686-2224583579-1494545308-2616860838)(A;OICIID;FR;;;BU)(A;OICIID;FA;;;S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464)(A;OICIID;0x1200a9;;;S-1-15-3-1024-3635283841-2530182609-996808640-1887759898-3848208603-3313616867-983405619-2501854204)(A;OICIID;FA;;;SY)(A;CIID;0x1200a9;;;BA)(A;OICIID;0x1200a9;;;LS)(A;OICIID;0x1200a9;;;NS)(A;OICIID;0x1200a9;;;RC)
+       programdata: C:\ProgramData\smuga-datalab
+          the folder was there: yes; marker found: 'written by version 1.0.0.0'
+          the marker really lies at: C:\ProgramData\smuga-datalab\marker.txt
+          who may do what in the folder: O:SYD:AI(A;OICIID;FA;;;SY)(A;OICIID;FA;;;BA)(A;OICIIOID;GA;;;CO)(A;OICIID;0x1200a9;;;BU)(A;CIID;DCLCRPCR;;;BU)
+       local: C:\Windows\system32\config\systemprofile\AppData\Local\smuga-datalab
+          the folder was there: yes; marker found: 'written by version 1.0.0.0'
+          the marker really lies at: C:\Windows\System32\config\systemprofile\AppData\Local\smuga-datalab\marker.txt
+          who may do what in the folder: O:SYD:AI(A;OICIID;FA;;;SY)(A;OICIID;FA;;;BA)
+       localstate: C:\Windows\system32\config\systemprofile\AppData\Local\Packages\SmugaDataLab_b8vrasz3c15da\LocalState
+          the folder was there: yes; marker found: 'written by version 1.0.0.0'
+          the marker really lies at: C:\Windows\System32\config\systemprofile\AppData\Local\Packages\SmugaDataLab_b8vrasz3c15da\LocalState\marker.txt
+          who may do what in the folder: O:SYD:AI(A;OICIID;FA;;;SY)(A;OICIID;FA;;;BA)
+       machine: C:\ProgramData\Microsoft\Windows\AppRepository\Families\ApplicationData\SmugaDataLab_b8vrasz3c15da\Machine
+          the folder was there: yes; marker found: 'written by version 1.0.0.0'
+          the marker really lies at: C:\ProgramData\Microsoft\Windows\AppRepository\Families\ApplicationData\SmugaDataLab_b8vrasz3c15da\Machine\marker.txt
+          who may do what in the folder: O:SYD:PAI(A;;FA;;;S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464)(A;OICIIO;GA;;;S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464)(A;;FA;;;SY)(A;OICIIO;GA;;;SY)(A;OICI;0x1200a9;;;BA)
+       registry: HKLM\SOFTWARE\smuga-datalab
+          marker found: 'written by version 1.0.0.0'
+
+== 04:22:21 A4. The data lab's package is removed: what is left
+  Remove-AppxPackage (SmugaDataLab): done
+  the service smugadatalab is NOT REGISTERED
+  after the removal, the places as SYSTEM sees them from outside the package:
+    programdata: folder there; marker: 'written by version 1.0.0.0'  [C:\ProgramData\smuga-datalab]
+    local: folder there; marker: 'written by version 1.0.0.0'  [C:\Windows\system32\config\systemprofile\AppData\Local\smuga-datalab]
+    localstate: folder there; marker: 'written by version 1.0.0.0'  [C:\Windows\system32\config\systemprofile\AppData\Local\Packages\SmugaDataLab_b8vrasz3c15da\LocalState]
+    machine: folder NOT THERE; no marker  [C:\ProgramData\Microsoft\Windows\AppRepository\Families\ApplicationData\SmugaDataLab_b8vrasz3c15da\Machine]
+    registry: marker found: 'written by version 1.0.0.0'  [HKLM\SOFTWARE\smuga-datalab]
+
+== 04:22:31 B1. The product's package is added
+  package: SmugaProductLab_1.0.0.0_x64__b8vrasz3c15da, status Ok, at C:\Program Files\WindowsApps\SmugaProductLab_1.0.0.0_x64__b8vrasz3c15da
+  the package's family name: SmugaProductLab_b8vrasz3c15da
+  the service smuga-poc: Running, start mode Auto, account LocalSystem, process 5836
+
+== 04:22:42 B2. The guest is set to sign its user in by itself
+  set (in the guest's registry; it goes when the guest is put back)
+
+== 04:22:42 Restart Windows (to sign the user in at the desktop; and what is left of the data lab)
+  Windows is up again; the way out is there: True
+
+== 04:23:09 A5. The data lab's places after its removal and a restart
+  after the removal and a restart, the places as SYSTEM sees them from outside the package:
+    programdata: folder there; marker: 'written by version 1.0.0.0'  [C:\ProgramData\smuga-datalab]
+    local: folder there; marker: 'written by version 1.0.0.0'  [C:\Windows\system32\config\systemprofile\AppData\Local\smuga-datalab]
+    localstate: folder there; marker: 'written by version 1.0.0.0'  [C:\Windows\system32\config\systemprofile\AppData\Local\Packages\SmugaDataLab_b8vrasz3c15da\LocalState]
+    machine: folder NOT THERE; no marker  [C:\ProgramData\Microsoft\Windows\AppRepository\Families\ApplicationData\SmugaDataLab_b8vrasz3c15da\Machine]
+    registry: marker found: 'written by version 1.0.0.0'  [HKLM\SOFTWARE\smuga-datalab]
+
+== 04:23:13 B3. At the desktop
+  at the desktop: smuga                 console             1  Active      none   12/7/2026 4:22 AM
+  the service smuga-poc: Running, start mode Auto, account LocalSystem, process 4064
+  the tray, after sign-in and before anything was started: 0 processes
+  the tray's start at sign-in, as Windows keeps it for this user: state 2 (2 is on)
+  the name to type is there for this user: True
+  where.exe smuga, at the desktop: exit: 0 | C:\Users\smuga\AppData\Local\Microsoft\WindowsApps\smuga.exe
+  smuga status, by the name to type, at the desktop: exit: 0 | Not connected | kill switch on | DNS: Nord's own (not encrypted) [nord] | Not connected: no names are asked through the VPN | note: The installation needs attention: the permissions of the folder that holds the key could not be read (Windows error 2); the install folder can be written by more than SYSTEM (D:AI(XA;OICI;0x1200a9;;;BU;(WIN://SYSAPPID Contains "SmugaProductLab_b8vrasz3c15da"))(A;OICI;0x1200a9;;;S-1-15-3-166187121-1998921939-1783147277-1445613915-1310501951-3160723616-3964038657)(A;OICI;FR;;;BU)(A;OICIID;FA;;;S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464)(A;OICIID;0x1200a9;;;S-1-15-3-1024-3635283841-2530182609-996808640-1887759898-3848208603-3313616867-983405619-2501854204)(A;OICIID;FA;;;SY)(A;CIID;0x1200a9;;;BA)(A;OICIID;0x1200a9;;;LS)(A;OICIID;0x1200a9;;;NS)(A;OICIID;0x1200a9;;;RC)); not as the set-up program installed it: no record of what was installed. Run smuga-setup install again.
+  smuga key, by the name to type, at the desktop (nothing is given it to read): exit: timed out after 40 s (the task's last result: 267014) | Nord's access token for your account is asked for once, exchanged with Nord for the account's NordLynx key, and not kept. | Nord access token (it is not shown):
+  the tray, started from the Start menu's list, at the desktop: exit: 0 | Nord's access token for your account is asked for once, exchanged with Nord for the account's NordLynx key, and not kept. | Nord access token (it is not shown):
+  the tray, after that: 0 processes
+  the tray's own log (C:\Users\smuga\AppData\Local\smuga\tray.log): not there; in the user's smuga folder: \smuga\dev\nordlynx-key.dpapi
+  the tray's log in the package's own copy of the user's folder: False
+  smuga status once more, at the desktop: exit: 0 | Nord's access token for your account is asked for once, exchanged with Nord for the account's NordLynx key, and not kept. | Nord access token (it is not shown):
+
+== 04:24:34 B4. The product's package is removed
+  Remove-AppxPackage (SmugaProductLab): done
+  the service smuga-poc is NOT REGISTERED
+  the tray, still running: 0 processes
+  the name to type, still there: False
+
+RAN TO THE END
+
+== 04:24:42 Put the virtual machine back as it was
+  the virtual machine is Off, restored to 'before-data-lab', which is then removed

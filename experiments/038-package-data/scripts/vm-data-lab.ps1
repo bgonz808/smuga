@@ -36,7 +36,10 @@
 # Give every path in full: the elevated window does not start in the
 # folder it was asked from.
 #
-# NOT YET RUN.
+# Run 2026-12-07 (results/run-2026-12-07.txt). A fault to mend before
+# it is run again: a command stopped at its time limit (`smuga key`,
+# which waits for typing) went on running and held the file the next
+# commands write to, so their own words were lost.
 param(
     [Parameter(Mandatory)] [string] $Repo,
     [Parameter(Mandatory)] [string] $PasswordFile,
