@@ -37,7 +37,9 @@
 # Give every path in full: the elevated window does not start in the
 # folder it was asked from.
 #
-# NOT YET RUN.
+# Run 2026-12-07 (results/run-2026-12-07.txt). Mended since: after the
+# restart, runs were numbered from one again and took files left by the
+# runs before the restart for their own.
 param(
     [Parameter(Mandatory)] [string] $Repo,
     [Parameter(Mandatory)] [string] $PasswordFile,
@@ -75,7 +77,11 @@ $library = {
     $global:LabDir = 'C:\smuga\lab'
     $global:LabName = 'SmugaPackageLab'
     New-Item -ItemType Directory -Force $global:LabDir | Out-Null
-    if ($null -eq $global:LabRuns) { $global:LabRuns = 0 }
+    # Each session counts its own runs, under a name of its own: after a
+    # restart the count begins again, and files left by the runs before
+    # it must not be taken for a new run's (they were, 2026-12-07).
+    $global:LabRuns = 0
+    $global:LabSession = (Get-Date).ToString('HHmmss')
 
     # A program run to its end or to a time limit: "exit: N" and what it
     # said. As this session; as SYSTEM, by a task; or at the desktop of
@@ -85,8 +91,9 @@ $library = {
     # time limit is ended (ours only: programs named smuga...).
     function Lab-Run([string] $exe, [string] $arguments, [int] $seconds = 60, [string] $As = 'session', [string] $In = '') {
         $global:LabRuns++
-        $out = Join-Path $global:LabDir "run-$($global:LabRuns)-out.txt"
-        $err = Join-Path $global:LabDir "run-$($global:LabRuns)-end.txt"
+        $out = Join-Path $global:LabDir "run-$($global:LabSession)-$($global:LabRuns)-out.txt"
+        $err = Join-Path $global:LabDir "run-$($global:LabSession)-$($global:LabRuns)-end.txt"
+        Remove-Item $out, $err -Force -ErrorAction SilentlyContinue
         $leaf = [IO.Path]::GetFileNameWithoutExtension($exe)
         if ($As -eq 'session') {
             try {

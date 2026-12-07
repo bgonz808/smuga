@@ -12,7 +12,31 @@ Who can read the key and who can change it are asked separately: they
 are guarded by different things (the encryption; the folder), and one
 failing would not show in the other.
 
-**Built, not yet run.**
+Run in the test machine, 2026-12-07. In short: **it holds.**
+
+- **The data is in Windows' folder and nowhere beside the program**;
+  the service's look at its installation found nothing; its status
+  said it had no key, and after one was given, that it had.
+- **Reading the key.** SYSTEM read and decrypted it. An administrator
+  read the file and could not decrypt it. A user could not read the
+  file. The file in the form the key was kept in until now, where a
+  user could read it, was decrypted by the user.
+- **Changing the key.** SYSTEM could. An administrator could not, and a
+  user could not: neither open it for writing nor make a file beside
+  it.
+- **The next version found the key and went on with the log.**
+- **The tray was started by Windows at sign-in**, about a minute after
+  it, and worked. Experiment 038 had looked too soon.
+- **`smuga status` by its name to type** answered a user at the
+  desktop.
+- **The key given by a user, through the elevated copy**: the
+  command-line program wrote in its own log that the key was given to
+  the service. What the lab itself was to see of it (that the service
+  then held that key) was lost to a fault in the lab's script.
+- **Removed with the package: the folder, the key in it, the service,
+  the tray.**
+- **One line of the service's log was wrong for a package** ("as the
+  set-up program left it"). Mended.
 
 ## What was built
 
@@ -39,8 +63,73 @@ failing would not show in the other.
 
 No tunnel is made.
 
-## What this will not show
+## Results
 
+Whole output: `results/run-2026-12-07.txt`.
+
+| | Seen |
+|---|---|
+| Beside the program, a folder `data` | not there, at any step |
+| In Windows' folder for the package's data | the log; after a key was given, `secret\nordlynx-key.own`; after the update, the same and the service's history |
+| The service's status, before a key | "the service has no key yet: `smuga key` gives it one" |
+| `smuga key --have`, as SYSTEM | "The service has the key"; the service's log: given by an administrator, kept encrypted to its own account |
+| The next version over it | the key read and decrypted as before; the log went on (the lines of before, the stop, the new start) |
+| The package removed | the service unregistered, the folder for its data gone, the tray ended |
+
+### Who can read the key
+
+| | The key as the service keeps it | A file in the old form, in a folder anyone may read |
+|---|---|---|
+| SYSTEM | read, and **decrypted** | |
+| An administrator | read; decrypting **refused** ("Key not valid for use in specified state") | decrypted |
+| A user, at the desktop | **could not be read** (access denied) | **decrypted** |
+
+So the two guards are each seen at work: the folder keeps a user from
+the file, and the encryption keeps an administrator who has the file
+from the key. And the form the key was kept in until now was readable
+by anyone who could read the file, which is why the folder had to do
+all the work then.
+
+### Who can change the key
+
+| | Open the key's file for writing | Make a file beside it |
+|---|---|---|
+| SYSTEM | could | could |
+| An administrator | refused | refused |
+| A user, at the desktop | refused | refused |
+
+### At the desktop
+
+| | Seen |
+|---|---|
+| `smuga status`, typed | answered |
+| The tray | **started by Windows 66 s after sign-in was seen**; its log: 150 countries from the built-in copy, then from Nord. Windows' own record: the process made for the application `Tray` |
+| A second key, `smuga key --have`, typed by the user | the command-line program's own log, at that moment: "key: given to the service". Windows' record: the process made for the application `Cli` |
+
+- **The elevated hand-over worked as far as the program itself says.**
+  That line of its log is written only when the elevated copy has
+  answered that the service took the key. The lab was to read the key
+  back as SYSTEM and compare it with the second made-up key; those
+  lines were lost (below). So "the service then held exactly that key"
+  is not shown.
+- **A fault of the lab's script.** After the restart it numbered its
+  runs from one again and, where a new run had not yet written, took
+  files left by a run of the same number before the restart. Three
+  lines of step 7 are not the commands' own; the results file says
+  which. Mended in the script.
+- **Windows wrote down** that it could not delete the service's file of
+  the version before, in its folder for removed packages (access
+  denied), after the update. What becomes of it was not followed.
+- **One line of the service's log was wrong**: with nothing found in a
+  package it said "as the set-up program left it (...; set-up program
+  present)", which is what it says after a set-up install. It now says
+  what was looked at in a package.
+
+## What this does not show
+
+- **That the service then held exactly the key a user gave it through
+  the elevated copy.** The lab's lines for that were lost; to be run
+  again.
 - **Windows' own question** when a program asks for an administrator's
   rights: the guest is set not to ask, since nobody is there to answer.
   That the hand-over waits for the answer, and what it does at "no",

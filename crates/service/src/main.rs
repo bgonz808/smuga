@@ -155,7 +155,17 @@ fn start() -> Result<(mpsc::Sender<Command>, std::thread::JoinHandle<()>)> {
     // Looked at, reported, not repaired: see intact.rs.
     let damage = intact::problems();
     if damage.is_empty() {
-        log::event("installation", "as the set-up program left it (both folders writable by SYSTEM alone; each installed file as recorded; set-up program present)");
+        // Each says what was looked at, and no more: in a package there
+        // is no set-up program to have left anything (until 2026-12-07
+        // the first line was written there too; experiment 039).
+        log::event(
+            "installation",
+            if place::package_family().is_some() {
+                "in a package: the programs are Windows' to guard; the folder Windows keeps for this package's data is there"
+            } else {
+                "as the set-up program left it (both folders writable by SYSTEM alone; each installed file as recorded; set-up program present)"
+            },
+        );
     } else {
         for problem in &damage {
             log::event("warning", &format!("installation: {problem}"));
