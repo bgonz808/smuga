@@ -21,7 +21,7 @@
 #       -Repo <repository> -PasswordFile <file> -Log <file>
 #
 # The password file is read here and nowhere printed.
-# Written 2026-12-06; NOT YET RUN.
+# Run 2026-12-06 (results/run-2026-12-06.txt).
 param(
     [Parameter(Mandatory)] [string] $Repo,
     [Parameter(Mandatory)] [string] $PasswordFile,

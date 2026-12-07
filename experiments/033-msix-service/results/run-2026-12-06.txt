@@ -1,0 +1,96 @@
+Experiment 033, 2026-12-06: scripts/vm-msix-lab.ps1 in the test virtual
+machine (Windows build 26300). As the script wrote it (it masks the
+computer's own account name), less the lines PowerShell writes while it
+waits for the guest to answer.
+
+== 18:34:26 Prepare
+  the virtual machine is Off
+  msixlab.exe: SHA-256 64e248a6d7760695774aac3ddcdca0a9b80a317dac621aeb7b2b8442c6f159c0
+  lab.msix: SHA-256 9955e0882b49c24ab2a1d19d97c1ae3615d5951e49e8b9953a2abb811d36458f
+  lab.cer: SHA-256 8b525f7474f0808c3a1bbefa8d715b5b9673db1ae4cf46c1ee9694c8559053ea
+  package\wireguard.dll: SHA-256 b1b85e072c45d81358be29d94c599dc76652f912be8c0f0a41e2d5d89a6461d3
+
+== 18:34:34 Run 'classic': start from the checkpoint
+  Windows 26300
+  before: WireGuard driver Stopped, wireguard.sys v0.10; adapters: none
+
+== 18:35:19 Run 'classic': the test service, registered the ordinary way
+  sc create: [SC] CreateService SUCCESS
+  the service is registered: Stopped, start Manual, account LocalSystem, program C:\smuga\msixlab\classic\msixlab.exe
+  sc start: SERVICE_NAME: smugamsixlab
+  sc start: TYPE               : 10  WIN32_OWN_PROCESS
+  sc start: STATE              : 4  RUNNING
+  sc start: (NOT_STOPPABLE, NOT_PAUSABLE, IGNORES_SHUTDOWN)
+  the service is now: Stopped
+  its report (C:\ProgramData\smuga-msixlab\report.txt):
+    started by Windows' service manager: yes
+    this program: C:\smuga\msixlab\classic\msixlab.exe
+    account, as Windows names it to the program: <the computer's own account>
+    token: 28 privileges: SeAssignPrimaryTokenPrivilege (off), SeAuditPrivilege, SeBackupPrivilege (off), SeChangeNotifyPrivilege, SeCreateGlobalPrivilege, SeCreatePagefilePrivilege, SeCreatePermanentPrivilege, SeCreateSymbolicLinkPrivilege, SeDebugPrivilege, SeDelegateSessionUserImpersonatePrivilege, SeImpersonatePrivilege, SeIncreaseBasePriorityPrivilege, SeIncreaseQuotaPrivilege (off), SeIncreaseWorkingSetPrivilege, SeLoadDriverPrivilege (off), SeLockMemoryPrivilege, SeManageVolumePrivilege (off), SeProfileSingleProcessPrivilege, SeRestorePrivilege (off), SeSecurityPrivilege (off), SeShutdownPrivilege (off), SeSystemEnvironmentPrivilege (off), SeSystemProfilePrivilege, SeSystemtimePrivilege (off), SeTakeOwnershipPrivilege (off), SeTcbPrivilege, SeTimeZonePrivilege, SeUndockPrivilege (off)
+    its own folder can be written to: yes
+    wireguard.dll loaded from C:\smuga\msixlab\classic\wireguard.dll
+    driver running before: none (error 2)
+    ADAPTER MADE
+    driver running after: 1.1
+    adapter closed
+    wireguard.dll said 6 things:
+      info: Waiting for existing driver to unload from kernel
+      info: Removing existing driver 0.10
+      info: Installing driver 1.1
+      info: Extracting driver
+      info: Installing driver
+      info: Creating adapter
+    ran to the end
+  Windows' service manager: A service was installed in the system.
+  after: WireGuard driver Stopped, wireguard.sys v1.1; adapters: none
+  sc delete: [SC] DeleteService SUCCESS
+
+== 18:35:27 Run 'msix': start from the checkpoint
+  Windows 26300
+  before: WireGuard driver Stopped, wireguard.sys v0.10; adapters: none
+
+== 18:36:18 Run 'msix': trust the certificate in the guest, add the package
+  trusted in this guest (machine, Trusted People): CN=smuga msix lab
+  Add-AppxPackage: done
+  package: SmugaMsixLab_1.0.0.0_x64__b8vrasz3c15da, status Ok, at C:\Program Files\WindowsApps\SmugaMsixLab_1.0.0.0_x64__b8vrasz3c15da
+  the service is registered: Stopped, start Manual, account LocalSystem, program "C:\Program Files\WindowsApps\SmugaMsixLab_1.0.0.0_x64__b8vrasz3c15da\msixlab.exe"
+
+== 18:36:26 Run 'msix': start the packaged service
+  sc start: SERVICE_NAME: smugamsixlab
+  sc start: TYPE               : 210  WIN32_PACKAGED_PROCESS
+  sc start: STATE              : 4  RUNNING
+  sc start: (NOT_STOPPABLE, NOT_PAUSABLE, IGNORES_SHUTDOWN)
+  the service is now: Stopped
+  its report (C:\ProgramData\smuga-msixlab\report.txt):
+    started by Windows' service manager: yes
+    this program: C:\Program Files\WindowsApps\SmugaMsixLab_1.0.0.0_x64__b8vrasz3c15da\msixlab.exe
+    account, as Windows names it to the program: <the computer's own account>
+    token: 28 privileges: SeAssignPrimaryTokenPrivilege (off), SeAuditPrivilege, SeBackupPrivilege (off), SeChangeNotifyPrivilege, SeCreateGlobalPrivilege, SeCreatePagefilePrivilege, SeCreatePermanentPrivilege, SeCreateSymbolicLinkPrivilege, SeDebugPrivilege, SeDelegateSessionUserImpersonatePrivilege, SeImpersonatePrivilege, SeIncreaseBasePriorityPrivilege, SeIncreaseQuotaPrivilege (off), SeIncreaseWorkingSetPrivilege, SeLoadDriverPrivilege (off), SeLockMemoryPrivilege, SeManageVolumePrivilege (off), SeProfileSingleProcessPrivilege, SeRestorePrivilege (off), SeSecurityPrivilege (off), SeShutdownPrivilege (off), SeSystemEnvironmentPrivilege (off), SeSystemProfilePrivilege, SeSystemtimePrivilege (off), SeTakeOwnershipPrivilege (off), SeTcbPrivilege, SeTimeZonePrivilege, SeUndockPrivilege (off)
+    its own folder can be written to: yes
+    wireguard.dll loaded from C:\Program Files\WindowsApps\SmugaMsixLab_1.0.0.0_x64__b8vrasz3c15da\wireguard.dll
+    driver running before: none (error 2)
+    ADAPTER MADE
+    driver running after: 1.1
+    adapter closed
+    wireguard.dll said 6 things:
+      info: Waiting for existing driver to unload from kernel
+      info: Removing existing driver 0.10
+      info: Installing driver 1.1
+      info: Extracting driver
+      info: Installing driver
+      info: Creating adapter
+    ran to the end
+  Windows' service manager: A service was installed in the system.
+  after: WireGuard driver Stopped, wireguard.sys v1.1; adapters: none
+
+== 18:36:33 Run 'msix': remove the package
+  Remove-AppxPackage: done
+  after removal: the package is on the computer: False; its folder is there: False
+  NO SERVICE named smugamsixlab is registered
+  after removal: WireGuard driver Stopped, wireguard.sys v1.1; adapters: none
+  after removal: the report is still there: True
+
+RAN TO THE END
+
+== 18:36:39 Put the virtual machine back as it was
+  the virtual machine is Off, restored to 'before-msix-lab', which is then removed
