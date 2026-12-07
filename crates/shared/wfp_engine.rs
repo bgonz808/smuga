@@ -22,7 +22,6 @@ pub(crate) const SUBLAYER: GUID = GUID::from_u128(0x7d0c3a52_91b4_4e0e_a3a8_5d1f
 /// Marks everything we add. Arbitrary, fixed; `netsh wfp show filters`
 /// lists it on each filter.
 pub(crate) const PROVIDER: GUID = GUID::from_u128(0x7d0c3a52_91b4_4e0e_a3a8_5d1f6b2c0018);
-pub(crate) const ALREADY_EXISTS: u32 = 0x8032_0009;
 pub(crate) const SUBLAYER_NOT_FOUND: u32 = 0x8032_0007;
 pub(crate) const PROVIDER_NOT_FOUND: u32 = 0x8032_0005;
 pub(crate) const RPC_C_AUTHN_DEFAULT: u32 = 0xFFFF_FFFF;

@@ -45,6 +45,8 @@ fwpuclnt.dll!FwpmFilterUnsubscribeChanges0
 fwpuclnt.dll!FwpmFreeMemory0
 fwpuclnt.dll!FwpmGetAppIdFromFileName0
 fwpuclnt.dll!FwpmProviderAdd0
+fwpuclnt.dll!FwpmProviderDeleteByKey0
+fwpuclnt.dll!FwpmProviderGetByKey0
 fwpuclnt.dll!FwpmSubLayerAdd0
 fwpuclnt.dll!FwpmSubLayerDeleteByKey0
 fwpuclnt.dll!FwpmTransactionAbort0

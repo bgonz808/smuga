@@ -33,7 +33,7 @@ use windows_sys::{
 // Finding and removing our rules is in a file shared with the set-up
 // program (`shared/wfp_engine.rs`).
 pub(crate) use crate::wfp_engine::{leftover, purge};
-use crate::wfp_engine::{check, forget, open_engine, our_filters, purge_in, transaction, wide, ALREADY_EXISTS, OURS, PROVIDER, SUBLAYER};
+use crate::wfp_engine::{check, forget, open_engine, our_filters, purge_in, transaction, wide, OURS, PROVIDER, PROVIDER_NOT_FOUND, SUBLAYER};
 
 const WEIGHT_BLOCK: u8 = 1;
 const WEIGHT_PERMIT: u8 = 10;
@@ -295,17 +295,7 @@ impl KillSwitch {
     /// Our provider (it stays between runs) and the sublayer the rules
     /// go in.
     fn add_provider_and_sublayer(&mut self) -> Result<()> {
-        let mut provider_name = wide("smuga");
-        // SAFETY: plain-data struct; all-zero is valid before we fill it in.
-        let mut provider: FWPM_PROVIDER0 = unsafe { std::mem::zeroed() };
-        provider.providerKey = PROVIDER;
-        provider.displayData.name = provider_name.as_mut_ptr();
-        provider.flags = FWPM_PROVIDER_FLAG_PERSISTENT;
-        // SAFETY: pointers outlive the call.
-        match unsafe { FwpmProviderAdd0(self.engine, &provider, std::ptr::null_mut()) } {
-            0 | ALREADY_EXISTS => {}
-            status => check("FwpmProviderAdd0", status)?,
-        }
+        provide(self.engine, owner())?;
 
         let mut name = wide("smuga kill switch");
         let mut provider_key = PROVIDER;
@@ -524,6 +514,181 @@ fn add_program_to(engine: HANDLE, app: &std::path::Path, addresses: &[Ipv4Addr])
     // SAFETY: blob came from FwpmGetAppIdFromFileName0.
     unsafe { FwpmFreeMemory0(&mut blob as *mut _ as *mut *mut core::ffi::c_void) };
     result
+}
+
+// Whose the rules are
+//
+// A provider may name a Windows service. Windows then keeps the
+// provider's rules in force only while that service is registered to
+// start with Windows: otherwise, at its own next start, it marks the
+// provider and its rules disabled, and they block nothing (experiment
+// 033, Windows build 26300).
+//
+// - Named, which is how it is unless asked otherwise: when smuga is
+//   removed, by whatever means, the block ends at the next restart, and
+//   nothing of ours is needed to end it. A package is removed by Windows
+//   without any program of ours running, so nothing else could. The
+//   cost: an administrator who keeps the service from starting ends the
+//   block the same way.
+// - Not named (`block_outlives_service=1` in `data\options`): the rules
+//   hold whatever becomes of the service, until something deletes them.
+//   With smuga gone that is `netsh wfp` or another firewall tool, by
+//   someone who knows our provider.
+//
+// Until 2026-12-07 the provider named no service.
+
+/// The service our provider is to name, if any.
+fn owner() -> Option<&'static str> {
+    owner_when(crate::net::flag("block_outlives_service"))
+}
+
+fn owner_when(block_outlives_service: bool) -> Option<&'static str> {
+    (!block_outlives_service).then_some(crate::place::SERVICE_NAME)
+}
+
+/// Whether a provider found in the engine is the one wanted: it names
+/// that service (Windows takes service names without regard to case) or
+/// none, as asked, and Windows has not marked it disabled. Rules added
+/// under a disabled provider are not to be counted on.
+fn will_do(names: Option<&str>, flags: u32, wanted: Option<&str>) -> bool {
+    let same = match (names.filter(|n| !n.is_empty()), wanted) {
+        (None, None) => true,
+        (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
+        _ => false,
+    };
+    same && flags & FWPM_PROVIDER_FLAG_DISABLED == 0
+}
+
+/// A NUL-terminated string of Windows', or none.
+///
+/// # Safety
+/// `p` is null or points at a NUL-terminated UTF-16 string.
+unsafe fn text(p: *const u16) -> Option<String> {
+    if p.is_null() {
+        return None;
+    }
+    let mut n = 0;
+    // SAFETY: by the contract above, every unit up to the NUL is readable.
+    unsafe {
+        while *p.add(n) != 0 {
+            n += 1;
+        }
+        Some(String::from_utf16_lossy(std::slice::from_raw_parts(p, n)))
+    }
+}
+
+/// Our provider as the engine has it now: the service it names and its
+/// flags, or none.
+fn provider_now(engine: HANDLE) -> Result<Option<(Option<String>, u32)>> {
+    let mut found: *mut FWPM_PROVIDER0 = std::ptr::null_mut();
+    // SAFETY: valid engine and key; `found` receives memory of the engine's.
+    match unsafe { FwpmProviderGetByKey0(engine, &PROVIDER, &mut found) } {
+        0 if !found.is_null() => {
+            // SAFETY: the engine returned one valid provider, whose
+            // service name is null or a string it owns; freed once.
+            let seen = unsafe {
+                let seen = (text((*found).serviceName), (*found).flags);
+                FwpmFreeMemory0(&mut found as *mut _ as *mut *mut core::ffi::c_void);
+                seen
+            };
+            Ok(Some(seen))
+        }
+        PROVIDER_NOT_FOUND => Ok(None),
+        status => check("FwpmProviderGetByKey0", status).map(|()| None),
+    }
+}
+
+/// See that our provider is there and names `wanted`. Inside a
+/// transaction, after `purge_in`: nothing of ours refers to the provider
+/// then, so one that will not do is deleted and added again. If that
+/// cannot be done the rules are not installed: they would be held, or
+/// let go, on other terms than were asked for.
+fn provide(engine: HANDLE, wanted: Option<&str>) -> Result<()> {
+    let before = provider_now(engine)?;
+    if let Some((names, flags)) = &before {
+        if will_do(names.as_deref(), *flags, wanted) {
+            return Ok(());
+        }
+        // SAFETY: valid engine handle and key.
+        match unsafe { FwpmProviderDeleteByKey0(engine, &PROVIDER) } {
+            0 | PROVIDER_NOT_FOUND => {}
+            status => check("FwpmProviderDeleteByKey0 (a provider that names another service than asked, or is disabled)", status)?,
+        }
+    }
+    let mut provider_name = wide("smuga");
+    let mut service = wanted.map(wide);
+    // SAFETY: plain-data struct; all-zero is valid before we fill it in.
+    let mut provider: FWPM_PROVIDER0 = unsafe { std::mem::zeroed() };
+    provider.providerKey = PROVIDER;
+    provider.displayData.name = provider_name.as_mut_ptr();
+    provider.flags = FWPM_PROVIDER_FLAG_PERSISTENT;
+    if let Some(service) = service.as_mut() {
+        provider.serviceName = service.as_mut_ptr();
+    }
+    // SAFETY: pointers outlive the call.
+    check("FwpmProviderAdd0", unsafe { FwpmProviderAdd0(engine, &provider, std::ptr::null_mut()) })?;
+    let was = match &before {
+        None => String::new(),
+        Some((names, flags)) => format!(
+            " (before: {}{})",
+            names.as_deref().filter(|n| !n.is_empty()).map_or("in no service's name".to_owned(), |n| format!("in the name of {n}")),
+            if flags & FWPM_PROVIDER_FLAG_DISABLED != 0 { ", and marked disabled by Windows" } else { "" }
+        ),
+    };
+    crate::log::event(
+        "kill-switch",
+        &match wanted {
+            Some(service) => format!("the rules are in the name of the service {service}: Windows lets them go at the restart after smuga is removed, or after the service is kept from starting with Windows{was}"),
+            None => format!("the rules are in no service's name (block_outlives_service=1): they hold whatever becomes of smuga, until something deletes them{was}"),
+        },
+    );
+    Ok(())
+}
+
+#[cfg(test)]
+mod provider_tests {
+    use super::*;
+
+    #[test]
+    fn the_rules_are_in_the_services_name_unless_asked_otherwise() {
+        assert_eq!(owner_when(false), Some(crate::place::SERVICE_NAME));
+        assert_eq!(owner_when(true), None);
+    }
+
+    #[test]
+    fn a_provider_naming_what_was_asked_and_not_disabled_is_kept() {
+        assert!(will_do(Some("smuga-poc"), FWPM_PROVIDER_FLAG_PERSISTENT, Some("smuga-poc")));
+        assert!(will_do(Some("SMUGA-POC"), FWPM_PROVIDER_FLAG_PERSISTENT, Some("smuga-poc")));
+        assert!(will_do(None, FWPM_PROVIDER_FLAG_PERSISTENT, None));
+        assert!(will_do(Some(""), FWPM_PROVIDER_FLAG_PERSISTENT, None));
+    }
+
+    #[test]
+    fn a_provider_naming_otherwise_than_asked_is_replaced() {
+        // As every installation's was until 2026-12-07.
+        assert!(!will_do(None, FWPM_PROVIDER_FLAG_PERSISTENT, Some("smuga-poc")));
+        assert!(!will_do(Some(""), FWPM_PROVIDER_FLAG_PERSISTENT, Some("smuga-poc")));
+        // The stricter choice, made after rules were first installed.
+        assert!(!will_do(Some("smuga-poc"), FWPM_PROVIDER_FLAG_PERSISTENT, None));
+        assert!(!will_do(Some("another"), FWPM_PROVIDER_FLAG_PERSISTENT, Some("smuga-poc")));
+    }
+
+    #[test]
+    fn a_provider_windows_marked_disabled_is_replaced_whatever_it_names() {
+        let disabled = FWPM_PROVIDER_FLAG_PERSISTENT | FWPM_PROVIDER_FLAG_DISABLED;
+        assert!(!will_do(Some("smuga-poc"), disabled, Some("smuga-poc")));
+        assert!(!will_do(None, disabled, None));
+    }
+
+    #[test]
+    fn a_string_of_windows_is_read_to_its_end() {
+        let wide: Vec<u16> = "smuga-poc\0left over".encode_utf16().collect();
+        // SAFETY: a NUL-terminated string we own, and null.
+        unsafe {
+            assert_eq!(text(wide.as_ptr()).as_deref(), Some("smuga-poc"));
+            assert_eq!(text(std::ptr::null()), None);
+        }
+    }
 }
 
 /// After rules are installed: what their narrowed permit names, so that

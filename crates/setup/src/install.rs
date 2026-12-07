@@ -180,7 +180,7 @@ pub(crate) const OPTIONS: [&str; 3] = ["--without-key", "--few-privileges", "--k
 
 /// The settings the service and the tray read from `data\options`,
 /// and what each may be set to. Only these are written.
-const SETTINGS: [(&str, &[&str]); 8] = [
+const SETTINGS: [(&str, &[&str]); 9] = [
     // Ask Nord's API for a server at every connect, as before the kept list.
     ("ask_nord_first", &["0", "1"]),
     // How old the copy of Nord's whole server list may grow; 0: keep none up to date.
@@ -194,6 +194,10 @@ const SETTINGS: [(&str, &[&str]); 8] = [
     ("post_quantum", &["0", "1"]),
     ("link_on_network_change", &["0", "1"]),
     ("no_reports", &["0", "1"]),
+    // 1: the kill switch's rules hold whatever becomes of the service,
+    // until something deletes them. Otherwise Windows lets them go at
+    // the restart after smuga is removed (service/src/wfp.rs).
+    ("block_outlives_service", &["0", "1"]),
 ];
 
 /// `name=value`, if it is one of the settings above with a value it takes.
