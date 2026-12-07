@@ -5,7 +5,7 @@ decision [0009](../decisions/0009-dns-choices.md).
 Evidence: `experiments/023-own-resolver` (README, RFCS.md).
 
 Status: **accepted, 2026-12-04** (decision 0013), not implemented. Was: a
-proposal for the owner, to replace decision 0009's "no resolver of our own".
+proposal for us, to replace decision 0009's "no resolver of our own".
 
 ## What 0009 decided, and what has been learnt since
 
@@ -70,17 +70,17 @@ Since then, experiment 023 (2026-11-30 to 2026-12-02):
 - **Files**: the root's keys in the service's own folder, which only the
   system may write.
 - **The segment heap**: the service's manifest asks for it.
-- **Settings, with safe defaults** (the owner: "make sane defaults, but
+- **Settings, with safe defaults** (asked: "make sane defaults, but
   give flexibility"):
   - checking signatures: on;
-  - the resolvers: three, of different operators (the owner, 2026-12-03: with two, one that is down or lies holds the other up; experiment 023, the hostile resolver);
-  - names allowed a private address: none (the owner to say);
+  - the resolvers: three, of different operators (decided 2026-12-03: with two, one that is down or lies holds the other up; experiment 023, the hostile resolver);
+  - names allowed a private address: none (for us to say);
   - the stale window: a day;
   - an answer not known to be signed: a quarter of an hour at most.
 - **What the user is told**: when a resolver keeps failing; when the
   root's keys were learnt from IANA's file; counters in the log.
 
-## Asking: HTTP/3 kept off the hot path (the owner, 2026-12-04)
+## Asking: HTTP/3 kept off the hot path (decided 2026-12-04)
 
 - **The default:** WinHTTP, DoH over HTTP/2, with HTTP/3 promoted in the
   background and HTTP/2 as the backstop (experiment 026, "HTTP/3 kept
@@ -91,9 +91,9 @@ Since then, experiment 023 (2026-11-30 to 2026-12-02):
   quinn), about 1.1 MB more. Its traffic is the program's own to
   Windows, so it can be seen and ruled on by program.
 
-## Programs that bring their own DNS (the owner, 2026-12-04: strict)
+## Programs that bring their own DNS (decided 2026-12-04: strict)
 
-The owner chose strict, and asked whether programs that use their own
+We chose strict, and asked whether programs that use their own
 resolver could be rerouted to ours.
 
 - **Windows' resolver is pointed at ours,** on 127.0.0.1, port 53.
@@ -121,12 +121,12 @@ resolver could be rerouted to ours.
   - Chrome's automatic mode, said to upgrade only resolvers it knows,
     which 127.0.0.1 is not.
 
-## DNS statistics (the owner, 2026-12-04: "DNS stats overall would be cool")
+## DNS statistics (asked 2026-12-04: "DNS stats overall would be cool")
 
 Most of it is counted already: experiment 023's `serve` prints it at its
 end. The product would show it (in `smuga status`, and the tray) as
 counts and times, and **never names**. There would be no list of what
-was asked, unless the owner asks for one kept in memory only.
+was asked, unless we ask for one kept in memory only.
 
 - **Asking:**
   - questions;
@@ -159,10 +159,10 @@ was asked, unless the owner asks for one kept in memory only.
 5. Power events through the service; the root keys' file in the
    service's folder; the manifest.
 6. A run in the virtual machine as the product would be used, the
-   hostile resolver among the resolvers (the owner's test, planned),
+   hostile resolver among the resolvers (our test, planned),
    then on this computer.
 
-## For the owner to decide
+## For us to decide
 
 1. **Whether to replace 0009's "no resolver of our own"** with this.
    The alternative stands: Windows' DoH, no checking here.

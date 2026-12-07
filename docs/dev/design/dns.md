@@ -10,7 +10,7 @@ is built in experiment 021 (`dns_over_https=` in `data\options`,
 2026-11-30) and not yet tried in a connection; the rest is not built.
 
 As built the same day, it departs from this note in two things, both
-for the owner to confirm: the choice is in the tray's menu and asks for
+for us to confirm: the choice is in the tray's menu and asks for
 an administrator (this note has it open to any user), and three
 resolvers are named there (this note names none until checked: they
 were read up and tested that day; experiment 021's README says which
@@ -76,7 +76,7 @@ DoQ is not offered at all. A user who wants DoQ can run their own local
 forwarder and point DNS at it: DNS on loopback is permitted, and the
 forwarder's traffic goes through the tunnel.
 
-**Our own resolver's order** (experiment 023; the owner asked
+**Our own resolver's order** (experiment 023; we asked
 2026-12-02 whether to use UDP where it is not blocked, and about DoQ):
 
 1. DoH over HTTP/3, then 2. DoH over HTTP/2 when UDP 443 is blocked.
@@ -167,7 +167,7 @@ also be possible. It would protect the hop but not hide names from Nord.
 
 ## Tailscale
 
-- A tailnet that only resolves its own names (as the owner's does) needs
+- A tailnet that only resolves its own names (as ours does) needs
   nothing from us.
 - A tailnet that sets resolvers for everything sends every query through
   Tailscale's service. Whether those leave outside the tunnel is an

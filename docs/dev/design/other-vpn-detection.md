@@ -4,7 +4,7 @@ Fits under: [kill switch design](kill-switch.md) and
 [protection settings](protection-settings.md).
 
 Status: research notes, 2026-11-25. Two kinds of evidence, kept apart:
-**observed** on the owner's Windows 11 machine that day without
+**observed** on our Windows 11 machine that day without
 elevation, and **published**, gathered by a research agent and read from
 the linked page unless marked **summary only** or **unverified**.
 Nothing here is built or tested by us against a live WiFiman tunnel.
@@ -57,7 +57,7 @@ What follows for us:
   changes per connection. It would have to match by description and by
   the WiFiman program's path.
 - To test: connect Teleport on this machine with our kill switch on and
-  see what breaks. Needs the owner at a UniFi site.
+  see what breaks. Needs us at a UniFi site.
 
 ## Adapters seen on one real machine
 
@@ -132,7 +132,7 @@ works:
 - The names are for telling the user what we saw ("NordVPN's tunnel is
   active"); the decision rests on the route.
 
-What we do with the answer (owner, 2026-11-25, in conversation: we do
+What we do with the answer (decided 2026-11-25, in conversation: we do
 not take over): say what was found and let the user choose. We never
 remove another product's adapters, routes or firewall objects.
 

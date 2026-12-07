@@ -4,7 +4,7 @@ Fits under: [DNS](dns.md), [protection settings](protection-settings.md).
 Measurements: `experiments/023-own-resolver` (README, 2026-12-01 and
 2026-12-02), `scripts/audit.py` there.
 
-Status: analysis, with the owner's decisions of 2026-12-02 ("1 yes, 2
+Status: analysis, with our decisions of 2026-12-02 ("1 yes, 2
 one day, 3 yes 15 min, 4 now") made in the lab resolver; nothing here is
 in the product yet. Where a figure was measured it says so; where it is
 reasoned, it says that.
@@ -44,7 +44,7 @@ trade one against another.
 - *An unsigned name.* Nothing proves anything. Two resolvers must agree
   on the kind of answer, but not on the addresses (they differ for
   every content network). One lying resolver whose answer arrives first
-  is served, and kept for up to **a quarter of an hour** (the owner,
+  is served, and kept for up to **a quarter of an hour** (decided
   2026-12-02; it was the hour), and served again for up to a day past
   that if the resolvers cannot be reached. The memory lengthens a lie's
   life to that cap.
@@ -83,7 +83,7 @@ Levers, from cheap to dear:
    service can be told when the computer is about to sleep. The cost is
    the first lookups after waking going out again (tens of
    milliseconds each). Recommended on by default for sleep and
-   hibernation: the owner keeps hibernation on, and a hibernation file
+   hibernation: we keep hibernation on, and a hibernation file
    holds all of memory.
 2. **The stale window.** RFC 8767: "The suggested value is between 1
    and 3 days." We use the low end, a day. A shorter one (an hour) keeps
@@ -187,7 +187,7 @@ What the RFCs say:
   denial of service. A failure the liar caused, kept and given to every
   asker for its time, is that amplifier.
 
-Proposed (the owner asked whether it is safe enough; not built): when a
+Proposed (we asked whether it is safe enough; not built): when a
 name fails its check and more than one resolver is asked, check the
 whole chain again with each other resolver's answers alone. Safe in the
 sense that matters: nothing is believed that does not validate; only
@@ -242,7 +242,7 @@ at 100,000 (`what_making_room_costs_by_size`). At 4,096 that follows a
 trip to a resolver of tens of milliseconds; past that it needs a queue
 by time and a running count of bytes.
 
-## Decisions (the owner, 2026-12-02)
+## Decisions (decided 2026-12-02)
 
 1. **Empty both memories on sleep and hibernation: yes.** Done in the
    lab (above), pending the test on this computer. Screen lock: not

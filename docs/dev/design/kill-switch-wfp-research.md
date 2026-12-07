@@ -76,7 +76,7 @@ Windows facts that bear on it
 - A service can have its own identity, `NT SERVICE\<name>`, usable in
   access lists.
 
-The owner wants settings changes access-controlled. Tailscale's model
+We want settings changes access-controlled. Tailscale's model
 (connect freely, authorise per request by caller identity) and
 WireGuard's (a named group) are the two worked examples.
 

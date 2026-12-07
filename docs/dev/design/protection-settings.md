@@ -4,12 +4,12 @@ Fits under: [kill switch design](kill-switch.md),
 [decision 0010](../decisions/0010-before-login.md) and
 [Safe Mode and who the settings are for](kill-switch-safe-mode.md).
 
-Status: layout and behaviour chosen by the owner on 2026-11-25. Nothing
+Status: layout and behaviour chosen on 2026-11-25. Nothing
 is built. Wording in the mock-ups is a draft.
 
 ## Principle
 
-Owner: usable, without babying the user or hiding complexity from
+Asked for: usable, without babying the user or hiding complexity from
 someone who wants it. So: the first screen is three sentences; every
 underlying switch is one click away, fully editable, in the same window
 and in the CLI.

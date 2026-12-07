@@ -64,7 +64,7 @@ Uninstalling or a failed start must not leave the machine offline. A
 
 ## Who decides what
 
-Owner's direction, 2026-11-23: choices that trade privacy against
+Decided 2026-11-23: choices that trade privacy against
 convenience are the user's, not fixed at build time.
 
 | Setting | Surfaces |
@@ -117,6 +117,6 @@ convenience are the user's, not fixed at build time.
   with no adapter.
 
 - Whether the kill switch or Tailscale wins if they turn out to conflict in
-  testing is the owner's call. See [open questions](../open-questions.md).
+  testing is our call. See [open questions](../open-questions.md).
 - Per-application split tunnelling is a later pass. On Windows it needs
   either a kernel driver or a userspace engine that routes per process.

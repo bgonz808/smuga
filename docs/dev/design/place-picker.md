@@ -1,12 +1,12 @@
 # Place picker: our own list in place of the region menus
 
-Status: proposal, filed 2026-11-26. Nothing here is built. The owner
+Status: proposal, filed 2026-11-26. Nothing here is built. We
 set it aside as a separate piece of work for later.
 
 ## Why
 
 The tray's region menus are standard Windows menus (experiments 016 to
-018). Their limits, seen on the owner's machine:
+018). Their limits, seen on the development computer:
 
 - A menu with a column break, or with rows we draw ourselves, is drawn
   by Windows 11 in its older style. One-column menus get the new style,
@@ -23,7 +23,7 @@ the area clicked): a filter box, countries grouped by region, cities
 expanding in place. Estimated 600 to 900 lines and 15 to 25 KB, from
 the size of the map window; not measured.
 
-## Decided by the owner (2026-11-26)
+## Decided (2026-11-26)
 
 - Long names may be condensed to no less than 80% of normal width.
   Beyond that, use a shorter name.

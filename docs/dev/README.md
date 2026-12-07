@@ -22,7 +22,7 @@ whether it is the kill switch or the tray menu.
   it relies on. It does not restate them.
 - A measured fact cites the experiment it came from
   (`experiments/NNN-...`). A claim nobody has checked is marked "unverified".
-- Decision records carry a status. `Accepted` means the project owner said
+- Decision records carry a status. `Accepted` means we said
   so. `Proposed` means it is a recommendation still awaiting a yes.
 - Developer docs describe how it is built and why. User docs describe what to
   do and never require reading the developer docs.

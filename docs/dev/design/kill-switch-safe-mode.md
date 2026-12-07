@@ -7,7 +7,7 @@ Status: notes from 2026-11-25. The measurements are from
 `experiments/015`. The published sources were gathered by a research
 agent that day; each was read from the linked page unless marked
 **summary only** (a search summary, page not opened) or **unverified**.
-The last section is a proposal for the owner, not a decision.
+The last section is a proposal for us, not a decision.
 
 ## What we measured
 
@@ -145,7 +145,7 @@ Two things follow for the strict end that the other two do not need:
   strict setting would remove it entirely until the mode is changed.
 - The notice in point 3 above matters most here.
 
-Owner, 2026-11-25: both the notice and the pause that cannot be invoked
+Decided 2026-11-25: both the notice and the pause that cannot be invoked
 are to be supported, and every setting above is to be implemented. The
 layout, the preset values and the notice's wording are in
 [protection settings](protection-settings.md).
