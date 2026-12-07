@@ -15,7 +15,7 @@
 //! a file of its own because the set-up program does the last.
 //!
 //! The setting is a lasting key, and Windows will not make one under a
-//! volatile key (error 1021, `PARENT_VOLATILE`). On the owner's computer
+//! volatile key (error 1021, `PARENT_VOLATILE`). On the development computer
 //! the adapter's own key, the setting's parent, was volatile: made so,
 //! with those of nine other adapters present or not, in the second the
 //! laptop woke from sleep (experiment 028), and kept until a restart.

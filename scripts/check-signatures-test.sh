@@ -17,10 +17,10 @@ r="$t/repo"
 mkdir -p "$r/scripts" "$r/.github"
 cp "$script" "$r/scripts/check-signatures.sh"
 # The same ssh-keygen that git here is set to sign and verify with, if
-# one is named (on the owner's Windows, the one that comes with Git
+# one is named (on our Windows, the one that comes with Git
 # cannot start from every shell; Windows' own can).
 keygen="$(git config gpg.ssh.program || echo ssh-keygen)"
-for key in owner other next; do
+for key in ours other next; do
     "$keygen" -q -t ed25519 -N '' -C "$key" -f "$t/$key"
 done
 git -C "$r" init -q -b main
@@ -65,11 +65,11 @@ expect() {
     fi
 }
 
-signers owner
-commit owner "the list of signers"
-commit owner "work"
-commit owner "more work"
-expect pass "a line of commits signed by the owner passes"
+signers ours
+commit ours "the list of signers"
+commit ours "work"
+commit ours "more work"
+expect pass "a line of commits signed by our key passes"
 start="$(git -C "$r" rev-parse HEAD)"
 
 commit nobody "unsigned"
@@ -79,29 +79,29 @@ echo "$unsigned  unsigned by mistake" >"$r/.github/vouched_commits"
 commit nobody "vouching without a signature"
 expect fail "an unsigned commit cannot vouch for another"
 echo "$(git -C "$r" rev-parse HEAD)  that one too" >>"$r/.github/vouched_commits"
-commit owner "the owner names both"
-expect pass "commits the owner names in vouched_commits pass"
+commit ours "both are named"
+expect pass "commits named in vouched_commits pass"
 git -C "$r" reset -q --hard "$start"
 
 git -C "$r" switch -q -c bot
 commit nobody "a bot's change"
 git -C "$r" switch -q main
-commit owner "meanwhile"
-git -C "$r" -c user.signingkey="$t/owner" merge -q --no-ff -m "merge the bot's change" bot
-expect pass "a merge signed by the owner vouches for the unsigned commit it brings"
+commit ours "meanwhile"
+git -C "$r" -c user.signingkey="$t/ours" merge -q --no-ff -m "merge the bot's change" bot
+expect pass "a merge signed by our key vouches for the unsigned commit it brings"
 git -C "$r" reset -q --hard "$start"
 git -C "$r" merge -q --ff-only bot
 expect fail "the same commit fast-forwarded onto the main line is refused"
 git -C "$r" reset -q --hard "$start"
 
-signers owner other
+signers ours other
 commit other "adds its own key"
 commit other "then signs with it"
 expect fail "a key added to the list by its own holder is refused"
 git -C "$r" reset -q --hard "$start"
 
 signers next
-commit owner "hands over to a new key"
+commit ours "hands over to a new key"
 commit next "signed by the new key"
 expect pass "a key handed over by the old one passes, and the old commits still do"
 

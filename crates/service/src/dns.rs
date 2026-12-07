@@ -47,7 +47,7 @@ pub(crate) struct Choice {
 //
 // Decision 0009 says naming a resolver is vouching for it, and for a
 // week none was named: the only way to another resolver was the line in
-// `data\options`. The owner then asked for the choice in the menu
+// `data\options`. The choice was then asked for in the menu
 // (2026-11-30). So three are named, each for what its operator says of
 // itself in its own pages, read that day, and for answering our own
 // test (`live_the_resolvers_offered_answer`):
@@ -86,7 +86,7 @@ pub(crate) fn saved() -> String {
 /// resolver, at both its addresses; or "one+another", the first
 /// address of each, the second asked when the first does not answer.
 ///
-/// Two operators (owner, 2026-11-30: "multiple concurrent trusted
+/// Two operators (asked 2026-11-30: "multiple concurrent trusted
 /// resolvers whether parallel or failover is fine by me"). It is
 /// Windows' client that asks, and it asks the first server, turning to
 /// the next only when the first is silent: never both, and an answer of

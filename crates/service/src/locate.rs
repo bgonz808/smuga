@@ -8,7 +8,7 @@
 //! (`store.rs`) says where each server is. So: time a few, and the
 //! soonest is near.
 //!
-//! Off unless `find_city=timing` is in `data\options` (owner,
+//! Off unless `find_city=timing` is in `data\options` (asked
 //! 2026-11-30: "strict", for a network that should not see Nord's API
 //! asked). What the network then sees is a connection opened and closed
 //! to port 443 of a few dozen of Nord's addresses, and no name. The
@@ -16,7 +16,7 @@
 //! the copy of Nord's list, and is put right through the tunnel once it
 //! is up, as always.
 //!
-//! **What a delay says about distance** (owner, 2026-11-30: "pings are
+//! **What a delay says about distance** (asked 2026-11-30: "pings are
 //! a floor for helping us determine distance"). Distance puts a floor
 //! under a delay: a packet cannot outrun light in glass, about 100 km
 //! for each millisecond there and back. So the quickest answer from a
@@ -44,7 +44,7 @@
 //! map is the advertised one (five of them answered sooner than light
 //! allows, 2026-11-30).
 //!
-//! **How exact the map has to be** (owner: "do we care about geodetic
+//! **How exact the map has to be** (asked: "do we care about geodetic
 //! coords?"). Not very, as long as every error is towards "nearer":
 //! a city wrongly thought nearer is timed for nothing, one wrongly
 //! thought farther could be ruled out wrongly. Three things are
@@ -57,7 +57,7 @@
 //! around it. That last is far more than the earth's shape ever
 //! amounts to between cities near enough to matter.
 //!
-//! **What tells a lie from an answer** (owner: "should each round of
+//! **What tells a lie from an answer** (asked: "should each round of
 //! probes have negative testing too?"). Something between us and Nord
 //! that answers port 443 itself (a sign-in page on a hotel's network, a
 //! proxy, a security product) makes every server look next door. No
@@ -71,7 +71,7 @@
 //! the timing, the tunnel comes up only with the holder of the
 //! server's own key; a lie here can cost speed, not safety.
 //!
-//! **One try says little** (owner: "don't just assume the first ping you
+//! **One try says little** (asked: "don't just assume the first ping you
 //! get characterizes it fully, it's path behavior variability").
 //! Measured 2026-11-30, forty connections to one server in each of
 //! twelve cities: the quickest of k tries one after another was above
@@ -95,7 +95,7 @@
 //! the floor is the best it can get, not a promise. The tunnel's own
 //! delay, measured once it is up (`worker.rs`), says what it got.
 //!
-//! **Variety** (owner: "maximize ... entropy in ping candidate
+//! **Variety** (asked: "maximize ... entropy in ping candidate
 //! diversity"). The first round starts from a city picked by the
 //! clock, so no two searches open alike; it also times the cities this
 //! computer has been near before on any network, which is usually
@@ -455,7 +455,7 @@ pub(crate) fn find(servers: &[Pick], before: &[u64], say: &mut dyn FnMut(String)
 // ---- Does an earlier search still hold? ----
 //
 // A search that has grown old, or that something has cast doubt on, is
-// not thrown away and made again: it is checked (owner, 2026-11-30:
+// not thrown away and made again: it is checked (decided 2026-11-30:
 // "once we kinda know where we are, can we use the old results to
 // validate our current position for error?"). The city it found
 // nearest and the few it found next nearest are timed again, properly.
@@ -540,7 +540,7 @@ fn record(cities: &[City], found: &Found, when: i64) -> Located {
 // `data\secret\located`, a line a network, the most lately searched
 // first: the network's name (`position.rs`), a tab, the search as JSON.
 // Kept so that the map can show where this computer is taken to be
-// without timing anything again (owner, 2026-11-30: "we should persist
+// without timing anything again (asked 2026-11-30: "we should persist
 // the assumed fast region"). Where it is: with the keys, for SYSTEM
 // alone. Delays to a dozen cities say where a computer is to within a
 // city; the tray is told only on asking, over the pipe.
@@ -794,7 +794,7 @@ mod tests {
             text = with_kept(&text, &format!("net{n}"), &made);
         }
         assert_eq!(text.lines().count(), NETWORKS);
-        // Good for so many days, and for ever if the owner says 0.
+        // Good for so many days, and for ever if the setting is 0.
         assert!(!is_stale(1000, 1000 + 30 * 86_400, 30) && is_stale(1000, 1001 + 30 * 86_400, 30));
         assert!(!is_stale(1000, i64::MAX / 2, 0) && is_stale(0, 86_401, 1));
         // Damaged on disk: nothing, or what can be shown safely.

@@ -7,7 +7,7 @@ the form `store.rs` reads: its test checks it) and
 `crates/service/bootstrap.txt` (the same servers in words, for whoever
 reviews the change). Both are committed: the build fetches nothing.
 
-What it is for (owner, 2026-11-30): a service that has never connected
+What it is for (decided 2026-11-30): a service that has never connected
 has no copy of Nord's list, and must ask Nord's API from its own
 address for its first server. With a few servers built in, it need
 not: it can connect to one, and fetch the list through the tunnel.
@@ -21,7 +21,7 @@ as far as the program is what we built.
 
 Which servers. One in every city where Nord has machines, so that a
 search by timing made before any connection can find the city that is
-really nearest, and not the nearest of a few (owner, 2026-11-30: the
+really nearest, and not the nearest of a few (decided 2026-11-30: the
 first list had 24 cities, Los Angeles among them and San Francisco
 not, and a search from beside San Francisco found Los Angeles). A
 second in each of 24 cities far from one another, for the first

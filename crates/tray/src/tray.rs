@@ -37,13 +37,13 @@ const COLOR_HIGHLIGHTTEXT: i32 = 14;
 const COLOR_GRAYTEXT: i32 = 17;
 const COLOR_MENUHILIGHT: i32 = 29;
 
-/// Off (owner, 2026-11-26): seen on screen, the squeezed names look
+/// Off (decided 2026-11-26): seen on screen, the squeezed names look
 /// worse than a wide column. The code stays until something replaces it;
 /// see docs/dev/design/place-picker.md.
 const CONDENSE: bool = false;
 
 /// Narrowest a name may be drawn, as a share of its normal width
-/// (owner, 2026-11-26).
+/// (decided 2026-11-26).
 const NARROWEST: f32 = 0.8;
 
 /// A row we draw ourselves: its text, its width in the menu font, and
@@ -457,7 +457,7 @@ unsafe extern "system" fn repaint_if_menu(window: HWND, _: LPARAM) -> i32 {
 
 /// Mark a row as one that asks for an administrator when clicked.
 ///
-/// The rule (owner, 2026-11-27): every row that raises Windows' elevation
+/// The rule (decided 2026-11-27): every row that raises Windows' elevation
 /// prompt carries the shield, and no other row does. Today that is the
 /// kill switch alone; a new row that elevates calls this.
 unsafe fn asks_for_admin(menu: HMENU, id: usize) {
@@ -839,7 +839,7 @@ impl Building {
                     // nothing (no number of its own), so it asks for no
                     // administrator and carries no shield. The shield
                     // sits where the tick would, so a row has one or
-                    // the other (owner, 2026-11-30: "can't tell which
+                    // the other (asked 2026-11-30: "can't tell which
                     // items are selected").
                     Self::row(sub, MF_STRING | MF_CHECKED, 0, label);
                 } else {
@@ -918,7 +918,7 @@ unsafe fn track(hwnd: HWND, menu: HMENU, country_clicks: &[(usize, i32, Target, 
 /// The service's log in Windows' own Notepad, by full path. As the
 /// user when the user may read it; otherwise Windows asks for an
 /// administrator's approval and Notepad runs as that administrator
-/// (the log is readable by administrators only, unless the owner has
+/// (the log is readable by administrators only, unless an administrator has
 /// set otherwise).
 fn open_log(hwnd: HWND) {
     let mut system = [0u16; 260];

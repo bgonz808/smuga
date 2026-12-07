@@ -5,7 +5,7 @@
 //! A router that travels (a phone sharing its connection, a travel
 //! router) keeps that address wherever it is; so far only the delay
 //! through the tunnel, once connected, said so. The address we are seen
-//! by says so before connecting (owner, 2026-11-30).
+//! by says so before connecting (decided 2026-11-30).
 //!
 //! It is a sign and no more. Where it has changed since this network's
 //! city was learnt, what is kept for the network is put in doubt: with
@@ -16,7 +16,7 @@
 //! **Who is asked.** First, nobody outside: the routers on the way out
 //! are asked which of them is the first with a public address, and that
 //! is compared with what they said before (below, "The first public
-//! router"; owner, 2026-11-30: "can you make a detection primitive from
+//! router"; asked 2026-11-30: "can you make a detection primitive from
 //! that"). Only where they say nothing: Cloudflare's page that says who is asking, by
 //! HTTPS, at the two addresses we already ask our own DNS questions of:
 //! no name to look up, and the answer vouched for as any page is. If

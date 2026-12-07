@@ -1,5 +1,5 @@
 """Refuse what must never be in this repository: keys, tokens, our
-tailnet's addresses and names, hardware addresses, and the owner's own
+tailnet's addresses and names, hardware addresses, and your own
 values (the home connection's address, the gateway's name, network
 names and the like).
 
@@ -31,7 +31,7 @@ Two kinds of rule:
    =" and the like), addresses in Tailscale's ranges (100.64.0.0/10 and
    fd7a:115c:a1e0::/48), names under ts.net, hardware (MAC) addresses.
    These run everywhere, CI included.
-2. The owner's own values, in .git/info/leak-values: never committed,
+2. Your own values, in .git/info/leak-values: never committed,
    and kept as SHA-256 with the value's length, so that neither the
    list nor anything that reads it shows them. What is looked up, for
    each line: every run of letters and digits joined by . _ : % @ / + =
@@ -44,7 +44,7 @@ Two kinds of rule:
    them (an IPv4 address is quickly found again from its hash).
 
 A finding names where it is and which rule, and shows of the match its
-first two characters and its length; of a value of the owner's, the
+first two characters and its length; of a value of your own, the
 length only.
 
 Exit status: 0 clean, 1 something found, 2 misuse.
@@ -84,9 +84,9 @@ SHAPES = [
     ("hardware address", re.compile(r"(?i)(?<![0-9a-f:-])(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}(?![0-9a-f:-])"),
      {"00:00:00:00:00:00", "ff:ff:ff:ff:ff:ff", "00-00-00-00-00-00", "ff-ff-ff-ff-ff-ff"}),
 ]
-MINE = "a value of the owner's (.git/info/leak-values)"
+MINE = "a value of your own (.git/info/leak-values)"
 
-# For the owner's values. A "run" is letters and digits with these
+# For your own values. A "run" is letters and digits with these
 # between them; its "atoms" are the stretches of letters and digits.
 RUN = re.compile(r"[a-z0-9](?:[a-z0-9._:%@/+=-]*[a-z0-9=])?")
 ATOM = re.compile(r"[a-z0-9]+")
@@ -143,7 +143,7 @@ def store(value, path=None):
 
 
 def candidates(line, lengths):
-    """Every stretch of the line that could be one of the owner's values."""
+    """Every stretch of the line that could be one of your own values."""
     low = line.lower()
     out = set()
 
@@ -320,7 +320,7 @@ def self_test():
         if scan_line(line, none):
             bad.append(f"rule: a fine line was refused ({scan_line(line, none)[0][0]})")
 
-    # The owner's values: each remembered alone, then looked for in lines
+    # Your own values: each remembered alone, then looked for in lines
     # as they would really be written.
     tag = secrets.token_hex(3)
     remembered = {
@@ -408,7 +408,7 @@ def self_test():
         host = f"desk-{tag}"
         store(host, Path(d) / ".git" / "info" / "leak-values")
         put("plain.txt", f"copied from \\\\{host.upper()}\\out\n")
-        expect(1, "staged: one of the owner's values", "staged")
+        expect(1, "staged: one of your own values", "staged")
         g("reset", "-q", "--hard")
         put("plain.txt", "nothing new\n")
         subprocess.run(["git", *ident, "-c", f"user.email=someone@{host}.local", "commit", "-q", "-m", "from a computer not set up"], check=True, **quiet)
@@ -465,7 +465,7 @@ def self_test():
     for b in bad:
         print(f"  FAILED: {b}")
     print(f"self-test: {len(bad)} failed" if bad else
-          f"self-test: {len(must_catch)} rules catch what they are for and pass what is fine; the owner's values are found "
+          f"self-test: {len(must_catch)} rules catch what they are for and pass what is fine; your own values are found "
           f"inside longer names, addresses and phrases; staged, message, tree and history each refuse and pass as they "
           f"should; the three hooks, run by git itself, stop a commit, a commit message and a push")
     return len(bad)

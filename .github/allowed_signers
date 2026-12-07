@@ -1,4 +1,4 @@
-# Who may sign commits and tags here: the owner's SSH signing keys, as
+# Who may sign commits and tags here: our SSH signing keys, as
 # registered on the GitHub account (Settings > SSH and GPG keys), one line
 # each. Public keys only. Used by scripts/check-signatures.sh, and by
 #   git -c gpg.ssh.allowedSignersFile=.github/allowed_signers log --show-signature

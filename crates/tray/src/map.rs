@@ -20,7 +20,7 @@
 //! circle is the thick one. Circles wider than 6000 km are left out:
 //! they say only "on this side of the world". Opening the map asks the
 //! service to show what it has for this network; nothing is timed for
-//! a window merely opened unless the owner has set `find_city=timing`.
+//! a window merely opened unless an administrator has set `find_city=timing`.
 //!
 //! A hollow dot is a virtual location: a city of a country whose
 //! servers Nord registers there and runs somewhere else. Below the zoom

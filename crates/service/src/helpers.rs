@@ -426,7 +426,7 @@ pub(crate) fn set_dns_https(luid: u64, servers: &[Ipv4Addr], templates: &[String
         settings.ServerProperties = properties.as_mut_ptr();
         let mut status = SetInterfaceDnsSettings(guid, (&settings as *const DNS_INTERFACE_SETTINGS3).cast());
         // The adapter's key volatile, as waking from sleep left it on the
-        // owner's computer (experiment 028): made lasting, then once more.
+        // development computer (experiment 028): made lasting, then once more.
         if status == crate::dns_https::PARENT_VOLATILE {
             crate::dns_https::make_parent_lasting(&crate::dns_https::key_of(&guid))?;
             crate::log::event("dns", "Windows held the adapter's DNS settings key as a volatile one (error 1021); made it a lasting one");

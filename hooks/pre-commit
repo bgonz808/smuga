@@ -1,6 +1,6 @@
 #!/bin/sh
 # Refuses a commit that carries a key, a token, a tailnet address or
-# name, a hardware address or one of the owner's own values, anywhere in
+# name, a hardware address or one of your own values, anywhere in
 # a file it changes (scripts/leak_check.py says which, masked).
 #
 # Installed for this clone with:   git config core.hooksPath hooks

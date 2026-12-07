@@ -9,10 +9,10 @@
 # it has been out 14 days, time for a hijacked one to be noticed and
 # pulled. Dependabot keeps the full-commit pins (and the "# vX.Y.Z"
 # comment beside each), which this repository requires since 2026-12-06.
-# It opens a pull request; nothing is merged without the owner.
+# It opens a pull request; nothing is merged without us.
 #
 # Merging one: here, not with the button on the website, so that the
-# merge is signed by the owner (scripts/check-signatures.sh says why
+# merge is signed by us (scripts/check-signatures.sh says why
 # GitHub's own signature does not count):
 #   git fetch origin pull/<number>/head
 #   git merge --no-ff FETCH_HEAD

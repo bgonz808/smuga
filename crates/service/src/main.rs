@@ -288,7 +288,7 @@ fn answer(request: Request, who: pipe::Caller, shared: &Mutex<Shared>, commands:
         }
         // Timing is anyone's to ask for. Having Nord's list fetched
         // from our own address is not: it shows the network the name
-        // of Nord's API, which an owner who set `find_city=timing`
+        // of Nord's API, which whoever set `find_city=timing`
         // set it to prevent, and whatever weakens a protection needs
         // an administrator (decision 0008). The flag in the request is
         // only a wish; who sent it decides (a review of 2026-11-30

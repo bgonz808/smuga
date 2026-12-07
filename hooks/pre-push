@@ -1,6 +1,6 @@
 #!/bin/sh
 # Refuses a push that would send a key, a token, a tailnet address or
-# name, a hardware address or one of the owner's own values: in any
+# name, a hardware address or one of your own values: in any
 # version of any file, in a commit message, or in the name or address a
 # commit says it is by (a computer where git was never set up signs as
 # user@its-own-name). The last look before anything leaves this

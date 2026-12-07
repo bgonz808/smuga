@@ -13,7 +13,7 @@
 # bytes. Kept apart from checks.yml so that a daily timer does not also
 # run the Windows build.
 #
-# A failure is how the owner hears of it; what to do then is in each
+# A failure is how we hear of it; what to do then is in each
 # script's own words.
 name: watches
 

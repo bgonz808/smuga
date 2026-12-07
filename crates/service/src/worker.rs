@@ -219,7 +219,7 @@ pub(crate) fn forget_intent() {
 // the connection it was asked for. If what kills it is the connecting
 // itself, that is a loop: seen on 2026-11-29 (a hardening switch under
 // test made adapter creation fatal), about fifty times in six minutes
-// with the internet held closed, until the owner ran `unblock`.
+// with the internet held closed, until `unblock` was run.
 //
 // So the service counts, in a file, the times in a row it has started
 // an attempt and not lived to see how it ended. At the third it stops
@@ -296,7 +296,7 @@ const RETRY_AFTER: [u64; 5] = [3, 5, 10, 20, 30];
 /// How long to wait for a remembered server's handshake.
 const REMEMBERED_HANDSHAKE: Duration = Duration::from_secs(10);
 /// How many kept servers are tried, one after another, before Nord is
-/// asked (owner, 2026-11-30; it was one).
+/// asked (decided 2026-11-30; it was one).
 const KEPT_TRIES: usize = 3;
 /// The cities are timed on request at most this often, whoever asks.
 const LOCATE_EVERY: Duration = Duration::from_secs(20);
@@ -308,7 +308,7 @@ const RECOVER_HANDSHAKE: Duration = Duration::from_secs(10);
 const SAMPLE_EVERY: Duration = Duration::from_secs(300);
 /// How often, while connected, Nord is asked (through the tunnel) for
 /// the servers like the one in use. It was every sample, 288 requests a
-/// day, for a list that changes slowly and was then thrown away (owner,
+/// day, for a list that changes slowly and was then thrown away (decided
 /// 2026-11-29). Once just after connecting and then this often is
 /// enough to know where to move to and to keep the kept list fresh.
 const LIST_EVERY: Duration = Duration::from_secs(3600);
@@ -959,7 +959,7 @@ impl Worker {
                 if died >= DIED_CONNECTING_LIMIT {
                     log::event("error", &format!("the service has ended {died} times in a row in the middle of connecting (last: {step}); not taking the connection up again by itself"));
                     if holding {
-                        // The kill switch is a boundary the owner of the
+                        // The kill switch is a boundary the person at the
                         // computer opens, not one that opens because we
                         // are unwell. So the rules stay, and the ways to
                         // open them are said: here, and in the notice.
@@ -1280,7 +1280,7 @@ impl Worker {
         ))
     }
 
-    /// The kill switch's rules are installed, by either owner: held
+    /// The kill switch's rules are installed, of either kind: held
     /// while there is no tunnel, or belonging to the session.
     fn engaged(&self) -> bool {
         self.held.is_some() || self.guards_tunnel()
@@ -1459,7 +1459,7 @@ impl Worker {
 
     /// The server to try, and how long to wait for its handshake.
     ///
-    /// First, a server kept for this place (owner, 2026-11-29): one
+    /// First, a server kept for this place (decided 2026-11-29): one
     /// that Nord listed or that worked within the last week. Nord's API
     /// is then not asked from our own address at all; the list is
     /// brought up to date through the tunnel once it is up. A kept
@@ -1676,7 +1676,7 @@ impl Worker {
         }
         // Not a connection: no number of its own.
         let conn = 0;
-        // The owner's say-so, given for this once, to ask Nord's API
+        // An administrator's say-so, given for this once, to ask Nord's API
         // from our own address: nothing else here ever does.
         if list && !crate::store::have_nords() {
             log::event("locate", &format!("conn={conn} asked to fetch Nord's list from this computer's own address first: there is no copy of it"));
@@ -2022,7 +2022,7 @@ mod tests {
 
     #[test]
     fn disconnect_takes_away_what_was_said_of_the_connection_only() {
-        // As on the owner's computer: a connection that never came up.
+        // As on the development computer: a connection that never came up.
         let shared = fresh();
         update(&shared, &|s| s.notice = Some("Not connected yet (x). Internet is paused and I keep trying; Disconnect to stop.".into()));
         assert_eq!(said(&shared), Some((1001, "Not connected yet (x). Internet is paused and I keep trying; Disconnect to stop.".into())));
@@ -2050,7 +2050,7 @@ mod tests {
 
     #[test]
     fn the_list_coming_withdraws_the_message_that_it_had_not() {
-        // As on the owner's computer: cities timed with no list, then the
+        // As on the development computer: cities timed with no list, then the
         // list renewed through the tunnel.
         let shared = fresh();
         update(&shared, &|s| s.notice = Some(NO_LIST_YET.into()));

@@ -26,7 +26,7 @@
 //!   Windows' device set-up load user32 at that point, and with win32k
 //!   refused that is fatal. Windows restarted the service, it resumed
 //!   the connection, and died again: about fifty times in six minutes,
-//!   with the internet held closed, until the owner ran `unblock`. So
+//!   with the internet held closed, until `unblock` was run. So
 //!   this limit cannot be had while the adapter is made in this
 //!   process, and there is no switch for it any more.
 //! - "Strict handle checks": turns any use of a stale handle into a

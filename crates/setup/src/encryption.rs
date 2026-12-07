@@ -1,6 +1,6 @@
 //! Is the disk Windows is on protected by encryption?
 //!
-//! Asked once, at install, to tell the owner. Everything this product
+//! Asked once, at install, to tell whoever installs. Everything this product
 //! does about who may open its files holds only while Windows is
 //! running. Someone with the disk in their hands, and no encryption in
 //! the way, reads the key and rewrites the programs whatever the
@@ -14,7 +14,7 @@
 //! and not in the service because this program runs for a moment and
 //! ends.
 //!
-//! Seen on the owner's computer, 2026-11-29: 7 while the disk was
+//! Seen on the development computer, 2026-11-29: 7 while the disk was
 //! encrypted with the key lying unprotected on it ("Protection Off"),
 //! and 1 once a TPM protector was added and protection switched on.
 //! Only 1 is taken to mean protected.

@@ -187,8 +187,8 @@ pub(crate) fn judge(keys: &[[u8; 32]], public_root: bool, pinned: &[[u8; 32]]) -
     }
 }
 
-/// Experiment 023's test of a hostile resolver, and nothing else (the
-/// owner, 2026-12-03: "lab-only switch"). A chain to a root of this
+/// Experiment 023's test of a hostile resolver, and nothing else (asked
+/// 2026-12-03: "lab-only switch"). A chain to a root of this
 /// computer's own is refused as interception; that test needs a server
 /// of ours, under a test authority installed in a virtual machine, to
 /// be let through. True only when both hold: the Cargo feature
@@ -420,14 +420,14 @@ impl Session {
             )?;
             let t = timeout_ms;
             check(WinHttpSetTimeouts(session.0, t, t, t, t), "setting time limits")?;
-            // TLS 1.3 and nothing else (owner, 2026-11-29). 1.3 encrypts the
+            // TLS 1.3 and nothing else (decided 2026-11-29). 1.3 encrypts the
             // server's certificate and most of the handshake, has no cipher
             // without forward secrecy, and cannot be talked down to an older
             // version. Nord's API speaks it. If Windows will not take the
             // setting (a Windows without 1.3), there is no request: failing
             // is the point, not falling back.
             check(WinHttpSetOption(session.0, OPTION_SECURE_PROTOCOLS, (&TLS_1_3 as *const u32).cast(), 4), "requiring TLS 1.3")?;
-            // Offer HTTP/2 (owner, 2026-11-29). Windows offers only HTTP/1.1
+            // Offer HTTP/2 (decided 2026-11-29). Windows offers only HTTP/1.1
             // unless told; some servers accept nothing older than 2. Not
             // fatal if this Windows will not take the setting: the request
             // is then made the old way, and `Reply::http` says which it was.
@@ -539,7 +539,7 @@ impl Session {
 
             // NUL-terminated, and the length given as "to the NUL".
             let mut lines = String::new();
-            // Our name goes to Nord's API and to nobody else (owner,
+            // Our name goes to Nord's API and to nobody else (asked
             // 2026-11-30: "keep as is unless you believe it should
             // change"). Nord's API is the request with authorities
             // pinned; it has always been told, and a request with no

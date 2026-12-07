@@ -1,6 +1,6 @@
 #!/bin/sh
 # Refuses a commit whose message carries a key, a token, a tailnet
-# address or name, a hardware address or one of the owner's own values
+# address or name, a hardware address or one of your own values
 # (scripts/leak_check.py says which, masked). A message is committed
 # like any file, and hooks/pre-commit does not see it.
 #

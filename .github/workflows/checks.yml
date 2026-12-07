@@ -60,7 +60,7 @@ jobs:
 
   leaks:
     # Shapes only (keys, tokens, tailnet addresses and names, hardware
-    # addresses): the owner's own values are kept on the owner's
+    # addresses): values of our own are kept on our own
     # computer, never here.
     name: leaks
     runs-on: ubuntu-latest
@@ -78,7 +78,7 @@ jobs:
 
   signatures:
     # The main line only. On a pull request the branch's own commits are
-    # not ours to have signed: the merge, made and signed by the owner,
+    # not ours to have signed: the merge, made and signed by us,
     # is what vouches for them (scripts/check-signatures.sh says how).
     name: signed commits
     if: github.event_name != 'pull_request'
@@ -96,7 +96,7 @@ jobs:
 
   updates:
     # Weekly and on request only: a newer release upstream is news, not
-    # a fault in a push. A failure here is how the owner hears of one.
+    # a fault in a push. A failure here is how we hear of one.
     name: newer releases upstream
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest

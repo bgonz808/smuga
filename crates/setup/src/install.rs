@@ -372,7 +372,7 @@ fn open_installation(target: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Who may read the log, by the owner's setting: administrators, or
+/// Who may read the log, by the setting: administrators, or
 /// (`log_readers=users`) every user as before.
 fn log_permissions(target: &Path) -> &'static str {
     let options = std::fs::read_to_string(target.join("data").join("options")).unwrap_or_default();

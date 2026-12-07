@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Is there something newer than what we build from? Reports; changes
 # nothing. Run by hand, and weekly by GitHub (checks.yml), where a
-# failure is what tells the owner.
+# failure is what tells us.
 #
 #   scripts/check.sh updates
 #

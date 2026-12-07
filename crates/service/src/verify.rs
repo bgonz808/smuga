@@ -39,7 +39,7 @@ const WIREGUARD_DLL_1_1: &str = "b1b85e072c45d81358be29d94c599dc76652f912be8c0f0
 /// is tested with one library, and a service that took both would let
 /// whoever can write the install folder choose.
 ///
-/// 1.1 since 2026-11-29 (owner's decision, after the run in the test
+/// 1.1 since 2026-11-29 (decided after the run in the test
 /// machine). 0.10.1 is five years older and stays buildable for
 /// comparison.
 #[cfg(not(feature = "wireguard-nt-0-10-1"))]

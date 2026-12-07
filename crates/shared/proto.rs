@@ -150,7 +150,7 @@ impl DnsStatus {
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 pub(crate) enum Seek {
     /// Show what is kept for this network. Nothing is timed unless
-    /// there is nothing kept and the owner has set `find_city=timing`:
+    /// there is nothing kept and an administrator has set `find_city=timing`:
     /// for a window that is merely opened.
     Kept,
     /// Time the cities if nothing is kept for this network: for
@@ -176,9 +176,9 @@ pub(crate) struct Located {
     /// How many cities there were to time.
     pub(crate) of: u16,
     /// Older than a search is kept good for (thirty days, unless the
-    /// owner says otherwise): shown, and marked as old; where the
+    /// setting says otherwise): shown, and marked as old; where the
     /// near city is found by timing, it is found again when next
-    /// needed. Said by the service, which knows the owner's setting.
+    /// needed. Said by the service, which knows the setting.
     #[serde(default)]
     pub(crate) stale: bool,
 }

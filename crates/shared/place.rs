@@ -11,7 +11,7 @@ pub(crate) const INSTALL_FOLDER: &str = "smuga-poc";
 // ---- Who may open the installation ----
 //
 // As left by the set-up program ("sealed"), SYSTEM alone may write
-// anything, administrators included among those who may not (owner,
+// anything, administrators included among those who may not (decided
 // 2026-11-29). Windows gives an administrator no wall here: the files'
 // owner is the administrators group, and an owner may always change
 // permissions. What it gives is that nothing writes to the installation
@@ -34,7 +34,7 @@ pub(crate) const INSTALL_SDDL: &str = "D:P(A;OICI;FA;;;SY)(A;OICI;0x1200a9;;;BU)
 #[allow(dead_code)]
 pub(crate) const INSTALL_OPEN_SDDL: &str = "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)";
 /// The service's log: where and when the VPN was used. Administrators
-/// may read it and nobody else (owner, 2026-11-29; until then every
+/// may read it and nobody else (decided 2026-11-29; until then every
 /// user of the computer could). SYSTEM writes.
 #[allow(dead_code)]
 pub(crate) const LOG_SDDL: &str = "D:P(A;OICI;FA;;;SY)(A;OICI;0x1200a9;;;BA)";

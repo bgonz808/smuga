@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Every commit on the main line is signed by one of the owner's keys.
+# Every commit on the main line is signed by one of our keys.
 # Run by hand, and by checks.yml on every push to main.
 #
 #   scripts/check-signatures.sh [revision]     default HEAD
@@ -9,7 +9,7 @@
 # a key in .github/allowed_signers.
 #
 # - A commit that came in through a merge (Dependabot's, say) is not
-#   itself checked: the owner's signature on the merge commit is what
+#   itself checked: our signature on the merge commit is what
 #   vouches for it. So a pull request is merged here, not with the
 #   button on the website:
 #       git fetch origin pull/<number>/head
@@ -32,9 +32,9 @@
 #
 # What this is worth. It catches mistakes: a commit from a computer
 # where signing is not set up, a merge made on the website, a key that
-# is not ours. It does not stop someone who holds the owner's GitHub
+# is not ours. It does not stop someone who holds our GitHub
 # token: they can change this script or the workflow in the same push.
-# What holds then is the owner's own computer, refusing to pull what is
+# What holds then is our own computer, refusing to pull what is
 # not signed (git config merge.verifySignatures true, with the list of
 # signers kept outside the repository).
 #

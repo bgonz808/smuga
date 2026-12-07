@@ -194,7 +194,7 @@ pub(crate) fn choose(servers: Vec<Pick>, target: &Target, home_city: Option<u64>
 /// one another, in the same form as the list on disk (`scripts/make_bootstrap.py`, which says how they are chosen;
 /// `bootstrap.txt` beside this names them).
 ///
-/// For a service that has never connected (owner, 2026-11-30). It has
+/// For a service that has never connected (decided 2026-11-30). It has
 /// no copy of Nord's list, since that comes through a tunnel, and so
 /// had to ask Nord's API from its own address for its first server.
 /// With these it need not: any of them will carry the request for the
@@ -272,7 +272,7 @@ pub(crate) static RENEWED: AtomicBool = AtomicBool::new(false);
 static LAST_TRY: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
 
 /// Called now and then while connected: if the list is older than the
-/// owner allows, fetch it again, on a thread of its own so that the
+/// setting allows, fetch it again, on a thread of its own so that the
 /// service goes on answering.
 pub(crate) fn refresh_if_due() {
     let days = crate::net::setting("server_list_days").and_then(|d| d.parse::<u64>().ok()).unwrap_or(DEFAULT_DAYS).min(365);

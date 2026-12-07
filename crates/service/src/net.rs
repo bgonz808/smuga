@@ -309,7 +309,7 @@ pub(crate) fn fetch_server(target: &Target) -> Result<Pick> {
     // "Fastest" is Nord's own choice and has never been seen to be a
     // virtual location. For a place asked for by name, a few are asked
     // for, so that a server really there is taken before one only
-    // registered there (owner, 2026-11-29). Most countries Nord lists
+    // registered there (decided 2026-11-29). Most countries Nord lists
     // have only virtual servers; they are used, and shown as such,
     // unless `virtual_locations=refuse` is set.
     let wanted = if matches!(target, Target::Fastest) { 1 } else { 5 };

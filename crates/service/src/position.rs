@@ -10,7 +10,7 @@
 //! Nord chose there, and the usual delay to that city from there. A
 //! kept server is tried for "fastest" without asking Nord only on a
 //! network that has a line. A network never seen has none, so Nord is
-//! asked (owner, 2026-11-30: a laptop that had moved went on using the
+//! asked (decided 2026-11-30: a laptop that had moved went on using the
 //! city it had left, for as long as it connected once a week).
 //!
 //! A network is told by its router's hardware address. One that travels

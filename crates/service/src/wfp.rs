@@ -129,7 +129,7 @@ pub(crate) struct Policy {
     pub(crate) block_dns: bool,
     /// With `block_dns`: DNS over TLS and over QUIC (port 853, TCP and
     /// UDP) blocked the same way, on every adapter, the tunnel's too, for
-    /// every program (the owner, 2026-12-04: "Strict"). Programs that
+    /// every program (asked 2026-12-04: "Strict"). Programs that
     /// bring their own DNS then fall back to Windows' resolver, or fail
     /// where it can be seen; none is rerouted (Windows has no address
     /// translation for its own traffic without a kernel driver).
@@ -295,7 +295,7 @@ impl KillSwitch {
     /// Our provider (it stays between runs) and the sublayer the rules
     /// go in.
     fn add_provider_and_sublayer(&mut self) -> Result<()> {
-        provide(self.engine, owner())?;
+        provide(self.engine, service_named())?;
 
         let mut name = wide("smuga kill switch");
         let mut provider_key = PROVIDER;
@@ -539,11 +539,11 @@ fn add_program_to(engine: HANDLE, app: &std::path::Path, addresses: &[Ipv4Addr])
 // Until 2026-12-07 the provider named no service.
 
 /// The service our provider is to name, if any.
-fn owner() -> Option<&'static str> {
-    owner_when(crate::net::flag("block_outlives_service"))
+fn service_named() -> Option<&'static str> {
+    service_named_when(crate::net::flag("block_outlives_service"))
 }
 
-fn owner_when(block_outlives_service: bool) -> Option<&'static str> {
+fn service_named_when(block_outlives_service: bool) -> Option<&'static str> {
     (!block_outlives_service).then_some(crate::place::SERVICE_NAME)
 }
 
@@ -652,8 +652,8 @@ mod provider_tests {
 
     #[test]
     fn the_rules_are_in_the_services_name_unless_asked_otherwise() {
-        assert_eq!(owner_when(false), Some(crate::place::SERVICE_NAME));
-        assert_eq!(owner_when(true), None);
+        assert_eq!(service_named_when(false), Some(crate::place::SERVICE_NAME));
+        assert_eq!(service_named_when(true), None);
     }
 
     #[test]
