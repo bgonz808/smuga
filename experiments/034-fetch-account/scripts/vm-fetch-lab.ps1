@@ -34,6 +34,23 @@
 #                     identity is given leave to write in the whole of
 #                     LocalService's profile, files and registry: is
 #                     that where the refusal is?
+#   own-account-signed          own account, one privilege, and the
+#                     test service first tells Windows: from now on,
+#                     Microsoft-signed libraries only.
+#   own-account-limits          the same, and every other limit the
+#                     product's service places on itself, and no
+#                     window-system calls. The last of them ("cannot
+#                     start programs") is expected to stop the resolver
+#                     being started.
+#
+# Each run also has the test service start experiment 026's resolver, as
+# built there (so it runs as the service does): asking by Windows' HTTP
+# client, by QUIC of its own (DoQ), by HTTP/3 of its own; the same under
+# a name for which the guest is told "Microsoft-signed libraries only";
+# and listening on 127.0.0.1 port 53 while a question is put to it. And
+# it tries to load WireGuard's library, which is signed and not by
+# Microsoft: loaded in every run but the two with that limit, if the
+# limit does what it says.
 #
 # The test service also tries, each time: one request by Windows' HTTP
 # client with nothing of the product's around it, with TLS and without,
@@ -64,7 +81,7 @@ param(
     [string] $VmName = 'smuga-clean',
     [string] $User = 'smuga',
     [string] $Checkpoint = 'before-fetch-lab',
-    [string[]] $Runs = @('system', 'localservice', 'sid', 'restricted-only', 'own-account', 'one-privilege', 'restricted', 'own-account-one-privilege', 'own-account-restricted', 'restricted-profile')
+    [string[]] $Runs = @('system', 'localservice', 'sid', 'restricted-only', 'own-account', 'one-privilege', 'restricted', 'own-account-one-privilege', 'own-account-restricted', 'restricted-profile', 'own-account-signed', 'own-account-limits')
 )
 
 $ErrorActionPreference = 'Stop'
@@ -86,6 +103,15 @@ $password = $null
 $script:session = $null
 $checkpointed = $false
 $program = Join-Path $Repo 'experiments\034-fetch-account\built\fetchlab.exe'
+# Built earlier, by other experiments, and used here as they are: the
+# resolver of experiment 026 with QUIC of its own on aws-lc, the same
+# with HTTP/3 of its own (on ring), and WireGuard's library, as one that
+# is signed and not by Microsoft. Each under the name it has in the guest.
+$others = [ordered]@{
+    'resolvelab.exe'    = Join-Path $Repo 'experiments\026-doq\built\aws-lc\resolvelab.exe'
+    'resolvelab-h3.exe' = Join-Path $Repo 'experiments\026-doq\built\ring-h3\resolvelab.exe'
+    'wireguard.dll'     = Join-Path $Repo 'built\winhttp\wireguard.dll'
+}
 
 $library = {
     $global:Install = 'C:\Program Files\smuga-fetchlab'
@@ -120,8 +146,16 @@ $library = {
     }
     function Lab-Prepare {
         New-Item -ItemType Directory -Force $Install, $Folder, "$Folder\account-only" | Out-Null
-        Copy-Item C:\smuga\fetchlab.exe $Install -Force
+        Copy-Item C:\smuga\fetchlab.exe, C:\smuga\resolvelab.exe, C:\smuga\resolvelab-h3.exe, C:\smuga\wireguard.dll $Install -Force
         "  the program, in $Install, as $(& "$Install\fetchlab.exe" say)"
+        # The resolver once more under another name, and for that name
+        # the guest is told: Microsoft-signed libraries only.
+        Copy-Item "$Install\resolvelab.exe" "$Install\resolvelab-signed.exe" -Force
+        try {
+            Set-ProcessMitigation -Name resolvelab-signed.exe -Enable MicrosoftSignedOnly
+            "  for any program named resolvelab-signed.exe, Microsoft-signed libraries only: $((Get-ProcessMitigation -Name resolvelab-signed.exe).BinarySignature.MicrosoftSignedOnly)"
+        } catch { "  THE LIMIT FOR resolvelab-signed.exe WAS NOT SET: $($_.Exception.Message)" }
+        "  beside it: $((Get-ChildItem $Install -File | ForEach-Object { '{0} ({1}; signed by: {2})' -f $_.Name, $_.Length, ((Get-AuthenticodeSignature $_.FullName).SignerCertificate.Subject -replace '^CN=([^,]*).*', '$1') }) -join '; ')"
         "  who may do what there: $((icacls.exe $Install | Where-Object { "$_".Trim() -and "$_" -notmatch 'Successfully' } | ForEach-Object { "$_".Replace($Install, '').Trim() }) -join '; ')"
         # The identity Windows gives a service of this name, whether or
         # not the service exists yet.
@@ -150,7 +184,9 @@ $library = {
         "  written by them: $((Get-ChildItem $Folder -File).Name -join ', ')"
     }
     function Lab-Run([string] $run) {
-        $account, $sidtype, $privileges = switch ($run) {
+        $account, $sidtype, $privileges, $limits = switch ($run) {
+            'own-account-signed' { "NT SERVICE\$Under", 'unrestricted', 'SeChangeNotifyPrivilege', 'signed' }
+            'own-account-limits' { "NT SERVICE\$Under", 'unrestricted', 'SeChangeNotifyPrivilege', 'all' }
             'system'          { 'LocalSystem', 'none', '' }
             'localservice'    { 'NT AUTHORITY\LocalService', 'none', '' }
             'sid'             { 'NT AUTHORITY\LocalService', 'unrestricted', '' }
@@ -168,9 +204,9 @@ $library = {
             # account's whole profile, files and registry: does HTTPS
             # then work restricted? (Far more than a product would
             # grant; this is to find where the refusal is.)
-            $profile = 'C:\Windows\ServiceProfiles\LocalService'
-            $said = (icacls.exe $profile /grant "*${Sid}:(OI)(CI)M" /T /C /Q 2>&1 | ForEach-Object { "$_".Trim() } | Where-Object { $_ } | Select-Object -Last 2) -join ' | '
-            "  leave to write in ${profile}: icacls exit $LASTEXITCODE; $said"
+            $its = 'C:\Windows\ServiceProfiles\LocalService'
+            $said = (icacls.exe $its /grant "*${Sid}:(OI)(CI)M" /T /C /Q 2>&1 | ForEach-Object { "$_".Trim() } | Where-Object { $_ } | Select-Object -Last 2) -join ' | '
+            "  leave to write in ${its}: icacls exit $LASTEXITCODE; $said"
             try {
                 $key = [Microsoft.Win32.Registry]::Users.OpenSubKey('S-1-5-19', [Microsoft.Win32.RegistryKeyPermissionCheck]::ReadWriteSubTree, [Security.AccessControl.RegistryRights]::ChangePermissions -bor [Security.AccessControl.RegistryRights]::ReadKey)
                 $acl = $key.GetAccessControl()
@@ -186,15 +222,26 @@ $library = {
         Remove-Item "$Folder\report.txt" -ErrorAction SilentlyContinue
         # LocalService is given an empty password; LocalSystem and the
         # service's own account take none.
-        if ($account -eq 'NT AUTHORITY\LocalService') { Lab-Sc "config $Under binPath= `"\`"$Install\fetchlab.exe\`" fetch $run`" obj= `"$account`" password= `"`"" }
-        else { Lab-Sc "config $Under binPath= `"\`"$Install\fetchlab.exe\`" fetch $run`" obj= `"$account`"" }
+        $told = ("fetch $run $limits").Trim()
+        if ($account -eq 'NT AUTHORITY\LocalService') { Lab-Sc "config $Under binPath= `"\`"$Install\fetchlab.exe\`" $told`" obj= `"$account`" password= `"`"" }
+        else { Lab-Sc "config $Under binPath= `"\`"$Install\fetchlab.exe\`" $told`" obj= `"$account`"" }
         Lab-Sc "sidtype $Under $sidtype"
         if ($privileges) { Lab-Sc "privs $Under $privileges" }
         Lab-Sc "qsidtype $Under"
         Lab-Sc "qprivs $Under"
         try { Start-Service $Under -ErrorAction Stop; "  started" } catch { "  START FAILED: $($_.Exception.Message)" }
-        if (-not (Lab-Wait $Under 'Stopped' 150)) {
-            "  STILL RUNNING after 150 s: ended by force"
+        # While it runs: the resolver's copy under the limited name, once
+        # it is there, asked of Windows what limit it runs under.
+        $seen = $null
+        $deadline = (Get-Date).AddSeconds(240)
+        while (-not $seen -and (Get-Service $Under).Status -ne 'Stopped' -and (Get-Date) -lt $deadline) {
+            $copy = Get-Process resolvelab-signed -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($copy) { try { $seen = "Microsoft-signed libraries only: $((Get-ProcessMitigation -Id $copy.Id).BinarySignature.MicrosoftSignedOnly)" } catch { $seen = "could not be asked: $($_.Exception.Message)" } }
+            else { Start-Sleep -Milliseconds 200 }
+        }
+        "  the running resolvelab-signed.exe, asked of Windows: $(if ($seen) { $seen } else { 'never seen running' })"
+        if (-not (Lab-Wait $Under 'Stopped' 300)) {
+            "  STILL RUNNING after 300 s more: ended by force"
             $id = (Get-CimInstance Win32_Service -Filter "Name='$Under'").ProcessId
             if ($id) { Stop-Process -Id $id -Force -ErrorAction SilentlyContinue }
             Start-Sleep -Seconds 2
@@ -225,6 +272,10 @@ try {
     if ($state -ne 'Off') { throw 'the guest is running: this test registers services in it, so it runs only on a guest that was off (to be put back by its checkpoint)' }
     if (-not (Test-Path $program)) { throw "$program is not there (experiments/034-fetch-account/build.sh)" }
     Say ("  fetchlab.exe: SHA-256 {0}" -f (Get-FileHash $program -Algorithm SHA256).Hash.ToLower())
+    foreach ($other in $others.GetEnumerator()) {
+        if (-not (Test-Path $other.Value)) { throw "$($other.Value) is not there (see the experiment that builds it)" }
+        Say ("  {0}: SHA-256 {1}" -f $other.Key, (Get-FileHash $other.Value -Algorithm SHA256).Hash.ToLower())
+    }
     if (Get-VMSnapshot -VMName $VmName -Name $Checkpoint -ErrorAction SilentlyContinue) { throw "a checkpoint named '$Checkpoint' is already there: an earlier run did not finish putting the guest back. Look at it before running again." }
     Checkpoint-VM -Name $VmName -SnapshotName $Checkpoint
     # A checkpoint asked for by name straight after it is made is not
@@ -239,6 +290,7 @@ try {
     Open-Guest
     Invoke-Command -Session $script:session { New-Item -ItemType Directory -Force C:\smuga | Out-Null }
     Copy-Item -ToSession $script:session -Path $program -Destination 'C:\smuga\'
+    foreach ($other in $others.GetEnumerator()) { Copy-Item -ToSession $script:session -Path $other.Value -Destination "C:\smuga\$($other.Key)" }
     Guest { "  Windows $([Environment]::OSVersion.Version.Build)"; Lab-Network; Lab-Prepare }
     foreach ($label in $Runs) {
         Step "Run '$label'"

@@ -27,7 +27,7 @@ mod http;
 
 use std::{
     ffi::c_void,
-    io::Write as _,
+    io::{Read as _, Write as _},
     net::{SocketAddr, TcpStream, ToSocketAddrs},
     ptr::{null, null_mut},
     sync::atomic::{AtomicBool, AtomicPtr, Ordering},
@@ -37,7 +37,7 @@ use std::{
 use windows_sys::{
     core::GUID,
     Win32::{
-        Foundation::{CloseHandle, GetLastError, LocalFree, HANDLE, INVALID_HANDLE_VALUE, LUID},
+        Foundation::{CloseHandle, FreeLibrary, GetLastError, LocalFree, HANDLE, INVALID_HANDLE_VALUE, LUID},
         NetworkManagement::{
             IpHelper::{IcmpCloseHandle, IcmpCreateFile, IcmpSendEcho, ICMP_ECHO_REPLY},
             WindowsFilteringPlatform::{
@@ -58,13 +58,18 @@ use windows_sys::{
         },
         Storage::FileSystem::{CreateFileW, FlushFileBuffers, ReadFile, WriteFile, OPEN_EXISTING},
         System::{
+            LibraryLoader::LoadLibraryW,
             Pipes::{ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, ImpersonateNamedPipeClient},
             Registry::{RegCloseKey, RegCreateKeyExW, RegDeleteKeyW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_WRITE},
             Services::{
                 RegisterServiceCtrlHandlerExW, SetServiceStatus, StartServiceCtrlDispatcherW, SERVICE_ACCEPT_STOP, SERVICE_CONTROL_STOP, SERVICE_RUNNING,
                 SERVICE_STATUS, SERVICE_STOPPED, SERVICE_TABLE_ENTRYW, SERVICE_WIN32_OWN_PROCESS,
             },
-            Threading::{GetCurrentProcess, GetCurrentThread, OpenProcess, OpenProcessToken, OpenThreadToken},
+            Threading::{
+                GetCurrentProcess, GetCurrentThread, GetProcessMitigationPolicy, OpenProcess, OpenProcessToken, OpenThreadToken, ProcessChildProcessPolicy,
+                ProcessDynamicCodePolicy, ProcessExtensionPointDisablePolicy, ProcessFontDisablePolicy, ProcessImageLoadPolicy, ProcessRedirectionTrustPolicy,
+                ProcessSignaturePolicy, ProcessSystemCallDisablePolicy, SetProcessMitigationPolicy, PROCESS_MITIGATION_POLICY,
+            },
         },
     },
 };
@@ -159,7 +164,7 @@ unsafe extern "system" fn service_main(_: u32, _: *mut windows_sys::core::PWSTR)
     set_status(SERVICE_RUNNING, 0);
     let args: Vec<String> = std::env::args().collect();
     let code = match args[1].as_str() {
-        "fetch" => fetch(args.get(2).map(String::as_str).unwrap_or("?")),
+        "fetch" => fetch(args.get(2).map(String::as_str).unwrap_or("?"), args.get(3).map(String::as_str).unwrap_or("")),
         "up" => up(args.get(2).map(String::as_str).unwrap_or("")),
         _ => peer(),
     };
@@ -252,7 +257,7 @@ fn serve(name: &str, sddl: &str) {
 
 // ---- fetch: the service under test ----
 
-fn fetch(run: &str) -> u32 {
+fn fetch(run: &str, limits: &str) -> u32 {
     let path = format!(r"{FOLDER}\report.txt");
     let Ok(mut file) = std::fs::File::create(&path) else {
         return 2;
@@ -266,6 +271,13 @@ fn fetch(run: &str) -> u32 {
     for (what, result) in token_lines(null_mut()) {
         say(&what, result);
     }
+    // Limits the process places on itself, before anything else is
+    // loaded or asked; and whether a library that is not Microsoft's
+    // (WireGuard's, signed by WireGuard) can then still be loaded.
+    for (what, result) in limit_lines(limits) {
+        say(&what, result);
+    }
+    say("load a library not Microsoft's", other_library());
 
     // The product's own requests.
     say("Nord's API, by the product's code", nord());
@@ -290,9 +302,20 @@ fn fetch(run: &str) -> u32 {
     }
     // What a resolver of our own, or QUIC of our own, would need.
     say("Nord's API, HTTP/3 only", nord_h3());
-    say("UDP: a DNS question to 1.1.1.1", udp_question());
+    say("UDP: a DNS question to 1.1.1.1", udp_question("1.1.1.1:53"));
     say("listen: UDP 127.0.0.1:53", match std::net::UdpSocket::bind("127.0.0.1:53") { Ok(_) => "BOUND".to_string(), Err(e) => format!("refused: {e}") });
     say("listen: TCP 127.0.0.1:53", match std::net::TcpListener::bind("127.0.0.1:53") { Ok(_) => "BOUND".to_string(), Err(e) => format!("refused: {e}") });
+    // Experiment 026's resolver, as built there, started by this
+    // service and so run as this service is. "check": DNSSEC checked
+    // in the program.
+    let ask = |resolver: &'static str| ["ask", resolver, "example.com", "A", "check"];
+    say("resolver: DoH, Windows' client", child("resolvelab.exe", &ask("quad9"), 30));
+    say("resolver: DoQ, QUIC of our own", child("resolvelab.exe", &ask("quad9-doq"), 30));
+    say("resolver: DoH/3, QUIC of our own", child("resolvelab-h3.exe", &ask("cloudflare-h3"), 30));
+    // The same program under another name, for which the test machine
+    // is told: Microsoft-signed libraries only.
+    say("resolver: DoQ, signed-only", child("resolvelab-signed.exe", &ask("quad9-doq"), 30));
+    say("resolver: serving on 127.0.0.1:53", serving("resolvelab-signed.exe"));
 
     // What a lesser account is meant to be refused.
     say("write: own folder", write_to(&format!(r"{FOLDER}\probe.txt")));
@@ -344,7 +367,7 @@ fn nord_h3() -> String {
 
 /// One DNS question (example.com, its address) from a socket of our
 /// own, in the clear: does UDP leave, and does the reply come back?
-fn udp_question() -> String {
+fn udp_question(to: &str) -> String {
     let mut question = vec![0x12, 0x34, 0x01, 0x00, 0, 1, 0, 0, 0, 0, 0, 0];
     for label in ["example", "com"] {
         question.push(label.len() as u8);
@@ -355,7 +378,7 @@ fn udp_question() -> String {
     let asked = (|| -> std::io::Result<usize> {
         let socket = std::net::UdpSocket::bind("0.0.0.0:0")?;
         socket.set_read_timeout(Some(Duration::from_secs(3)))?;
-        socket.send_to(&question, "1.1.1.1:53")?;
+        socket.send_to(&question, to)?;
         let mut reply = [0u8; 512];
         Ok(socket.recv_from(&mut reply)?.0)
     })();
@@ -363,6 +386,120 @@ fn udp_question() -> String {
         Ok(length) => format!("ok: a reply of {length} bytes ({} ms)", started.elapsed().as_millis()),
         Err(e) => format!("FAILED: {e}"),
     }
+}
+
+/// Limits a process places on itself for the rest of its life, as the
+/// product's service does (crates/service/src/harden.rs). "signed":
+/// Microsoft-signed libraries only, which the service cannot have
+/// (wireguard.dll is WireGuard's). "all": that; no window-system calls,
+/// which the service cannot have either (making an adapter needs them);
+/// and the service's own six, of which the last ("cannot start
+/// programs") is expected to stop the resolver being started below.
+fn limit_lines(which: &str) -> Vec<(String, String)> {
+    let mut wanted: Vec<(&str, PROCESS_MITIGATION_POLICY, u32)> = Vec::new();
+    if which == "signed" || which == "all" {
+        wanted.push(("Microsoft-signed libraries only", ProcessSignaturePolicy, 0x1));
+    }
+    if which == "all" {
+        wanted.extend([
+            ("no window-system calls", ProcessSystemCallDisablePolicy, 0x1),
+            ("no code made at run time", ProcessDynamicCodePolicy, 0x1),
+            ("no libraries from shares or low-integrity files", ProcessImageLoadPolicy, 0x1 | 0x2 | 0x4),
+            ("no injected extension libraries", ProcessExtensionPointDisablePolicy, 0x1),
+            ("no links made by non-administrators followed", ProcessRedirectionTrustPolicy, 0x1),
+            ("no outside fonts", ProcessFontDisablePolicy, 0x1),
+            ("cannot start programs", ProcessChildProcessPolicy, 0x1),
+        ]);
+    }
+    if wanted.is_empty() {
+        return vec![("limits on itself".to_string(), "none".to_string())];
+    }
+    let mut lines = Vec::new();
+    for (name, policy, bits) in wanted {
+        let mut now = 0u32;
+        // SAFETY: each of these policies is one 32-bit set of flags; the
+        // buffers are that size and outlive the calls.
+        let (set, error) = unsafe {
+            let set = SetProcessMitigationPolicy(policy, (&bits as *const u32).cast(), 4) != 0;
+            let error = last();
+            GetProcessMitigationPolicy(GetCurrentProcess(), policy, (&mut now as *mut u32).cast(), 4);
+            (set, error)
+        };
+        lines.push((format!("limit: {name}"), if set && now & bits == bits { "SET".to_string() } else { format!("NOT SET: error {error}; reads back {now:#x}") }));
+    }
+    lines
+}
+
+/// Load WireGuard's library (signed by WireGuard, not by Microsoft)
+/// from beside this program, and let it go again. Nothing in it is
+/// called.
+fn other_library() -> String {
+    let path = format!(r"{INSTALL}\wireguard.dll");
+    // SAFETY: NUL-terminated path; the module, if loaded, is freed.
+    unsafe {
+        let module = LoadLibraryW(wide(&path).as_ptr());
+        if module.is_null() {
+            return format!("refused: error {}", last());
+        }
+        FreeLibrary(module);
+    }
+    "LOADED".to_string()
+}
+
+/// Start a program from beside this one and wait for it: how it ended
+/// and the first two lines it wrote. It is started by this service, so
+/// it runs as this service does.
+fn child(program: &str, arguments: &[&str], seconds: u64) -> String {
+    let mut command = std::process::Command::new(format!(r"{INSTALL}\{program}"));
+    command.args(arguments).current_dir(FOLDER).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
+    let mut child = match command.spawn() {
+        Ok(child) => child,
+        Err(e) => return format!("could not be started: {}", e.raw_os_error().map(|code| format!("error {code}")).unwrap_or_else(|| e.to_string())),
+    };
+    let readers: Vec<_> = [child.stdout.take().map(|pipe| Box::new(pipe) as Box<dyn std::io::Read + Send>), child.stderr.take().map(|pipe| Box::new(pipe) as Box<dyn std::io::Read + Send>)]
+        .into_iter()
+        .map(|pipe| {
+            std::thread::spawn(move || {
+                let mut text = String::new();
+                if let Some(mut pipe) = pipe {
+                    let _ = pipe.read_to_string(&mut text);
+                }
+                text
+            })
+        })
+        .collect();
+    let deadline = Instant::now() + Duration::from_secs(seconds);
+    let ended = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Some(status),
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(100)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break None;
+            }
+        }
+    };
+    let mut texts: Vec<String> = readers.into_iter().map(|reader| reader.join().unwrap_or_default()).collect();
+    let text = if texts[0].trim().is_empty() { texts.remove(1) } else { texts.remove(0) };
+    let lines: Vec<&str> = text.lines().map(str::trim).filter(|line| !line.is_empty()).take(2).collect();
+    let how = match ended {
+        Some(status) if status.success() => "ok".to_string(),
+        Some(status) => format!("ENDED BADLY ({})", status.code().map(|code| format!("{code:#x}")).unwrap_or_else(|| "?".to_string())),
+        None => format!("STOPPED after {seconds} s"),
+    };
+    format!("{how}: {}", lines.join(" / "))
+}
+
+/// The resolver listening on this computer's own address, port 53, for
+/// eight seconds, asking by QUIC of its own; and one question put to it
+/// by UDP meanwhile.
+fn serving(program: &str) -> String {
+    let name = program.to_string();
+    let server = std::thread::spawn(move || child(&name, &["serve", "127.0.0.1:53", "8", "quad9-doq", "check"], 30));
+    std::thread::sleep(Duration::from_secs(3));
+    let asked = udp_question("127.0.0.1:53");
+    format!("asked by UDP: {asked}; the program: {}", server.join().unwrap_or_default())
 }
 
 fn echo() -> String {

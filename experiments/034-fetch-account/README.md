@@ -179,11 +179,30 @@ Four more runs, and more tried in every run.
 | `own-account-one-privilege` | the same | yes | `SeChangeNotifyPrivilege` |
 | `own-account-restricted` | the same | yes, restricted | `SeChangeNotifyPrivilege` |
 | `restricted-profile` | LocalService | yes, restricted | `SeChangeNotifyPrivilege` |
+| `own-account-signed` | the service's own | yes | `SeChangeNotifyPrivilege` |
+| `own-account-limits` | the service's own | yes | `SeChangeNotifyPrivilege` |
 
-Before `restricted-profile` the service's identity is given leave to
-write in the whole of LocalService's profile, files and registry: far
-more than a product would grant, to find whether that is where the
-refusal is.
+- Before `restricted-profile` the service's identity is given leave to
+  write in the whole of LocalService's profile, files and registry: far
+  more than a product would grant, to find whether that is where the
+  refusal is.
+- In `own-account-signed` the test service first tells Windows that
+  from now on it loads Microsoft-signed libraries only. Our service
+  cannot have that limit (`wireguard.dll` is WireGuard's); a program
+  that only asks the internet could.
+- In `own-account-limits` it sets that, every limit our service places
+  on itself (`crates/service/src/harden.rs`), and "no window-system
+  calls", which our service cannot have either. The last of them,
+  "cannot start programs", is expected to stop the resolver being
+  started.
+
+Beside the test service in the guest, built earlier and used as they
+are: experiment 026's resolver with QUIC of its own on aws-lc, the same
+with HTTP/3 of its own, and `wireguard.dll` as a library that is signed
+and not by Microsoft. The resolver is there once more under a second
+name, for which the guest is told "Microsoft-signed libraries only"
+(`Set-ProcessMitigation`), and Windows is asked what limit that copy
+runs under while it runs.
 
 | Also tried, each run | Why |
 |---|---|
@@ -193,6 +212,10 @@ refusal is.
 | Nord's API in HTTP/3 only, by the product's code | Windows sends HTTP/3 from the kernel (experiment 026) |
 | A DNS question by UDP from a socket of our own | what QUIC of our own would need |
 | Listen on 127.0.0.1 port 53, UDP and TCP | what a resolver of our own would need |
+| Load `wireguard.dll` | loaded, unless "Microsoft-signed only" is in force: the proof that the limit does what it says |
+| The resolver, started by the test service: one name by Windows' HTTP client, by QUIC of its own (DoQ), by HTTP/3 of its own, DNSSEC checked | the ways of asking decision 0013 names, as this account |
+| The same by DoQ, as the copy limited to Microsoft-signed libraries | QUIC and TLS of our own, compiled in, under that limit |
+| That copy listening on 127.0.0.1 port 53, and a question put to it by UDP | the resolver whole, as this account |
 
 ## To run
 
