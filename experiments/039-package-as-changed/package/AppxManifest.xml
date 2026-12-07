@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Experiment 039: the product's programs in a package, after they
+     were changed for one (the service keeps its data in the folder
+     Windows makes for the package, and is given its key by `smuga
+     key`).
+
+     As experiment 037's manifest, and one thing more: it asks Windows
+     for the package's folder for the whole computer (experiment 038),
+     which is where the service now keeps its data. On the way to
+     being the product's own manifest. -->
+<Package
+  xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:uap5="http://schemas.microsoft.com/appx/manifest/uap/windows10/5"
+  xmlns:uap10="http://schemas.microsoft.com/appx/manifest/uap/windows10/10"
+  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+  xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
+  xmlns:desktop4="http://schemas.microsoft.com/appx/manifest/desktop/windows10/4"
+  xmlns:desktop6="http://schemas.microsoft.com/appx/manifest/desktop/windows10/6"
+  xmlns:appdata="http://schemas.microsoft.com/appx/manifest/appdata/windows10"
+  IgnorableNamespaces="uap uap5 uap10 rescap desktop desktop4 desktop6 appdata">
+  <Identity Name="SmugaPackageLab" Version="1.0.0.0" Publisher="CN=smuga msix lab" ProcessorArchitecture="x64" />
+  <Properties>
+    <DisplayName>smuga (package lab 2)</DisplayName>
+    <PublisherDisplayName>smuga lab</PublisherDisplayName>
+    <Description>A test: the product's programs, unchanged, in a package</Description>
+    <Logo>images\logo50.png</Logo>
+    <appdata:ApplicationData>
+      <appdata:MachineFolder />
+    </appdata:ApplicationData>
+  </Properties>
+  <Resources>
+    <Resource Language="en-us" />
+  </Resources>
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.19041.0" MaxVersionTested="10.0.26100.0" />
+  </Dependencies>
+  <Capabilities>
+    <rescap:Capability Name="runFullTrust" />
+    <rescap:Capability Name="packagedServices" />
+    <rescap:Capability Name="localSystemServices" />
+  </Capabilities>
+  <Applications>
+    <Application Id="Tray" Executable="smuga-tray.exe" uap10:RuntimeBehavior="packagedClassicApp" uap10:TrustLevel="mediumIL">
+      <uap:VisualElements DisplayName="smuga (package lab 2)" Description="The tray" Square150x150Logo="images\logo150.png" Square44x44Logo="images\logo44.png" BackgroundColor="transparent" />
+      <Extensions>
+        <desktop6:Extension Category="windows.service" Executable="smuga-service.exe" EntryPoint="Windows.FullTrustApplication">
+          <desktop6:Service Name="smuga-poc" StartupType="auto" StartAccount="localSystem" Arguments="run" />
+        </desktop6:Extension>
+        <desktop:Extension Category="windows.startupTask" Executable="smuga-tray.exe" EntryPoint="Windows.FullTrustApplication">
+          <desktop:StartupTask TaskId="smugaTray" Enabled="true" DisplayName="smuga" />
+        </desktop:Extension>
+      </Extensions>
+    </Application>
+    <!-- A name to type belongs to one application, and an application
+         may declare the extension once (makeappx, 2026-12-07: "must
+         only be declared once"). So the command-line program and the
+         set-up program are applications of their own, not shown in the
+         Start menu. -->
+    <Application Id="Cli" Executable="smuga.exe" uap10:RuntimeBehavior="packagedClassicApp" uap10:TrustLevel="mediumIL" desktop4:Subsystem="console" desktop4:SupportsMultipleInstances="true">
+      <uap:VisualElements DisplayName="smuga (command line)" Description="The command-line program" Square150x150Logo="images\logo150.png" Square44x44Logo="images\logo44.png" BackgroundColor="transparent" AppListEntry="none" />
+      <Extensions>
+        <uap5:Extension Category="windows.appExecutionAlias" Executable="smuga.exe" EntryPoint="Windows.FullTrustApplication">
+          <uap5:AppExecutionAlias desktop4:Subsystem="console">
+            <uap5:ExecutionAlias Alias="smuga.exe" />
+          </uap5:AppExecutionAlias>
+        </uap5:Extension>
+      </Extensions>
+    </Application>
+    <Application Id="Setup" Executable="smuga-setup.exe" uap10:RuntimeBehavior="packagedClassicApp" uap10:TrustLevel="mediumIL" desktop4:Subsystem="console" desktop4:SupportsMultipleInstances="true">
+      <uap:VisualElements DisplayName="smuga (set-up)" Description="The set-up program" Square150x150Logo="images\logo150.png" Square44x44Logo="images\logo44.png" BackgroundColor="transparent" AppListEntry="none" />
+      <Extensions>
+        <uap5:Extension Category="windows.appExecutionAlias" Executable="smuga-setup.exe" EntryPoint="Windows.FullTrustApplication">
+          <uap5:AppExecutionAlias desktop4:Subsystem="console">
+            <uap5:ExecutionAlias Alias="smuga-setup.exe" />
+          </uap5:AppExecutionAlias>
+        </uap5:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+</Package>
