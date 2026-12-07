@@ -138,9 +138,9 @@ Whole output: `results/run-2026-12-07-more.txt`.
 | After the restart | the same, and **marked disabled** | 37, each **marked disabled** | **made** |
 
 As experiment 033 saw of a rule of its own: Windows does not remove
-them, it marks them and no longer applies them. (37 and not the 36 the
-service says it holds with: one more is added for an address of Nord's
-API found while holding.)
+them, it marks them and no longer applies them. (37, and not the 36
+the service says it holds with: one more was added while it tried a
+server. Which one was not looked at.)
 
 ### A disconnect asked for while the service waits for a server
 
