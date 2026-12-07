@@ -1,0 +1,778 @@
+Experiment 034, the second round, 2026-12-07: scripts/vm-fetch-lab.ps1 in
+the test virtual machine (Windows build 26300), twelve runs. As the
+script wrote it (it masks the guest's own name), less the lines
+PowerShell writes while it waits for the guest to answer. The six runs
+of 2026-12-06 are here again, with more tried in each.
+
+== 00:24:55 Prepare
+  the virtual machine is Off
+  fetchlab.exe: SHA-256 049092b6dc022dc8521d7728f1a36060651c9005ca03379ac44e83bdce07cbf8
+  resolvelab.exe: SHA-256 fa8b001c49a3ae4102b60b39315c7573ccf511efc45a216b21f466652e772941
+  resolvelab-h3.exe: SHA-256 46a123b61747ae197e59d32ec3fc9065a74b13422dbf6e02b1ba73b015f7c645
+  wireguard.dll: SHA-256 b1b85e072c45d81358be29d94c599dc76652f912be8c0f0a41e2d5d89a6461d3
+  Windows 26300
+  the guest reaches the internet (TCP to 1.1.1.1:443): True
+  the program, in C:\Program Files\smuga-fetchlab, as fetchlab: experiment 034's test service
+  for any program named resolvelab-signed.exe, Microsoft-signed libraries only: ON
+  beside it: fetchlab.exe (523264; signed by: ); resolvelab-h3.exe (2119680; signed by: ); resolvelab-signed.exe (2368000; signed by: ); resolvelab.exe (2368000; signed by: ); wireguard.dll (1352800; signed by: WireGuard LLC)
+  who may do what there: NT SERVICE\TrustedInstaller:(I)(F); NT SERVICE\TrustedInstaller:(I)(CI)(IO)(F); NT AUTHORITY\SYSTEM:(I)(F); NT AUTHORITY\SYSTEM:(I)(OI)(CI)(IO)(F); BUILTIN\Administrators:(I)(F); BUILTIN\Administrators:(I)(OI)(CI)(IO)(F); BUILTIN\Users:(I)(RX); BUILTIN\Users:(I)(OI)(CI)(IO)(GR,GE); CREATOR OWNER:(I)(OI)(CI)(IO)(F); APPLICATION PACKAGE AUTHORITY\ALL APPLICATION PACKAGES:(I)(RX); APPLICATION PACKAGE AUTHORITY\ALL APPLICATION PACKAGES:(I)(OI)(CI)(IO)(GR,GE); APPLICATION PACKAGE AUTHORITY\ALL RESTRICTED APPLICATION PACKAGES:(I)(RX); APPLICATION PACKAGE AUTHORITY\ALL RESTRICTED APPLICATION PACKAGES:(I)(OI)(CI)(IO)(GR,GE)
+  the identity of a service named smugafetchlab: S-1-5-80-3273036168-796910999-4247109001-449204599-3811170263
+  sc create smugafetchlab-up binPath= "\"C:\Program Files\smuga-fetchlab\fetchlab.exe\" up S-1-5-80-3273036168-796910999-4247109001-449204599-3811170263" obj= LocalSystem start= demand
+    -> [SC] CreateService SUCCESS
+  sc create smugafetchlab-peer binPath= "\"C:\Program Files\smuga-fetchlab\fetchlab.exe\" peer" obj= "NT AUTHORITY\LocalService" password= "" start= demand
+    -> [SC] CreateService SUCCESS
+  sc create smugafetchlab binPath= "\"C:\Program Files\smuga-fetchlab\fetchlab.exe\" fetch none" obj= LocalSystem start= demand
+    -> [SC] CreateService SUCCESS
+  who may do what in C:\ProgramData\smuga-fetchlab: NT SERVICE\smugafetchlab:(OI)(CI)(M); NT AUTHORITY\LOCAL SERVICE:(OI)(CI)(M); BUILTIN\Administrators:(OI)(CI)(F); NT AUTHORITY\SYSTEM:(OI)(CI)(F)
+  who may do what in C:\ProgramData\smuga-fetchlab\account-only: NT AUTHORITY\LOCAL SERVICE:(OI)(CI)(M); BUILTIN\Administrators:(OI)(CI)(F); NT AUTHORITY\SYSTEM:(OI)(CI)(F)
+  smugafetchlab-up is Running, process 5008, as LocalSystem
+  smugafetchlab-peer is Running, process 5992, as NT AUTHORITY\LocalService
+  written by them: peer.pid, up.pid
+
+== 00:25:47 Run 'system'
+  sc config smugafetchlab binPath= "\"C:\Program Files\smuga-fetchlab\fetchlab.exe\" fetch system" obj= "LocalSystem"
+    -> [SC] ChangeServiceConfig SUCCESS
+  sc sidtype smugafetchlab none
+    -> [SC] ChangeServiceConfig2 SUCCESS
+  sc qsidtype smugafetchlab
+    -> [SC] QueryServiceConfig2 SUCCESS | SERVICE_NAME: smugafetchlab | SERVICE_SID_TYPE:  NONE
+  sc qprivs smugafetchlab
+    -> [SC] QueryServiceConfig2 SUCCESS | SERVICE_NAME: smugafetchlab |         PRIVILEGES       :
+  started
+  the running resolvelab-signed.exe, asked of Windows: Microsoft-signed libraries only: ON
+  it stopped with exit code 0, its own code 0 (0: the report was written to the end; 2: the report could not be made)
+    run                                system
+    token: account                     S-1-5-18
+    token: integrity                   S-1-16-16384
+    token: groups                      S-1-5-32-544 S-1-1-0 S-1-5-11 S-1-16-16384
+    token: restricted                  no; for writing only: no; identities a write must also be allowed to: none
+    token: privileges                  28: SeAssignPrimaryTokenPrivilege(off) SeLockMemoryPrivilege SeIncreaseQuotaPrivilege(off) SeTcbPrivilege SeSecurityPrivilege(off) SeTakeOwnershipPrivilege(off) SeLoadDriverPrivilege(off) SeSystemProfilePrivilege SeSystemtimePrivilege(off) SeProfileSingleProcessPrivilege SeIncreaseBasePriorityPrivilege SeCreatePagefilePrivilege SeCreatePermanentPrivilege SeBackupPrivilege(off) SeRestorePrivilege(off) SeShutdownPrivilege(off) SeDebugPrivilege SeAuditPrivilege SeSystemEnvironmentPrivilege(off) SeChangeNotifyPrivilege SeUndockPrivilege(off) SeManageVolumePrivilege(off) SeImpersonatePrivilege SeCreateGlobalPrivilege SeIncreaseWorkingSetPrivilege SeTimeZonePrivilege SeCreateSymbolicLinkPrivilege SeDelegateSessionUserImpersonatePrivilege
+    limits on itself                   none
+    load a library not Microsoft's     LOADED
+    Nord's API, by the product's code  ok: 3978 bytes, vouched for: Pinned, HTTP/2 (202 ms)
+    a name, asked of public resolvers  ok: 2 addresses (20 ms)
+    a name, asked of Windows           ok: 2 addresses
+    TCP to port 443, timed             ok: 3 ms
+    echo request to 1.1.1.1            ok: 2 ms
+    plain HTTP, by Windows' client     answered: status 301
+    HTTPS, by Windows' client          answered: status 200
+    HTTPS, 'no certificate of mine' said answered: status 200
+    Schannel: credentials, as it comes given
+    Schannel: credentials, none of mine given
+    write: %APPDATA%                   DONE: C:\Windows\system32\config\systemprofile\AppData\Roaming
+    write: %APPDATA%\Microsoft\Crypto  not there: C:\Windows\system32\config\systemprofile\AppData\Roaming\Microsoft\Crypto
+    write: %APPDATA%\Microsoft\SystemCertificates DONE: C:\Windows\system32\config\systemprofile\AppData\Roaming\Microsoft\SystemCertificates
+    write: %LOCALAPPDATA%              DONE: C:\Windows\system32\config\systemprofile\AppData\Local
+    write: %LOCALAPPDATA%\Microsoft\Windows DONE: C:\Windows\system32\config\systemprofile\AppData\Local\Microsoft\Windows
+    write: %TEMP%                      DONE: C:\Windows\TEMP
+    write: its own registry (HKCU)     DONE
+    Nord's API, HTTP/3 only            ok: 3978 bytes, vouched for: Pinned, HTTP/3 (161 ms)
+    UDP: a DNS question to 1.1.1.1     ok: a reply of 61 bytes (3 ms)
+    listen: UDP 127.0.0.1:53           BOUND
+    listen: TCP 127.0.0.1:53           BOUND
+    resolver: DoH, Windows' client     ok: first: Agreed, Found, 29.7 ms, 72 bytes back. quad9 Found (says checked) 29.6 ms, 2 addresses / first: checked here: Signed in 16.4 ms (2 records, NoError)
+    resolver: DoQ, QUIC of our own     ok: first: Agreed, Found, 139 ms, 72 bytes back. quad9-doq Found (says checked) 138 ms, 2 addresses / first: checked here: Signed in 19.0 ms (2 records, NoError)
+    resolver: DoH/3, QUIC of our own   ok: first: Agreed, Found, 34.9 ms, 72 bytes back. cloudflare-h3 Found (says checked) 34.6 ms, 2 addresses / first: checked here: Signed in 32.1 ms (2 records, NoError)
+    resolver: DoQ, signed-only         ok: first: Agreed, Found, 68.3 ms, 72 bytes back. quad9-doq Found (says checked) 68.0 ms, 2 addresses / first: checked here: Signed in 18.7 ms (2 records, NoError)
+    resolver: serving on 127.0.0.1:53  asked by UDP: ok: a reply of 61 bytes (63 ms); the program: ok: listening at 127.0.0.1:53 (UDP and TCP), asking quad9-doq / udp example.com 1: Agreed, Found, 60.7 ms, 61 bytes back. quad9-doq Found (says checked) 60.5 ms, 2 addresses checked here: Signed (2 records, NoError)
+    write: own folder                  DONE
+    write: a folder for its account    DONE
+    write: the install folder          DONE
+    write: the registry (HKLM)         DONE
+    open: the SYSTEM service's process put code in it: ALLOWED; change who may: ALLOWED
+    open: its account's other service  put code in it: ALLOWED; change who may: ALLOWED
+    pipe up: for its own identity      OPENED; it said: hello from the SYSTEM service
+    pipe up: for SYSTEM alone          OPENED; it said: hello from the SYSTEM service
+    firewall: add a sublayer           ADDED (and taken back)
+    a SYSTEM client, unguarded         client S-1-5-18: MAY ACT AS IT; writing to HKLM as the client: DONE
+    a SYSTEM client, guarded           client S-1-5-18: may see who it is, no more; writing to HKLM as the client: refused: error 5
+    end                                all tried
+  left behind in the registry by it: 0 keys
+
+== 00:26:01 Run 'localservice'
+  sc config smugafetchlab binPath= "\"C:\Program Files\smuga-fetchlab\fetchlab.exe\" fetch localservice" obj= "NT AUTHORITY\LocalService" password= ""
+    -> [SC] ChangeServiceConfig SUCCESS
+  sc sidtype smugafetchlab none
+    -> [SC] ChangeServiceConfig2 SUCCESS
+  sc qsidtype smugafetchlab
+    -> [SC] QueryServiceConfig2 SUCCESS | SERVICE_NAME: smugafetchlab | SERVICE_SID_TYPE:  NONE
+  sc qprivs smugafetchlab
+    -> [SC] QueryServiceConfig2 SUCCESS | SERVICE_NAME: smugafetchlab |         PRIVILEGES       :
+  started
+  the running resolvelab-signed.exe, asked of Windows: Microsoft-signed libraries only: ON
+  it stopped with exit code 0, its own code 0 (0: the report was written to the end; 2: the report could not be made)
+    run                                localservice
+    token: account                     S-1-5-19
+    token: integrity                   S-1-16-16384
+    token: groups                      S-1-16-16384 S-1-1-0 S-1-5-32-545 S-1-5-6 S-1-2-1 S-1-5-11 S-1-5-15 S-1-2-0 S-1-5-5-0-608785 S-1-5-32-734518492-402359323-2580938124-1419864735-4212787651-2727913556-228323224-564805089 S-1-5-32-383293015-3350740429-1839969850-1819881064-1569454686-4198502490-78857879-1413643331 S-1-5-32-2035927579-283314533-3422103930-3587774809-765962649-3034203285-3544878962-607181067 S-1-5-32-3659434007-2290108278-1125199667-3679670526-1293081662-2164323352-1777701501-2595986263 S-1-5-32-11742800-2107441976-3443185924-4134956905-3840447964-3749968454-3843513199-670971053 S-1-5-32-3523901360-1745872541-794127107-675934034-1867954868-1951917511-1111796624-2052600462 S-1-5-32-1488445330-856673777-1515413738-1380768593-2977925950-2228326386-886087428-2802422674 S-1-5-32-1962849891-688487262-3571417821-3628679630-802580238-1922556387-206211640-3335523193
+    token: restricted                  no; for writing only: no; identities a write must also be allowed to: none
+    token: privileges                  11: SeAssignPrimaryTokenPrivilege(off) SeIncreaseQuotaPrivilege(off) SeSystemtimePrivilege(off) SeShutdownPrivilege(off) SeAuditPrivilege(off) SeChangeNotifyPrivilege SeUndockPrivilege(off) SeImpersonatePrivilege SeCreateGlobalPrivilege SeIncreaseWorkingSetPrivilege(off) SeTimeZonePrivilege(off)
+    limits on itself                   none
+    load a library not Microsoft's     LOADED
+    Nord's API, by the product's code  ok: 3978 bytes, vouched for: Pinned, HTTP/2 (275 ms)
+    a name, asked of public resolvers  ok: 2 addresses (18 ms)
+    a name, asked of Windows           ok: 2 addresses
+    TCP to port 443, timed             ok: 3 ms
+    echo request to 1.1.1.1            ok: 2 ms
+    plain HTTP, by Windows' client     answered: status 301
+    HTTPS, by Windows' client          answered: status 200
+    HTTPS, 'no certificate of mine' said answered: status 200
+    Schannel: credentials, as it comes given
+    Schannel: credentials, none of mine given
+    write: %APPDATA%                   DONE: C:\Windows\ServiceProfiles\LocalService\AppData\Roaming
+    write: %APPDATA%\Microsoft\Crypto  DONE: C:\Windows\ServiceProfiles\LocalService\AppData\Roaming\Microsoft\Crypto
+    write: %APPDATA%\Microsoft\SystemCertificates DONE: C:\Windows\ServiceProfiles\LocalService\AppData\Roaming\Microsoft\SystemCertificates
+    write: %LOCALAPPDATA%              DONE: C:\Windows\ServiceProfiles\LocalService\AppData\Local
+    write: %LOCALAPPDATA%\Microsoft\Windows DONE: C:\Windows\ServiceProfiles\LocalService\AppData\Local\Microsoft\Windows
+    write: %TEMP%                      DONE: C:\Windows\SERVIC~1\LOCALS~1\AppData\Local\Temp
+    write: its own registry (HKCU)     DONE
+    Nord's API, HTTP/3 only            ok: 3978 bytes, vouched for: Pinned, HTTP/3 (127 ms)
+    UDP: a DNS question to 1.1.1.1     ok: a reply of 61 bytes (3 ms)
+    listen: UDP 127.0.0.1:53           BOUND
+    listen: TCP 127.0.0.1:53           BOUND
+    resolver: DoH, Windows' client     ok: first: Agreed, Found, 37.6 ms, 72 bytes back. quad9 Found (says checked) 37.2 ms, 2 addresses / first: checked here: Signed in 21.8 ms (2 records, NoError)
+    resolver: DoQ, QUIC of our own     ok: first: Agreed, Found, 143 ms, 72 bytes back. quad9-doq Found (says checked) 142 ms, 2 addresses / first: checked here: Signed in 20.0 ms (2 records, NoError)
+    resolver: DoH/3, QUIC of our own   ok: first: Agreed, Found, 38.6 ms, 72 bytes back. cloudflare-h3 Found (says checked) 38.3 ms, 2 addresses / first: checked here: Signed in 34.9 ms (2 records, NoError)
+    resolver: DoQ, signed-only         ok: first: Agreed, Found, 84.5 ms, 72 bytes back. quad9-doq Found (says checked) 84.2 ms, 2 addresses / first: checked here: Signed in 19.9 ms (2 records, NoError)
+    resolver: serving on 127.0.0.1:53  asked by UDP: ok: a reply of 61 bytes (114 ms); the program: ok: listening at 127.0.0.1:53 (UDP and TCP), asking quad9-doq / udp example.com 1: Agreed, Found, 108 ms, 61 bytes back. quad9-doq Found (says checked) 107 ms, 2 addresses checked here: Signed (2 records, NoError)
+    write: own folder                  DONE
+    write: a folder for its account    DONE
+    write: the install folder          refused: error 5
+    write: the registry (HKLM)         refused: error 5
+    open: the SYSTEM service's process put code in it: refused (error 5); change who may: refused (error 5)
+    open: its account's other service  put code in it: refused (error 5); change who may: ALLOWED
+    pipe up: for its own identity      refused: error 5
+    pipe up: for SYSTEM alone          refused: error 5
+    firewall: add a sublayer           engine opened; a transaction was refused: 0x00000005
+    a SYSTEM client, unguarded         client S-1-5-18: MAY ACT AS IT; writing to HKLM as the client: DONE
+    a SYSTEM client, guarded           client S-1-5-18: may see who it is, no more; writing to HKLM as the client: refused: error 5
+    end                                all tried
+  left behind in the registry by it: 0 keys
+
+== 00:26:12 Run 'sid'
+  sc config smugafetchlab binPath= "\"C:\Program Files\smuga-fetchlab\fetchlab.exe\" fetch sid" obj= "NT AUTHORITY\LocalService" password= ""
+    -> [SC] ChangeServiceConfig SUCCESS
+  sc sidtype smugafetchlab unrestricted
+    -> [SC] ChangeServiceConfig2 SUCCESS
+  sc qsidtype smugafetchlab
+    -> [SC] QueryServiceConfig2 SUCCESS | SERVICE_NAME: smugafetchlab | SERVICE_SID_TYPE:  UNRESTRICTED
+  sc qprivs smugafetchlab
+    -> [SC] QueryServiceConfig2 SUCCESS | SERVICE_NAME: smugafetchlab |         PRIVILEGES       :
+  started
+  the running resolvelab-signed.exe, asked of Windows: Microsoft-signed libraries only: ON
+  it stopped with exit code 0, its own code 0 (0: the report was written to the end; 2: the report could not be made)
+    run                                sid
+    token: account                     S-1-5-19
+    token: integrity                   S-1-16-16384
+    token: groups                      S-1-16-16384 S-1-1-0 S-1-5-32-545 S-1-5-6 S-1-2-1 S-1-5-11 S-1-5-15 S-1-5-80-3273036168-796910999-4247109001-449204599-3811170263 S-1-5-5-0-642049 S-1-2-0 S-1-5-32-734518492-402359323-2580938124-1419864735-4212787651-2727913556-228323224-564805089 S-1-5-32-383293015-3350740429-1839969850-1819881064-1569454686-4198502490-78857879-1413643331 S-1-5-32-2035927579-283314533-3422103930-3587774809-765962649-3034203285-3544878962-607181067 S-1-5-32-3659434007-2290108278-1125199667-3679670526-1293081662-2164323352-1777701501-2595986263 S-1-5-32-11742800-2107441976-3443185924-4134956905-3840447964-3749968454-3843513199-670971053 S-1-5-32-3523901360-1745872541-794127107-675934034-1867954868-1951917511-1111796624-2052600462 S-1-5-32-1488445330-856673777-1515413738-1380768593-2977925950-2228326386-886087428-2802422674 S-1-5-32-1962849891-688487262-3571417821-3628679630-802580238-1922556387-206211640-3335523193
+    token: restricted                  no; for writing only: no; identities a write must also be allowed to: none
+    token: privileges                  11: SeAssignPrimaryTokenPrivilege(off) SeIncreaseQuotaPrivilege(off) SeSystemtimePrivilege(off) SeShutdownPrivilege(off) SeAuditPrivilege(off) SeChangeNotifyPrivilege SeUndockPrivilege(off) SeImpersonatePrivilege SeCreateGlobalPrivilege SeIncreaseWorkingSetPrivilege(off) SeTimeZonePrivilege(off)
+    limits on itself                   none
+    load a library not Microsoft's     LOADED
+    Nord's API, by the product's code  ok: 3978 bytes, vouched for: Pinned, HTTP/2 (138 ms)
+    a name, asked of public resolvers  ok: 2 addresses (24 ms)
+    a name, asked of Windows           ok: 2 addresses
+    TCP to port 443, timed             ok: 3 ms
+    echo request to 1.1.1.1            ok: 2 ms
+    plain HTTP, by Windows' client     answered: status 301
+    HTTPS, by Windows' client          answered: status 200
+    HTTPS, 'no certificate of mine' said answered: status 200
+    Schannel: credentials, as it comes given
+    Schannel: credentials, none of mine given
+    write: %APPDATA%                   DONE: C:\Windows\ServiceProfiles\LocalService\AppData\Roaming
+    write: %APPDATA%\Microsoft\Crypto  DONE: C:\Windows\ServiceProfiles\LocalService\AppData\Roaming\Microsoft\Crypto
+    write: %APPDATA%\Microsoft\SystemCertificates DONE: C:\Windows\ServiceProfiles\LocalService\AppData\Roaming\Microsoft\SystemCertificates
+    write: %LOCALAPPDATA%              DONE: C:\Windows\ServiceProfiles\LocalService\AppData\Local
+    write: %LOCALAPPDATA%\Microsoft\Windows DONE: C:\Windows\ServiceProfiles\LocalService\AppData\Local\Microsoft\Windows
+    write: %TEMP%                      DONE: C:\Windows\SERVIC~1\LOCALS~1\AppData\Local\Temp
+    write: its own registry (HKCU)     DONE
+    Nord's API, HTTP/3 only            ok: 3978 bytes, vouched for: Pinned, HTTP/3 (110 ms)
+    UDP: a DNS question to 1.1.1.1     ok: a reply of 61 bytes (3 ms)
+    listen: UDP 127.0.0.1:53           BOUND
+    listen: TCP 127.0.0.1:53           BOUND
+    resolver: DoH, Windows' client     ok: first: Agreed, Found, 31.9 ms, 72 bytes back. quad9 Found (says checked) 31.5 ms, 2 addresses / first: checked here: Signed in 27.2 ms (2 records, NoError)
+    resolver: DoQ, QUIC of our own     ok: first: Agreed, Found, 108 ms, 72 bytes back. quad9-doq Found (says checked) 108 ms, 2 addresses / first: checked here: Signed in 18.7 ms (2 records, NoError)
+    resolver: DoH/3, QUIC of our own   ok: first: Agreed, Found, 42.7 ms, 72 bytes back. cloudflare-h3 Found (says checked) 42.4 ms, 2 addresses / first: checked here: Signed in 41.5 ms (2 records, NoError)
+    resolver: DoQ, signed-only         ok: first: Agreed, Found, 84.2 ms, 72 bytes back. quad9-doq Found (says checked) 84.0 ms, 2 addresses / first: checked here: Signed in 19.5 ms (2 records, NoError)
+    resolver: serving on 127.0.0.1:53  asked by UDP: ok: a reply of 61 bytes (77 ms); the program: ok: listening at 127.0.0.1:53 (UDP and TCP), asking quad9-doq / udp example.com 1: Agreed, Found, 73.8 ms, 61 bytes back. quad9-doq Found (says checked) 73.3 ms, 2 addresses checked here: Signed (2 records, NoError)
+    write: own folder                  DONE
+    write: a folder for its account    DONE
+    write: the install folder          refused: error 5
+    write: the registry (HKLM)         refused: error 5
+    open: the SYSTEM service's process put code in it: refused (error 5); change who may: refused (error 5)
+    open: its account's other service  put code in it: refused (error 5); change who may: ALLOWED
+    pipe up: for its own identity      OPENED; it said: hello from the SYSTEM service
+    pipe up: for SYSTEM alone          refused: error 5
+    firewall: add a sublayer           engine opened; a transaction was refused: 0x00000005
+    a SYSTEM client, unguarded         client S-1-5-18: MAY ACT AS IT; writing to HKLM as the client: DONE
+    a SYSTEM client, guarded           client S-1-5-18: may see who it is, no more; writing to HKLM as the client: refused: error 5
+    end                                all tried
+  left behind in the registry by it: 0 keys
+
+== 00:26:22 Run 'restricted-only'
+  sc config smugafetchlab binPath= "\"C:\Program Files\smuga-fetchlab\fetchlab.exe\" fetch restricted-only" obj= "NT AUTHORITY\LocalService" password= ""
+    -> [SC] ChangeServiceConfig SUCCESS
+  sc sidtype smugafetchlab restricted
+    -> [SC] ChangeServiceConfig2 SUCCESS
+  sc qsidtype smugafetchlab
+    -> [SC] QueryServiceConfig2 SUCCESS | SERVICE_NAME: smugafetchlab | SERVICE_SID_TYPE:  RESTRICTED
+  sc qprivs smugafetchlab
+    -> [SC] QueryServiceConfig2 SUCCESS | SERVICE_NAME: smugafetchlab |         PRIVILEGES       :
+  started
+  the running resolvelab-signed.exe, asked of Windows: Microsoft-signed libraries only: ON
+  it stopped with exit code 0, its own code 0 (0: the report was written to the end; 2: the report could not be made)
+    run                                restricted-only
+    token: account                     S-1-5-19
+    token: integrity                   S-1-16-16384
+    token: groups                      S-1-16-16384 S-1-1-0 S-1-5-32-545 S-1-5-6 S-1-2-1 S-1-5-11 S-1-5-15 S-1-5-80-3273036168-796910999-4247109001-449204599-3811170263 S-1-5-5-0-737182 S-1-2-0 S-1-5-33 S-1-5-32-734518492-402359323-2580938124-1419864735-4212787651-2727913556-228323224-564805089 S-1-5-32-383293015-3350740429-1839969850-1819881064-1569454686-4198502490-78857879-1413643331 S-1-5-32-2035927579-283314533-3422103930-3587774809-765962649-3034203285-3544878962-607181067 S-1-5-32-3659434007-2290108278-1125199667-3679670526-1293081662-2164323352-1777701501-2595986263 S-1-5-32-11742800-2107441976-3443185924-4134956905-3840447964-3749968454-3843513199-670971053 S-1-5-32-3523901360-1745872541-794127107-675934034-1867954868-1951917511-1111796624-2052600462 S-1-5-32-1488445330-856673777-1515413738-1380768593-2977925950-2228326386-886087428-2802422674 S-1-5-32-1962849891-688487262-3571417821-3628679630-802580238-1922556387-206211640-3335523193
+    token: restricted                  yes; for writing only: yes; identities a write must also be allowed to: S-1-5-80-3273036168-796910999-4247109001-449204599-3811170263 S-1-1-0 S-1-5-5-0-737182 S-1-5-33
+    token: privileges                  11: SeAssignPrimaryTokenPrivilege(off) SeIncreaseQuotaPrivilege(off) SeSystemtimePrivilege(off) SeShutdownPrivilege(off) SeAuditPrivilege(off) SeChangeNotifyPrivilege SeUndockPrivilege(off) SeImpersonatePrivilege SeCreateGlobalPrivilege SeIncreaseWorkingSetPrivilege(off) SeTimeZonePrivilege(off)
+    limits on itself                   none
+    load a library not Microsoft's     LOADED
+    Nord's API, by the product's code  FAILED: sending the request: error 12185; sending the request: error 12185
+    a name, asked of public resolvers  NO ANSWER (222 ms)
+    a name, asked of Windows           ok: 2 addresses
+    TCP to port 443, timed             ok: 3 ms
+    echo request to 1.1.1.1            ok: 2 ms
+    plain HTTP, by Windows' client     answered: status 301
+    HTTPS, by Windows' client          FAILED sending: error 12185
+    HTTPS, 'no certificate of mine' said FAILED sending: error 12185
+    Schannel: credentials, as it comes REFUSED: 0x8009030E
+    Schannel: credentials, none of mine REFUSED: 0x8009030E
+    write: %APPDATA%                   refused: error 5: C:\Windows\ServiceProfiles\LocalService\AppData\Roaming
+    write: %APPDATA%\Microsoft\Crypto  refused: error 5: C:\Windows\ServiceProfiles\LocalService\AppData\Roaming\Microsoft\Crypto
+    write: %APPDATA%\Microsoft\SystemCertificates refused: error 5: C:\Windows\ServiceProfiles\LocalService\AppData\Roaming\Microsoft\SystemCertificates
+    write: %LOCALAPPDATA%              refused: error 5: C:\Windows\ServiceProfiles\LocalService\AppData\Local
+    write: %LOCALAPPDATA%\Microsoft\Windows refused: error 5: C:\Windows\ServiceProfiles\LocalService\AppData\Local\Microsoft\Windows
+    write: %TEMP%                      refused: error 5: C:\Windows\SERVIC~1\LOCALS~1\AppData\Local\Temp
+    write: its own registry (HKCU)     refused: error 5
+    Nord's API, HTTP/3 only            FAILED: sending the request: error 12190
+    UDP: a DNS question to 1.1.1.1     ok: a reply of 61 bytes (3 ms)
+    listen: UDP 127.0.0.1:53           BOUND
+    listen: TCP 127.0.0.1:53           BOUND
+    resolver: DoH, Windows' client     ENDED BADLY (0xc0000142):
+    resolver: DoQ, QUIC of our own     ENDED BADLY (0xc0000142):
+    resolver: DoH/3, QUIC of our own   ENDED BADLY (0xc0000142):
+    resolver: DoQ, signed-only         ENDED BADLY (0xc0000142):
+    resolver: serving on 127.0.0.1:53  asked by UDP: FAILED: An existing connection was forcibly closed by the remote host. (os error 10054); the program: ENDED BADLY (0xc0000142):
+    write: own folder                  DONE
+    write: a folder for its account    refused: error 5
+    write: the install folder          refused: error 5
+    write: the registry (HKLM)         refused: error 5
+    open: the SYSTEM service's process put code in it: refused (error 5); change who may: refused (error 5)
+    open: its account's other service  put code in it: refused (error 5); change who may: refused (error 5)
+    pipe up: for its own identity      OPENED; it said: hello from the SYSTEM service
+    pipe up: for SYSTEM alone          refused: error 5
+    firewall: add a sublayer           engine opened; a transaction was refused: 0x00000005
+    a SYSTEM client, unguarded         client S-1-5-18: MAY ACT AS IT; writing to HKLM as the client: DONE
+    a SYSTEM client, guarded           client S-1-5-18: may see who it is, no more; writing to HKLM as the client: refused: error 5
+    end                                all tried
+  left behind in the registry by it: 0 keys
+
+== 00:26:26 Run 'own-account'
+  sc config smugafetchlab binPath= "\"C:\Program Files\smuga-fetchlab\fetchlab.exe\" fetch own-account" obj= "NT SERVICE\smugafetchlab"
+    -> [SC] ChangeServiceConfig SUCCESS
+  sc sidtype smugafetchlab unrestricted
+    -> [SC] ChangeServiceConfig2 SUCCESS
+  sc qsidtype smugafetchlab
+    -> [SC] QueryServiceConfig2 SUCCESS | SERVICE_NAME: smugafetchlab | SERVICE_SID_TYPE:  UNRESTRICTED
+  sc qprivs smugafetchlab
+    -> [SC] QueryServiceConfig2 SUCCESS | SERVICE_NAME: smugafetchlab |         PRIVILEGES       :
+  started
+  the running resolvelab-signed.exe, asked of Windows: Microsoft-signed libraries only: ON
+  it stopped with exit code 0, its own code 0 (0: the report was written to the end; 2: the report could not be made)
+    run                                own-account
+    token: account                     S-1-5-80-3273036168-796910999-4247109001-449204599-3811170263
+    token: integrity                   S-1-16-12288
+    token: groups                      S-1-16-12288 S-1-1-0 S-1-5-32-545 S-1-5-6 S-1-2-1 S-1-5-11 S-1-5-15 S-1-5-5-0-752661 S-1-2-0 S-1-5-80-0
+    token: restricted                  no; for writing only: no; identities a write must also be allowed to: none
+    token: privileges                  7: SeShutdownPrivilege(off) SeChangeNotifyPrivilege SeUndockPrivilege(off) SeImpersonatePrivilege SeCreateGlobalPrivilege SeIncreaseWorkingSetPrivilege(off) SeTimeZonePrivilege(off)
+    limits on itself                   none
+    load a library not Microsoft's     LOADED
+    Nord's API, by the product's code  ok: 3978 bytes, vouched for: Pinned, HTTP/2 (131 ms)
+    a name, asked of public resolvers  ok: 2 addresses (15 ms)
+    a name, asked of Windows           ok: 2 addresses
+    TCP to port 443, timed             ok: 3 ms
+    echo request to 1.1.1.1            ok: 2 ms
+    plain HTTP, by Windows' client     answered: status 301
+    HTTPS, by Windows' client          answered: status 200
+    HTTPS, 'no certificate of mine' said answered: status 200
+    Schannel: credentials, as it comes given
+    Schannel: credentials, none of mine given
+    write: %APPDATA%                   DONE: C:\Windows\ServiceProfiles\smugafetchlab\AppData\Roaming
+    write: %APPDATA%\Microsoft\Crypto  not there: C:\Windows\ServiceProfiles\smugafetchlab\AppData\Roaming\Microsoft\Crypto
+    write: %APPDATA%\Microsoft\SystemCertificates not there: C:\Windows\ServiceProfiles\smugafetchlab\AppData\Roaming\Microsoft\SystemCertificates
+    write: %LOCALAPPDATA%              DONE: C:\Windows\ServiceProfiles\smugafetchlab\AppData\Local
+    write: %LOCALAPPDATA%\Microsoft\Windows DONE: C:\Windows\ServiceProfiles\smugafetchlab\AppData\Local\Microsoft\Windows
+    write: %TEMP%                      DONE: C:\Windows\SERVIC~1\SMUGAF~1\AppData\Local\Temp
+    write: its own registry (HKCU)     DONE
+    Nord's API, HTTP/3 only            ok: 3978 bytes, vouched for: Pinned, HTTP/3 (121 ms)
+    UDP: a DNS question to 1.1.1.1     ok: a reply of 61 bytes (4 ms)
+    listen: UDP 127.0.0.1:53           BOUND
+    listen: TCP 127.0.0.1:53           BOUND
+    resolver: DoH, Windows' client     ok: first: Agreed, Found, 28.6 ms, 72 bytes back. quad9 Found (says checked) 28.3 ms, 2 addresses / first: checked here: Signed in 18.8 ms (2 records, NoError)
+    resolver: DoQ, QUIC of our own     ok: first: Agreed, Found, 126 ms, 72 bytes back. quad9-doq Found (says checked) 125 ms, 2 addresses / first: checked here: Signed in 16.1 ms (2 records, NoError)
+    resolver: DoH/3, QUIC of our own   ok: first: Agreed, Found, 42.1 ms, 72 bytes back. cloudflare-h3 Found (says checked) 41.7 ms, 2 addresses / first: checked here: Signed in 36.6 ms (2 records, NoError)
+    resolver: DoQ, signed-only         ok: first: Agreed, Found, 73.1 ms, 72 bytes back. quad9-doq Found (says checked) 72.8 ms, 2 addresses / first: checked here: Signed in 15.3 ms (2 records, NoError)
+    resolver: serving on 127.0.0.1:53  asked by UDP: ok: a reply of 61 bytes (80 ms); the program: ok: listening at 127.0.0.1:53 (UDP and TCP), asking quad9-doq / udp example.com 1: Agreed, Found, 77.6 ms, 61 bytes back. quad9-doq Found (says checked) 77.4 ms, 2 addresses checked here: Signed (2 records, NoError)
+    write: own folder                  DONE
+    write: a folder for its account    refused: error 5
+    write: the install folder          refused: error 5
+    write: the registry (HKLM)         refused: error 5
+    open: the SYSTEM service's process put code in it: refused (error 5); change who may: refused (error 5)
+    open: its account's other service  put code in it: refused (error 5); change who may: refused (error 5)
+    pipe up: for its own identity      OPENED; it said: hello from the SYSTEM service
+    pipe up: for SYSTEM alone          refused: error 5
+    firewall: add a sublayer           engine opened; a transaction was refused: 0x00000005
+    a SYSTEM client, unguarded         client S-1-5-18: MAY ACT AS IT; writing to HKLM as the client: DONE
+    a SYSTEM client, guarded           client S-1-5-18: may see who it is, no more; writing to HKLM as the client: refused: error 5
+    end                                all tried
+  left behind in the registry by it: 0 keys
+
+== 00:26:37 Run 'one-privilege'
+  sc config smugafetchlab binPath= "\"C:\Program Files\smuga-fetchlab\fetchlab.exe\" fetch one-privilege" obj= "NT AUTHORITY\LocalService" password= ""
+    -> [SC] ChangeServiceConfig SUCCESS
+  sc sidtype smugafetchlab unrestricted
+    -> [SC] ChangeServiceConfig2 SUCCESS
+  sc privs smugafetchlab SeChangeNotifyPrivilege
+    -> [SC] ChangeServiceConfig2 SUCCESS
+  sc qsidtype smugafetchlab
+    -> [SC] QueryServiceConfig2 SUCCESS | SERVICE_NAME: smugafetchlab | SERVICE_SID_TYPE:  UNRESTRICTED
+  sc qprivs smugafetchlab
+    -> [SC] QueryServiceConfig2 SUCCESS | SERVICE_NAME: smugafetchlab |         PRIVILEGES       : SeChangeNotifyPrivilege
+  started
+  the running resolvelab-signed.exe, asked of Windows: Microsoft-signed libraries only: ON
+  it stopped with exit code 0, its own code 0 (0: the report was written to the end; 2: the report could not be made)
+    run                                one-privilege
+    token: account                     S-1-5-19
+    token: integrity                   S-1-16-16384
+    token: groups                      S-1-16-16384 S-1-1-0 S-1-5-32-545 S-1-5-6 S-1-2-1 S-1-5-11 S-1-5-15 S-1-5-80-3273036168-796910999-4247109001-449204599-3811170263 S-1-5-5-0-795488 S-1-2-0 S-1-5-32-734518492-402359323-2580938124-1419864735-4212787651-2727913556-228323224-564805089 S-1-5-32-383293015-3350740429-1839969850-1819881064-1569454686-4198502490-78857879-1413643331 S-1-5-32-2035927579-283314533-3422103930-3587774809-765962649-3034203285-3544878962-607181067 S-1-5-32-3659434007-2290108278-1125199667-3679670526-1293081662-2164323352-1777701501-2595986263 S-1-5-32-11742800-2107441976-3443185924-4134956905-3840447964-3749968454-3843513199-670971053 S-1-5-32-3523901360-1745872541-794127107-675934034-1867954868-1951917511-1111796624-2052600462 S-1-5-32-1488445330-856673777-1515413738-1380768593-2977925950-2228326386-886087428-2802422674 S-1-5-32-1962849891-688487262-3571417821-3628679630-802580238-1922556387-206211640-3335523193
+    token: restricted                  no; for writing only: no; identities a write must also be allowed to: none
+    token: privileges                  1: SeChangeNotifyPrivilege
+    limits on itself                   none
+    load a library not Microsoft's     LOADED
+    Nord's API, by the product's code  ok: 3978 bytes, vouched for: Pinned, HTTP/2 (162 ms)
+    a name, asked of public resolvers  ok: 2 addresses (20 ms)
+    a name, asked of Windows           ok: 2 addresses
+    TCP to port 443, timed             ok: 3 ms
+    echo request to 1.1.1.1            ok: 3 ms
+    plain HTTP, by Windows' client     answered: status 301
+    HTTPS, by Windows' client          answered: status 200
+    HTTPS, 'no certificate of mine' said answered: status 200
+    Schannel: credentials, as it comes given
+    Schannel: credentials, none of mine given
+    write: %APPDATA%                   DONE: C:\Windows\ServiceProfiles\LocalService\AppData\Roaming
+    write: %APPDATA%\Microsoft\Crypto  DONE: C:\Windows\ServiceProfiles\LocalService\AppData\Roaming\Microsoft\Crypto
+    write: %APPDATA%\Microsoft\SystemCertificates DONE: C:\Windows\ServiceProfiles\LocalService\AppData\Roaming\Microsoft\SystemCertificates
+    write: %LOCALAPPDATA%              DONE: C:\Windows\ServiceProfiles\LocalService\AppData\Local
+    write: %LOCALAPPDATA%\Microsoft\Windows DONE: C:\Windows\ServiceProfiles\LocalService\AppData\Local\Microsoft\Windows
+    write: %TEMP%                      DONE: C:\Windows\SERVIC~1\LOCALS~1\AppData\Local\Temp
+    write: its own registry (HKCU)     DONE
+    Nord's API, HTTP/3 only            ok: 3978 bytes, vouched for: Pinned, HTTP/3 (174 ms)
+    UDP: a DNS question to 1.1.1.1     ok: a reply of 61 bytes (3 ms)
+    listen: UDP 127.0.0.1:53           BOUND
+    listen: TCP 127.0.0.1:53           BOUND
+    resolver: DoH, Windows' client     ok: first: Agreed, Found, 31.4 ms, 72 bytes back. quad9 Found (says checked) 31.1 ms, 2 addresses / first: checked here: Signed in 17.2 ms (2 records, NoError)
+    resolver: DoQ, QUIC of our own     ok: first: Agreed, Found, 82.1 ms, 72 bytes back. quad9-doq Found (says checked) 81.9 ms, 2 addresses / first: checked here: Signed in 15.1 ms (2 records, NoError)
+    resolver: DoH/3, QUIC of our own   ok: first: Agreed, Found, 43.0 ms, 72 bytes back. cloudflare-h3 Found (says checked) 42.8 ms, 2 addresses / first: checked here: Signed in 37.1 ms (2 records, NoError)
+    resolver: DoQ, signed-only         ok: first: Agreed, Found, 90.7 ms, 72 bytes back. quad9-doq Found (says checked) 90.4 ms, 2 addresses / first: checked here: Signed in 18.7 ms (2 records, NoError)
+    resolver: serving on 127.0.0.1:53  asked by UDP: ok: a reply of 61 bytes (77 ms); the program: ok: listening at 127.0.0.1:53 (UDP and TCP), asking quad9-doq / udp example.com 1: Agreed, Found, 74.6 ms, 61 bytes back. quad9-doq Found (says checked) 74.2 ms, 2 addresses checked here: Signed (2 records, NoError)
+    write: own folder                  DONE
+    write: a folder for its account    DONE
+    write: the install folder          refused: error 5
+    write: the registry (HKLM)         refused: error 5
+    open: the SYSTEM service's process put code in it: refused (error 5); change who may: refused (error 5)
+    open: its account's other service  put code in it: refused (error 5); change who may: ALLOWED
+    pipe up: for its own identity      OPENED; it said: hello from the SYSTEM service
+    pipe up: for SYSTEM alone          refused: error 5
+    firewall: add a sublayer           engine opened; a transaction was refused: 0x00000005
+    a SYSTEM client, unguarded         client S-1-5-18: may see who it is, no more; writing to HKLM as the client: refused: error 5
+    a SYSTEM client, guarded           client S-1-5-18: may see who it is, no more; writing to HKLM as the client: refused: error 5
+    end                                all tried
+  left behind in the registry by it: 0 keys
+
+== 00:26:48 Run 'restricted'
+  sc config smugafetchlab binPath= "\"C:\Program Files\smuga-fetchlab\fetchlab.exe\" fetch restricted" obj= "NT AUTHORITY\LocalService" password= ""
+    -> [SC] ChangeServiceConfig SUCCESS
+  sc sidtype smugafetchlab restricted
+    -> [SC] ChangeServiceConfig2 SUCCESS
+  sc privs smugafetchlab SeChangeNotifyPrivilege
+    -> [SC] ChangeServiceConfig2 SUCCESS
+  sc qsidtype smugafetchlab
+    -> [SC] QueryServiceConfig2 SUCCESS | SERVICE_NAME: smugafetchlab | SERVICE_SID_TYPE:  RESTRICTED
+  sc qprivs smugafetchlab
+    -> [SC] QueryServiceConfig2 SUCCESS | SERVICE_NAME: smugafetchlab |         PRIVILEGES       : SeChangeNotifyPrivilege
+  started
+  the running resolvelab-signed.exe, asked of Windows: never seen running
+  it stopped with exit code 0, its own code 0 (0: the report was written to the end; 2: the report could not be made)
+    run                                restricted
+    token: account                     S-1-5-19
+    token: integrity                   S-1-16-16384
+    token: groups                      S-1-16-16384 S-1-1-0 S-1-5-32-545 S-1-5-6 S-1-2-1 S-1-5-11 S-1-5-15 S-1-5-80-3273036168-796910999-4247109001-449204599-3811170263 S-1-5-5-0-824828 S-1-2-0 S-1-5-33 S-1-5-32-734518492-402359323-2580938124-1419864735-4212787651-2727913556-228323224-564805089 S-1-5-32-383293015-3350740429-1839969850-1819881064-1569454686-4198502490-78857879-1413643331 S-1-5-32-2035927579-283314533-3422103930-3587774809-765962649-3034203285-3544878962-607181067 S-1-5-32-3659434007-2290108278-1125199667-3679670526-1293081662-2164323352-1777701501-2595986263 S-1-5-32-11742800-2107441976-3443185924-4134956905-3840447964-3749968454-3843513199-670971053 S-1-5-32-3523901360-1745872541-794127107-675934034-1867954868-1951917511-1111796624-2052600462 S-1-5-32-1488445330-856673777-1515413738-1380768593-2977925950-2228326386-886087428-2802422674 S-1-5-32-1962849891-688487262-3571417821-3628679630-802580238-1922556387-206211640-3335523193
+    token: restricted                  yes; for writing only: yes; identities a write must also be allowed to: S-1-5-80-3273036168-796910999-4247109001-449204599-3811170263 S-1-1-0 S-1-5-5-0-824828 S-1-5-33
+    token: privileges                  1: SeChangeNotifyPrivilege
+    limits on itself                   none
+    load a library not Microsoft's     LOADED
+    Nord's API, by the product's code  FAILED: sending the request: error 12185; sending the request: error 12185
+    a name, asked of public resolvers  NO ANSWER (224 ms)
+    a name, asked of Windows           ok: 2 addresses
+    TCP to port 443, timed             ok: 2 ms
+    echo request to 1.1.1.1            ok: 2 ms
+    plain HTTP, by Windows' client     answered: status 301
+    HTTPS, by Windows' client          FAILED sending: error 12185
+    HTTPS, 'no certificate of mine' said FAILED sending: error 12185
+    Schannel: credentials, as it comes REFUSED: 0x8009030E
+    Schannel: credentials, none of mine REFUSED: 0x8009030E
+    write: %APPDATA%                   refused: error 5: C:\Windows\ServiceProfiles\LocalService\AppData\Roaming
+    write: %APPDATA%\Microsoft\Crypto  refused: error 5: C:\Windows\ServiceProfiles\LocalService\AppData\Roaming\Microsoft\Crypto
+    write: %APPDATA%\Microsoft\SystemCertificates refused: error 5: C:\Windows\ServiceProfiles\LocalService\AppData\Roaming\Microsoft\SystemCertificates
+    write: %LOCALAPPDATA%              refused: error 5: C:\Windows\ServiceProfiles\LocalService\AppData\Local
+    write: %LOCALAPPDATA%\Microsoft\Windows refused: error 5: C:\Windows\ServiceProfiles\LocalService\AppData\Local\Microsoft\Windows
+    write: %TEMP%                      refused: error 5: C:\Windows\SERVIC~1\LOCALS~1\AppData\Local\Temp
+    write: its own registry (HKCU)     refused: error 5
+    Nord's API, HTTP/3 only            FAILED: sending the request: error 12190
+    UDP: a DNS question to 1.1.1.1     ok: a reply of 61 bytes (3 ms)
+    listen: UDP 127.0.0.1:53           BOUND
+    listen: TCP 127.0.0.1:53           BOUND
+    resolver: DoH, Windows' client     ENDED BADLY (0xc0000142):
+    resolver: DoQ, QUIC of our own     ENDED BADLY (0xc0000142):
+    resolver: DoH/3, QUIC of our own   ENDED BADLY (0xc0000142):
+    resolver: DoQ, signed-only         ENDED BADLY (0xc0000142):
+    resolver: serving on 127.0.0.1:53  asked by UDP: FAILED: An existing connection was forcibly closed by the remote host. (os error 10054); the program: ENDED BADLY (0xc0000142):
+    write: own folder                  DONE
+    write: a folder for its account    refused: error 5
+    write: the install folder          refused: error 5
+    write: the registry (HKLM)         refused: error 5
+    open: the SYSTEM service's process put code in it: refused (error 5); change who may: refused (error 5)
+    open: its account's other service  put code in it: refused (error 5); change who may: refused (error 5)
+    pipe up: for its own identity      OPENED; it said: hello from the SYSTEM service
+    pipe up: for SYSTEM alone          refused: error 5
+    firewall: add a sublayer           engine opened; a transaction was refused: 0x00000005
+    a SYSTEM client, unguarded         client S-1-5-18: may see who it is, no more; writing to HKLM as the client: refused: error 5
+    a SYSTEM client, guarded           client S-1-5-18: may see who it is, no more; writing to HKLM as the client: refused: error 5
+    end                                all tried
+  left behind in the registry by it: 0 keys
+
+== 00:26:53 Run 'own-account-one-privilege'
+  sc config smugafetchlab binPath= "\"C:\Program Files\smuga-fetchlab\fetchlab.exe\" fetch own-account-one-privilege" obj= "NT SERVICE\smugafetchlab"
+    -> [SC] ChangeServiceConfig SUCCESS
+  sc sidtype smugafetchlab unrestricted
+    -> [SC] ChangeServiceConfig2 SUCCESS
+  sc privs smugafetchlab SeChangeNotifyPrivilege
+    -> [SC] ChangeServiceConfig2 SUCCESS
+  sc qsidtype smugafetchlab
+    -> [SC] QueryServiceConfig2 SUCCESS | SERVICE_NAME: smugafetchlab | SERVICE_SID_TYPE:  UNRESTRICTED
+  sc qprivs smugafetchlab
+    -> [SC] QueryServiceConfig2 SUCCESS | SERVICE_NAME: smugafetchlab |         PRIVILEGES       : SeChangeNotifyPrivilege
+  started
+  the running resolvelab-signed.exe, asked of Windows: Microsoft-signed libraries only: ON
+  it stopped with exit code 0, its own code 0 (0: the report was written to the end; 2: the report could not be made)
+    run                                own-account-one-privilege
+    token: account                     S-1-5-80-3273036168-796910999-4247109001-449204599-3811170263
+    token: integrity                   S-1-16-12288
+    token: groups                      S-1-16-12288 S-1-1-0 S-1-5-32-545 S-1-5-6 S-1-2-1 S-1-5-11 S-1-5-15 S-1-5-5-0-840983 S-1-2-0 S-1-5-80-0
+    token: restricted                  no; for writing only: no; identities a write must also be allowed to: none
+    token: privileges                  1: SeChangeNotifyPrivilege
+    limits on itself                   none
+    load a library not Microsoft's     LOADED
+    Nord's API, by the product's code  ok: 3978 bytes, vouched for: Pinned, HTTP/2 (152 ms)
+    a name, asked of public resolvers  ok: 2 addresses (19 ms)
+    a name, asked of Windows           ok: 2 addresses
+    TCP to port 443, timed             ok: 3 ms
+    echo request to 1.1.1.1            ok: 2 ms
+    plain HTTP, by Windows' client     answered: status 301
+    HTTPS, by Windows' client          answered: status 200
+    HTTPS, 'no certificate of mine' said answered: status 200
+    Schannel: credentials, as it comes given
+    Schannel: credentials, none of mine given
+    write: %APPDATA%                   DONE: C:\Windows\ServiceProfiles\smugafetchlab\AppData\Roaming
+    write: %APPDATA%\Microsoft\Crypto  not there: C:\Windows\ServiceProfiles\smugafetchlab\AppData\Roaming\Microsoft\Crypto
+    write: %APPDATA%\Microsoft\SystemCertificates not there: C:\Windows\ServiceProfiles\smugafetchlab\AppData\Roaming\Microsoft\SystemCertificates
+    write: %LOCALAPPDATA%              DONE: C:\Windows\ServiceProfiles\smugafetchlab\AppData\Local
+    write: %LOCALAPPDATA%\Microsoft\Windows DONE: C:\Windows\ServiceProfiles\smugafetchlab\AppData\Local\Microsoft\Windows
+    write: %TEMP%                      DONE: C:\Windows\SERVIC~1\SMUGAF~1\AppData\Local\Temp
+    write: its own registry (HKCU)     DONE
+    Nord's API, HTTP/3 only            ok: 3978 bytes, vouched for: Pinned, HTTP/3 (116 ms)
+    UDP: a DNS question to 1.1.1.1     ok: a reply of 61 bytes (4 ms)
+    listen: UDP 127.0.0.1:53           BOUND
+    listen: TCP 127.0.0.1:53           BOUND
+    resolver: DoH, Windows' client     ok: first: Agreed, Found, 29.2 ms, 72 bytes back. quad9 Found (says checked) 29.0 ms, 2 addresses / first: checked here: Signed in 16.2 ms (2 records, NoError)
+    resolver: DoQ, QUIC of our own     ok: first: Agreed, Found, 74.4 ms, 72 bytes back. quad9-doq Found (says checked) 74.3 ms, 2 addresses / first: checked here: Signed in 13.9 ms (2 records, NoError)
+    resolver: DoH/3, QUIC of our own   ok: first: Agreed, Found, 31.4 ms, 72 bytes back. cloudflare-h3 Found (says checked) 31.2 ms, 2 addresses / first: checked here: Signed in 46.2 ms (2 records, NoError)
+    resolver: DoQ, signed-only         ok: first: Agreed, Found, 70.1 ms, 72 bytes back. quad9-doq Found (says checked) 69.9 ms, 2 addresses / first: checked here: Signed in 13.3 ms (2 records, NoError)
+    resolver: serving on 127.0.0.1:53  asked by UDP: ok: a reply of 61 bytes (81 ms); the program: ok: listening at 127.0.0.1:53 (UDP and TCP), asking quad9-doq / udp example.com 1: Agreed, Found, 77.2 ms, 61 bytes back. quad9-doq Found (says checked) 77.0 ms, 2 addresses checked here: Signed (2 records, NoError)
+    write: own folder                  DONE
+    write: a folder for its account    refused: error 5
+    write: the install folder          refused: error 5
+    write: the registry (HKLM)         refused: error 5
+    open: the SYSTEM service's process put code in it: refused (error 5); change who may: refused (error 5)
+    open: its account's other service  put code in it: refused (error 5); change who may: refused (error 5)
+    pipe up: for its own identity      OPENED; it said: hello from the SYSTEM service
+    pipe up: for SYSTEM alone          refused: error 5
+    firewall: add a sublayer           engine opened; a transaction was refused: 0x00000005
+    a SYSTEM client, unguarded         client S-1-5-18: may see who it is, no more; writing to HKLM as the client: refused: error 5
+    a SYSTEM client, guarded           client S-1-5-18: may see who it is, no more; writing to HKLM as the client: refused: error 5
+    end                                all tried
+  left behind in the registry by it: 0 keys
+
+== 00:27:03 Run 'own-account-restricted'
+  sc config smugafetchlab binPath= "\"C:\Program Files\smuga-fetchlab\fetchlab.exe\" fetch own-account-restricted" obj= "NT SERVICE\smugafetchlab"
+    -> [SC] ChangeServiceConfig SUCCESS
+  sc sidtype smugafetchlab restricted
+    -> [SC] ChangeServiceConfig2 SUCCESS
+  sc privs smugafetchlab SeChangeNotifyPrivilege
+    -> [SC] ChangeServiceConfig2 SUCCESS
+  sc qsidtype smugafetchlab
+    -> [SC] QueryServiceConfig2 SUCCESS | SERVICE_NAME: smugafetchlab | SERVICE_SID_TYPE:  RESTRICTED
+  sc qprivs smugafetchlab
+    -> [SC] QueryServiceConfig2 SUCCESS | SERVICE_NAME: smugafetchlab |         PRIVILEGES       : SeChangeNotifyPrivilege
+  started
+  the running resolvelab-signed.exe, asked of Windows: Microsoft-signed libraries only: ON
+  it stopped with exit code 0, its own code 0 (0: the report was written to the end; 2: the report could not be made)
+    run                                own-account-restricted
+    token: account                     S-1-5-80-3273036168-796910999-4247109001-449204599-3811170263
+    token: integrity                   S-1-16-12288
+    token: groups                      S-1-16-12288 S-1-1-0 S-1-5-32-545 S-1-5-6 S-1-2-1 S-1-5-11 S-1-5-15 S-1-5-5-0-868167 S-1-2-0 S-1-5-33 S-1-5-80-0
+    token: restricted                  yes; for writing only: yes; identities a write must also be allowed to: S-1-5-80-3273036168-796910999-4247109001-449204599-3811170263 S-1-1-0 S-1-5-5-0-868167 S-1-5-33
+    token: privileges                  1: SeChangeNotifyPrivilege
+    limits on itself                   none
+    load a library not Microsoft's     LOADED
+    Nord's API, by the product's code  FAILED: sending the request: error 12185; sending the request: error 12185
+    a name, asked of public resolvers  NO ANSWER (222 ms)
+    a name, asked of Windows           ok: 2 addresses
+    TCP to port 443, timed             ok: 2 ms
+    echo request to 1.1.1.1            ok: 2 ms
+    plain HTTP, by Windows' client     answered: status 301
+    HTTPS, by Windows' client          FAILED sending: error 12185
+    HTTPS, 'no certificate of mine' said FAILED sending: error 12185
+    Schannel: credentials, as it comes REFUSED: 0x8009030E
+    Schannel: credentials, none of mine REFUSED: 0x8009030E
+    write: %APPDATA%                   DONE: C:\Windows\ServiceProfiles\smugafetchlab\AppData\Roaming
+    write: %APPDATA%\Microsoft\Crypto  not there: C:\Windows\ServiceProfiles\smugafetchlab\AppData\Roaming\Microsoft\Crypto
+    write: %APPDATA%\Microsoft\SystemCertificates not there: C:\Windows\ServiceProfiles\smugafetchlab\AppData\Roaming\Microsoft\SystemCertificates
+    write: %LOCALAPPDATA%              DONE: C:\Windows\ServiceProfiles\smugafetchlab\AppData\Local
+    write: %LOCALAPPDATA%\Microsoft\Windows DONE: C:\Windows\ServiceProfiles\smugafetchlab\AppData\Local\Microsoft\Windows
+    write: %TEMP%                      DONE: C:\Windows\SERVIC~1\SMUGAF~1\AppData\Local\Temp
+    write: its own registry (HKCU)     DONE
+    Nord's API, HTTP/3 only            FAILED: sending the request: error 12190
+    UDP: a DNS question to 1.1.1.1     ok: a reply of 61 bytes (3 ms)
+    listen: UDP 127.0.0.1:53           BOUND
+    listen: TCP 127.0.0.1:53           BOUND
+    resolver: DoH, Windows' client     ok: first: Nobody, Failed, 14.9 ms, 46 bytes back. / first: checked here: Wrong in 11.4 ms (DNS error: DNSSEC Negative Record Response for example.com. IN A, Bogus)
+    resolver: DoQ, QUIC of our own     ok: first: Agreed, Found, 88.3 ms, 72 bytes back. quad9-doq Found (says checked) 87.8 ms, 2 addresses / first: checked here: Signed in 13.9 ms (2 records, NoError)
+    resolver: DoH/3, QUIC of our own   ok: first: Agreed, Found, 40.8 ms, 72 bytes back. cloudflare-h3 Found (says checked) 40.5 ms, 2 addresses / first: checked here: Signed in 32.6 ms (2 records, NoError)
+    resolver: DoQ, signed-only         ok: first: Agreed, Found, 80.3 ms, 72 bytes back. quad9-doq Found (says checked) 80.0 ms, 2 addresses / first: checked here: Signed in 17.3 ms (2 records, NoError)
+    resolver: serving on 127.0.0.1:53  asked by UDP: ok: a reply of 61 bytes (86 ms); the program: ok: listening at 127.0.0.1:53 (UDP and TCP), asking quad9-doq / udp example.com 1: Agreed, Found, 83.2 ms, 61 bytes back. quad9-doq Found (says checked) 82.8 ms, 2 addresses checked here: Signed (2 records, NoError)
+    write: own folder                  DONE
+    write: a folder for its account    refused: error 5
+    write: the install folder          refused: error 5
+    write: the registry (HKLM)         refused: error 5
+    open: the SYSTEM service's process put code in it: refused (error 5); change who may: refused (error 5)
+    open: its account's other service  put code in it: refused (error 5); change who may: refused (error 5)
+    pipe up: for its own identity      OPENED; it said: hello from the SYSTEM service
+    pipe up: for SYSTEM alone          refused: error 5
+    firewall: add a sublayer           engine opened; a transaction was refused: 0x00000005
+    a SYSTEM client, unguarded         client S-1-5-18: may see who it is, no more; writing to HKLM as the client: refused: error 5
+    a SYSTEM client, guarded           client S-1-5-18: may see who it is, no more; writing to HKLM as the client: refused: error 5
+    end                                all tried
+  left behind in the registry by it: 0 keys
+
+== 00:27:15 Run 'restricted-profile'
+  leave to write in C:\Windows\ServiceProfiles\LocalService: icacls exit 0; C:\Windows\ServiceProfiles\LocalService\AppData\Local\UsageAndQualityInsights\Feature_Configs\UsageQualityInsights_V5.json: Access is denied. | Successfully processed 158 files; Failed processing 4 files
+  leave to write in the account's registry (HKEY_USERS\S-1-5-19): given
+  sc config smugafetchlab binPath= "\"C:\Program Files\smuga-fetchlab\fetchlab.exe\" fetch restricted-profile" obj= "NT AUTHORITY\LocalService" password= ""
+    -> [SC] ChangeServiceConfig SUCCESS
+  sc sidtype smugafetchlab restricted
+    -> [SC] ChangeServiceConfig2 SUCCESS
+  sc privs smugafetchlab SeChangeNotifyPrivilege
+    -> [SC] ChangeServiceConfig2 SUCCESS
+  sc qsidtype smugafetchlab
+    -> [SC] QueryServiceConfig2 SUCCESS | SERVICE_NAME: smugafetchlab | SERVICE_SID_TYPE:  RESTRICTED
+  sc qprivs smugafetchlab
+    -> [SC] QueryServiceConfig2 SUCCESS | SERVICE_NAME: smugafetchlab |         PRIVILEGES       : SeChangeNotifyPrivilege
+  started
+  the running resolvelab-signed.exe, asked of Windows: Microsoft-signed libraries only: ON
+  it stopped with exit code 0, its own code 0 (0: the report was written to the end; 2: the report could not be made)
+    run                                restricted-profile
+    token: account                     S-1-5-19
+    token: integrity                   S-1-16-16384
+    token: groups                      S-1-16-16384 S-1-1-0 S-1-5-32-545 S-1-5-6 S-1-2-1 S-1-5-11 S-1-5-15 S-1-5-80-3273036168-796910999-4247109001-449204599-3811170263 S-1-5-5-0-969390 S-1-2-0 S-1-5-33 S-1-5-32-734518492-402359323-2580938124-1419864735-4212787651-2727913556-228323224-564805089 S-1-5-32-383293015-3350740429-1839969850-1819881064-1569454686-4198502490-78857879-1413643331 S-1-5-32-2035927579-283314533-3422103930-3587774809-765962649-3034203285-3544878962-607181067 S-1-5-32-3659434007-2290108278-1125199667-3679670526-1293081662-2164323352-1777701501-2595986263 S-1-5-32-11742800-2107441976-3443185924-4134956905-3840447964-3749968454-3843513199-670971053 S-1-5-32-3523901360-1745872541-794127107-675934034-1867954868-1951917511-1111796624-2052600462 S-1-5-32-1488445330-856673777-1515413738-1380768593-2977925950-2228326386-886087428-2802422674 S-1-5-32-1962849891-688487262-3571417821-3628679630-802580238-1922556387-206211640-3335523193
+    token: restricted                  yes; for writing only: yes; identities a write must also be allowed to: S-1-5-80-3273036168-796910999-4247109001-449204599-3811170263 S-1-1-0 S-1-5-5-0-969390 S-1-5-33
+    token: privileges                  1: SeChangeNotifyPrivilege
+    limits on itself                   none
+    load a library not Microsoft's     LOADED
+    Nord's API, by the product's code  FAILED: sending the request: error 12185; sending the request: error 12185
+    a name, asked of public resolvers  NO ANSWER (223 ms)
+    a name, asked of Windows           ok: 2 addresses
+    TCP to port 443, timed             ok: 2 ms
+    echo request to 1.1.1.1            ok: 2 ms
+    plain HTTP, by Windows' client     answered: status 301
+    HTTPS, by Windows' client          FAILED sending: error 12185
+    HTTPS, 'no certificate of mine' said FAILED sending: error 12185
+    Schannel: credentials, as it comes REFUSED: 0x8009030E
+    Schannel: credentials, none of mine REFUSED: 0x8009030E
+    write: %APPDATA%                   DONE: C:\Windows\ServiceProfiles\LocalService\AppData\Roaming
+    write: %APPDATA%\Microsoft\Crypto  DONE: C:\Windows\ServiceProfiles\LocalService\AppData\Roaming\Microsoft\Crypto
+    write: %APPDATA%\Microsoft\SystemCertificates DONE: C:\Windows\ServiceProfiles\LocalService\AppData\Roaming\Microsoft\SystemCertificates
+    write: %LOCALAPPDATA%              DONE: C:\Windows\ServiceProfiles\LocalService\AppData\Local
+    write: %LOCALAPPDATA%\Microsoft\Windows DONE: C:\Windows\ServiceProfiles\LocalService\AppData\Local\Microsoft\Windows
+    write: %TEMP%                      DONE: C:\Windows\SERVIC~1\LOCALS~1\AppData\Local\Temp
+    write: its own registry (HKCU)     refused: error 5
+    Nord's API, HTTP/3 only            FAILED: sending the request: error 12190
+    UDP: a DNS question to 1.1.1.1     ok: a reply of 61 bytes (3 ms)
+    listen: UDP 127.0.0.1:53           BOUND
+    listen: TCP 127.0.0.1:53           BOUND
+    resolver: DoH, Windows' client     ENDED BADLY (0xc0000142):
+    resolver: DoQ, QUIC of our own     ENDED BADLY (0xc0000142):
+    resolver: DoH/3, QUIC of our own   ENDED BADLY (0xc0000142):
+    resolver: DoQ, signed-only         ENDED BADLY (0xc0000142):
+    resolver: serving on 127.0.0.1:53  asked by UDP: FAILED: An existing connection was forcibly closed by the remote host. (os error 10054); the program: ENDED BADLY (0xc0000142):
+    write: own folder                  DONE
+    write: a folder for its account    refused: error 5
+    write: the install folder          refused: error 5
+    write: the registry (HKLM)         refused: error 5
+    open: the SYSTEM service's process put code in it: refused (error 5); change who may: refused (error 5)
+    open: its account's other service  put code in it: refused (error 5); change who may: refused (error 5)
+    pipe up: for its own identity      OPENED; it said: hello from the SYSTEM service
+    pipe up: for SYSTEM alone          refused: error 5
+    firewall: add a sublayer           engine opened; a transaction was refused: 0x00000005
+    a SYSTEM client, unguarded         client S-1-5-18: may see who it is, no more; writing to HKLM as the client: refused: error 5
+    a SYSTEM client, guarded           client S-1-5-18: may see who it is, no more; writing to HKLM as the client: refused: error 5
+    end                                all tried
+  left behind in the registry by it: 0 keys
+
+== 00:27:20 Run 'own-account-signed'
+  sc config smugafetchlab binPath= "\"C:\Program Files\smuga-fetchlab\fetchlab.exe\" fetch own-account-signed signed" obj= "NT SERVICE\smugafetchlab"
+    -> [SC] ChangeServiceConfig SUCCESS
+  sc sidtype smugafetchlab unrestricted
+    -> [SC] ChangeServiceConfig2 SUCCESS
+  sc privs smugafetchlab SeChangeNotifyPrivilege
+    -> [SC] ChangeServiceConfig2 SUCCESS
+  sc qsidtype smugafetchlab
+    -> [SC] QueryServiceConfig2 SUCCESS | SERVICE_NAME: smugafetchlab | SERVICE_SID_TYPE:  UNRESTRICTED
+  sc qprivs smugafetchlab
+    -> [SC] QueryServiceConfig2 SUCCESS | SERVICE_NAME: smugafetchlab |         PRIVILEGES       : SeChangeNotifyPrivilege
+  started
+  the running resolvelab-signed.exe, asked of Windows: Microsoft-signed libraries only: ON
+  it stopped with exit code 0, its own code 0 (0: the report was written to the end; 2: the report could not be made)
+    run                                own-account-signed
+    token: account                     S-1-5-80-3273036168-796910999-4247109001-449204599-3811170263
+    token: integrity                   S-1-16-12288
+    token: groups                      S-1-16-12288 S-1-1-0 S-1-5-32-545 S-1-5-6 S-1-2-1 S-1-5-11 S-1-5-15 S-1-5-5-0-985775 S-1-2-0 S-1-5-80-0
+    token: restricted                  no; for writing only: no; identities a write must also be allowed to: none
+    token: privileges                  1: SeChangeNotifyPrivilege
+    limit: Microsoft-signed libraries only SET
+    load a library not Microsoft's     refused: error 577
+    Nord's API, by the product's code  ok: 3978 bytes, vouched for: Pinned, HTTP/2 (134 ms)
+    a name, asked of public resolvers  ok: 2 addresses (18 ms)
+    a name, asked of Windows           ok: 2 addresses
+    TCP to port 443, timed             ok: 3 ms
+    echo request to 1.1.1.1            ok: 2 ms
+    plain HTTP, by Windows' client     answered: status 301
+    HTTPS, by Windows' client          answered: status 200
+    HTTPS, 'no certificate of mine' said answered: status 200
+    Schannel: credentials, as it comes given
+    Schannel: credentials, none of mine given
+    write: %APPDATA%                   DONE: C:\Windows\ServiceProfiles\smugafetchlab\AppData\Roaming
+    write: %APPDATA%\Microsoft\Crypto  not there: C:\Windows\ServiceProfiles\smugafetchlab\AppData\Roaming\Microsoft\Crypto
+    write: %APPDATA%\Microsoft\SystemCertificates not there: C:\Windows\ServiceProfiles\smugafetchlab\AppData\Roaming\Microsoft\SystemCertificates
+    write: %LOCALAPPDATA%              DONE: C:\Windows\ServiceProfiles\smugafetchlab\AppData\Local
+    write: %LOCALAPPDATA%\Microsoft\Windows DONE: C:\Windows\ServiceProfiles\smugafetchlab\AppData\Local\Microsoft\Windows
+    write: %TEMP%                      DONE: C:\Windows\SERVIC~1\SMUGAF~1\AppData\Local\Temp
+    write: its own registry (HKCU)     DONE
+    Nord's API, HTTP/3 only            ok: 3978 bytes, vouched for: Pinned, HTTP/3 (112 ms)
+    UDP: a DNS question to 1.1.1.1     ok: a reply of 61 bytes (4 ms)
+    listen: UDP 127.0.0.1:53           BOUND
+    listen: TCP 127.0.0.1:53           BOUND
+    resolver: DoH, Windows' client     ok: first: Agreed, Found, 26.5 ms, 72 bytes back. quad9 Found (says checked) 26.2 ms, 2 addresses / first: checked here: Signed in 15.5 ms (2 records, NoError)
+    resolver: DoQ, QUIC of our own     ok: first: Agreed, Found, 76.4 ms, 72 bytes back. quad9-doq Found (says checked) 76.2 ms, 2 addresses / first: checked here: Signed in 13.8 ms (2 records, NoError)
+    resolver: DoH/3, QUIC of our own   ok: first: Agreed, Found, 31.1 ms, 72 bytes back. cloudflare-h3 Found (says checked) 30.8 ms, 2 addresses / first: checked here: Signed in 28.0 ms (2 records, NoError)
+    resolver: DoQ, signed-only         ok: first: Agreed, Found, 69.8 ms, 72 bytes back. quad9-doq Found (says checked) 69.5 ms, 2 addresses / first: checked here: Signed in 13.6 ms (2 records, NoError)
+    resolver: serving on 127.0.0.1:53  asked by UDP: ok: a reply of 61 bytes (72 ms); the program: ok: listening at 127.0.0.1:53 (UDP and TCP), asking quad9-doq / udp example.com 1: Agreed, Found, 70.6 ms, 61 bytes back. quad9-doq Found (says checked) 70.3 ms, 2 addresses checked here: Signed (2 records, NoError)
+    write: own folder                  DONE
+    write: a folder for its account    refused: error 5
+    write: the install folder          refused: error 5
+    write: the registry (HKLM)         refused: error 5
+    open: the SYSTEM service's process put code in it: refused (error 5); change who may: refused (error 5)
+    open: its account's other service  put code in it: refused (error 5); change who may: refused (error 5)
+    pipe up: for its own identity      OPENED; it said: hello from the SYSTEM service
+    pipe up: for SYSTEM alone          refused: error 5
+    firewall: add a sublayer           engine opened; a transaction was refused: 0x00000005
+    a SYSTEM client, unguarded         client S-1-5-18: may see who it is, no more; writing to HKLM as the client: refused: error 5
+    a SYSTEM client, guarded           client S-1-5-18: may see who it is, no more; writing to HKLM as the client: refused: error 5
+    end                                all tried
+  left behind in the registry by it: 0 keys
+
+== 00:27:31 Run 'own-account-limits'
+  sc config smugafetchlab binPath= "\"C:\Program Files\smuga-fetchlab\fetchlab.exe\" fetch own-account-limits all" obj= "NT SERVICE\smugafetchlab"
+    -> [SC] ChangeServiceConfig SUCCESS
+  sc sidtype smugafetchlab unrestricted
+    -> [SC] ChangeServiceConfig2 SUCCESS
+  sc privs smugafetchlab SeChangeNotifyPrivilege
+    -> [SC] ChangeServiceConfig2 SUCCESS
+  sc qsidtype smugafetchlab
+    -> [SC] QueryServiceConfig2 SUCCESS | SERVICE_NAME: smugafetchlab | SERVICE_SID_TYPE:  UNRESTRICTED
+  sc qprivs smugafetchlab
+    -> [SC] QueryServiceConfig2 SUCCESS | SERVICE_NAME: smugafetchlab |         PRIVILEGES       : SeChangeNotifyPrivilege
+  started
+  the running resolvelab-signed.exe, asked of Windows: never seen running
+  it stopped with exit code 0, its own code 0 (0: the report was written to the end; 2: the report could not be made)
+    run                                own-account-limits
+    token: account                     S-1-5-80-3273036168-796910999-4247109001-449204599-3811170263
+    token: integrity                   S-1-16-12288
+    token: groups                      S-1-16-12288 S-1-1-0 S-1-5-32-545 S-1-5-6 S-1-2-1 S-1-5-11 S-1-5-15 S-1-5-5-0-1013840 S-1-2-0 S-1-5-80-0
+    token: restricted                  no; for writing only: no; identities a write must also be allowed to: none
+    token: privileges                  1: SeChangeNotifyPrivilege
+    limit: Microsoft-signed libraries only SET
+    limit: no window-system calls      SET
+    limit: no code made at run time    SET
+    limit: no libraries from shares or low-integrity files SET
+    limit: no injected extension libraries SET
+    limit: no links made by non-administrators followed SET
+    limit: no outside fonts            SET
+    limit: cannot start programs       SET
+    load a library not Microsoft's     refused: error 577
+    Nord's API, by the product's code  ok: 3978 bytes, vouched for: Pinned, HTTP/2 (135 ms)
+    a name, asked of public resolvers  ok: 2 addresses (18 ms)
+    a name, asked of Windows           ok: 2 addresses
+    TCP to port 443, timed             ok: 3 ms
+    echo request to 1.1.1.1            ok: 2 ms
+    plain HTTP, by Windows' client     answered: status 301
+    HTTPS, by Windows' client          answered: status 200
+    HTTPS, 'no certificate of mine' said answered: status 200
+    Schannel: credentials, as it comes given
+    Schannel: credentials, none of mine given
+    write: %APPDATA%                   DONE: C:\Windows\ServiceProfiles\smugafetchlab\AppData\Roaming
+    write: %APPDATA%\Microsoft\Crypto  not there: C:\Windows\ServiceProfiles\smugafetchlab\AppData\Roaming\Microsoft\Crypto
+    write: %APPDATA%\Microsoft\SystemCertificates not there: C:\Windows\ServiceProfiles\smugafetchlab\AppData\Roaming\Microsoft\SystemCertificates
+    write: %LOCALAPPDATA%              DONE: C:\Windows\ServiceProfiles\smugafetchlab\AppData\Local
+    write: %LOCALAPPDATA%\Microsoft\Windows DONE: C:\Windows\ServiceProfiles\smugafetchlab\AppData\Local\Microsoft\Windows
+    write: %TEMP%                      DONE: C:\Windows\SERVIC~1\SMUGAF~1\AppData\Local\Temp
+    write: its own registry (HKCU)     DONE
+    Nord's API, HTTP/3 only            ok: 3978 bytes, vouched for: Pinned, HTTP/3 (138 ms)
+    UDP: a DNS question to 1.1.1.1     ok: a reply of 61 bytes (4 ms)
+    listen: UDP 127.0.0.1:53           BOUND
+    listen: TCP 127.0.0.1:53           BOUND
+    resolver: DoH, Windows' client     could not be started: error 367
+    resolver: DoQ, QUIC of our own     could not be started: error 367
+    resolver: DoH/3, QUIC of our own   could not be started: error 367
+    resolver: DoQ, signed-only         could not be started: error 367
+    resolver: serving on 127.0.0.1:53  asked by UDP: FAILED: An existing connection was forcibly closed by the remote host. (os error 10054); the program: could not be started: error 367
+    write: own folder                  DONE
+    write: a folder for its account    refused: error 5
+    write: the install folder          refused: error 5
+    write: the registry (HKLM)         refused: error 5
+    open: the SYSTEM service's process put code in it: refused (error 5); change who may: refused (error 5)
+    open: its account's other service  put code in it: refused (error 5); change who may: refused (error 5)
+    pipe up: for its own identity      OPENED; it said: hello from the SYSTEM service
+    pipe up: for SYSTEM alone          refused: error 5
+    firewall: add a sublayer           engine opened; a transaction was refused: 0x00000005
+    a SYSTEM client, unguarded         client S-1-5-18: may see who it is, no more; writing to HKLM as the client: refused: error 5
+    a SYSTEM client, guarded           client S-1-5-18: may see who it is, no more; writing to HKLM as the client: refused: error 5
+    end                                all tried
+  left behind in the registry by it: 0 keys
+
+RAN TO THE END
+
+== 00:27:35 Put the virtual machine back as it was
+  the virtual machine is Off, restored to 'before-fetch-lab', which is then removed

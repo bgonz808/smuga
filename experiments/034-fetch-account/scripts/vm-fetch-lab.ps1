@@ -73,7 +73,8 @@
 # printed.
 #
 # The first six runs: run 2026-12-06 (results/run-2026-12-06.txt), with
-# an earlier form of the test service. The second round: NOT YET RUN.
+# an earlier form of the test service. All twelve, as they are here: run
+# 2026-12-07 (results/run-2026-12-07.txt).
 param(
     [Parameter(Mandatory)] [string] $Repo,
     [Parameter(Mandatory)] [string] $PasswordFile,
