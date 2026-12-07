@@ -1,0 +1,156 @@
+Experiment 040, runs E1, F0 and F1, 2026-12-07: scripts/vm-block-lab.ps1
+-Runs E1,F0,F1 in the test virtual machine (Windows build 26300). As the
+script wrote it (it masks addresses and the guest's own name), less the
+lines PowerShell writes while it waits for the guest to answer.
+
+F0 is the package of 5beb1c8 (0.0.0.394); E1 and F1 that of 9ccc5ae
+(0.0.0.397), which gives up a wait for Nord's API when asked to
+disconnect, and writes down when it was asked. The four addresses the
+API's kept ones were set to are of 192.0.2.0/24, the range kept for
+documents; the script masks them like any other.
+
+== 08:52:35 Prepare
+  the virtual machine is Off
+  the runs: E1, F0, F1
+  smuga.msix: 1614799 bytes, SHA-256 f71aabc18b9712ca65bbb289e4c6abab5cc4544bfc2b0135f099c614daa39962
+  lab.cer: 825 bytes, SHA-256 64edaab58948f0b3de73efc176703d0d3fb5ab2a2e7980d5534ad7be7948dce7
+  the present package: version 0.0.0.397
+  before\smuga.msix: 1607330 bytes, SHA-256 584956298194fc4f45fcbe0b12e9314b628c64df6b2e8b550526d29e4412f5b6
+  before\lab.cer: 825 bytes, SHA-256 5239160b8584c949eec71b74eb88eb81783cf975c14d4da5dfd9ddc678aed6f9
+  the package kept in built\before: version 0.0.0.394
+
+== 08:52:43 Run E1: disconnect while waiting for a server, with the present package
+
+== 08:53:24 Run E1: the package is added, and the service given a made-up key
+  Windows 26300
+  trusted in this guest (machine, Trusted People): CN=smuga msix lab
+  Add-AppxPackage (smuga.msix): done
+  package: smuga_0.0.0.397_x64__b8vrasz3c15da, status Ok
+  the service smuga-poc: Running, start mode Auto, account LocalSystem, process 5608
+  smuga key --have, as SYSTEM: exit: 0 | The account's NordLynx key itself is asked for, and given to the service. It is not kept anywhere else. | The service has the key, and keeps it encrypted to its own account. No copy is kept for you.
+  with the key: smuga status, as SYSTEM: exit: 0 | Not connected | kill switch on | DNS: Nord's own (not encrypted) [nord] | Not connected: no names are asked through the VPN
+  before anything is asked: a connection out: MADE; the guest has an address: True
+  before anything is asked: our provider: not there
+  before anything is asked: our rules: none
+
+== 08:53:45 Run E1: the service is asked to connect
+  smuga connect fastest, as SYSTEM: exit: timed out after 4 s (the task's last result: 267014)
+  holding: the service's log (exit: 0), of the kill switch, its key and taking up again; the last 8 of 6:
+      seq=5 utc=2026-12-07T16:53:27.370Z tick_ms=39750 key: there is no key yet: `smuga key` gives the service one
+      seq=6 utc=2026-12-07T16:53:27.370Z tick_ms=39750 installation: in a package: the programs are Windows' to guard; the folder Windows keeps for this package's data is there
+      seq=8 utc=2026-12-07T16:53:39.744Z tick_ms=52109 key: given by an administrator; kept encrypted to the service's own account
+      seq=9 utc=2026-12-07T16:53:45.889Z tick_ms=58265 user: connect: fastest server
+      seq=11 utc=2026-12-07T16:53:45.995Z tick_ms=58375 kill-switch: the rules are in the name of the service smuga-poc: Windows lets them go at the restart after smuga is removed, or after the service is kept from starting with Windows
+      seq=12 utc=2026-12-07T16:53:46.021Z tick_ms=58390 kill-switch: holding from the request, before any tunnel: 36 filters
+  holding: a connection out: not made; the guest has an address: True
+
+== 08:53:52 Run E1: the service is asked to disconnect, while it waits for a server
+  before disconnect: smuga status, as SYSTEM: exit: 0 | Connecting: fastest server | kill switch on: internet is allowed only through the VPN | DNS: Nord's own (not encrypted) [nord] | Not connected: no names are asked through the VPN
+  smuga disconnect, as SYSTEM: exit: 0
+  the program that asked was started and had ended within 0.9 s
+  after disconnect was asked: a connection out: MADE, 0.9 s after
+  by the service's own clock: from asked to released, 198 ms
+  after disconnect: the service's log (exit: 0), of the kill switch, its key and taking up again; the last 8 of 10:
+      seq=8 utc=2026-12-07T16:53:39.744Z tick_ms=52109 key: given by an administrator; kept encrypted to the service's own account
+      seq=9 utc=2026-12-07T16:53:45.889Z tick_ms=58265 user: connect: fastest server
+      seq=11 utc=2026-12-07T16:53:45.995Z tick_ms=58375 kill-switch: the rules are in the name of the service smuga-poc: Windows lets them go at the restart after smuga is removed, or after the service is kept from starting with Windows
+      seq=12 utc=2026-12-07T16:53:46.021Z tick_ms=58390 kill-switch: holding from the request, before any tunnel: 36 filters
+      seq=17 utc=2026-12-07T16:53:54.003Z tick_ms=66375 asked: to disconnect
+      seq=18 utc=2026-12-07T16:53:54.079Z tick_ms=66453 attempt: conn=1 attempt 1 given up after 8187 ms: a request to disconnect, to stop, or to turn the kill switch off is waiting
+      seq=19 utc=2026-12-07T16:53:54.079Z tick_ms=66453 user: disconnect
+      seq=20 utc=2026-12-07T16:53:54.201Z tick_ms=66562 kill-switch: released
+  after disconnect: our provider: there, in the name of the service smuga-poc; marked FWPM_PROVIDER_FLAG_PERSISTENT
+  after disconnect: our rules: none
+  after disconnect: smuga status, as SYSTEM: exit: 0 | Not connected | kill switch on | DNS: Nord's own (not encrypted) [nord] | Not connected: no names are asked through the VPN
+
+== 08:54:00 Run E1: the virtual machine is put back
+  the virtual machine is Off, as at 'before-block-lab'
+
+== 08:54:02 Run F0: disconnect while waiting for Nord's API, with the package of an earlier commit
+
+== 08:54:41 Run F0: the package is added, and the service given a made-up key
+  Windows 26300
+  trusted in this guest (machine, Trusted People): CN=smuga msix lab
+  Add-AppxPackage (smuga.msix): done
+  package: smuga_0.0.0.394_x64__b8vrasz3c15da, status Ok
+  the service smuga-poc: Running, start mode Auto, account LocalSystem, process 1228
+  smuga key --have, as SYSTEM: exit: 0 | The account's NordLynx key itself is asked for, and given to the service. It is not kept anywhere else. | The service has the key, and keeps it encrypted to its own account. No copy is kept for you.
+  with the key: smuga status, as SYSTEM: exit: 0 | Not connected | kill switch on | DNS: Nord's own (not encrypted) [nord] | Not connected: no names are asked through the VPN
+  before anything is asked: a connection out: MADE; the guest has an address: True
+  before anything is asked: our provider: not there
+  before anything is asked: our rules: none
+
+== 08:55:04 Run F0: the addresses kept for Nord's API are set to four that lead nowhere
+  as SYSTEM: written: <address>;<address>;<address>;<address>
+
+== 08:55:06 Run F0: the service is asked to connect
+  smuga connect fastest, as SYSTEM: exit: timed out after 2 s (the task's last result: 267014)
+  holding: a connection out: not made; the guest has an address: True
+
+== 08:55:09 Run F0: the service is asked to disconnect, while it waits for Nord's API
+  smuga disconnect, as SYSTEM: exit: 0
+  the program that asked was started and had ended within 0.9 s
+  after disconnect was asked: a connection out: MADE, 11.3 s after
+  by the service's own clock: it has no line for when it was asked (a version before that line was written)
+  after disconnect: the service's log (exit: 0), of the kill switch, its key and taking up again; the last 8 of 9:
+      seq=6 utc=2026-12-07T16:54:45.740Z tick_ms=40500 installation: in a package: the programs are Windows' to guard; the folder Windows keeps for this package's data is there
+      seq=8 utc=2026-12-07T16:54:58.063Z tick_ms=52812 key: given by an administrator; kept encrypted to the service's own account
+      seq=9 utc=2026-12-07T16:55:06.840Z tick_ms=61593 user: connect: fastest server
+      seq=11 utc=2026-12-07T16:55:06.945Z tick_ms=61703 kill-switch: the rules are in the name of the service smuga-poc: Windows lets them go at the restart after smuga is removed, or after the service is kept from starting with Windows
+      seq=12 utc=2026-12-07T16:55:06.979Z tick_ms=61734 kill-switch: holding from the request, before any tunnel: 36 filters
+      seq=20 utc=2026-12-07T16:55:20.186Z tick_ms=74937 attempt: conn=1 attempt 1 given up after 13345 ms: a request to disconnect, to stop, or to turn the kill switch off is waiting
+      seq=21 utc=2026-12-07T16:55:20.186Z tick_ms=74937 user: disconnect
+      seq=22 utc=2026-12-07T16:55:20.330Z tick_ms=75093 kill-switch: released
+  after disconnect: our provider: there, in the name of the service smuga-poc; marked FWPM_PROVIDER_FLAG_PERSISTENT
+  after disconnect: our rules: none
+  after disconnect: smuga status, as SYSTEM: exit: 0 | Not connected | kill switch on | DNS: Nord's own (not encrypted) [nord] | Not connected: no names are asked through the VPN
+
+== 08:55:26 Run F0: the virtual machine is put back
+  the virtual machine is Off, as at 'before-block-lab'
+
+== 08:55:28 Run F1: disconnect while waiting for Nord's API, with the present package
+
+== 08:56:07 Run F1: the package is added, and the service given a made-up key
+  Windows 26300
+  trusted in this guest (machine, Trusted People): CN=smuga msix lab
+  Add-AppxPackage (smuga.msix): done
+  package: smuga_0.0.0.397_x64__b8vrasz3c15da, status Ok
+  the service smuga-poc: Running, start mode Auto, account LocalSystem, process 5896
+  smuga key --have, as SYSTEM: exit: 0 | The account's NordLynx key itself is asked for, and given to the service. It is not kept anywhere else. | The service has the key, and keeps it encrypted to its own account. No copy is kept for you.
+  with the key: smuga status, as SYSTEM: exit: 0 | Not connected | kill switch on | DNS: Nord's own (not encrypted) [nord] | Not connected: no names are asked through the VPN
+  before anything is asked: a connection out: MADE; the guest has an address: True
+  before anything is asked: our provider: not there
+  before anything is asked: our rules: none
+
+== 08:56:32 Run F1: the addresses kept for Nord's API are set to four that lead nowhere
+  as SYSTEM: written: <address>;<address>;<address>;<address>
+
+== 08:56:35 Run F1: the service is asked to connect
+  smuga connect fastest, as SYSTEM: exit: timed out after 2 s (the task's last result: 267014)
+  holding: a connection out: not made; the guest has an address: True
+
+== 08:56:37 Run F1: the service is asked to disconnect, while it waits for Nord's API
+  smuga disconnect, as SYSTEM: exit: 0
+  the program that asked was started and had ended within 0.9 s
+  after disconnect was asked: a connection out: MADE, 0.9 s after
+  by the service's own clock: from asked to released, 117 ms
+  after disconnect: the service's log (exit: 0), of the kill switch, its key and taking up again; the last 8 of 10:
+      seq=8 utc=2026-12-07T16:56:24.991Z tick_ms=53656 key: given by an administrator; kept encrypted to the service's own account
+      seq=9 utc=2026-12-07T16:56:35.404Z tick_ms=64046 user: connect: fastest server
+      seq=11 utc=2026-12-07T16:56:35.546Z tick_ms=64203 kill-switch: the rules are in the name of the service smuga-poc: Windows lets them go at the restart after smuga is removed, or after the service is kept from starting with Windows
+      seq=12 utc=2026-12-07T16:56:35.572Z tick_ms=64234 kill-switch: holding from the request, before any tunnel: 36 filters
+      seq=14 utc=2026-12-07T16:56:38.039Z tick_ms=66703 asked: to disconnect
+      seq=16 utc=2026-12-07T16:56:38.048Z tick_ms=66703 attempt: conn=1 attempt 1 given up after 2643 ms, before a server was tried: a request to disconnect, to stop, or to turn the kill switch off is waiting
+      seq=17 utc=2026-12-07T16:56:38.048Z tick_ms=66703 user: disconnect
+      seq=18 utc=2026-12-07T16:56:38.156Z tick_ms=66812 kill-switch: released
+  after disconnect: our provider: there, in the name of the service smuga-poc; marked FWPM_PROVIDER_FLAG_PERSISTENT
+  after disconnect: our rules: none
+  after disconnect: smuga status, as SYSTEM: exit: 0 | Not connected | kill switch on | DNS: Nord's own (not encrypted) [nord] | Not connected: no names are asked through the VPN
+
+== 08:56:45 Run F1: the virtual machine is put back
+  the virtual machine is Off, as at 'before-block-lab'
+
+RAN TO THE END (3 of 3 runs without a failure of the lab's own)
+
+== 08:56:46 Put the virtual machine back as it was
+  the virtual machine is Off, restored to 'before-block-lab', which is then removed

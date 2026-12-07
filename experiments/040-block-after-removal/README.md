@@ -34,11 +34,12 @@ Run in the test machine, 2026-12-07. In short: **yes to both.**
 - **Windows' own list says the same** (read in a second run): after
   the restart our provider and all 37 rules are still listed, each
   marked disabled.
-- **Found on the way: a disconnect asked for while the service waited
-  for a server was not acted on until the wait ended**, 37 s in the
-  run that measured it, with the internet closed meanwhile. Mended
-  (b4cb731): 2.2 s, most of it the lab's own. One fault of the mend
-  was seen in that run and is mended in turn; not yet seen again.
+- **Found on the way: a disconnect asked for while the service was
+  waiting was not acted on until the wait ended**, with the internet
+  closed meanwhile: 37 s while it waited for a server, 11 s while it
+  waited for Nord's API. Mended (b4cb731, 5beb1c8, 9ccc5ae): by the
+  service's own clock, **198 ms and 117 ms** from being asked to the
+  rules being gone.
 
 ## What was built
 
@@ -164,6 +165,42 @@ times), a connection out is tried four times a second.
   given up at its first look (an adapter made and removed each time,
   about 0.4 s). That cost about 1.5 s of the 2.2. Mended since: no
   attempt is begun while such a request is waiting. Not yet seen again.
+
+## A disconnect, by the service's own clock
+
+Whole output: `results/run-2026-12-07-faster.txt`.
+
+The service now writes down when it was asked. So the time from being
+asked to the rules being gone is read from its own log, to the
+millisecond, and not from a program of the lab's that takes 0.9 s to
+start.
+
+| Run | Asked while the service waits for | The package | A connection out was made | Asked to rules gone, the service's clock |
+|---|---|---|---|---|
+| E0 (earlier, above) | a server | 0.0.0.389 | 37.4 s after | |
+| E1 | a server | 0.0.0.397 | 0.9 s after | **198 ms** |
+| F0 | Nord's API, not answering | 0.0.0.394 | 11.3 s after | |
+| F1 | Nord's API, not answering | 0.0.0.397 | 0.9 s after | **117 ms** |
+
+Where the milliseconds go, in E1 and F1:
+
+| | E1 | F1 |
+|---|---|---|
+| Asked, to the wait given up (in E1 with the adapter made for the attempt taken away) | 76 ms | 9 ms |
+| The disconnect read, to the rules gone | 122 ms | 108 ms |
+
+- **One attempt was given up, and no other begun**: the fault of the
+  first mend, seen in the earlier run of E1, is gone.
+- **F0: the service read the disconnect 13 s after the request to
+  connect**, when the four addresses had each run out their time and a
+  resolver had been asked. It then gave up the attempt at once (that
+  much it could already do) and released.
+- **What is left is mostly the releasing itself**, a little over a
+  tenth of a second: the rules are found by reading through every
+  rule on the computer for the ones that are ours, and then deleted.
+- For the API not to answer, the addresses the service keeps for it
+  were set to four of 192.0.2.0/24 (the range kept for documents, which
+  leads nowhere) before it was asked to connect.
 
 ## What this does not show
 

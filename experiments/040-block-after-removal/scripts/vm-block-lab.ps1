@@ -46,7 +46,7 @@
 # Run 2026-12-07 (results/run-2026-12-07.txt). Mended since: Windows'
 # list of our rules was not read (see Lab-Rules). Runs E0 and E1 added,
 # and run with A the same day (results/run-2026-12-07-more.txt). Runs F0
-# and F1 added since, NOT YET RUN.
+# and F1 added, and run with E1 (results/run-2026-12-07-faster.txt).
 param(
     [Parameter(Mandatory)] [string] $Repo,
     [Parameter(Mandatory)] [string] $PasswordFile,
