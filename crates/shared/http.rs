@@ -14,8 +14,8 @@ use std::{ffi::c_void, net::Ipv4Addr};
 use anyhow::{bail, Result};
 use windows_sys::Win32::Foundation::{GetLastError, LocalFree};
 use windows_sys::Win32::Networking::WinHttp::{
-    WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest, WinHttpQueryHeaders, WinHttpQueryOption, WinHttpReadData,
-    WinHttpReceiveResponse, WinHttpSendRequest, WinHttpSetOption, WinHttpSetTimeouts, WinHttpWriteData, WINHTTP_HTTP2_RECEIVE_WINDOW, WINHTTP_OPTION_ENABLE_HTTP_PROTOCOL,
+    WinHttpAddRequestHeaders, WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest, WinHttpQueryHeaders, WinHttpQueryOption, WinHttpReadData,
+    WinHttpReceiveResponse, WinHttpSendRequest, WinHttpSetOption, WinHttpSetStatusCallback, WinHttpSetTimeouts, WinHttpWriteData, WINHTTP_HTTP2_RECEIVE_WINDOW, WINHTTP_OPTION_ENABLE_HTTP_PROTOCOL,
     WINHTTP_OPTION_HTTP2_RECEIVE_WINDOW, WINHTTP_OPTION_HTTP_PROTOCOL_REQUIRED, WINHTTP_OPTION_HTTP_PROTOCOL_USED, WINHTTP_OPTION_MAX_CONNS_PER_SERVER,
     WINHTTP_OPTION_MAX_RESPONSE_HEADER_SIZE, WINHTTP_OPTION_SERVER_CERT_CHAIN_CONTEXT, WINHTTP_PROTOCOL_FLAG_HTTP2, WINHTTP_PROTOCOL_FLAG_HTTP3,
 };
@@ -43,6 +43,14 @@ const OPTION_RESOLUTION_HOSTNAME: u32 = 165;
 const OPTION_HTTP3_HANDSHAKE_TIMEOUT: u32 = 189;
 const QUERY_STATUS_NUMBER: u32 = 19 | 0x2000_0000;
 const QUERY_DATE: u32 = 9;
+/// WINHTTP_CALLBACK_STATUS_SENDING_REQUEST: the connection is made, its
+/// TLS done, and Windows is about to send the request.
+const STATUS_SENDING_REQUEST: u32 = 0x10;
+/// WINHTTP_CALLBACK_FLAG_SEND_REQUEST: tell of that step and of
+/// "request sent", and of no other.
+const TELL_OF_SENDING: u32 = 0x10 | 0x20;
+/// WINHTTP_ADDREQ_FLAG_ADD.
+const ADD_HEADER: u32 = 0x2000_0000;
 /// Longest reply accepted. Nord's country list is about 56 KB.
 const MAX_REPLY: usize = 1024 * 1024;
 
@@ -199,9 +207,66 @@ fn hostile_lab(keys: &[[u8; 32]]) -> bool {
     }
 }
 
+/// What is held back from a request until its server has been judged:
+/// one header line, and the authorities known for the server.
+struct Held<'a> {
+    /// The line, NUL-terminated, as Windows takes it. Wiped by `send`.
+    line: Vec<u16>,
+    authorities: &'a [[u8; 32]],
+    /// What the server's chain was judged to be, each time Windows told
+    /// of the sending; the last of them.
+    verdict: Option<Result<Trust>>,
+    /// The line was added to the request.
+    released: bool,
+    /// The request was closed instead.
+    closed: bool,
+}
+
+/// May what is held go to a server judged so? Only to one vouched for
+/// by the authority known for it. Not to one under another public
+/// authority (`Public`): the reply of such a one is used elsewhere with
+/// a warning, but a secret is not for it.
+fn may_release(verdict: &Result<Trust>) -> bool {
+    matches!(verdict, Ok(Trust::Pinned))
+}
+
+/// Windows calls this when it is about to send a request for which
+/// something is held. By then the connection is made and its TLS done,
+/// so the server's chain can be read; and nothing of the request has
+/// gone yet. Both seen in experiment 036, as was the rest: a line added
+/// here leaves with the request, and a request closed here leaves not
+/// one byte.
+///
+/// Each time it is told (Windows may send a request again, on another
+/// connection): the chain is judged; the line is added if it is not in
+/// the request yet and the judgment allows; with any other judgment the
+/// request is closed.
+///
+/// SAFETY: registered by `send` alone, for the steps around the sending
+/// alone, with a `Held` that outlives the call in which Windows sends.
+unsafe extern "system" fn at_sending(request: *mut c_void, context: usize, status: u32, _: *mut c_void, _: u32) {
+    if status != STATUS_SENDING_REQUEST || context == 0 {
+        return;
+    }
+    // SAFETY: as the function's own, above.
+    unsafe {
+        let held = &mut *(context as *mut Held);
+        let verdict = trust_of(request, held.authorities);
+        if !may_release(&verdict) {
+            WinHttpCloseHandle(request);
+            held.closed = true;
+        } else if !held.released {
+            held.released = WinHttpAddRequestHeaders(request, held.line.as_ptr(), u32::MAX, ADD_HEADER) != 0;
+        }
+        held.verdict = Some(verdict);
+    }
+}
+
 /// Look at the chain Windows built for this request's server.
 ///
-/// SAFETY: `request` is a WinHTTP request whose reply has been received.
+/// SAFETY: `request` is a WinHTTP request whose connection is made: one
+/// whose reply has been received, or one Windows is about to send
+/// (`at_sending`).
 unsafe fn trust_of(request: *mut c_void, authorities: &[[u8; 32]]) -> Result<Trust> {
     // SAFETY: as the function's own, above; every pointer read below
     // was handed out by Windows for this request and is checked for
@@ -310,6 +375,25 @@ pub(crate) fn get(ask: &Ask) -> Result<Reply> {
     Session::open(ask.user_proxy, ask.timeout_ms, WINHTTP_PROTOCOL_FLAG_HTTP2, false)?.get(ask)
 }
 
+/// As `get`, with one header line more that does not go with the rest:
+/// `held` (ended by CR LF) is kept out of the request until the
+/// connection is made and the server's chain has been judged, and is
+/// added only if the server is vouched for by an authority in
+/// `ask.authorities`. With any other judgment the request is closed
+/// before Windows sends it: not the held line, not the path, nothing.
+/// For a secret that must go in a header (Nord's API takes the access
+/// token so).
+///
+/// An ordinary request's headers are gone before its server is judged
+/// (`send`); that is why this exists.
+///
+/// In HTTP/1.1, the form in which a line added at that step was seen to
+/// arrive (experiment 036). Whoever calls wipes `held`.
+#[allow(dead_code)]
+pub(crate) fn get_holding(ask: &Ask, held: &str) -> Result<Reply> {
+    Session::open(ask.user_proxy, ask.timeout_ms, 0, false)?.send(ask, Some(held))
+}
+
 /// What requests are made in. Windows keeps a session's connections
 /// when a request is done, and a later request in the same session to
 /// the same server goes over one that is still open: no new TCP and TLS
@@ -410,6 +494,14 @@ impl Session {
     /// As `get`, in this session. The time limit and the proxy are the
     /// session's; `ask`'s are not looked at.
     pub(crate) fn get(&self, ask: &Ask) -> Result<Reply> {
+        self.send(ask, None)
+    }
+
+    /// One request and its reply. `held`: see `get_holding`.
+    fn send(&self, ask: &Ask, held: Option<&str>) -> Result<Reply> {
+        if held.is_some() && ask.authorities.is_empty() {
+            bail!("a header can be held only for a server whose authority is known");
+        }
         let session = &self.0;
         unsafe {
             let connection = Handle::new(WinHttpConnect(session.0, wide(ask.host).as_ptr(), 443, 0), "naming the server")?;
@@ -477,7 +569,40 @@ impl Session {
             // resolver in the virtual machine). What still goes before the
             // judging: the request line and headers, that is a GET's path
             // and query.
-            check(WinHttpSendRequest(request.0, headers, length, std::ptr::null(), 0, size, 0), "sending the request")?;
+            let mut holding = held.map(|line| Held { line: wide(line), authorities: ask.authorities, verdict: None, released: false, closed: false });
+            let context = match holding.as_mut() {
+                Some(holding) => {
+                    // What Windows gives back for "could not" is all ones.
+                    let before = WinHttpSetStatusCallback(request.0, Some(at_sending), TELL_OF_SENDING, 0);
+                    if before.is_some_and(|function| function as usize == usize::MAX) {
+                        bail!("Windows would not tell of the sending: error {}", GetLastError());
+                    }
+                    holding as *mut Held as usize
+                }
+                None => 0,
+            };
+            let sent = WinHttpSendRequest(request.0, headers, length, std::ptr::null(), 0, size, context);
+            let error = GetLastError();
+            if let Some(mut holding) = holding {
+                holding.line.fill(0);
+                if holding.closed {
+                    // Closed where Windows told of the sending: not a
+                    // second time when `request` goes.
+                    std::mem::forget(request);
+                    let judged = match holding.verdict {
+                        Some(Ok(trust)) => format!("its certificate chain was judged {trust:?}, which is not the authority known for it"),
+                        Some(Err(why)) => format!("its certificate chain could not be judged: {why}"),
+                        None => "it was not judged".to_owned(),
+                    };
+                    bail!("{}: {judged}. The request was closed before anything of it was sent", ask.host);
+                }
+                if !holding.released {
+                    bail!("what was held for {} was never added to the request (Windows did not tell of the sending, or would not take the line); it did not leave this program (sending: {})", ask.host, if sent == 0 { format!("error {error}") } else { "done, without it".to_owned() });
+                }
+            }
+            if sent == 0 {
+                bail!("sending the request: error {error}");
+            }
             let trust = trust_of(request.0, ask.authorities)?;
             if trust == Trust::Local {
                 bail!("HTTPS to {} is being intercepted on this computer (its certificate comes from a local authority, not a public one); nothing more sent, reply refused", ask.host);
@@ -522,6 +647,11 @@ impl Session {
                 let mut read = 0u32;
                 check(WinHttpReadData(request.0, chunk.as_mut_ptr().cast(), chunk.len() as u32, &mut read), "reading the reply")?;
                 if read == 0 {
+                    if held.is_some() {
+                        // The reply to a request that carried a secret
+                        // may hold one: no second copy is left here.
+                        chunk.fill(0);
+                    }
                     return Ok(Reply { date, body, trust, http });
                 }
                 body.extend_from_slice(&chunk[..read as usize]);
@@ -1226,5 +1356,58 @@ mod tests {
         assert_eq!(nord.http, 2, "Nord's API speaks HTTP/2 and we offered it");
         // Any answer but 200 is an error here, so ask for a page that exists.
         assert_eq!(ask("example.com", "/").unwrap().trust, Trust::Public);
+    }
+
+    /// **What is held goes to the authority known for the server and to
+    /// no other.** Not to a server under another public authority, whose
+    /// reply an ordinary request would use; not to one under a root of
+    /// this computer's own; not when the chain could not be read.
+    #[test]
+    fn what_is_held_goes_only_to_the_known_authority() {
+        assert!(may_release(&Ok(Trust::Pinned)));
+        assert!(!may_release(&Ok(Trust::Public)));
+        assert!(!may_release(&Ok(Trust::Local)));
+        assert!(!may_release(&Err(anyhow::anyhow!("no chain"))));
+    }
+
+    /// **A header cannot be held for a server with no authority named**:
+    /// there would be nothing to judge it by. Refused before any
+    /// connection.
+    #[test]
+    fn nothing_is_held_for_a_server_without_a_known_authority() {
+        let ask = Ask { host: "example.com", path: "/", address: None, timeout_ms: 1_000, user_proxy: false, authorities: &[], accept: None, body: None };
+        let refused = get_holding(&ask, "X-Held: never\r\n").err().expect("refused").to_string();
+        assert!(refused.contains("only for a server whose authority is known"), "{refused}");
+    }
+
+    /// Against the real services, so not part of the ordinary run.
+    /// A server that Windows accepts and an ordinary request gets an
+    /// answer from, but which is not under Nord's authority: with a
+    /// header held for it, the request is closed where Windows tells of
+    /// the sending. (That nothing leaves a request closed there was
+    /// seen at a listener of our own: experiment 036.)
+    #[test]
+    #[ignore]
+    fn live_a_held_header_is_not_sent_to_a_server_under_another_authority() {
+        // Cloudflare's resolver's own page, at its address: no name is
+        // looked up. (example.com, which the test above asks by name,
+        // did not answer Windows' client from the development computer
+        // on 2026-12-07, though it answered curl.)
+        let ask = Ask { host: "one.one.one.one", path: "/", address: Some(Ipv4Addr::new(1, 1, 1, 1)), timeout_ms: 15_000, user_proxy: false, authorities: &NORD_API_AUTHORITIES, accept: None, body: None };
+        assert_eq!(get(&ask).unwrap().trust, Trust::Public, "the server answers an ordinary request, under another authority");
+        let refused = get_holding(&ask, "X-Held: never\r\n").err().expect("refused").to_string();
+        println!("{refused}");
+        assert!(refused.contains("judged Public") && refused.contains("closed before anything of it was sent"), "{refused}");
+    }
+
+    /// And to Nord's API, which is under it, the request goes, the held
+    /// line with it (that a line added at that step arrives was seen at
+    /// a listener of our own: experiment 036), in HTTP/1.1.
+    #[test]
+    #[ignore]
+    fn live_a_held_header_goes_to_nords_api() {
+        let ask = Ask { host: "api.nordvpn.com", path: "/v1/servers/count", address: Some(NORD_API_BOOTSTRAP[0]), timeout_ms: 15_000, user_proxy: false, authorities: &NORD_API_AUTHORITIES, accept: None, body: None };
+        let reply = get_holding(&ask, "X-Held: let-go\r\n").unwrap();
+        assert_eq!((reply.trust, reply.http), (Trust::Pinned, 1));
     }
 }

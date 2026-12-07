@@ -12,6 +12,15 @@
 //!   smuga countries [TEXT]
 //!   smuga locate [--again] [--fetch-list]
 //!   smuga dns [nord | cloudflare | quad9 | dnssb | quad9+cloudflare | cloudflare+quad9]
+//!   smuga key
+//!
+//! `key` is how a computer comes by the account's NordLynx key: it asks
+//! for Nord's access token (never as an argument: it is typed or
+//! pasted unseen), exchanges it with Nord, keeps the key for this
+//! Windows account and the token nowhere (`key.rs`). `smuga-setup
+//! install` then gives the key to the service. This is the one thing
+//! here that is not a request to the service, and the one time this
+//! program asks Nord anything.
 //!
 //! `dns` says who is asked for names and how that is going; with a
 //! word, it changes who (from an elevated prompt: it is every lookup
@@ -33,6 +42,10 @@
 #[path = "../../shared/http.rs"]
 #[allow(dead_code)]
 mod http;
+mod key;
+#[path = "../../shared/keys.rs"]
+#[allow(dead_code)]
+mod keys;
 #[path = "../../tray/src/link.rs"]
 #[allow(dead_code)]
 mod link;
@@ -50,7 +63,13 @@ use std::time::{Duration, Instant};
 
 use proto::{Located, Phase, Request, Response, Seek, Status, Target};
 
-const USAGE: &str = "usage: smuga status | connect [fastest | COUNTRY [CITY]] [--refresh] [--no-wait] | disconnect | countries [TEXT] | locate [--again] [--fetch-list] | dns [CHOICE]";
+const USAGE: &str = "usage: smuga status | connect [fastest | COUNTRY [CITY]] [--refresh] [--no-wait] | disconnect | countries [TEXT] | locate [--again] [--fetch-list] | dns [CHOICE] | key";
+
+/// Where the service keeps its data: `shared/keys.rs` asks, for the
+/// service's own copy of the key, which this program never touches.
+pub(crate) fn data_dir() -> std::path::PathBuf {
+    link::install_dir().join("data")
+}
 /// How long `locate` waits for the service to have dealt with it; the
 /// longer when the list is to be fetched first.
 const LOCATE_WAIT: Duration = Duration::from_secs(25);
@@ -206,6 +225,7 @@ fn run(arguments: &[String]) -> Result<i32, String> {
             show(&status()?);
             Ok(0)
         }
+        Some("key") if words.is_empty() => key::run(),
         Some("disconnect") => match ask(&Request::Disconnect)? {
             Response::Refused(why) => Err(format!("refused: {why}")),
             _ => {

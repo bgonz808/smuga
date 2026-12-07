@@ -1,0 +1,23 @@
+[workspace]
+
+[package]
+name = "smuga-held-header-lab"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "heldlab"
+path = "src/main.rs"
+
+# Windows' HTTP client and nothing else: the question is what it does.
+[dependencies]
+windows-sys = { version = "0.61", features = [
+  "Win32_Foundation",
+  "Win32_Networking_WinHttp",
+  "Win32_Security_Cryptography",
+] }
+
+[profile.release]
+opt-level = "z"
+panic = "abort"

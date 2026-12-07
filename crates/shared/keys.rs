@@ -6,7 +6,9 @@
 
 use anyhow::{anyhow, bail, Context, Result};
 
-/// Where the DPAPI-protected NordLynx key lives: outside the repository.
+/// Where the user's own copy of the NordLynx key lives, encrypted to
+/// their Windows account: put there by `smuga key` (and, before that
+/// existed, by experiment 007, whose path and name it keeps).
 pub(crate) fn key_cache_path() -> Result<std::path::PathBuf> {
     let base = std::env::var_os("LOCALAPPDATA").context("LOCALAPPDATA is not set")?;
     Ok(std::path::Path::new(&base).join("smuga").join("dev").join("nordlynx-key.dpapi"))
@@ -123,9 +125,9 @@ pub(crate) fn load_cached_key() -> Result<Option<[u8; 32]>> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(e).with_context(|| format!("cannot read {}", path.display())),
     };
-    let mut plain = dpapi(&blob, false).context("cached key could not be decrypted; run with --forget")?;
+    let mut plain = dpapi(&blob, false).context("the key kept for this Windows account could not be decrypted; `smuga key` makes a new one")?;
     let bytes: Result<[u8; 32], _> = plain.as_slice().try_into();
     plain.fill(0);
-    let bytes = bytes.map_err(|_| anyhow!("cached key has the wrong length; run with --forget"))?;
+    let bytes = bytes.map_err(|_| anyhow!("the key kept for this Windows account has the wrong length; `smuga key` makes a new one"))?;
     Ok(Some(bytes))
 }

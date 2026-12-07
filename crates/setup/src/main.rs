@@ -54,6 +54,6 @@ fn main() {
     if let Err(e) = result {
         log::event("error", &format!("{argument}: {e:#}"));
         eprintln!("{e:#}");
-        std::process::exit(1);
+        std::process::exit(if e.is::<install::NoKey>() { install::NoKey::EXIT_CODE as i32 } else { 1 });
     }
 }

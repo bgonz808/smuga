@@ -1,0 +1,48 @@
+Experiment 036, 2026-12-07: built/heldlab.exe, run as an ordinary user on
+the development computer (Windows build 26300). As it wrote it.
+
+plain, nothing done
+  the steps Windows told of: looking the name up, name found, connecting, connected, SENDING THE REQUEST, request sent, waiting for the reply, reply received, handle closing
+  at "sending the request": nothing
+  the request: sent; the reply's status 200, in HTTP/1.1
+  what the listener got: GET /held HTTP/1.1 | Connection: Keep-Alive | User-Agent: smuga | X-First: given-with-the-request | Host: 127.0.0.1:40540
+plain, a header added at "sending the request"
+  the steps Windows told of: looking the name up, name found, connecting, connected, SENDING THE REQUEST, request sent, waiting for the reply, reply received, handle closing
+  at "sending the request": a header was added: Windows took it
+  the request: sent; the reply's status 200, in HTTP/1.1
+  what the listener got: GET /held HTTP/1.1 | Connection: Keep-Alive | User-Agent: smuga | X-First: given-with-the-request | X-Held: added-at-sending | Host: 127.0.0.1:40542
+plain, the request closed at "sending the request"
+  the steps Windows told of: looking the name up, name found, connecting, connected, SENDING THE REQUEST, handle closing
+  at "sending the request": the request was closed: Windows took that
+  the request: sending FAILED: error 12017
+  what the listener got: connected, and NOT ONE BYTE came
+TLS to Nord's API, HTTP/1.1, nothing done
+  the steps Windows told of: looking the name up, name found, connecting, connected, SENDING THE REQUEST, request sent, waiting for the reply, reply received, handle closing
+  at "sending the request": nothing
+  the server's chain, asked for at that step: READ: 3 certificates
+  the request: sent; the reply's status 200, in HTTP/1.1
+TLS to Nord's API, HTTP/1.1, a header added at "sending the request"
+  the steps Windows told of: looking the name up, name found, connecting, connected, SENDING THE REQUEST, request sent, waiting for the reply, reply received, handle closing
+  at "sending the request": a header was added: Windows took it
+  the server's chain, asked for at that step: READ: 3 certificates
+  the request: sent; the reply's status 200, in HTTP/1.1
+TLS to Nord's API, HTTP/1.1, the request closed at "sending the request"
+  the steps Windows told of: looking the name up, name found, connecting, connected, SENDING THE REQUEST, handle closing
+  at "sending the request": the request was closed: Windows took that
+  the server's chain, asked for at that step: READ: 3 certificates
+  the request: sending FAILED: error 12017
+TLS to Nord's API, HTTP/2 offered, nothing done
+  the steps Windows told of: looking the name up, name found, connecting, connected, SENDING THE REQUEST, request sent, waiting for the reply, reply received, handle closing
+  at "sending the request": nothing
+  the server's chain, asked for at that step: READ: 3 certificates
+  the request: sent; the reply's status 200, in HTTP/2
+TLS to Nord's API, HTTP/2 offered, a header added at "sending the request"
+  the steps Windows told of: looking the name up, name found, connecting, connected, SENDING THE REQUEST, request sent, waiting for the reply, reply received, handle closing
+  at "sending the request": a header was added: Windows took it
+  the server's chain, asked for at that step: READ: 3 certificates
+  the request: sent; the reply's status 200, in HTTP/2
+TLS to Nord's API, HTTP/2 offered, the request closed at "sending the request"
+  the steps Windows told of: looking the name up, name found, connecting, connected, SENDING THE REQUEST, handle closing
+  at "sending the request": the request was closed: Windows took that
+  the server's chain, asked for at that step: READ: 3 certificates
+  the request: sending FAILED: error 12017
