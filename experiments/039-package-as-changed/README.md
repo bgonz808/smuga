@@ -12,7 +12,8 @@ Who can read the key and who can change it are asked separately: they
 are guarded by different things (the encryption; the folder), and one
 failing would not show in the other.
 
-Run in the test machine, 2026-12-07. In short: **it holds.**
+Run in the test machine, 2026-12-07, twice (the second time for one
+thing the first lost). In short: **it holds.**
 
 - **The data is in Windows' folder and nowhere beside the program**;
   the service's look at its installation found nothing; its status
@@ -29,10 +30,10 @@ Run in the test machine, 2026-12-07. In short: **it holds.**
   it, and worked. Experiment 038 had looked too soon.
 - **`smuga status` by its name to type** answered a user at the
   desktop.
-- **The key given by a user, through the elevated copy**: the
-  command-line program wrote in its own log that the key was given to
-  the service. What the lab itself was to see of it (that the service
-  then held that key) was lost to a fault in the lab's script.
+- **A key given by a user, through the elevated copy, is the key the
+  service then holds.** Read back as SYSTEM, it was the second made-up
+  key and no longer the first. (Seen in the second run: the first lost
+  those lines to a fault in the lab's script.)
 - **Removed with the package: the folder, the key in it, the service,
   the tray.**
 - **One line of the service's log was wrong for a package** ("as the
@@ -65,7 +66,9 @@ No tunnel is made.
 
 ## Results
 
-Whole output: `results/run-2026-12-07.txt`.
+Whole output: `results/run-2026-12-07.txt`, and of the second run
+`results/run-2026-12-07-again.txt`. The two agree in everything both
+show.
 
 | | Seen |
 |---|---|
@@ -103,23 +106,22 @@ all the work then.
 | | Seen |
 |---|---|
 | `smuga status`, typed | answered |
-| The tray | **started by Windows 66 s after sign-in was seen**; its log: 150 countries from the built-in copy, then from Nord. Windows' own record: the process made for the application `Tray` |
-| A second key, `smuga key --have`, typed by the user | the command-line program's own log, at that moment: "key: given to the service". Windows' record: the process made for the application `Cli` |
+| The tray | **started by Windows after sign-in**: seen running 66 s after it in the first run, 25 s in the second; its log: 150 countries from the built-in copy, then from Nord. Windows' own record: the process made for the application `Tray` |
+| A second key, `smuga key --have`, typed by the user | "Windows now asks whether smuga may run as an administrator ... The service has the key". The service's log: given by an administrator. **The key read back as SYSTEM: the second made-up key's SHA-256, where before it was the first's** |
 
-- **The elevated hand-over worked as far as the program itself says.**
-  That line of its log is written only when the elevated copy has
-  answered that the service took the key. The lab was to read the key
-  back as SYSTEM and compare it with the second made-up key; those
-  lines were lost (below). So "the service then held exactly that key"
-  is not shown.
-- **A fault of the lab's script.** After the restart it numbered its
-  runs from one again and, where a new run had not yet written, took
-  files left by a run of the same number before the restart. Three
-  lines of step 7 are not the commands' own; the results file says
-  which. Mended in the script.
-- **Windows wrote down** that it could not delete the service's file of
-  the version before, in its folder for removed packages (access
-  denied), after the update. What becomes of it was not followed.
+- **The elevated hand-over works, in a package, by the name to type.**
+  The user's copy of the program, without an administrator's rights,
+  started itself again elevated and passed the key on; the service
+  took it; and what the service then held was that key.
+- **A fault of the lab's script, in the first run.** After the restart
+  it numbered its runs from one again and, where a new run had not yet
+  written, took files left by a run of the same number before the
+  restart. Three lines of the first run's step 7 are not the commands'
+  own; its results file says which. Mended, and run again.
+- **Windows wrote down**, both times, that it could not delete the
+  service's file and `wireguard.dll` of the version before, in its
+  folder for removed packages (access denied), after the update. What
+  becomes of them was not followed.
 - **One line of the service's log was wrong**: with nothing found in a
   package it said "as the set-up program left it (...; set-up program
   present)", which is what it says after a set-up install. It now says
@@ -127,9 +129,6 @@ all the work then.
 
 ## What this does not show
 
-- **That the service then held exactly the key a user gave it through
-  the elevated copy.** The lab's lines for that were lost; to be run
-  again.
 - **Windows' own question** when a program asks for an administrator's
   rights: the guest is set not to ask, since nobody is there to answer.
   That the hand-over waits for the answer, and what it does at "no",

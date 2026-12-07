@@ -1,0 +1,123 @@
+Experiment 039, run again 2026-12-07 with the lab's script mended:
+scripts/vm-package-lab.ps1 in the test virtual machine (Windows build
+26300), the same packages as the first run. As the script wrote it (it
+masks addresses and the guest's own name), less the lines PowerShell
+writes while it waits for the guest to answer.
+
+== 06:00:08 Prepare
+  the virtual machine is Off
+  product-1.0.0.0.msix: 1750390 bytes, SHA-256 c7f12398f019ce032b4b5581a8614800ed7267f0c9fbd0b56b10fb49dcbbf6ff
+  product-1.0.1.0.msix: 1750391 bytes, SHA-256 f5f3593a3276560ecd2dc80cabc5960846c3778d149fad07dead40c568a06749
+  lab.cer: 825 bytes, SHA-256 9aa358a3a84e8f8f7632623ea33d7cad054fdea5c74171df3bc9dfff69302bd5
+
+== 06:00:58 1. The package is added (version 1.0.0.0)
+  Windows 26300; the way out is there: True
+  trusted in this guest (machine, Trusted People): CN=smuga msix lab
+  Add-AppxPackage (product-1.0.0.0.msix): done
+  package: SmugaPackageLab_1.0.0.0_x64__b8vrasz3c15da, status Ok, at C:\Program Files\WindowsApps\SmugaPackageLab_1.0.0.0_x64__b8vrasz3c15da
+  the service smuga-poc: Running, start mode Auto, account LocalSystem, process 6128
+  with the package added: beside the program, as SYSTEM sees it, a folder 'data': not there
+  with the package added: in the folder Windows keeps for the package's data (C:\ProgramData\Microsoft\Windows\AppRepository\Families\ApplicationData\SmugaPackageLab_b8vrasz3c15da\Machine): log\service.log
+  with the package added: the service's log (exit: 0, 7 lines); the last 12:
+      seq=1 utc=2026-12-07T14:01:04.016Z tick_ms=44140 start: service version 0.0.0 commit f569fc1 pid 6128 boot 35
+      seq=2 utc=2026-12-07T14:01:04.284Z tick_ms=44406 harden: for the life of this process, it cannot start programs; cannot run code made at run time; loads no libraries from shares or low-integrity files; accepts no injected extension libraries; follows no links made by non-administrators; loads no outside fonts
+      seq=3 utc=2026-12-07T14:01:04.284Z tick_ms=44406 libtelio: its messages of level WARN and worse are written here
+      seq=4 utc=2026-12-07T14:01:04.284Z tick_ms=44406 history: 0 of at most 4096 records in memory (48 KB); file at most 96 KB
+      seq=5 utc=2026-12-07T14:01:04.285Z tick_ms=44406 key: there is no key yet: `smuga key` gives the service one
+      seq=6 utc=2026-12-07T14:01:04.286Z tick_ms=44406 installation: as the set-up program left it (both folders writable by SYSTEM alone; each installed file as recorded; set-up program present)
+      seq=7 utc=2026-12-07T14:01:04.291Z tick_ms=44406 network: watching for address changes
+  with the package added: smuga status, as SYSTEM: exit: 0 | Not connected | the service has no key yet: `smuga key` gives it one | kill switch on | DNS: Nord's own (not encrypted) [nord] | Not connected: no names are asked through the VPN
+
+== 06:02:00 2. A made-up key is given the service, straight (smuga key --have, as SYSTEM)
+  smuga key --have, as SYSTEM: exit: 0 | The account's NordLynx key itself is asked for, and given to the service. It is not kept anywhere else. | The service has the key, and keeps it encrypted to its own account. No copy is kept for you.
+  after the key was given: beside the program, as SYSTEM sees it, a folder 'data': not there
+  after the key was given: in the folder Windows keeps for the package's data (C:\ProgramData\Microsoft\Windows\AppRepository\Families\ApplicationData\SmugaPackageLab_b8vrasz3c15da\Machine): log\service.log, secret\nordlynx-key.own
+  after the key was given: the service's log (exit: 0, 8 lines); the last 3:
+      seq=6 utc=2026-12-07T14:01:04.286Z tick_ms=44406 installation: as the set-up program left it (both folders writable by SYSTEM alone; each installed file as recorded; set-up program present)
+      seq=7 utc=2026-12-07T14:01:04.291Z tick_ms=44406 network: watching for address changes
+      seq=8 utc=2026-12-07T14:02:00.506Z tick_ms=100609 key: given by an administrator; kept encrypted to the service's own account
+  after the key was given: smuga status, as SYSTEM: exit: 0 | Not connected | kill switch on | DNS: Nord's own (not encrypted) [nord] | Not connected: no names are asked through the VPN
+
+== 06:02:09 3. Who can read the key as the service keeps it
+  SYSTEM: the file was read (262 bytes) and DECRYPTED: 32 bytes
+  an administrator (this session): the file was read (262 bytes); decrypting it was REFUSED: Key not valid for use in specified state.
+  for comparison, a file in the form the key was kept in until now (encrypted "to the machine"), in a folder anyone may read:
+    an administrator (this session): the file was read (262 bytes) and DECRYPTED: 32 bytes
+
+== 06:02:13 4. Who can change it
+  SYSTEM: the file COULD BE OPENED FOR WRITING; a file COULD BE MADE beside it
+  an administrator (this session): opening the file for writing was refused: Exception calling "Open" with "3" argument(s): "Access to the path 'C:\ProgramData\Microsoft\Windows\AppRepository\Families\ApplicationData\SmugaPackageLab_b8vrasz3c15da\Machine\secret\nordlynx-key.own' is denied."; making a file beside it was refused: Exception calling "WriteAllText" with "2" argument(s): "Access to the path 'C:\ProgramData\Microsoft\Windows\AppRepository\Families\ApplicationData\SmugaPackageLab_b8vrasz3c15da\Machine\secret\put-here-by-the-lab.txt' is denied."
+
+== 06:02:15 5. The next version is added over it (1.0.1.0)
+  Add-AppxPackage (product-1.0.1.0.msix): done
+  package: SmugaPackageLab_1.0.1.0_x64__b8vrasz3c15da, status Ok, at C:\Program Files\WindowsApps\SmugaPackageLab_1.0.1.0_x64__b8vrasz3c15da
+  the service smuga-poc: Running, start mode Auto, account LocalSystem, process 4488
+  after the update: beside the program, as SYSTEM sees it, a folder 'data': not there
+  after the update: in the folder Windows keeps for the package's data (C:\ProgramData\Microsoft\Windows\AppRepository\Families\ApplicationData\SmugaPackageLab_b8vrasz3c15da\Machine): log\service.log, secret\history, secret\nordlynx-key.own
+  after the update: the service's log (exit: 0, 17 lines); the last 14:
+      seq=4 utc=2026-12-07T14:01:04.284Z tick_ms=44406 history: 0 of at most 4096 records in memory (48 KB); file at most 96 KB
+      seq=5 utc=2026-12-07T14:01:04.285Z tick_ms=44406 key: there is no key yet: `smuga key` gives the service one
+      seq=6 utc=2026-12-07T14:01:04.286Z tick_ms=44406 installation: as the set-up program left it (both folders writable by SYSTEM alone; each installed file as recorded; set-up program present)
+      seq=7 utc=2026-12-07T14:01:04.291Z tick_ms=44406 network: watching for address changes
+      seq=8 utc=2026-12-07T14:02:00.506Z tick_ms=100609 key: given by an administrator; kept encrypted to the service's own account
+      seq=9 utc=2026-12-07T14:02:15.678Z tick_ms=115796 service: asked to stop
+      seq=10 utc=2026-12-07T14:02:15.679Z tick_ms=115796 user: quit
+      seq=11 utc=2026-12-07T14:02:15.679Z tick_ms=115796 stop: clean exit
+      seq=1 utc=2026-12-07T14:02:16.258Z tick_ms=116375 start: service version 0.0.0 commit f569fc1 pid 4488 boot 35
+      seq=2 utc=2026-12-07T14:02:16.312Z tick_ms=116437 harden: for the life of this process, it cannot start programs; cannot run code made at run time; loads no libraries from shares or low-integrity files; accepts no injected extension libraries; follows no links made by non-administrators; loads no outside fonts
+      seq=3 utc=2026-12-07T14:02:16.312Z tick_ms=116437 libtelio: its messages of level WARN and worse are written here
+      seq=4 utc=2026-12-07T14:02:16.313Z tick_ms=116437 history: 0 of at most 4096 records in memory (48 KB); file at most 96 KB
+      seq=5 utc=2026-12-07T14:02:16.316Z tick_ms=116437 installation: as the set-up program left it (both folders writable by SYSTEM alone; each installed file as recorded; set-up program present)
+      seq=6 utc=2026-12-07T14:02:16.318Z tick_ms=116437 network: watching for address changes
+  after the update: smuga status, as SYSTEM: exit: 0 | Not connected | kill switch on | DNS: Nord's own (not encrypted) [nord] | Not connected: no names are asked through the VPN
+  the key after the update, read as SYSTEM: the file was read (262 bytes) and DECRYPTED: 32 bytes
+
+== 06:02:38 6. The guest is set to sign its user in by itself, and to raise a program without asking
+  set (in the guest's registry; both go when the guest is put back)
+
+== 06:02:38 Restart Windows (to sign the user in at the desktop)
+  Windows is up again; the way out is there: True
+
+== 06:03:06 7. At the desktop
+  at the desktop: smuga                 console             1  Active      none   12/7/2026 6:02 AM
+  the service smuga-poc: Running, start mode Auto, account LocalSystem, process 3868
+  the tray's start at sign-in, as Windows keeps it for this user: no record where it was looked for
+  smuga status, by the name to type: exit: 0 | Not connected | kill switch on | DNS: Nord's own (not encrypted) [nord] | Not connected: no names are asked through the VPN
+  reading the service's key, as the user: the file could NOT BE READ: Access to the path 'C:\ProgramData\Microsoft\Windows\AppRepository\Families\ApplicationData\SmugaPackageLab_b8vrasz3c15da\Machine\secret\nordlynx-key.own' is denied.
+  reading the file in the old form, as the user: the file was read (262 bytes) and DECRYPTED: 32 bytes
+  changing the service's key, as the user: opening the file for writing was refused: Exception calling "Open" with "3" argument(s): "Access to the path 'C:\ProgramData\Microsoft\Windows\AppRepository\Families\ApplicationData\SmugaPackageLab_b8vrasz3c15da\Machine\secret\nordlynx-key.own' is denied."; making a file beside it was refused: Exception calling "WriteAllText" with "2" argument(s): "Access to the path 'C:\ProgramData\Microsoft\Windows\AppRepository\Families\ApplicationData\SmugaPackageLab_b8vrasz3c15da\Machine\secret\put-here-by-the-lab.txt' is denied."
+  the key before: the file was read (262 bytes) and DECRYPTED: 32 bytes; SHA-256 of them df813ff0bbc02109bc03d9093602d288646f3ebc7876668ec9d4a01665803256
+  a second made-up key, given by smuga key --have by the name to type, as the user: exit: 0 | The account's NordLynx key itself is asked for, and given to the service. It is not kept anywhere else. | Windows now asks whether smuga may run as an administrator: that is what gives the key to the service. | The service has the key, and keeps it encrypted to its own account. No copy is kept for you.
+  the key after: the file was read (262 bytes) and DECRYPTED: 32 bytes; SHA-256 of them ebfd8c6ee29f637c24854a9d23b74a2b4c4dae5ee10ed1899023e56b9751c070
+  SHA-256 of the second made-up key: ebfd8c6ee29f637c24854a9d23b74a2b4c4dae5ee10ed1899023e56b9751c070
+  after the second key: the service's log (exit: 0, 27 lines); the last 3:
+      seq=5 utc=2026-12-07T14:02:52.542Z tick_ms=7171 installation: as the set-up program left it (both folders writable by SYSTEM alone; each installed file as recorded; set-up program present)
+      seq=6 utc=2026-12-07T14:02:52.583Z tick_ms=7218 network: watching for address changes
+      seq=7 utc=2026-12-07T14:03:24.462Z tick_ms=39093 key: given by an administrator; kept encrypted to the service's own account
+  the tray, started by Windows at sign-in: running 25 s after sign-in was seen (session 1)
+  the tray's own log (C:\Users\smuga\AppData\Local\smuga\tray.log), its last lines:
+      t=1796652204 key: given to the service
+  the tray's own log is not at C:\Users\smuga\AppData\Local\Packages\SmugaPackageLab_b8vrasz3c15da\LocalCache\Local\smuga\tray.log
+  what Windows wrote down that names the tray or the package, since sign-in:
+      [Microsoft-Windows-AppModel-Runtime/Admin, Microsoft-Windows-AppModel-Runtime 217, Information] Destroyed Desktop AppX container {DED08064-F246-11F1-94DC-00155D057C03} for package SmugaPackageLab_1.0.1.0_x64__b8vrasz3c15da.
+      [Microsoft-Windows-AppModel-Runtime/Admin, Microsoft-Windows-AppModel-Runtime 217, Information] Destroyed Desktop AppX container {DED08064-F246-11F1-94DC-00155D057C03} for package SmugaPackageLab_1.0.1.0_x64__b8vrasz3c15da.
+      [Microsoft-Windows-AppModel-Runtime/Admin, Microsoft-Windows-AppModel-Runtime 217, Information] Destroyed Desktop AppX container {DED08064-F246-11F1-94DC-00155D057C03} for package SmugaPackageLab_1.0.1.0_x64__b8vrasz3c15da.
+      [Microsoft-Windows-AppModel-Runtime/Admin, Microsoft-Windows-AppModel-Runtime 217, Information] Destroyed Desktop AppX container {DED08064-F246-11F1-94DC-00155D057C03} for package SmugaPackageLab_1.0.1.0_x64__b8vrasz3c15da.
+      [Microsoft-Windows-AppModel-Runtime/Admin, Microsoft-Windows-AppModel-Runtime 217, Information] Destroyed Desktop AppX container {DED08064-F246-11F1-94DC-00155D057C03} for package SmugaPackageLab_1.0.1.0_x64__b8vrasz3c15da.
+      [Microsoft-Windows-AppModel-Runtime/Admin, Microsoft-Windows-AppModel-Runtime 217, Information] Destroyed Desktop AppX container {DED08064-F246-11F1-94DC-00155D057C03} for package SmugaPackageLab_1.0.1.0_x64__b8vrasz3c15da.
+      [Microsoft-Windows-AppXDeploymentServer/Operational, Microsoft-Windows-AppXDeployment-Server 471, Information] error 0x5: Deleting file \\?\C:\Program Files\WindowsApps\Deleted\SmugaPackageLab_1.0.0.0_x64__b8vrasz3c15da599477ce-4710-48f0-a18e-e2db5168c605\wireguard.dll failed.
+      [Microsoft-Windows-AppXDeploymentServer/Operational, Microsoft-Windows-AppXDeployment-Server 471, Information] error 0x5: Deleting file \\?\C:\Program Files\WindowsApps\Deleted\SmugaPackageLab_1.0.0.0_x64__b8vrasz3c15da599477ce-4710-48f0-a18e-e2db5168c605\smuga-service.exe failed.
+      [Microsoft-Windows-AppXDeploymentServer/Operational, Microsoft-Windows-AppXDeployment-Server 471, Information] error 0x5: Deleting file \\?\C:\Program Files\WindowsApps\Deleted\SmugaPackageLab_1.0.0.0_x64__b8vrasz3c15da599477ce-4710-48f0-a18e-e2db5168c605\wireguard.dll failed.
+      [Microsoft-Windows-AppXDeploymentServer/Operational, Microsoft-Windows-AppXDeployment-Server 471, Information] error 0x5: Deleting file \\?\C:\Program Files\WindowsApps\Deleted\SmugaPackageLab_1.0.0.0_x64__b8vrasz3c15da599477ce-4710-48f0-a18e-e2db5168c605\smuga-service.exe failed.
+
+== 06:03:33 8. The package is removed
+  Remove-AppxPackage: done
+  the service smuga-poc is NOT REGISTERED
+  the folder Windows kept for the package's data, as SYSTEM sees it now: gone
+  what is under it: nothing (exit: 1)
+  the tray, still running: 0 processes
+
+RAN TO THE END
+
+== 06:03:45 Put the virtual machine back as it was
+  the virtual machine is Off, restored to 'before-package-lab-2', which is then removed

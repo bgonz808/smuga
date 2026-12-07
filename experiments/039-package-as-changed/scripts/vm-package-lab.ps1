@@ -37,9 +37,10 @@
 # Give every path in full: the elevated window does not start in the
 # folder it was asked from.
 #
-# Run 2026-12-07 (results/run-2026-12-07.txt). Mended since: after the
+# Run 2026-12-07 (results/run-2026-12-07.txt); then mended (after the
 # restart, runs were numbered from one again and took files left by the
-# runs before the restart for their own.
+# runs before the restart for their own) and run again the same day
+# (results/run-2026-12-07-again.txt).
 param(
     [Parameter(Mandatory)] [string] $Repo,
     [Parameter(Mandatory)] [string] $PasswordFile,
