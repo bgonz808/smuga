@@ -245,7 +245,7 @@ Built 2026-11-26, not yet installed or run:
   the handshake fails); the tunnel's adapter and Nord's resolvers are
   admitted once it is up, into the same rule session.
 - **Reaching Nord's API while held.** No name lookup: the request goes
-  to an address that answered before (kept in `datapi-addresses`),
+  to an address that answered before (kept in `data\api-addresses`),
   or one of two built in, with the name still checked by TLS. A wrong
   or stale address therefore fails; it cannot mislead.
 - **Wording.** The menu's second line now reads "Internet held to the

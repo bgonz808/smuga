@@ -353,7 +353,7 @@ static LOOKUPS_WORK: AtomicBool = AtomicBool::new(true);
 /// have, newest last, at most 8: reached while the hold stands too.
 static FOUND: Mutex<Vec<Ipv4Addr>> = Mutex::new(Vec::new());
 
-/// The kept addresses of Nord's API, read from `datapi-addresses` the
+/// The kept addresses of Nord's API, read from `data\api-addresses` the
 /// first time, with the two compiled in after them.
 fn kept_addresses() -> Vec<Ipv4Addr> {
     let Ok(mut kept) = API_ADDRESSES.lock() else { return API_BOOTSTRAP.to_vec() };

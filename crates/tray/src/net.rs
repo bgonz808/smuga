@@ -82,7 +82,7 @@ fn countries(group: Option<u64>) -> Result<Vec<Country>> {
 /// there is no other way.
 ///
 /// In order: the addresses that last answered the service (it keeps them
-/// in `datapi-addresses`, a file only administrators can change and
+/// in `data\api-addresses`, a file only administrators can change and
 /// every user can read), then the two compiled in, and only if none
 /// answers, a request by name, for which Windows asks the network's
 /// resolver. Until 2026-11-29 the tray asked by name every time: a

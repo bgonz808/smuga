@@ -33,9 +33,13 @@
 #
 # The package is experiment 040's (its build.sh).
 #
-# Run once, 2026-12-07, and nothing measured: the host was on battery,
-# the guest was told so, and Windows would not start the tasks this
-# script runs its commands by. Mended; NOT YET RUN to an end.
+# Run twice, 2026-12-07, and nothing measured. First the host was on
+# battery, the guest was told so, and Windows would not start the tasks
+# this script runs its commands by. Then all went as meant but the
+# reading: the reader was started as a script in the guest's session,
+# which that guest does not allow, and what had been recorded went when
+# the guest was put back. Both mended: the reader is run as a program
+# of its own, and what was recorded is brought out of the guest first.
 param(
     [Parameter(Mandatory)] [string] $Repo,
     [Parameter(Mandatory)] [string] $PasswordFile,
@@ -344,13 +348,30 @@ try {
     Guest {
         '  ' + (Lab-Said (pktmon stop 2>&1 | Select-Object -First 3))
         $null = pktmon etl2txt "$global:LabDir\capture.etl" --out "$global:LabDir\capture.txt" --timestamp 2>&1
-        if (-not (Test-Path "$global:LabDir\capture.txt")) { '  the monitor wrote no text'; return }
-        "  the monitor's text: $([int]((Get-Item "$global:LabDir\capture.txt").Length / 1024)) KB"
+        if (Test-Path "$global:LabDir\capture.txt") { "  the monitor's text: $([int]((Get-Item "$global:LabDir\capture.txt").Length / 1024)) KB" } else { '  the monitor wrote no text' }
         # The service's log is SYSTEM's to read: a copy is taken.
         $null = Lab-Run 'cmd.exe' ('/c copy /y "{0}\log\service.log" "{1}\service.log"' -f $global:LabData, $global:LabDir) 30
         if (-not (Test-Path "$global:LabDir\service.log")) { "  the service's log could not be had" }
         else { Get-Content "$global:LabDir\service.log" | Where-Object { $_ -match ' (kill-switch|resume|user|asked): | attempt \d+ given up ' } | ForEach-Object { "      $_" } }
-        & "$global:LabDir\reader.ps1" -Capture "$global:LabDir\capture.txt" -Tally "$global:LabDir\tally.txt" -ServiceLog "$global:LabDir\service.log" -Killed $global:LabKilled -Started $global:LabStarted
+        Set-Content -Path "$global:LabDir\moments.txt" -Value @("killed $global:LabKilled", "started $global:LabStarted") -Encoding Ascii
+    }
+    # First of all, what was recorded is brought out of the guest, which
+    # is about to be put back: whatever goes wrong with the reading, it
+    # can be read again here. (It was lost once, 2026-12-07.) It stays
+    # under out/raw, which is not committed: it has the guest's addresses.
+    $kept = Join-Path (Split-Path $Log) ([IO.Path]::GetFileNameWithoutExtension($Log))
+    foreach ($name in 'capture.txt', 'tally.txt', 'service.log', 'moments.txt') {
+        try { Copy-Item -FromSession $script:session -Path "C:\smuga\lab\$name" -Destination "$kept-$name" -Force -ErrorAction Stop; Say "  brought out of the guest: $name ($([int]((Get-Item "$kept-$name").Length / 1024)) KB)" }
+        catch { Say "  $name could NOT be brought out of the guest: $($_.Exception.Message)" }
+    }
+    Guest {
+        # As a program of its own, told to run the script whatever this
+        # guest's policy on scripts (the session's own refuses them).
+        $how = "-NoProfile -ExecutionPolicy Bypass -File $global:LabDir\reader.ps1 -Capture $global:LabDir\capture.txt -Tally $global:LabDir\tally.txt -ServiceLog $global:LabDir\service.log -Killed $global:LabKilled -Started $global:LabStarted"
+        $read = Start-Process powershell.exe -ArgumentList $how -RedirectStandardOutput "$global:LabDir\read.txt" -RedirectStandardError "$global:LabDir\read-errors.txt" -WindowStyle Hidden -PassThru
+        if (-not $read.WaitForExit(600000)) { $read | Stop-Process -Force; '  the reading did not end in ten minutes' }
+        Get-Content "$global:LabDir\read.txt" -ErrorAction SilentlyContinue
+        Get-Content "$global:LabDir\read-errors.txt" -ErrorAction SilentlyContinue | Where-Object { "$_".Trim() } | Select-Object -First 12 | ForEach-Object { "  (the reader said: $_)" }
     }
     Say "`nRAN TO THE END"
 }
