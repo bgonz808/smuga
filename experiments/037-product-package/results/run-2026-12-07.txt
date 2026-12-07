@@ -1,0 +1,139 @@
+Experiment 037, 2026-12-07: scripts/vm-package-lab.ps1 in the test
+virtual machine (Windows build 26300). As the script wrote it (it masks
+addresses and the guest's own name), less the lines PowerShell writes
+while it waits for the guest to answer.
+
+== 03:46:45 Prepare
+  the virtual machine is Off
+  product-1.0.0.0.msix: 1743488 bytes, SHA-256 3ed10f00eeb65bdabe811c10588c5097e06a2ea8d66f4e65d4e5221620e7f84f
+  product-1.0.1.0.msix: 1743494 bytes, SHA-256 2a072d83bf8f60e3370dc047f06d935559fc43821c40ddf0f90c898b78fafd0f
+  lab.cer: 825 bytes, SHA-256 87c14438d42280aedf71126705b6be390c49e37abe34b692d41a9a3c1f9b25a8
+
+== 03:47:36 1. Before anything
+  Windows 26300; the way out is there: True
+  a key of earlier experiments, kept for this user: True
+  the service smuga-poc is NOT REGISTERED
+  before: WireGuard driver Stopped; adapters of ours: none
+  before: rules of ours in Windows' filtering: 0
+  before: a TCP connection to port 443 outside: True; a name found: True
+
+== 03:47:45 2. The package is added (version 1.0.0.0)
+  trusted in this guest (machine, Trusted People): CN=smuga msix lab
+  Add-AppxPackage (1.0.0.0): done
+  package: SmugaProductLab_1.0.0.0_x64__b8vrasz3c15da, status Ok, at C:\Program Files\WindowsApps\SmugaProductLab_1.0.0.0_x64__b8vrasz3c15da
+  the service smuga-poc: Running, start mode Auto, account LocalSystem, process 4704, exit code 0
+    started as: "C:\Program Files\WindowsApps\SmugaProductLab_1.0.0.0_x64__b8vrasz3c15da\smuga-service.exe" run
+    kind, as Windows lists it: 210  WIN32_PACKAGED_PROCESS
+  with the package added: in the package's folder, 13 files (exit: 0); besides the package's own: data\log\service.log
+  with the package added: the service's log beside it (exit: 0, 8 lines); the last 40:
+      seq=1 utc=2026-12-07T11:47:49.985Z tick_ms=51265 start: service version 0.0.0 commit bb11d07 pid 4704 boot 35
+      seq=2 utc=2026-12-07T11:47:50.161Z tick_ms=51453 harden: for the life of this process, it cannot start programs; cannot run code made at run time; loads no libraries from shares or low-integrity files; accepts no injected extension libraries; follows no links made by non-administrators; loads no outside fonts
+      seq=3 utc=2026-12-07T11:47:50.161Z tick_ms=51453 libtelio: its messages of level WARN and worse are written here
+      seq=4 utc=2026-12-07T11:47:50.161Z tick_ms=51453 history: 0 of at most 4096 records in memory (48 KB); file at most 96 KB
+      seq=5 utc=2026-12-07T11:47:50.163Z tick_ms=51453 warning: installation: the permissions of the folder that holds the key could not be read (Windows error 2)
+      seq=6 utc=2026-12-07T11:47:50.164Z tick_ms=51453 warning: installation: the install folder can be written by more than SYSTEM (D:AI(XA;OICI;0x1200a9;;;BU;(WIN://SYSAPPID Contains "SmugaProductLab_b8vrasz3c15da"))(A;OICI;0x1200a9;;;S-1-15-3-166187121-1998921939-1783147277-1445613915-1310501951-3160723616-3964038657)(A;OICI;FR;;;BU)(A;OICIID;FA;;;S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464)(A;OICIID;0x1200a9;;;S-1-15-3-1024-3635283841-2530182609-996808640-1887759898-3848208603-3313616867-983405619-2501854204)(A;OICIID;FA;;;SY)(A;CIID;0x1200a9;;;BA)(A;OICIID;0x1200a9;;;LS)(A;OICIID;0x1200a9;;;NS)(A;OICIID;0x1200a9;;;RC))
+      seq=7 utc=2026-12-07T11:47:50.164Z tick_ms=51453 warning: installation: not as the set-up program installed it: no record of what was installed
+      seq=8 utc=2026-12-07T11:47:50.166Z tick_ms=51453 network: watching for address changes
+  the name to type is there for this user (C:\Users\smuga\AppData\Local\Microsoft\WindowsApps\smuga.exe): True
+    smuga status, by the name to type: COULD NOT BE STARTED: This command cannot be run due to the error: The file cannot be accessed by the system.
+    smuga status, by its full path, as this session: COULD NOT BE STARTED: This command cannot be run due to the error: Access is denied.
+    smuga status, by its full path, as SYSTEM: exit: 0 | Not connected | kill switch on | DNS: Nord's own (not encrypted) [nord] | Not connected: no names are asked through the VPN | note: The installation needs attention: the permissions of the folder that holds the key could not be read (Windows error 2); the install folder can be written by more than SYSTEM (D:AI(XA;OICI;0x1200a9;;;BU;(WIN://SYSAPPID Contains "SmugaProductLab_b8vrasz3c15da"))(A;OICI;0x1200a9;;;S-1-15-3-166187121-1998921939-1783147277-1445613915-1310501951-3160723616-3964038657)(A;OICI;FR;;;BU)(A;OICIID;FA;;;S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464)(A;OICIID;0x1200a9;;;S-1-15-3-1024-3635283841-2530182609-996808640-1887759898-3848208603-3313616867-983405619-2501854204)(A;OICIID;FA;;;SY)(A;CIID;0x1200a9;;;BA)(A;OICIID;0x1200a9;;;LS)(A;OICIID;0x1200a9;;;NS)(A;OICIID;0x1200a9;;;RC)); not as the set-up program installed it: no record of what was installed. Run smuga-setup install again.
+  this session's kind: NT AUTHORITY\INTERACTIVE
+  anyone at the desktop: No User exists for *
+  the tray's start at sign-in, as Windows keeps it for this user: no record where it was looked for
+  the tray, running anywhere: 0 processes
+  with the package added: WireGuard driver Stopped; adapters of ours: none
+  with the package added: rules of ours in Windows' filtering: 0
+  with the package added: a TCP connection to port 443 outside: True; a name found: True
+
+== 03:48:12 2b. The key step, from the package (nothing is given it to read)
+  smuga key, by the name to type: COULD NOT BE STARTED: This command cannot be run due to the error: The file cannot be accessed by the system.
+
+== 03:48:12 3. A file in the data folder, then the next version over it (1.0.1.0)
+  a file put in the data folder, as SYSTEM: exit: 0 | kept across an update?
+  before the update: in the package's folder, 13 files (exit: 0); besides the package's own: data\log\service.log
+  Add-AppxPackage (1.0.1.0): done
+  package: SmugaProductLab_1.0.1.0_x64__b8vrasz3c15da, status Ok, at C:\Program Files\WindowsApps\SmugaProductLab_1.0.1.0_x64__b8vrasz3c15da
+  the service smuga-poc: Running, start mode Auto, account LocalSystem, process 1180, exit code 0
+    started as: "C:\Program Files\WindowsApps\SmugaProductLab_1.0.1.0_x64__b8vrasz3c15da\smuga-service.exe" run
+    kind, as Windows lists it: 210  WIN32_PACKAGED_PROCESS
+  after the update: in the package's folder, 13 files (exit: 0); besides the package's own: data\log\service.log
+  the folder of the version before (C:\Program Files\WindowsApps\SmugaProductLab_1.0.0.0_x64__b8vrasz3c15da) is still there: False
+  after the update: the service's log beside it (exit: 0, 8 lines); the last 12:
+      seq=1 utc=2026-12-07T11:48:16.408Z tick_ms=77703 start: service version 0.0.0 commit bb11d07 pid 1180 boot 35
+      seq=2 utc=2026-12-07T11:48:16.413Z tick_ms=77703 harden: for the life of this process, it cannot start programs; cannot run code made at run time; loads no libraries from shares or low-integrity files; accepts no injected extension libraries; follows no links made by non-administrators; loads no outside fonts
+      seq=3 utc=2026-12-07T11:48:16.413Z tick_ms=77703 libtelio: its messages of level WARN and worse are written here
+      seq=4 utc=2026-12-07T11:48:16.414Z tick_ms=77703 history: 0 of at most 4096 records in memory (48 KB); file at most 96 KB
+      seq=5 utc=2026-12-07T11:48:16.415Z tick_ms=77703 warning: installation: the permissions of the folder that holds the key could not be read (Windows error 2)
+      seq=6 utc=2026-12-07T11:48:16.416Z tick_ms=77703 warning: installation: the install folder can be written by more than SYSTEM (D:AI(XA;OICI;0x1200a9;;;BU;(WIN://SYSAPPID Contains "SmugaProductLab_b8vrasz3c15da"))(A;OICI;0x1200a9;;;S-1-15-3-166187121-1998921939-1783147277-1445613915-1310501951-3160723616-3964038657)(A;OICI;FR;;;BU)(A;OICIID;FA;;;S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464)(A;OICIID;0x1200a9;;;S-1-15-3-1024-3635283841-2530182609-996808640-1887759898-3848208603-3313616867-983405619-2501854204)(A;OICIID;FA;;;SY)(A;CIID;0x1200a9;;;BA)(A;OICIID;0x1200a9;;;LS)(A;OICIID;0x1200a9;;;NS)(A;OICIID;0x1200a9;;;RC))
+      seq=7 utc=2026-12-07T11:48:16.416Z tick_ms=77703 warning: installation: not as the set-up program installed it: no record of what was installed
+      seq=8 utc=2026-12-07T11:48:16.419Z tick_ms=77703 network: watching for address changes
+  the name to type is there for this user (C:\Users\smuga\AppData\Local\Microsoft\WindowsApps\smuga.exe): True
+    smuga status, by the name to type: COULD NOT BE STARTED: This command cannot be run due to the error: The file cannot be accessed by the system.
+    smuga status, by its full path, as this session: COULD NOT BE STARTED: This command cannot be run due to the error: Access is denied.
+    smuga status, by its full path, as SYSTEM: exit: 0 | Not connected | kill switch on | DNS: Nord's own (not encrypted) [nord] | Not connected: no names are asked through the VPN | note: The installation needs attention: the permissions of the folder that holds the key could not be read (Windows error 2); the install folder can be written by more than SYSTEM (D:AI(XA;OICI;0x1200a9;;;BU;(WIN://SYSAPPID Contains "SmugaProductLab_b8vrasz3c15da"))(A;OICI;0x1200a9;;;S-1-15-3-166187121-1998921939-1783147277-1445613915-1310501951-3160723616-3964038657)(A;OICI;FR;;;BU)(A;OICIID;FA;;;S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464)(A;OICIID;0x1200a9;;;S-1-15-3-1024-3635283841-2530182609-996808640-1887759898-3848208603-3313616867-983405619-2501854204)(A;OICIID;FA;;;SY)(A;CIID;0x1200a9;;;BA)(A;OICIID;0x1200a9;;;LS)(A;OICIID;0x1200a9;;;NS)(A;OICIID;0x1200a9;;;RC)); not as the set-up program installed it: no record of what was installed. Run smuga-setup install again.
+
+== 03:48:33 4. The set-up program, by its name to type: unblock
+  the name to type is there for this user (C:\Users\smuga\AppData\Local\Microsoft\WindowsApps\smuga-setup.exe): True
+    smuga-setup unblock: COULD NOT BE STARTED: This command cannot be run due to the error: The file cannot be accessed by the system.
+    smuga-setup unblock, by its full path, as SYSTEM: exit: 1 | the rules are removed, but the saved request may still be there: the installation's permissions could not be changed and put back: cannot set the permissions of C:\Program Files\smuga-poc\data\secret: Windows error 2
+
+== 03:48:35 Restart Windows (does the service start with Windows)
+  Windows is up again; the way out is there: True
+
+== 03:49:02 5. After the restart
+  package: SmugaProductLab_1.0.1.0_x64__b8vrasz3c15da, status Ok, at C:\Program Files\WindowsApps\SmugaProductLab_1.0.1.0_x64__b8vrasz3c15da
+  the service smuga-poc: Running, start mode Auto, account LocalSystem, process 4192, exit code 0
+    started as: "C:\Program Files\WindowsApps\SmugaProductLab_1.0.1.0_x64__b8vrasz3c15da\smuga-service.exe" run
+    kind, as Windows lists it: 210  WIN32_PACKAGED_PROCESS
+  after the restart: in the package's folder, 13 files (exit: 0); besides the package's own: data\log\service.log
+  after the restart: the service's log beside it (exit: 0, 19 lines); the last 12:
+      seq=8 utc=2026-12-07T11:48:16.419Z tick_ms=77703 network: watching for address changes
+      seq=9 utc=2026-12-07T11:48:37.049Z tick_ms=98343 service: Windows is shutting down
+      seq=10 utc=2026-12-07T11:48:37.050Z tick_ms=98343 user: quit
+      seq=11 utc=2026-12-07T11:48:37.062Z tick_ms=98359 stop: clean exit
+      seq=1 utc=2026-12-07T11:48:47.108Z tick_ms=4781 start: service version 0.0.0 commit bb11d07 pid 4192 boot 36
+      seq=2 utc=2026-12-07T11:48:47.122Z tick_ms=4781 harden: for the life of this process, it cannot start programs; cannot run code made at run time; loads no libraries from shares or low-integrity files; accepts no injected extension libraries; follows no links made by non-administrators; loads no outside fonts
+      seq=3 utc=2026-12-07T11:48:47.123Z tick_ms=4796 libtelio: its messages of level WARN and worse are written here
+      seq=4 utc=2026-12-07T11:48:47.123Z tick_ms=4796 history: 0 of at most 4096 records in memory (48 KB); file at most 96 KB
+      seq=5 utc=2026-12-07T11:48:47.126Z tick_ms=4796 warning: installation: the permissions of the folder that holds the key could not be read (Windows error 2)
+      seq=6 utc=2026-12-07T11:48:47.126Z tick_ms=4796 warning: installation: the install folder can be written by more than SYSTEM (D:AI(XA;OICI;0x1200a9;;;BU;(WIN://SYSAPPID Contains "SmugaProductLab_b8vrasz3c15da"))(A;OICI;0x1200a9;;;S-1-15-3-166187121-1998921939-1783147277-1445613915-1310501951-3160723616-3964038657)(A;OICI;FR;;;BU)(A;OICIID;FA;;;S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464)(A;OICIID;0x1200a9;;;S-1-15-3-1024-3635283841-2530182609-996808640-1887759898-3848208603-3313616867-983405619-2501854204)(A;OICIID;FA;;;SY)(A;CIID;0x1200a9;;;BA)(A;OICIID;0x1200a9;;;LS)(A;OICIID;0x1200a9;;;NS)(A;OICIID;0x1200a9;;;RC))
+      seq=7 utc=2026-12-07T11:48:47.126Z tick_ms=4796 warning: installation: not as the set-up program installed it: no record of what was installed
+      seq=8 utc=2026-12-07T11:48:47.147Z tick_ms=4812 network: watching for address changes
+  the name to type is there for this user (C:\Users\smuga\AppData\Local\Microsoft\WindowsApps\smuga.exe): True
+    smuga status, by the name to type: COULD NOT BE STARTED: This command cannot be run due to the error: The file cannot be accessed by the system.
+    smuga status, by its full path, as this session: COULD NOT BE STARTED: This command cannot be run due to the error: Access is denied.
+    smuga status, by its full path, as SYSTEM: exit: 0 | Not connected | kill switch on | DNS: Nord's own (not encrypted) [nord] | Not connected: no names are asked through the VPN | note: The installation needs attention: the permissions of the folder that holds the key could not be read (Windows error 2); the install folder can be written by more than SYSTEM (D:AI(XA;OICI;0x1200a9;;;BU;(WIN://SYSAPPID Contains "SmugaProductLab_b8vrasz3c15da"))(A;OICI;0x1200a9;;;S-1-15-3-166187121-1998921939-1783147277-1445613915-1310501951-3160723616-3964038657)(A;OICI;FR;;;BU)(A;OICIID;FA;;;S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464)(A;OICIID;0x1200a9;;;S-1-15-3-1024-3635283841-2530182609-996808640-1887759898-3848208603-3313616867-983405619-2501854204)(A;OICIID;FA;;;SY)(A;CIID;0x1200a9;;;BA)(A;OICIID;0x1200a9;;;LS)(A;OICIID;0x1200a9;;;NS)(A;OICIID;0x1200a9;;;RC)); not as the set-up program installed it: no record of what was installed. Run smuga-setup install again.
+  this session's kind: NT AUTHORITY\INTERACTIVE
+  anyone at the desktop: No User exists for *
+  the tray's start at sign-in, as Windows keeps it for this user: no record where it was looked for
+  the tray, running anywhere: 0 processes
+  after the restart: WireGuard driver Stopped; adapters of ours: none
+  after the restart: rules of ours in Windows' filtering: 0
+  after the restart: a TCP connection to port 443 outside: True; a name found: True
+
+== 03:49:28 6. The package is removed
+  Remove-AppxPackage: done
+  NO PACKAGE of that name is on the computer
+  the service smuga-poc is NOT REGISTERED
+  after the removal: still there: C:\Program Files\smuga-poc, C:\Users\smuga\AppData\Local\smuga
+  after the removal: looked at: C:\Program Files\WindowsApps\SmugaProductLab_1.0.1.0_x64__b8vrasz3c15da, C:\Program Files\smuga-poc, C:\ProgramData\smuga, C:\ProgramData\smuga-poc, C:\Users\smuga\AppData\Local\smuga, C:\Users\smuga\AppData\Local\Microsoft\WindowsApps\smuga.exe, C:\Users\smuga\AppData\Local\Microsoft\WindowsApps\smuga-setup.exe, C:\Users\smuga\AppData\Local\Packages\SmugaProductLab_b8vrasz3c15da
+  after the removal: WireGuard driver Stopped; adapters of ours: none
+  after the removal: rules of ours in Windows' filtering: 0
+  after the removal: a TCP connection to port 443 outside: True; a name found: True
+
+== 03:49:34 Restart Windows (what is left once Windows has started again)
+  Windows is up again; the way out is there: True
+
+== 03:50:01 6b. After the removal and a restart
+  the service smuga-poc is NOT REGISTERED
+  after the removal and a restart: still there: C:\Program Files\smuga-poc, C:\Users\smuga\AppData\Local\smuga
+  after the removal and a restart: looked at: C:\Program Files\WindowsApps\SmugaProductLab_1.0.1.0_x64__b8vrasz3c15da, C:\Program Files\smuga-poc, C:\ProgramData\smuga, C:\ProgramData\smuga-poc, C:\Users\smuga\AppData\Local\smuga, C:\Users\smuga\AppData\Local\Microsoft\WindowsApps\smuga.exe, C:\Users\smuga\AppData\Local\Microsoft\WindowsApps\smuga-setup.exe, C:\Users\smuga\AppData\Local\Packages\SmugaProductLab_b8vrasz3c15da
+  after the removal and a restart: WireGuard driver Stopped; adapters of ours: none
+  after the removal and a restart: rules of ours in Windows' filtering: 0
+  after the removal and a restart: a TCP connection to port 443 outside: True; a name found: True
+
+RAN TO THE END
+
+== 03:50:09 Put the virtual machine back as it was
+  the virtual machine is Off, restored to 'before-package-lab', which is then removed

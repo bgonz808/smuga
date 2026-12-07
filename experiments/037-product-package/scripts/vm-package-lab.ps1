@@ -33,7 +33,10 @@
 # folder it was asked from. The password file is read here and nowhere
 # printed.
 #
-# NOT YET RUN.
+# Run 2026-12-07 (results/run-2026-12-07.txt). Since then: the file put
+# in the data folder is made by a command whose output does not go
+# astray (it was not made, that run), and the places looked at after
+# the removal are looked at before the package is added too.
 param(
     [Parameter(Mandatory)] [string] $Repo,
     [Parameter(Mandatory)] [string] $PasswordFile,
@@ -184,7 +187,7 @@ $library = {
         "  the tray, running anywhere: $(@(Get-Process smuga-tray -ErrorAction SilentlyContinue).Count) processes"
     }
     function Lab-Left([string] $when) {
-        $places = @($global:LabAt, "$env:ProgramFiles\smuga-poc", "$env:ProgramData\smuga", "$env:ProgramData\smuga-poc", "$env:LOCALAPPDATA\smuga", "$env:LOCALAPPDATA\Microsoft\WindowsApps\smuga.exe", "$env:LOCALAPPDATA\Microsoft\WindowsApps\smuga-setup.exe", "$env:LOCALAPPDATA\Packages\$($global:LabFamily)") | Where-Object { $_ }
+        $places = @($global:LabAt, "$env:ProgramFiles\smuga-poc", "$env:ProgramData\smuga", "$env:ProgramData\smuga-poc", "$env:LOCALAPPDATA\smuga", "$env:LOCALAPPDATA\Microsoft\WindowsApps\smuga.exe", "$env:LOCALAPPDATA\Microsoft\WindowsApps\smuga-setup.exe", $(if ($global:LabFamily) { "$env:LOCALAPPDATA\Packages\$($global:LabFamily)" })) | Where-Object { $_ }
         "  ${when}: still there: " + ((($places | Where-Object { Test-Path $_ }) -join ', ') -replace '^$', 'none of the places looked at')
         "  ${when}: looked at: " + ($places -join ', ')
     }
@@ -242,6 +245,7 @@ try {
         "  Windows $([Environment]::OSVersion.Version.Build); the way out is there: $(Lab-Network)"
         "  a key of earlier experiments, kept for this user: " + (Test-Path (Join-Path $env:LOCALAPPDATA 'smuga\dev\nordlynx-key.dpapi'))
         Lab-Service
+        Lab-Left 'before'
         Lab-State 'before'
     }
 
@@ -269,7 +273,7 @@ try {
     Step '3. A file in the data folder, then the next version over it (1.0.1.0)'
     Guest {
         if ($global:LabAt) {
-            '  a file put in the data folder, as SYSTEM: ' + (Lab-Said (Lab-Run 'cmd.exe' ('/c echo kept across an update? > "{0}\data\lab-marker.txt"' -f $global:LabAt) 30 -AsSystem))
+            '  a file put in the data folder, as SYSTEM: ' + (Lab-Said (Lab-Run 'cmd.exe' ('/c copy /y nul "{0}\data\lab-marker.txt"' -f $global:LabAt) 30 -AsSystem))
             Lab-Inside 'before the update'
         }
         try { Add-AppxPackage -Path C:\smuga\package\product-1.0.1.0.msix -ErrorAction Stop; '  Add-AppxPackage (1.0.1.0): done' }

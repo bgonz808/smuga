@@ -66,10 +66,12 @@ Whole output: `results/run-2026-12-07.txt`.
 
 ## What this does not show
 
-- **That the added header arrives over TLS, or in HTTP/2.** It was seen
-  to arrive without TLS, in HTTP/1.1; over TLS the requests succeeded
-  and what Nord received cannot be seen from here. `get_holding` makes
-  its request in HTTP/1.1. It does not lean on this for safety: the
+- **That the added header arrives in HTTP/2.** It was seen to arrive
+  without TLS, in HTTP/1.1, and `get_holding` makes its request in
+  HTTP/1.1. Over TLS it arrives too: `smuga key`, run by a person with
+  a real access token on 2026-12-07, was given the key, which Nord's
+  API does not give without the token. (With a made-up token Nord
+  refused, as it should.) Safety does not lean on any of this: the
   header is not in the request at all until the judgment allows, so if
   Windows did not send it the exchange would fail, not leak.
 - **That nothing leaves a closed request over TLS.** Seen without TLS.
