@@ -7,7 +7,7 @@ Date: 2026-11-22
 
 Developing a tunnel client needs visibility: handshake timing, reconnect
 causes, memory counters. The official app's answer is an analytics library
-compiled into every build. The owner asked whether debug telemetry could
+compiled into every build. We asked whether debug telemetry could
 exist for development without being compiled into regular releases.
 
 `libtelio` already works this way. Its analytics sits behind a Cargo feature

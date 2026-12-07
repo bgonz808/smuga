@@ -19,7 +19,7 @@ built and measured one:
 
 `docs/dev/design/resolver-of-our-own.md` is the proposal.
 
-The owner, 2026-12-04, said yes to its steps as amended that day ("1,2,3,4
+On 2026-12-04 we said yes to its steps as amended that day ("1,2,3,4
 yes"), and to:
 
 - strict handling of programs that bring their own DNS ("Strict");
@@ -55,7 +55,7 @@ And: "No host VPN toggling though, I'm using the internet."
 4. **Statistics,** counts and times and never names, in `smuga status`
    and the tray's DNS menu.
 5. **Each step is proved in the virtual machine.** Nothing is installed
-   on, and no VPN connected or disconnected on, the owner's computer
+   on, and no VPN connected or disconnected on, the development computer
    without a yes at that moment.
 
 ## Consequences

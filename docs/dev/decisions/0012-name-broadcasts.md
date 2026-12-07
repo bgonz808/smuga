@@ -73,7 +73,7 @@ what each lets out in a sentence.
   virtual machine, on the adapter itself, with no real connection.
 - Leaving addresses out of the allowed set must be checked against
   how routes are made from it (libtelio's, and ours), on a real
-  connection, with the owner's leave.
+  connection, with our leave.
 - Tests of the kind 0008 asks for: a recording with the tunnel up in
   which none of these appear on the tunnel's adapter or beyond it,
   proven to fail with either enforcement taken out.

@@ -5,7 +5,7 @@ Date: 2026-11-22
 
 ## Context
 
-The owner wants post-quantum parity with the official app and wants to reuse
+We want post-quantum parity with the official app and want to reuse
 Nord's code where possible. Three ways to get a tunnel were considered:
 
 | Option | Post-quantum | Notes |
@@ -25,7 +25,7 @@ commit, and do not ship or load Nord's `telio.dll`.
 - Meshnet, relay and NAT-traversal code compile in even though unused; they
   are not behind feature flags. Removing them would mean carrying patches.
 - The resulting binary is GPL-3.0. That matters only if it is distributed.
-- The binary is unsigned unless the owner signs it.
+- The binary is unsigned unless we sign it.
 - **Evidence since this was written:** `telio` builds on Windows
   (`experiments/005`), and a harness linking `telio-core` from source
   brought up classic and post-quantum tunnels at about 22 MB idle

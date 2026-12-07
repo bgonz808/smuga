@@ -6,7 +6,7 @@ Date: 2026-11-22
 ## Context
 
 `nordvpnlite` writes its access token to a plain JSON file. Config-generator
-tools leave the NordLynx private key in a plain WireGuard config. The owner
+tools leave the NordLynx private key in a plain WireGuard config. We
 asked that persisted secrets "interop with the OS neatly" on Windows, macOS
 and Linux.
 

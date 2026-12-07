@@ -5,8 +5,8 @@ is not edited; a later record supersedes it.
 
 Status values:
 
-- `Accepted`: the project owner stated this.
-- `Proposed`: a recommendation not yet confirmed by the owner.
+- `Accepted`: we stated this.
+- `Proposed`: a recommendation not yet confirmed by us.
 - `Superseded by NNNN`.
 
 | # | Decision | Status |

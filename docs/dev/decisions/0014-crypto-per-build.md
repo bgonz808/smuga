@@ -22,7 +22,7 @@ WinHTTP's TLS is Windows' (Schannel) whatever we choose. Its
 post-quantum group (`x25519_mlkem768`) is system-wide and off by
 default.
 
-The owner, 2026-12-04, said yes to Windows' CNG for DNSSEC in the
+On 2026-12-04 we said yes to Windows' CNG for DNSSEC in the
 default build, and aws-lc in the opt-in build, and to testing Schannel's
 post-quantum group in the virtual machine.
 
@@ -44,7 +44,7 @@ post-quantum group in the virtual machine.
 ## Consequences
 
 - Post-quantum for DoH in the default build comes from Schannel, when
-  its group is switched on. That is the owner's choice for their
+  its group is switched on. That is each user's choice for their
   computer, since it changes every program's TLS.
 - A rustls provider on CNG (ML-KEM included) would let the opt-in build
   be Windows' own too. It is possible, and it is a project, not a

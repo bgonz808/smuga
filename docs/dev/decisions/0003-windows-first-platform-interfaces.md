@@ -5,7 +5,7 @@ Date: 2026-11-22
 
 ## Context
 
-The owner's machine is Windows and no third-party Nord client exists for it.
+The development computer is Windows and no third-party Nord client exists for it.
 macOS and Linux should follow without a rewrite.
 
 ## Decision

@@ -1,12 +1,12 @@
 # 0009: DNS is the user's choice, kept inside the tunnel, with no resolver of our own
 
-Status: Superseded by 0013 (2026-12-04): the owner accepted a resolver of our own
+Status: Superseded by 0013 (2026-12-04): we accepted a resolver of our own
 Date: 2026-11-24
 
 ## Context
 
 The provider's resolver sees every name a user looks up, on top of the
-traffic the provider already carries. The owner asked for a way not to
+traffic the provider already carries. We asked for a way not to
 use it: "consider maybe we distrust parts of the VPN, or defense in
 depth". Probing showed the provider's resolvers do not validate DNSSEC
 (`experiments/012`). `experiments/011` showed DNS can be confined to

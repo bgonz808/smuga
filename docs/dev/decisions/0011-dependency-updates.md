@@ -11,7 +11,7 @@ release is most dangerous in its first days, before anyone has noticed
 (a compromised `arrayref` release was reported in August 2026). Waiting
 before taking new versions avoids most of that.
 
-But a version that fixes a vulnerability should not wait. The owner's
+But a version that fixes a vulnerability should not wait. Our
 condition for taking one early (2026-11-27): "audit deltas to ensure
 we're JUST getting the fix and nothing bad added on".
 
@@ -45,7 +45,7 @@ someone read it.
    - **Tests and one real run** of the build that contains the crate.
 
 3. **If the difference holds more than the fix**, that is said plainly
-   and the owner decides: take it anyway, wait out the 14 days, or carry
+   and we decide: take it anyway, wait out the 14 days, or carry
    the fix alone as a patch.
 
 4. **`cargo deny check` and `cargo vet` gate every push** (see
@@ -66,8 +66,8 @@ someone read it.
 
 ## Worked example: `url` 2.5.8 to 2.5.9 (RUSTSEC-2026-0592)
 
-Read on 2026-11-27 by Claude, at the owner's request; not certified,
-since a certification is the owner's to make.
+Read on 2026-11-27 by Claude, at our request; not certified,
+since a certification is ours to make.
 
 - **Needed?** No. `url` is in the own-TLS build only (through
   `reqwest`), which is not the installed one, and our code does not call

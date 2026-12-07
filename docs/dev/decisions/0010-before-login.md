@@ -6,7 +6,7 @@ Date: 2026-11-24
 ## Context
 
 Decision 0008 set the default: no blocking across a reboot, with "always
-require VPN" offered. The owner asked what the choices before login
+require VPN" offered. We asked what the choices before login
 should be, whether Tailscale can be treated separately, and for the
 consequences of each to be spelled out. `experiments/015` showed that
 persistent filters hold across a reboot, that a separate process can
@@ -95,7 +95,7 @@ out.
 The three modes are not offered as "user types". A suggested mapping
 from kinds of user to these settings, with sources, is in
 [Safe Mode and who the settings are for](../design/kill-switch-safe-mode.md);
-it is a proposal for the owner.
+it is a proposal for us.
 
 ## Consequences
 

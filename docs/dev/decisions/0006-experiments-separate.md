@@ -5,7 +5,7 @@ Date: 2026-11-22
 
 ## Context
 
-The owner required that feasibility and architecture experiments stay
+We required that feasibility and architecture experiments stay
 separate from the product tree: "organization is a MUST".
 
 ## Decision
