@@ -39,8 +39,8 @@
 # folder it was asked from.
 #
 # Run 2026-12-07 (results/run-2026-12-07.txt). Mended since: Windows'
-# list of our rules was not read (see Lab-Rules). Runs E0 and E1 added
-# since, NOT YET RUN.
+# list of our rules was not read (see Lab-Rules). Runs E0 and E1 added,
+# and run with A the same day (results/run-2026-12-07-more.txt).
 param(
     [Parameter(Mandatory)] [string] $Repo,
     [Parameter(Mandatory)] [string] $PasswordFile,
@@ -365,12 +365,14 @@ try {
         @{ Label = 'E0'; What = 'disconnect while waiting for a server, with the package of an earlier commit'; Lever = $false; Kill = $false; Remove = $false; Disconnect = $true; From = 'before' },
         @{ Label = 'E1'; What = 'disconnect while waiting for a server, with the present package'; Lever = $false; Kill = $false; Remove = $false; Disconnect = $true; From = '' }
     )
+    # (Not kept under the name $runs: to PowerShell that is the
+    # parameter -Runs, which is text; 2026-12-07.)
     $asked = @($Runs -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
     $unknown = @($asked | Where-Object { $_ -notin $all.Label })
     if ($unknown) { throw "no run is named $($unknown -join ', '): there are $($all.Label -join ', ')" }
-    $runs = @($all | Where-Object { $_.Label -in $asked })
-    Say "  the runs: $(($runs | ForEach-Object { $_.Label }) -join ', ')"
-    foreach ($from in @($runs | ForEach-Object { $_.From } | Select-Object -Unique)) {
+    $todo = @($all | Where-Object { $_.Label -in $asked })
+    Say "  the runs: $(($todo | ForEach-Object { $_.Label }) -join ', ')"
+    foreach ($from in @($todo | ForEach-Object { $_.From } | Select-Object -Unique)) {
         foreach ($file in $files + 'version.txt') {
             $path = Join-Path (Join-Path $built $from) $file
             if (-not (Test-Path $path)) { throw "$path is not there (experiments/040-block-after-removal/build.sh)" }
@@ -388,14 +390,14 @@ try {
     $checkpointed = $true
 
     $ended = 0
-    foreach ($run in $runs) {
+    foreach ($run in $todo) {
         try { Run $run.Label $run.What $run.Lever $run.Kill $run.Remove $run.Disconnect $run.From; $ended++ }
         catch { Say "`nRun $($run.Label) FAILED: $($_.Exception.Message)"; Say $_.ScriptStackTrace }
         Step "Run $($run.Label): the virtual machine is put back"
         Back-To-Checkpoint
         Say "  the virtual machine is $((Get-VM $VmName).State), as at '$Checkpoint'"
     }
-    Say "`nRAN TO THE END ($ended of $($runs.Count) runs without a failure of the lab's own)"
+    Say "`nRAN TO THE END ($ended of $($todo.Count) runs without a failure of the lab's own)"
 }
 catch {
     Say "`nFAILED: $($_.Exception.Message)"

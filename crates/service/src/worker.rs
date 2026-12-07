@@ -1320,6 +1320,15 @@ impl Worker {
 
     /// Act on the intent: the first attempt, or a retry that is due.
     fn attempt(&mut self) {
+        // Not begun while a request to disconnect, to stop or to turn
+        // the kill switch off is waiting: that is read first. Whatever
+        // was asked before it is read one a turn, and each turn would
+        // otherwise begin an attempt only to give it up at its first
+        // look (four of them, an adapter made and removed each time, in
+        // experiment 040 on 2026-12-07).
+        if net::stop_waits() {
+            return;
+        }
         let (target, label, attempt) = match self.intent.as_mut().filter(|i| i.pending && Instant::now() >= i.next) {
             Some(i) => {
                 i.attempts += 1;

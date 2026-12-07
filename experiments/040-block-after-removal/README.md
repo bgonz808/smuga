@@ -31,8 +31,14 @@ Run in the test machine, 2026-12-07. In short: **yes to both.**
   package.)
 - **The product's own package was added by Windows**, the service in
   it ran, took a key and held.
-- Windows' own list of our rules was not read: a fault of the lab's
-  script. What is said here is from connections made or not made.
+- **Windows' own list says the same** (read in a second run): after
+  the restart our provider and all 37 rules are still listed, each
+  marked disabled.
+- **Found on the way: a disconnect asked for while the service waited
+  for a server was not acted on until the wait ended**, 37 s in the
+  run that measured it, with the internet closed meanwhile. Mended
+  (b4cb731): 2.2 s, most of it the lab's own. One fault of the mend
+  was seen in that run and is mended in turn; not yet seen again.
 
 ## What was built
 
@@ -103,19 +109,61 @@ was made before anything was asked, and not made once the service held
 - **The product's own package**: `smuga_0.0.0.389_x64__...`, added by
   Windows four times. A version that begins 0.0.0 is accepted.
 
-Two faults of the lab's script:
+Two faults of the lab's script, in this first run:
 
 - **Windows' own list of our provider and rules was not read**, at any
   step. `netsh wfp show state` writes several documents into one file,
   and the script took it for one. So that the rules were listed as
   disabled after the restart in A (as experiment 033 saw of its own
   rule) is not seen here; that they no longer blocked is. Mended in the
-  script, not run again.
+  script, and read in the further runs below.
 - **In D the service's log was read 3 s after `smuga disconnect` and
   did not yet have it.** The connection out was made within the 30 s it
-  was then tried for. How long the service took to act on the
-  disconnect while waiting for a handshake is therefore not known, and
-  worth a look.
+  was then tried for. That was not the script's fault alone: the
+  service had not acted on the disconnect yet. Looked at in runs E0 and
+  E1 below.
+
+## Further runs, the same day
+
+Whole output: `results/run-2026-12-07-more.txt`.
+
+### Run A again, with Windows' list read
+
+| | Our provider | Our rules | A connection out |
+|---|---|---|---|
+| Before anything is asked | not there | none | made |
+| Holding | in the name of the service smuga-poc; persistent | 37, persistent | not made |
+| The service ended by force | the same | the same | not made |
+| The package removed, no restart yet | the same | the same | not made |
+| After the restart | the same, and **marked disabled** | 37, each **marked disabled** | **made** |
+
+As experiment 033 saw of a rule of its own: Windows does not remove
+them, it marks them and no longer applies them. (37 and not the 36 the
+service says it holds with: one more is added for an address of Nord's
+API found while holding.)
+
+### A disconnect asked for while the service waits for a server
+
+The service is asked to connect; within 10 s, while it waits for a
+server that will not answer, it is asked to disconnect. From the moment
+the program that asks is started (it took 0.9 s to start and end, both
+times), a connection out is tried four times a second.
+
+| Run | The package | A connection out was made |
+|---|---|---|
+| E0 | of f75c4c2 (0.0.0.389), before the mend | **37.4 s** after |
+| E1 | of b4cb731 (0.0.0.393), with it | **2.2 s** after |
+
+- **E0: the service read the disconnect 47 s after the request to
+  connect**, by its log: when its wait of 45 s for the server was over.
+  Until then the internet stayed closed, though a person had asked for
+  it back.
+- **E1: the wait was given up, as meant.** But the disconnect was still
+  not the next thing read: four requests of the service's own were
+  ahead of it, one read a turn, and each turn began an attempt that was
+  given up at its first look (an adapter made and removed each time,
+  about 0.4 s). That cost about 1.5 s of the 2.2. Mended since: no
+  attempt is begun while such a request is waiting. Not yet seen again.
 
 ## What this does not show
 
