@@ -40,6 +40,7 @@
 # which that guest does not allow, and what had been recorded went when
 # the guest was put back. Both mended: the reader is run as a program
 # of its own, and what was recorded is brought out of the guest first.
+# The third run measured (results/run-2026-12-07.txt).
 param(
     [Parameter(Mandatory)] [string] $Repo,
     [Parameter(Mandatory)] [string] $PasswordFile,

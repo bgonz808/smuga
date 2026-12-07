@@ -1,0 +1,83 @@
+Experiment 041, 2026-12-07, the third run and the first to measure:
+scripts/vm-packets-lab.ps1 in the test virtual machine (Windows build
+26300), with the package of 9ccc5ae (0.0.0.397). As the script wrote it
+(it masks addresses, hardware addresses and the guest's own name), less
+the lines PowerShell writes while it waits for the guest to answer.
+
+What the packet monitor recorded was brought out of the guest and read
+a second time on the development computer by another program; the two
+readings agree (the README has the second one's figures). It is not
+kept here: it has the guest's addresses.
+
+The two lines shown as "the first of them" are the monitor's own
+opening lines, not packets.
+
+== 11:07:32 Prepare
+  the virtual machine is Off
+  smuga.msix: 1614799 bytes, SHA-256 f71aabc18b9712ca65bbb289e4c6abab5cc4544bfc2b0135f099c614daa39962
+  lab.cer: 825 bytes, SHA-256 64edaab58948f0b3de73efc176703d0d3fb5ab2a2e7980d5534ad7be7948dce7
+  the package's version: 0.0.0.397; the sender's rate: 2000 packets a second
+
+== 11:08:19 1. The package is added, and the service given a made-up key
+  Windows 26300; processors: 4
+  trusted in this guest (machine, Trusted People): CN=smuga msix lab
+  Add-AppxPackage: done
+  package: smuga_0.0.0.397_x64__b8vrasz3c15da, status Ok
+  the service smuga-poc: Running, process 5552
+  smuga key --have, as SYSTEM: exit: 0 | The account's NordLynx key itself is asked for, and given to the service. It is not kept anywhere else.
+
+== 11:08:35 2. Where the packets are to go: a neighbour that does not exist
+  packets for the documents' range go by way of the made-up neighbour: True (with a hardware address made up for it, on the guest's own network of 20 bits)
+
+== 11:08:37 3. The packet monitor is started at the network card, for our two ports only
+  Filter added.
+  Filter added.
+  Logger Parameters: | Logger name:        PktMon | Logging mode:       Circular
+
+== 11:08:37 4. The sender is started; then the service is asked to connect, ended by force, started again, and asked to disconnect
+  the sender is running (process 6556): three in four on one open socket, one in four on a new socket each
+  smuga connect fastest, as SYSTEM: exit: timed out after 3 s (the task's last result: 267014; 267011 means it never started)
+  the service ended by force (taskkill, as SYSTEM): exit: 0 | SUCCESS: The process "smuga-service.exe" with PID 5552 has been terminated.
+  the service started again (sc start, as SYSTEM): exit: 0
+  the service smuga-poc: Running, process 3784
+  smuga disconnect, as SYSTEM: exit: 0
+  the sender has ended
+
+== 11:09:22 5. What left, set against what the service says of when
+  Flushing logs... | Merging metadata... | Log file: C:\smuga\lab\capture.etl (No events lost)
+  the monitor's text: 27391 KB
+      seq=9 utc=2026-12-07T19:08:42.601Z tick_ms=59609 user: connect: fastest server
+      seq=11 utc=2026-12-07T19:08:42.739Z tick_ms=59750 kill-switch: the rules are in the name of the service smuga-poc: Windows lets them go at the restart after smuga is removed, or after the service is kept from starting with Windows
+      seq=12 utc=2026-12-07T19:08:42.755Z tick_ms=59765 kill-switch: holding from the request, before any tunnel: 36 filters
+      seq=7 utc=2026-12-07T19:08:56.584Z tick_ms=73593 resume: the last run ended while asked to connect to fastest server; 37 of its rules are still in place
+      seq=8 utc=2026-12-07T19:08:56.590Z tick_ms=73609 resume: that makes 1 in a row ended in the middle of connecting; the last was waiting for the server's handshake
+      seq=9 utc=2026-12-07T19:08:56.775Z tick_ms=73796 kill-switch: holding from the request, before any tunnel: 36 filters
+      seq=12 utc=2026-12-07T19:09:03.058Z tick_ms=80078 asked: to disconnect
+      seq=13 utc=2026-12-07T19:09:03.148Z tick_ms=80156 attempt: conn=1 attempt 1 given up after 6162 ms: a request to disconnect, to stop, or to turn the kill switch off is waiting
+      seq=14 utc=2026-12-07T19:09:03.148Z tick_ms=80156 user: disconnect
+      seq=15 utc=2026-12-07T19:09:03.299Z tick_ms=80312 kill-switch: released
+  brought out of the guest: capture.txt (27391 KB)
+  brought out of the guest: tally.txt (8 KB)
+  brought out of the guest: service.log (4 KB)
+  brought out of the guest: moments.txt (0 KB)
+  the monitor's text: 46914 sightings of our packets; how often each appearance number was written: appearance 0 x46914
+  the first of them, as the monitor writes it:
+      11:08:37.139684700 Event: Header, BufferSize: 16777216, Version: 131082, ProviderVersion: 26300, NumberOfProcessors: 4, EndTime: 134411441621123196, TimerResolution: 156250, MaxFileSize: 256, LogFileMode: 0x4010001, BuffersWritten: 5, StartBuffers: 1, PointerSize: 8, EventsLost: 0, CPUSpeed: 2995, LoggerName: 0x0, LogFileName: 0x0, TimeZoneInformation: 0, BootTime: 134411440605000000, PerfFreq: 10000000, StartTime: 134411441171396847, ReservedFlags: 0x1, BuffersLost: 0, SessionNameString: Relogger, LogFileNameString: C:\smuga\lab\capture.etl
+      11:08:37.139684700 Event: PartitionInfoExtensionV2, EventVersion: 0, Reserved: 0, PartitionType: 0, QpcOffsetFromRoot: 0, PartitionId: , ParentId:
+  packets seen leaving the card: 46914 (of them on the open flow: 35186; each a new flow: 11728)
+  the service: asked to connect; holding 154 ms later (when it wrote so)
+  in the two seconds before it was asked: 3000 on the open flow, 1000 new flows left the card
+  FROM THE ASKING TO THE HOLDING: 231 on the open flow, 76 new flows left the card
+  the open flow: the last packet to leave was 153 ms after the asking, -1 ms after the holding was written
+  new flows: the last packet to leave was 152.1 ms after the asking, -1.9 ms after the holding was written
+  WHILE IT HELD (from the holding written, to the release): 1 on the open flow, 1 new flows left the card
+  with the service ended by force (until it was started again): 0 packets left the card
+  after the release: the first packet left 0 ms after it was written; 37309 in all
+  the service: asked to disconnect; released 241 ms later
+  the sender, by tenths of a second. Before the asking (2 s): taken 3000 and 1000 new; refused 0 and 0 new
+  the sender, while it held: taken 30448 on the open flow and 10150 new; refused 0 and 0 new; how Windows refused:
+
+RAN TO THE END
+
+== 11:09:38 Put the virtual machine back as it was
+  the virtual machine is Off, restored to 'before-packets-lab', which is then removed
