@@ -6,7 +6,10 @@
      under the application; desktop6:Service with Name, StartupType and
      StartAccount; the restricted capabilities packagedServices and
      localSystemServices. Publisher must be the signing certificate's
-     subject, letter for letter (build.sh makes that certificate). -->
+     subject, letter for letter (build.sh makes that certificate, and
+     sets the version for the second package). The service starts with
+     Windows, as the product's does: what Windows does with a firewall
+     provider that names a service depends on that. -->
 <Package
   xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
   xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
@@ -37,7 +40,7 @@
       <uap:VisualElements DisplayName="smuga MSIX lab" Description="A test service" Square150x150Logo="images\logo150.png" Square44x44Logo="images\logo44.png" BackgroundColor="transparent" AppListEntry="none" />
       <Extensions>
         <desktop6:Extension Category="windows.service" Executable="msixlab.exe" EntryPoint="Windows.FullTrustApplication">
-          <desktop6:Service Name="smugamsixlab" StartupType="manual" StartAccount="localSystem" />
+          <desktop6:Service Name="smugamsixlab" StartupType="auto" StartAccount="localSystem" />
         </desktop6:Extension>
       </Extensions>
     </Application>
