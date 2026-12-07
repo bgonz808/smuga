@@ -3,12 +3,18 @@ and by others, and whether Windows reads what another encoder wrote.
 
     python -I -B pack.py measure <folder of built programs>
     python -I -B pack.py read <blocks>     Windows' MSZIP on what zopfli_blocks.py wrote
+    python -I -B pack.py lzms              Windows' LZMS on what wimlib wrote
+    python -I -B pack.py others <folder>   what else packs the payload, by what is on this computer
 
 `measure` leaves the four files end to end in built/payload.bin, for
-zopfli.sh and for `read`. Windows only: the compressors are those of
-cabinet.dll (the Compression API, in Windows since 8).
+the rest. `lzms` leaves Windows' own block, bare, in
+built/payload.lzms-windows (for `wimlib.sh unpack`) and reads
+built/payload.lzms-wimlib if `wimlib.sh` has left it. Windows only: the
+compressors are those of cabinet.dll (the Compression API, in Windows
+since 8).
 """
 
+import bz2
 import ctypes
 import ctypes.wintypes as w
 import hashlib
@@ -16,8 +22,11 @@ import lzma
 import os
 import platform
 import random
+import shutil
 import struct
+import subprocess
 import sys
+import tempfile
 import time
 import zlib
 
@@ -178,10 +187,116 @@ def read(blocks: str) -> None:
         sys.exit(1)
 
 
+def lzms() -> None:
+    """Is a block by another LZMS encoder read by Windows? And is Windows' read by it?"""
+    payload = open(PAYLOAD, "rb").read()
+    whole = 8 << 20
+    wrapped = compress(compressor(LZMS, whole), payload)
+    bare = compress(compressor(LZMS | RAW, whole), payload)
+    # Windows' ordinary stream is 24 bytes that hold the two lengths,
+    # then the block's length in four, then the block.
+    print(f"Windows' own block, bare: {len(bare)} bytes; it is the ordinary stream without its first 28 bytes: {bare == wrapped[28:]}")
+    with open(os.path.join(HERE, "built", "payload.lzms-windows"), "wb") as file:
+        file.write(bare)
+    theirs_path = os.path.join(HERE, "built", "payload.lzms-wimlib")
+    if not os.path.exists(theirs_path):
+        print("built/payload.lzms-wimlib is not there (wimlib.sh)")
+        return
+    theirs = open(theirs_path, "rb").read()
+    began = time.perf_counter()
+    back, error = decompress(decompressor(LZMS | RAW), theirs, len(payload))
+    took = time.perf_counter() - began
+    print(f"wimlib's block, {len(theirs)} bytes ({len(bare) - len(theirs)} fewer), read bare by Windows in {took * 1000:.0f} ms: the payload again: {back == payload} (error {error})")
+    inside = wrapped[:24] + struct.pack("<I", len(theirs)) + theirs
+    back, error = decompress(decompressor(LZMS), inside, len(payload))
+    print(f"the same inside Windows' ordinary stream ({len(inside)} bytes): the payload again: {back == payload} (error {error})")
+    print("wimlib's block, one bit changed, 400 places: " + one_bit_changed(theirs, 400, lambda bad: (lambda back: None if back is None else back == payload)(decompress(decompressor(LZMS | RAW), bad, len(payload))[0])))
+    if back != payload:
+        sys.exit(1)
+
+
+def by_msdelta(data: bytes) -> int | None:
+    """Windows' delta code, given nothing to differ from; None if it does not come back the same."""
+    library = ctypes.WinDLL("msdelta.dll", use_last_error=True)
+
+    class Input(ctypes.Structure):
+        _fields_ = [("start", ctypes.c_void_p), ("size", ctypes.c_size_t), ("editable", w.BOOL)]
+
+    class Output(ctypes.Structure):
+        _fields_ = [("start", ctypes.c_void_p), ("size", ctypes.c_size_t)]
+
+    library.CreateDeltaB.argtypes = [ctypes.c_int64, ctypes.c_int64, ctypes.c_int64, Input, Input, Input, Input, Input, ctypes.POINTER(w.FILETIME), ctypes.c_uint, ctypes.POINTER(Output)]
+    library.ApplyDeltaB.argtypes = [ctypes.c_int64, Input, Input, ctypes.POINTER(Output)]
+    library.DeltaFree.argtypes = [ctypes.c_void_p]
+    held = ctypes.create_string_buffer(data, len(data))
+    nothing, target, out, when = Input(None, 0, False), Input(ctypes.cast(held, ctypes.c_void_p), len(data), False), Output(), w.FILETIME(0, 0)
+    if not library.CreateDeltaB(1, 0, 0, nothing, target, nothing, nothing, nothing, ctypes.byref(when), 0, ctypes.byref(out)):
+        return None
+    packed = ctypes.string_at(out.start, out.size)
+    library.DeltaFree(out.start)
+    held = ctypes.create_string_buffer(packed, len(packed))
+    back = Output()
+    if not library.ApplyDeltaB(0, nothing, Input(ctypes.cast(held, ctypes.c_void_p), len(packed), False), ctypes.byref(back)):
+        return None
+    same = ctypes.string_at(back.start, back.size) == data
+    library.DeltaFree(back.start)
+    return len(packed) if same else None
+
+
+def others() -> None:
+    payload = open(PAYLOAD, "rb").read()
+    strongest = {"id": lzma.FILTER_LZMA2, "preset": 9 | lzma.PRESET_EXTREME, "dict_size": 1 << 23}
+
+    def by_lzma(filters: list) -> int:
+        return len(lzma.compress(payload, format=lzma.FORMAT_RAW, filters=filters))
+
+    print("Read by Windows as it is:")
+    print(f"{by_msdelta(payload) or 0:>9}  Windows' msdelta, from nothing")
+    with tempfile.TemporaryDirectory() as folder:
+        # The four files again, as files: a cabinet and a .7z hold files.
+        at, paths = 0, []
+        for name in CARRIED:
+            size = os.path.getsize(os.path.join(sys.argv[2], name))
+            paths.append(os.path.join(folder, name))
+            with open(paths[-1], "wb") as file:
+                file.write(payload[at : at + size])
+            at += size
+        assert at == len(payload), "the folder given is not the one the payload was made from"
+        directives = os.path.join(folder, "p.ddf")
+        with open(directives, "w") as file:
+            file.write(f".Set CabinetNameTemplate=p.cab\n.Set DiskDirectoryTemplate={folder}\n.Set CompressionType=LZX\n.Set CompressionMemory=21\n"
+                       ".Set MaxDiskSize=0\n.Set Cabinet=on\n.Set Compress=on\n.Set RptFileName=nul\n.Set InfFileName=nul\n" + "".join(f'"{path}"\n' for path in paths))
+        subprocess.run([os.path.join(os.environ["SystemRoot"], "System32", "makecab.exe"), "/F", directives], capture_output=True, cwd=folder, check=True)
+        print(f"{os.path.getsize(os.path.join(folder, 'p.cab')):>9}  Windows' makecab: a cabinet, LZX with its largest window (2 MB)")
+        print("Not read by Windows; a reader would have to be carried:")
+        seven = shutil.which("7z")
+        for label, switches in (("7-Zip's .7z, strongest: its filter for programs, then LZMA2, one stream", ["-mx=9", "-ms=on", "-md=32m", "-mfb=273"]),
+                                ("7-Zip's .7z, PPMd", ["-m0=PPMd:mem=256m:o=16", "-ms=on"])):
+            if seven:
+                out = os.path.join(folder, "o.7z")
+                if os.path.exists(out):
+                    os.remove(out)
+                subprocess.run([seven, "a", "-t7z", *switches, out, *paths], capture_output=True, check=True)
+                print(f"{os.path.getsize(out):>9}  {label}")
+    print(f"{by_lzma([{'id': lzma.FILTER_X86}, strongest]):>9}  LZMA2, strongest, after the x86 filter (a bare stream)")
+    print(f"{by_lzma([strongest]):>9}  LZMA2, strongest (a bare stream)")
+    try:
+        from compression import zstd  # Python 3.14 and later
+
+        print(f"{len(zstd.compress(payload, level=22)):>9}  zstd, level 22")
+    except ImportError:
+        pass
+    print(f"{len(bz2.compress(payload, 9)):>9}  bzip2")
+
+
 if __name__ == "__main__":
     if len(sys.argv) == 3 and sys.argv[1] == "measure":
         measure(sys.argv[2])
     elif len(sys.argv) == 3 and sys.argv[1] == "read":
         read(sys.argv[2])
+    elif len(sys.argv) == 2 and sys.argv[1] == "lzms":
+        lzms()
+    elif len(sys.argv) == 3 and sys.argv[1] == "others":
+        others()
     else:
         sys.exit(__doc__)

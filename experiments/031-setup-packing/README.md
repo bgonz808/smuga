@@ -8,6 +8,8 @@ inside itself):
 2. Is Windows' MSZIP plain deflate, so that a better encoder (zopfli)
    could write for it? How small does zopfli get, and where is its knee?
 3. Does Windows notice a damaged stream?
+4. Does Windows read LZMS that another encoder (wimlib's) wrote?
+5. Is LZMS in one block the best there is?
 
 ## What was measured
 
@@ -16,12 +18,15 @@ The payload: `smuga-service.exe`, `smuga-tray.exe`, `smuga.exe` and
 `scripts/build.sh winhttp` at `b4394fc`.
 
 - `pack.py` (Windows): the payload through each compressor of Windows'
-  Compression API (`cabinet.dll`), and through zlib and LZMA for scale.
-  Each result is unpacked again and compared.
+  Compression API (`cabinet.dll`), and through others for scale. Each
+  result is unpacked again and compared.
 - `zopfli.sh`, `zopfli_blocks.py` (Linux; WSL will do): the payload
-  through zopfli 1.0.3, cut as MSZIP wants it. The library is Ubuntu's
-  own package, fetched by apt and checked by SHA-256; nothing is
-  installed, no sudo.
+  through zopfli 1.0.3, cut as MSZIP wants it.
+- `wimlib.sh`, `wimlib_lzms.py` (Linux; WSL will do): the payload
+  through wimlib 1.14.4's LZMS encoder, as one block.
+
+zopfli's and wimlib's libraries are Ubuntu's own packages, fetched by
+apt and checked by SHA-256; nothing is installed, no sudo.
 
 ## Results
 
@@ -39,19 +44,51 @@ Whole output: `results/run-2026-12-06.txt`.
 | zopfli, 1 iteration | 1,474,944 | 43.7% | yes |
 | zopfli, 10 iterations (the knee) | 1,470,292 | 43.5% | yes |
 | zopfli, 614 iterations | 1,468,965 | 43.5% | yes |
+| bzip2 | 1,451,492 | 43.0% | no |
 | Windows LZMS, as it comes | 1,425,576 | 42.2% | yes |
 | Windows LZMS, each file on its own | 1,247,326 | 36.9% | yes |
-| **Windows LZMS, one block** | **1,017,220** | **30.1%** | yes |
-| LZMA | 985,220 | 29.2% | no |
+| 7-Zip, PPMd | 1,093,027 | 32.4% | no |
+| Windows' msdelta, from nothing | 1,060,969 | 31.4% | yes |
+| zstd, level 22 | 1,057,757 | 31.3% | no |
+| Windows' makecab: a cabinet, LZX, 2 MB window | 1,034,917 | 30.6% | yes |
+| Windows LZMS, one block | 1,017,220 | 30.1% | yes |
+| **wimlib's LZMS, one block** | **1,005,614** | **29.8%** | yes |
+| LZMA2, strongest | 985,160 | 29.2% | no |
+| LZMA2, strongest, after the x86 filter | 962,097 | 28.5% | no |
+| 7-Zip's strongest (its filter for programs, LZMA2) | 931,352 | 27.6% | no |
 
-- **LZMS in one block is the smallest that Windows can read:** within
-  3.2% of LZMA. Packed in 1.2 s, unpacked in 43 ms.
-- **As it comes, LZMS is 40% larger.** Its block is short unless set;
-  the setting must be at least the payload's length.
+- **LZMS in one block is the smallest that Windows can read.** The
+  cabinet's LZX and msdelta, the other readers Windows has, come out
+  larger.
+- **It is not the smallest there is.** 7-Zip's strongest is 74,262
+  bytes (7.4%) under wimlib's LZMS. Its reader is not in Windows:
+  setup would have to carry one.
+- **As it comes, Windows' LZMS is 40% larger.** Its block is short
+  unless set; the setting must be at least the payload's length.
+  Packed in 1.2 s, unpacked in 43 ms.
 - **One stream beats a stream a file** by 230,106 bytes: the programs
   share code.
 - **zopfli's best is 44% larger than LZMS in one block.** The format
   sets the size; the encoder moves it by a few percent.
+
+### LZMS by another encoder (wimlib)
+
+- **Windows reads wimlib's block:** bare, by the Compression API in
+  block mode, and also inside Windows' ordinary stream. The payload
+  again both ways.
+- **wimlib reads Windows' block.** The same format in both directions.
+- **wimlib's is 11,578 bytes smaller** (1.1%) than Windows' own
+  1,017,192. Level 100; higher levels give the same bytes, level 50
+  gives 1,006,158. About one second.
+- **The same bytes twice** (SHA-256 begins `6b5ff13663e2fdfe`), on one
+  system.
+- **Windows' ordinary stream** is 24 bytes that hold the two lengths,
+  the block's length in four, then the block. Windows' bare block is
+  that stream without its first 28 bytes.
+
+An encoder that is not part of Windows writes the same bytes wherever
+it runs, if that holds across systems. Windows' own writes what that
+Windows writes. Not yet tried on a second system.
 
 ### MSZIP is plain deflate
 
@@ -96,27 +133,28 @@ Three real runs, blocks packed side by side on 20 cores:
 
 ### A damaged stream
 
-One bit changed, 400 places each:
+One bit changed, 400 places each, read by Windows:
 
 | | Refused | Unpacked to other bytes, no error |
 |---|---|---|
-| LZMS, one block | 256 | 144 |
+| LZMS, one block, Windows' | 256 | 144 |
+| LZMS, one block, wimlib's | 277 | 123 |
 | MSZIP blocks (zopfli's) | 100 | 300 |
 
-Neither format tells of every change. What is unpacked has to be
+No format here tells of every change. What is unpacked has to be
 checked by a hash.
 
 ### The same bytes twice
 
-LZMS in one block, packed twice on this Windows: the same bytes (SHA-256
-begins `daa74288e3456ac1`). Not tried on another Windows.
+Windows' LZMS in one block, packed twice on this Windows: the same
+bytes (SHA-256 begins `daa74288e3456ac1`). Not tried on another Windows.
 
 ## Not done
 
-- LZMS on another version of Windows: whether the packed bytes are the
-  same there.
-- An LZMS encoder other than Windows' own. wimlib has one; whether
-  Windows reads what it writes was not tried.
+- Windows' LZMS on another version of Windows, and wimlib's on another
+  system: whether the packed bytes are the same there.
+- A reader of our own for LZMA2, to see what carrying one costs against
+  the 74,262 bytes it would save.
 - A filter for x86 code before deflate.
 - Encoders of deflate other than zopfli 1.0.3 and 7-Zip.
 
@@ -129,4 +167,9 @@ python -I -B pack.py measure ../../built/winhttp      # Windows
 ./zopfli.sh                                           # Linux or WSL: the knee
 ./zopfli.sh write 10                                  # Linux or WSL
 python -I -B pack.py read built/payload.zopfli-mszip  # Windows
+python -I -B pack.py lzms                             # Windows: leaves its own block
+./wimlib.sh                                           # Linux or WSL
+./wimlib.sh unpack                                    # Linux or WSL
+python -I -B pack.py lzms                             # Windows: reads wimlib's
+python -I -B pack.py others ../../built/winhttp       # Windows
 ```
