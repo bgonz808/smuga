@@ -2,6 +2,7 @@
 
     python3 -I -B wimlib_lzms.py <libwim.so> pack <in> <out or -> <level>...
     python3 -I -B wimlib_lzms.py <libwim.so> unpack <block> <payload>
+    python3 -I -B wimlib_lzms.py <libwim.so> orders <in> <name=bytes>...
 
 `pack`: a line a level: level, bytes, seconds, and how the block's
 SHA-256 begins (a level given twice shows the same bytes twice). Each result is unpacked
@@ -12,12 +13,19 @@ reads it on Windows).
 `unpack`: wimlib's decoder on a bare block from elsewhere (Windows'
 own, from `pack.py lzms`), against the payload it should give.
 
+`orders`: the payload is the files named, end to end, each of the
+length given. Every order of them is packed (level 100) and listed,
+smallest first: the order is free, and the encoder has no setting left
+to turn (its level only sets how long a match ends the search and
+which kinds of match are tried; all are on from level 60).
+
 For Linux: wimlib's own functions are called in its library (wimlib.sh
 fetches Ubuntu's).
 """
 
 import ctypes
 import hashlib
+import itertools
 import sys
 import time
 
@@ -41,8 +49,39 @@ def unpack(block: bytes, length: int) -> bytes | None:
     return out.raw
 
 
+def pack(data: bytes, level: int) -> tuple[bytes, float]:
+    writer = ctypes.c_void_p()
+    code = lib.wimlib_create_compressor(LZMS, len(data), level, ctypes.byref(writer))
+    assert code == 0, f"wimlib refused level {level}: {code}"
+    out = ctypes.create_string_buffer(len(data))
+    began = time.perf_counter()
+    size = lib.wimlib_compress(data, len(data), out, len(data) - 1, writer)
+    took = time.perf_counter() - began
+    lib.wimlib_free_compressor(writer)
+    assert size, "wimlib could not make it smaller"
+    block = out.raw[:size]
+    assert unpack(block, len(data)) == data, "wimlib does not read its own block"
+    return block, took
+
+
+def orders() -> None:
+    data, parts, at = open(sys.argv[3], "rb").read(), {}, 0
+    for word in sys.argv[4:]:
+        name, _, size = word.partition("=")
+        parts[name] = data[at : at + int(size)]
+        at += int(size)
+    assert at == len(data), "the lengths given do not add up to the payload"
+    found = sorted((len(pack(b"".join(parts[name] for name in order), 100)[0]), order) for order in itertools.permutations(parts))
+    as_given = next(size for size, order in found if list(order) == list(parts))
+    for size, order in found:
+        print(f"{size:>9}  {size - as_given:>+6}  {', '.join(order)}{'   (as the payload is)' if list(order) == list(parts) else ''}")
+
+
 def main() -> None:
     mode = sys.argv[2]
+    if mode == "orders":
+        orders()
+        return
     if mode == "unpack":
         block, payload = open(sys.argv[3], "rb").read(), open(sys.argv[4], "rb").read()
         print(f"wimlib {lib.wimlib_get_version_string().decode()} on a block of {len(block)} bytes: the payload again: {unpack(block, len(payload)) == payload}")
@@ -53,18 +92,8 @@ def main() -> None:
     print("level      bytes  seconds  SHA-256 begins")
     block = b""
     for word in sys.argv[5:]:
-        writer = ctypes.c_void_p()
-        code = lib.wimlib_create_compressor(LZMS, len(data), int(word), ctypes.byref(writer))
-        assert code == 0, f"wimlib refused level {word}: {code}"
-        out = ctypes.create_string_buffer(len(data))
-        began = time.perf_counter()
-        size = lib.wimlib_compress(data, len(data), out, len(data) - 1, writer)
-        took = time.perf_counter() - began
-        lib.wimlib_free_compressor(writer)
-        assert size, "wimlib could not make it smaller"
-        block = out.raw[:size]
-        assert unpack(block, len(data)) == data, "wimlib does not read its own block"
-        print(f"{int(word):>5}  {size:>9}  {took:>7.1f}  {hashlib.sha256(block).hexdigest()[:16]}", flush=True)
+        block, took = pack(data, int(word))
+        print(f"{int(word):>5}  {len(block):>9}  {took:>7.1f}  {hashlib.sha256(block).hexdigest()[:16]}", flush=True)
     if sys.argv[4] != "-":
         with open(sys.argv[4], "wb") as file:
             file.write(block)

@@ -121,3 +121,30 @@ Not read by Windows; a reader would have to be carried:
    985160  LZMA2, strongest (a bare stream)
   1057757  zstd, level 22
   1451492  bzip2
+
+== ./wimlib.sh orders (bytes, against the payload's own order, the order)
+
+  1005614      +0  smuga-service.exe, smuga-tray.exe, smuga.exe, wireguard.dll   (as the payload is)
+  1005716    +102  smuga-service.exe, smuga-tray.exe, wireguard.dll, smuga.exe
+  1006106    +492  smuga-service.exe, smuga.exe, wireguard.dll, smuga-tray.exe
+  1006116    +502  smuga-service.exe, smuga.exe, smuga-tray.exe, wireguard.dll
+  1006310    +696  smuga-service.exe, wireguard.dll, smuga-tray.exe, smuga.exe
+  1006780   +1166  smuga-service.exe, wireguard.dll, smuga.exe, smuga-tray.exe
+  1006836   +1222  wireguard.dll, smuga-service.exe, smuga-tray.exe, smuga.exe
+  1007314   +1700  smuga-tray.exe, smuga-service.exe, smuga.exe, wireguard.dll
+  1007472   +1858  wireguard.dll, smuga-service.exe, smuga.exe, smuga-tray.exe
+  1007572   +1958  wireguard.dll, smuga-tray.exe, smuga-service.exe, smuga.exe
+  1007722   +2108  smuga-tray.exe, smuga-service.exe, wireguard.dll, smuga.exe
+  1007858   +2244  smuga-tray.exe, smuga.exe, smuga-service.exe, wireguard.dll
+  1007916   +2302  smuga.exe, smuga-service.exe, smuga-tray.exe, wireguard.dll
+  1008154   +2540  wireguard.dll, smuga-tray.exe, smuga.exe, smuga-service.exe
+  1008234   +2620  smuga.exe, smuga-service.exe, wireguard.dll, smuga-tray.exe
+  1008678   +3064  smuga-tray.exe, wireguard.dll, smuga-service.exe, smuga.exe
+  1008722   +3108  wireguard.dll, smuga.exe, smuga-service.exe, smuga-tray.exe
+  1008736   +3122  wireguard.dll, smuga.exe, smuga-tray.exe, smuga-service.exe
+  1008778   +3164  smuga-tray.exe, wireguard.dll, smuga.exe, smuga-service.exe
+  1008988   +3374  smuga-tray.exe, smuga.exe, wireguard.dll, smuga-service.exe
+  1009024   +3410  smuga.exe, wireguard.dll, smuga-service.exe, smuga-tray.exe
+  1009106   +3492  smuga.exe, smuga-tray.exe, smuga-service.exe, wireguard.dll
+  1009436   +3822  smuga.exe, wireguard.dll, smuga-tray.exe, smuga-service.exe
+  1010020   +4406  smuga.exe, smuga-tray.exe, wireguard.dll, smuga-service.exe

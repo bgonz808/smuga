@@ -11,6 +11,8 @@
 #   ./wimlib.sh unpack           wimlib's decoder on Windows' own block,
 #                                built/payload.lzms-windows
 #                                (`pack.py lzms` leaves it there)
+#   ./wimlib.sh orders           the four files in every order: which
+#                                packs smallest
 #
 # The payload is built/payload.bin (`pack.py measure` leaves it there).
 #
@@ -72,5 +74,13 @@ pack)
     run pack "$work/payload.bin" "$here/built/payload.lzms-wimlib" ${@:-50 100 100}
     ;;
 unpack) run unpack "$here/built/payload.lzms-windows" "$work/payload.bin" ;;
+orders)
+    # The payload's own order (pack.py's CARRIED), each with its length.
+    parts=()
+    for name in smuga-service.exe smuga-tray.exe smuga.exe wireguard.dll; do
+        parts+=("$name=$(stat -c %s "$here/../../built/winhttp/$name")")
+    done
+    run orders "$work/payload.bin" "${parts[@]}"
+    ;;
 *) echo "unknown: $1" >&2; exit 2 ;;
 esac

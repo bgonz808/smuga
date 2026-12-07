@@ -82,6 +82,14 @@ Whole output: `results/run-2026-12-06.txt`.
   gives 1,006,158. About one second.
 - **The same bytes twice** (SHA-256 begins `6b5ff13663e2fdfe`), on one
   system.
+- **Nothing more to turn.** By wimlib's source (`src/lzms_compress.c`)
+  the level sets only how long a match ends the search, and which
+  kinds of match are tried; all kinds are on from level 60, and the
+  filter for x86 code is always on. From level 100 up the bytes here
+  do not change.
+- **The files' order is already the best of the 24:** service, tray,
+  command line, `wireguard.dll`. The worst order is 4,406 bytes
+  larger (`./wimlib.sh orders`).
 - **Windows' ordinary stream** is 24 bytes that hold the two lengths,
   the block's length in four, then the block. Windows' bare block is
   that stream without its first 28 bytes.
@@ -170,6 +178,7 @@ python -I -B pack.py read built/payload.zopfli-mszip  # Windows
 python -I -B pack.py lzms                             # Windows: leaves its own block
 ./wimlib.sh                                           # Linux or WSL
 ./wimlib.sh unpack                                    # Linux or WSL
+./wimlib.sh orders                                    # Linux or WSL
 python -I -B pack.py lzms                             # Windows: reads wimlib's
 python -I -B pack.py others ../../built/winhttp       # Windows
 ```
