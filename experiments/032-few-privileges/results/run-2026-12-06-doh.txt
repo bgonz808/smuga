@@ -1,0 +1,268 @@
+Experiment 032, 2026-12-06, the runs with DNS over HTTPS:
+scripts/vm-few-privileges-lab.ps1 -Runs all-doh,few-doh in the test
+virtual machine (Windows build 26300), programs from scripts/build.sh
+winhttp at b4394fc. As the script wrote it (it masks addresses, the
+server's name and the place), less the lines PowerShell writes while it
+waits for the guest to answer.
+
+== 17:14:08 Prepare
+  the virtual machine is Off
+  checkpoints: kind Standard, automatic ones False; there now: 'clean' (Standard, made 2026-11-24 08:35:32); 'before-015' (Standard, made 2026-11-24 20:39:51); 'before-018' (Standard, made 2026-11-26 10:29:31); 'before-wgnt-upgrade' (Standard, made 2026-11-29 06:15:04)
+  checkpoint made; there now: 'clean' (Standard, made 2026-11-24 08:35:32); 'before-015' (Standard, made 2026-11-24 20:39:51); 'before-018' (Standard, made 2026-11-26 10:29:31); 'before-wgnt-upgrade' (Standard, made 2026-11-29 06:15:04); 'before-few-privileges-lab' (Standard, made 2026-12-06 17:14:11)
+  smuga-service.exe: SHA-256 233d84c55c3ab26e7489f5c8ab7ab3b3d7985e6908620755a2f7b94390effca8
+  smuga-tray.exe: SHA-256 6f9fd88b9640ecfec1ad37ed20ecc65d6e5f6a0d56b143f22506e2a6d57e4f54
+  smuga.exe: SHA-256 6a8f745605fb609eda1171be4345f6e326ecb77ca1050dff0300457476ddb3da
+  smuga-setup.exe: SHA-256 58374dbaff6945c6b9f88fff707fde9d09f539b3fbf2d83bcb2b331509bda646
+  wireguard.dll: SHA-256 b1b85e072c45d81358be29d94c599dc76652f912be8c0f0a41e2d5d89a6461d3
+
+== 17:14:16 Run 'all-doh': start from the checkpoint
+  Windows 26300; this session's kind: NT AUTHORITY\INTERACTIVE
+  the key experiment 007 caches for this user is there: True
+  before installing: WireGuard driver Stopped, wireguard.sys v0.10; adapters: none
+  before installing: rules of ours in Windows' filtering: 0
+  before installing: a TCP connection to port 443 outside: True; a name found: True; a web page fetched: True; the address the outside sees is THE SAME as before installing
+
+== 17:15:11 Run 'all-doh': smuga-setup install
+  exit: 0
+  the service is Running, start mode Auto, account LocalSystem, process 6780
+  asked for at registration:
+  in the running service's token: 28 privileges: SeAssignPrimaryTokenPrivilege (off), SeAuditPrivilege, SeBackupPrivilege (off), SeChangeNotifyPrivilege, SeCreateGlobalPrivilege, SeCreatePagefilePrivilege, SeCreatePermanentPrivilege, SeCreateSymbolicLinkPrivilege, SeDebugPrivilege, SeDelegateSessionUserImpersonatePrivilege, SeImpersonatePrivilege, SeIncreaseBasePriorityPrivilege, SeIncreaseQuotaPrivilege (off), SeIncreaseWorkingSetPrivilege, SeLoadDriverPrivilege (off), SeLockMemoryPrivilege, SeManageVolumePrivilege (off), SeProfileSingleProcessPrivilege, SeRestorePrivilege (off), SeSecurityPrivilege (off), SeShutdownPrivilege (off), SeSystemEnvironmentPrivilege (off), SeSystemProfilePrivilege, SeSystemtimePrivilege (off), SeTakeOwnershipPrivilege (off), SeTcbPrivilege, SeTimeZonePrivilege, SeUndockPrivilege (off)
+
+== 17:15:19 Run 'all-doh': choose DNS over HTTPS
+  dns:   (the command-line program is run as this session)
+  dns: exit: 0
+  dns: asked for DNS: cloudflare
+  dns: DNS: Cloudflare, over HTTPS [cloudflare]
+  dns:   Not connected: no names are asked through the VPN
+
+== 17:15:22 Run 'all-doh': connect
+  status: exit: 0
+  status: Not connected
+  status:   kill switch on
+  status:   DNS: Cloudflare, over HTTPS [cloudflare]
+  status:     Not connected: no names are asked through the VPN
+  connect: exit: 0
+  connect: asked to connect: fastest server
+  connect: Connecting: fastest server (asking Nord)
+  connect: Connecting: fastest server (handshake, <server>)
+  connect: Connected: <place>
+  status: exit: 0
+  status: Connected: <place>
+  status:   server <server>, round trip no answer, load 16%
+  status:   kill switch on: internet is allowed only through the VPN
+  status:   DNS: Cloudflare, over HTTPS [cloudflare]
+  status:     Asked over HTTPS only: <address>, <address>
+  status:     Port 53: shut everywhere
+  status:     Resolver not timed yet
+  status:     Names are found: not tried yet
+  status:     Forged answers refused (DNSSEC): not tried yet
+  connected: WireGuard driver Running, wireguard.sys v1.1; adapters: smuga=Up, 'smuga Tunnel', packets up to 1420 bytes
+  connected: rules of ours in Windows' filtering: 42
+  connected: a TCP connection to port 443 outside: True; a name found: True; a web page fetched: False; the address the outside sees is not known
+  status, 45 s on: exit: 0
+  status, 45 s on: Connected: <place>
+  status, 45 s on:   server <server>, round trip 1 ms, load 16%
+  status, 45 s on:   kill switch on: internet is allowed only through the VPN
+  status, 45 s on:   DNS: Cloudflare, over HTTPS [cloudflare]
+  status, 45 s on:     Asked over HTTPS only: <address>, <address>
+  status, 45 s on:     Port 53: shut everywhere
+  status, 45 s on:     Resolver reached in 2 ms
+  status, 45 s on:     Names are found: yes
+  status, 45 s on:     Forged answers refused (DNSSEC): yes
+  connected, 45 s on: a TCP connection to port 443 outside: True; a name found: True; a web page fetched: True; the address the outside sees is ANOTHER than before installing
+
+== 17:16:16 Run 'all-doh': restart Windows
+  the service is Running, start mode Auto, account LocalSystem, process 3784
+  asked for at registration:
+  in the running service's token: 28 privileges: SeAssignPrimaryTokenPrivilege (off), SeAuditPrivilege, SeBackupPrivilege (off), SeChangeNotifyPrivilege, SeCreateGlobalPrivilege, SeCreatePagefilePrivilege, SeCreatePermanentPrivilege, SeCreateSymbolicLinkPrivilege, SeDebugPrivilege, SeDelegateSessionUserImpersonatePrivilege, SeImpersonatePrivilege, SeIncreaseBasePriorityPrivilege, SeIncreaseQuotaPrivilege (off), SeIncreaseWorkingSetPrivilege, SeLoadDriverPrivilege (off), SeLockMemoryPrivilege, SeManageVolumePrivilege (off), SeProfileSingleProcessPrivilege, SeRestorePrivilege (off), SeSecurityPrivilege (off), SeShutdownPrivilege (off), SeSystemEnvironmentPrivilege (off), SeSystemProfilePrivilege, SeSystemtimePrivilege (off), SeTakeOwnershipPrivilege (off), SeTcbPrivilege, SeTimeZonePrivilege, SeUndockPrivilege (off)
+  status: exit: 0
+  status: Not connected
+  status:   kill switch on
+  status:   DNS: Cloudflare, over HTTPS [cloudflare]
+  status:     Not connected: no names are asked through the VPN
+  after the restart: WireGuard driver Stopped, wireguard.sys v1.1; adapters: none
+  after the restart: rules of ours in Windows' filtering: 1
+  after the restart: a TCP connection to port 443 outside: True; a name found: True; a web page fetched: True; the address the outside sees is THE SAME as before installing
+  connect: exit: 0
+  connect: asked to connect: fastest server
+  connect: Connecting: fastest server
+  connect: Connecting: fastest server (handshake, <server>)
+  connect: Connected: <place>
+  status: exit: 0
+  status: Connected: <place>
+  status:   server <server>, round trip no answer, load 0%
+  status:   kill switch on: internet is allowed only through the VPN
+  status:   DNS: Cloudflare, over HTTPS [cloudflare]
+  status:     Asked over HTTPS only: <address>, <address>
+  status:     Port 53: shut everywhere
+  status:     Resolver not timed yet
+  status:     Names are found: not tried yet
+  status:     Forged answers refused (DNSSEC): not tried yet
+  connected again: WireGuard driver Running, wireguard.sys v1.1; adapters: smuga=Up, 'smuga Tunnel', packets up to 1420 bytes
+  connected again: rules of ours in Windows' filtering: 42
+  connected again: a TCP connection to port 443 outside: True; a name found: True; a web page fetched: True; the address the outside sees is ANOTHER than before installing
+
+== 17:18:57 Run 'all-doh': disconnect
+  disconnect: exit: 0
+  disconnect: asked to disconnect
+  status: exit: 0
+  status: Not connected
+  status:   kill switch on
+  status:   DNS: Cloudflare, over HTTPS [cloudflare]
+  status:     Not connected: no names are asked through the VPN
+  disconnected: WireGuard driver Stopped, wireguard.sys v1.1; adapters: none
+  disconnected: rules of ours in Windows' filtering: 1
+  disconnected: a TCP connection to port 443 outside: True; a name found: True; a web page fetched: True; the address the outside sees is THE SAME as before installing
+
+== 17:19:01 Run 'all-doh': what the service's log says
+  60 lines; those that speak of trouble, privileges, the driver or the adapter (the last 60):
+    seq=14 utc=2026-12-07T01:15:14.389Z tick_ms=55109 install: whether the Windows disk is encrypted could not be found out: Windows gave no answer for C:\
+    seq=2 utc=2026-12-07T01:15:14.424Z tick_ms=55140 harden: for the life of this process, it cannot start programs; cannot run code made at run time; loads no libraries from shares or low-integrity files; accepts no injected extension libraries; follows no links made by non-administrators; loads no outside fonts
+    seq=14 utc=2026-12-07T01:15:24.650Z tick_ms=65375 adapter: conn=1 created 'smuga'
+    seq=21 utc=2026-12-07T01:15:37.116Z tick_ms=77843 dns: conn=1 Windows finds names by DNS over HTTPS to <address> and <address> by https://cloudflare-dns.com/dns-query, and no other way; a name signed wrongly on purpose was refused: the resolver checks DNSSEC
+    seq=24 utc=2026-12-07T01:16:18.547Z tick_ms=119265 tunnel: down; adapter and routes removed
+    seq=2 utc=2026-12-07T01:16:26.378Z tick_ms=5015 harden: for the life of this process, it cannot start programs; cannot run code made at run time; loads no libraries from shares or low-integrity files; accepts no injected extension libraries; follows no links made by non-administrators; loads no outside fonts
+    seq=11 utc=2026-12-07T01:18:50.665Z tick_ms=149296 adapter: conn=1 created 'smuga'
+    seq=19 utc=2026-12-07T01:18:57.859Z tick_ms=156500 tunnel: down; adapter and routes removed
+
+== 17:19:01 Run 'all-doh': smuga-setup uninstall
+  exit: 0
+  removed 0 firewall rules, the sublayer and the provider
+  the desktop user's smuga folder and start-at-sign-in entry were not removed (there is no desktop shell in this session): look in their LOCALAPPDATA folder, under smuga
+  not removed, and why:
+    - the same folder and entry in other users' accounts, if they used the tray: this program cannot reach them
+    - the WireGuard kernel driver: other WireGuard programs on this computer share it
+    - Windows' own records of devices installed
+  the service is registered: False
+  the install folder is there: False
+  uninstalled: WireGuard driver Stopped, wireguard.sys v1.1; adapters: none
+  uninstalled: rules of ours in Windows' filtering: 0
+  uninstalled: a TCP connection to port 443 outside: True; a name found: True; a web page fetched: True; the address the outside sees is THE SAME as before installing
+
+== 17:19:07 Run 'few-doh': start from the checkpoint
+  Windows 26300; this session's kind: NT AUTHORITY\INTERACTIVE
+  the key experiment 007 caches for this user is there: True
+  before installing: WireGuard driver Stopped, wireguard.sys v0.10; adapters: none
+  before installing: rules of ours in Windows' filtering: 0
+  before installing: a TCP connection to port 443 outside: True; a name found: True; a web page fetched: True; the address the outside sees is THE SAME as before installing
+
+== 17:20:09 Run 'few-doh': smuga-setup install --few-privileges
+  exit: 0
+  the service is Running, start mode Auto, account LocalSystem, process 6676
+  asked for at registration: SeChangeNotifyPrivilege, SeLoadDriverPrivilege, SeCreateGlobalPrivilege
+  in the running service's token: 3 privileges: SeChangeNotifyPrivilege, SeCreateGlobalPrivilege, SeLoadDriverPrivilege (off)
+
+== 17:20:17 Run 'few-doh': choose DNS over HTTPS
+  dns:   (the command-line program is run as this session)
+  dns: exit: 0
+  dns: asked for DNS: cloudflare
+  dns: DNS: Cloudflare, over HTTPS [cloudflare]
+  dns:   Not connected: no names are asked through the VPN
+
+== 17:20:20 Run 'few-doh': connect
+  status: exit: 0
+  status: Not connected
+  status:   kill switch on
+  status:   DNS: Cloudflare, over HTTPS [cloudflare]
+  status:     Not connected: no names are asked through the VPN
+  connect: exit: 0
+  connect: asked to connect: fastest server
+  connect: Connecting: fastest server (handshake, <server>)
+  connect: Connected: <place>
+  status: exit: 0
+  status: Connected: <place>
+  status:   server <server>, round trip no answer, load 18%
+  status:   kill switch on: internet is allowed only through the VPN
+  status:   DNS: Cloudflare, over HTTPS [cloudflare]
+  status:     Asked over HTTPS only: <address>, <address>
+  status:     Port 53: shut everywhere
+  status:     Resolver not timed yet
+  status:     Names are found: not tried yet
+  status:     Forged answers refused (DNSSEC): not tried yet
+  connected: WireGuard driver Running, wireguard.sys v1.1; adapters: smuga=Up, 'smuga Tunnel', packets up to 1420 bytes
+  connected: rules of ours in Windows' filtering: 42
+  connected: a TCP connection to port 443 outside: True; a name found: True; a web page fetched: False; the address the outside sees is not known
+  status, 45 s on: exit: 0
+  status, 45 s on: Connected: <place>
+  status, 45 s on:   server <server>, round trip 2 ms, load 18%
+  status, 45 s on:   kill switch on: internet is allowed only through the VPN
+  status, 45 s on:   DNS: Cloudflare, over HTTPS [cloudflare]
+  status, 45 s on:     Asked over HTTPS only: <address>, <address>
+  status, 45 s on:     Port 53: shut everywhere
+  status, 45 s on:     Resolver reached in 2 ms
+  status, 45 s on:     Names are found: yes
+  status, 45 s on:     Forged answers refused (DNSSEC): yes
+  connected, 45 s on: a TCP connection to port 443 outside: True; a name found: True; a web page fetched: True; the address the outside sees is ANOTHER than before installing
+
+== 17:21:15 Run 'few-doh': restart Windows
+  the service is Running, start mode Auto, account LocalSystem, process 3848
+  asked for at registration: SeChangeNotifyPrivilege, SeLoadDriverPrivilege, SeCreateGlobalPrivilege
+  in the running service's token: 3 privileges: SeChangeNotifyPrivilege, SeCreateGlobalPrivilege, SeLoadDriverPrivilege (off)
+  status: exit: 0
+  status: Not connected
+  status:   kill switch on
+  status:   DNS: Cloudflare, over HTTPS [cloudflare]
+  status:     Not connected: no names are asked through the VPN
+  after the restart: WireGuard driver Stopped, wireguard.sys v1.1; adapters: none
+  after the restart: rules of ours in Windows' filtering: 1
+  after the restart: a TCP connection to port 443 outside: True; a name found: True; a web page fetched: True; the address the outside sees is THE SAME as before installing
+  connect: exit: 0
+  connect: asked to connect: fastest server
+  connect: Connecting: fastest server (handshake, <server>)
+  connect: Connected: <place>
+  status: exit: 0
+  status: Connected: <place>
+  status:   server <server>, round trip no answer, load 0%
+  status:   kill switch on: internet is allowed only through the VPN
+  status:   DNS: Cloudflare, over HTTPS [cloudflare]
+  status:     Asked over HTTPS only: <address>, <address>
+  status:     Port 53: shut everywhere
+  status:     Resolver not timed yet
+  status:     Names are found: not tried yet
+  status:     Forged answers refused (DNSSEC): not tried yet
+  connected again: WireGuard driver Running, wireguard.sys v1.1; adapters: smuga=Up, 'smuga Tunnel', packets up to 1420 bytes
+  connected again: rules of ours in Windows' filtering: 42
+  connected again: a TCP connection to port 443 outside: True; a name found: True; a web page fetched: False; the address the outside sees is not known
+
+== 17:22:21 Run 'few-doh': disconnect
+  disconnect: exit: 0
+  disconnect: asked to disconnect
+  status: exit: 0
+  status: Not connected
+  status:   kill switch on
+  status:   DNS: Cloudflare, over HTTPS [cloudflare]
+  status:     Not connected: no names are asked through the VPN
+  disconnected: WireGuard driver Stopped, wireguard.sys v1.1; adapters: none
+  disconnected: rules of ours in Windows' filtering: 1
+  disconnected: a TCP connection to port 443 outside: True; a name found: True; a web page fetched: True; the address the outside sees is THE SAME as before installing
+
+== 17:22:25 Run 'few-doh': what the service's log says
+  61 lines; those that speak of trouble, privileges, the driver or the adapter (the last 60):
+    seq=13 utc=2026-12-07T01:20:10.546Z tick_ms=56000 install: a trial: the service is started with these privileges only: SeChangeNotifyPrivilege, SeLoadDriverPrivilege, SeCreateGlobalPrivilege
+    seq=15 utc=2026-12-07T01:20:12.380Z tick_ms=57828 install: whether the Windows disk is encrypted could not be found out: Windows gave no answer for C:\
+    seq=2 utc=2026-12-07T01:20:12.410Z tick_ms=57875 harden: for the life of this process, it cannot start programs; cannot run code made at run time; loads no libraries from shares or low-integrity files; accepts no injected extension libraries; follows no links made by non-administrators; loads no outside fonts
+    seq=14 utc=2026-12-07T01:20:21.907Z tick_ms=67359 adapter: conn=1 created 'smuga'
+    seq=21 utc=2026-12-07T01:20:34.320Z tick_ms=79781 dns: conn=1 Windows finds names by DNS over HTTPS to <address> and <address> by https://cloudflare-dns.com/dns-query, and no other way; a name signed wrongly on purpose was refused: the resolver checks DNSSEC
+    seq=24 utc=2026-12-07T01:21:17.670Z tick_ms=123125 tunnel: down; adapter and routes removed
+    seq=2 utc=2026-12-07T01:21:29.174Z tick_ms=4875 harden: for the life of this process, it cannot start programs; cannot run code made at run time; loads no libraries from shares or low-integrity files; accepts no injected extension libraries; follows no links made by non-administrators; loads no outside fonts
+    seq=11 utc=2026-12-07T01:22:16.133Z tick_ms=51843 adapter: conn=1 created 'smuga'
+    seq=19 utc=2026-12-07T01:22:21.868Z tick_ms=57578 tunnel: down; adapter and routes removed
+
+== 17:22:25 Run 'few-doh': smuga-setup uninstall
+  exit: 0
+  removed 0 firewall rules, the sublayer and the provider
+  the desktop user's smuga folder and start-at-sign-in entry were not removed (there is no desktop shell in this session): look in their LOCALAPPDATA folder, under smuga
+  not removed, and why:
+    - the same folder and entry in other users' accounts, if they used the tray: this program cannot reach them
+    - the WireGuard kernel driver: other WireGuard programs on this computer share it
+    - Windows' own records of devices installed
+  the service is registered: False
+  the install folder is there: False
+  uninstalled: WireGuard driver Stopped, wireguard.sys v1.1; adapters: none
+  uninstalled: rules of ours in Windows' filtering: 0
+  uninstalled: a TCP connection to port 443 outside: True; a name found: True; a web page fetched: True; the address the outside sees is THE SAME as before installing
+
+RAN TO THE END
+
+== 17:22:29 Put the virtual machine back as it was
+  the virtual machine is Off, restored to 'before-few-privileges-lab', which is then removed

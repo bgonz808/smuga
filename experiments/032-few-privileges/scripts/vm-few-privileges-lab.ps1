@@ -24,17 +24,11 @@
 # whether the file is there. Addresses are masked in all that is
 # written.
 #
-# Run 2026-12-06 with the runs 'all' and 'few' (results/run-2026-12-06.txt).
-# Changed since, and NOT YET RUN as it now is:
-#   - the adapter is looked for by its name too (it was reported as
-#     absent while the service's log said it was made);
-#   - what passes through the tunnel is tried three ways (the one way
-#     tried, a web page from 1.1.1.1, got no answer while connected in
-#     either run, the unchanged service's included);
-#   - the first connection is held for 45 s and asked about again;
-#   - runs 'all-doh' and 'few-doh': the same with DNS over HTTPS chosen
-#     (`smuga dns cloudflare`), which has the service write settings
-#     for the adapter that the plain choice does not.
+# Run 2026-12-06: 'all' and 'few' (results/run-2026-12-06.txt), then,
+# with more checks, 'all-doh' and 'few-doh'
+# (results/run-2026-12-06-doh.txt). The first two were run before the
+# script looked for the adapter by its name and tried what passes
+# through the tunnel three ways.
 param(
     [Parameter(Mandatory)] [string] $Repo,
     [Parameter(Mandatory)] [string] $PasswordFile,
@@ -50,6 +44,8 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+# Started with -File, a list given as a,b arrives as one word.
+$Runs = @($Runs | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
 Start-Transcript -Path $Log -Force | Out-Null
 function Mask([string] $text) {
     $text = [regex]::Replace($text, '\b\d{1,3}(?:\.\d{1,3}){3}\b', '<address>')

@@ -11,29 +11,37 @@ tried. Does the product work that way?
 (Windows build 26300), with the programs of `scripts/build.sh winhttp`
 at `b4394fc`.
 
-Two runs, each from the same checkpoint, so that each has to bring
+Four runs, each from the same checkpoint, so that each has to bring
 WireGuard's driver from 0.10 (what the guest holds) to 1.1 for itself:
 
 - `all`: `smuga-setup install`, the service as it is installed today;
-- `few`: `smuga-setup install --few-privileges`.
+- `few`: `smuga-setup install --few-privileges`;
+- `all-doh`, `few-doh`: the same, with DNS over HTTPS chosen
+  (`smuga dns cloudflare`), for which the service writes settings the
+  plain choice does not.
 
 In each: install; the privileges in the running service's token, read
 from the token and not from what was asked for; connect; restart
-Windows; connect again; disconnect; the service's log; uninstall.
+Windows; connect again; disconnect; the service's log; uninstall. The
+two runs with DNS over HTTPS also hold the first connection for 45 s,
+and try what passes through the tunnel three ways.
 
 ## Results
 
-Whole output: `results/run-2026-12-06.txt`.
+Whole output: `results/run-2026-12-06.txt` (`all`, `few`) and
+`results/run-2026-12-06-doh.txt` (`all-doh`, `few-doh`).
 
 | | As installed today | `--few-privileges` |
 |---|---|---|
 | Privileges in the service's token | 28 | 3 |
 | Install | done | done |
 | Driver brought from 0.10 to 1.1 at the first connection | yes | yes |
-| Connected (46 rules of ours in place) | yes | yes |
+| Connected: 46 rules of ours with Nord's DNS, 42 with DNS over HTTPS | yes | yes |
+| The adapter is up (packets up to 1,420 bytes) | yes | yes |
+| 45 s on: the server answers, the resolver is reached, names are found, a wrongly signed name is refused | yes | yes |
+| 45 s on: a web page is fetched, and the outside sees another address than before | yes | yes |
 | After a restart: the service runs, with the same privileges | yes, 28 | yes, 3 |
-| Connected again | yes | yes |
-| Disconnected | yes | yes |
+| Connected again, then disconnected | yes | yes |
 | Uninstall leaves no rule, no service, no folder | yes | yes |
 | Trouble in the service's log | none | none |
 
@@ -43,27 +51,31 @@ Whole output: `results/run-2026-12-06.txt`.
 - **Gone with the list,** among the other 25: debug any program, act as
   part of the operating system, impersonate, back up and restore any
   file, take ownership of anything.
-- **The first guess was enough** for all that was tried.
+- **The first guess was enough** for all that was tried, DNS over
+  HTTPS included.
+- **In the first seconds of a connection a web page is not fetched,**
+  though a TCP connection is made and a name found. Seen 3 s after
+  connecting in seven of the eight connections, the unchanged
+  service's among them; 45 s on, it is fetched. Probably the size of
+  packets in a tunnel that itself runs inside the host's tunnel. Not
+  looked into.
 
 ## What this does not show
 
-- **Traffic through the tunnel, by a check of the script's own.** Its
-  one check, a web page from 1.1.1.1, got no answer while connected in
-  either run, the unchanged service's included; before installing and
-  after disconnecting it answered. Why was not found (the guest's
-  tunnel runs inside the host's). What speaks for traffic: in run
-  `few`, on the second connection, the service's own check found names
-  through Nord's DNS servers and saw a wrongly signed one refused.
-- **The adapter, by the script.** It said "adapters: none" while
-  connected. Its way of looking was wrong: the service's log says the
-  adapter was made.
 - **A first install of the driver.** The guest already had 0.10.
-- **DNS over HTTPS** (the service then writes more settings),
-  locating, repairs after the network changes, sleep, the tray, a hold
-  across a restart. Each connection was held for seconds.
+- **Longer use.** The longest connection was held for a minute.
+- **The rest of what the service does:** locating, repairs after the
+  network changes, sleep, the tray, a hold across a restart.
 
-The script has since been given more checks and two runs with DNS over
-HTTPS (`all-doh`, `few-doh`). As changed, it has not been run.
+## What went wrong on the way
+
+- The first start stopped before the guest was started: the checkpoint
+  just made was not found by name two seconds later. The script now
+  waits until it is.
+- In the first two runs the script reported no adapter and no answer
+  from outside while connected. Both were the script's: it looked for
+  the adapter by the wrong description, and asked three seconds after
+  connecting (see above).
 
 ## To repeat
 
