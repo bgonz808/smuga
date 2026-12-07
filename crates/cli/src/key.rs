@@ -1,5 +1,5 @@
 //! `smuga key`: the Nord access token, typed once, for this account's
-//! NordLynx key.
+//! NordLynx key, which is then given to the service.
 //!
 //! Nord's API gives the key to whoever presents the account's access
 //! token. Until 2026-12-07 only a test program did this (experiment
@@ -14,20 +14,24 @@
 //!     the request only after the connection is made and the server's
 //!     certificates are seen to be under the authority known for Nord's
 //!     API (`http::get_holding`). To any other server nothing is sent;
-//!   - the reply holds the key. It is stored as experiment 007 stored
-//!     it, encrypted to this Windows account, where the set-up program
-//!     looks for it; the service's copy is made by `smuga-setup install`;
+//!   - the reply holds the key. It is given to the service (`give.rs`),
+//!     which keeps it encrypted to its own account. No copy is kept for
+//!     the user;
 //!   - the token is kept nowhere. It, the header, the reply and the key
 //!     are overwritten in this program's memory when done with. (What
 //!     Windows' own HTTP and TLS code copied meanwhile is not ours to
 //!     reach.)
+//!
+//! `smuga key --have` is for one who has the key already (from another
+//! of Nord's programs, say): it asks for the key itself, unseen, and
+//! gives it to the service the same way. Nothing is asked of Nord.
 //!
 //! Nothing here is printed or logged but what happened: never the
 //! token, the key, or any part of Nord's reply.
 
 use std::net::Ipv4Addr;
 
-use crate::{http, keys, link, log};
+use crate::{give, http, link, log};
 
 const API_HOST: &str = "api.nordvpn.com";
 const CREDENTIALS: &str = "/v1/users/services/credentials";
@@ -218,43 +222,55 @@ fn exchange(held: &str) -> Result<[u8; 32], String> {
     Err(format!("Nord's API was not reached: {last}"))
 }
 
-/// The key, encrypted to this Windows account, where the set-up
-/// program looks for it. Written beside and then moved into place, so
-/// that a key already there is replaced whole or not at all.
-fn store(key: &[u8; 32]) -> Result<(), String> {
-    let path = keys::key_cache_path().map_err(|e| format!("{e:#}"))?;
-    let folder = path.parent().ok_or("the key has no folder to go in")?;
-    std::fs::create_dir_all(folder).map_err(|e| format!("cannot make {}: {e}", folder.display()))?;
-    let blob = keys::dpapi(key, true).map_err(|e| format!("{e:#}"))?;
-    let beside = path.with_extension("new");
-    std::fs::write(&beside, blob).and_then(|()| std::fs::rename(&beside, &path)).map_err(|e| format!("cannot write {}: {e}", path.display()))
+/// The key itself, typed or pasted unseen, as Nord writes it: 32 bytes
+/// in base64.
+fn typed_key() -> Result<[u8; 32], String> {
+    let mut text = hidden_line("NordLynx private key (it is not shown): ")?.into_bytes();
+    let decoded = unbase64(&text);
+    wipe(&mut text);
+    let mut decoded = decoded.ok_or("that is not a key as Nord writes one (base64). Nothing was done")?;
+    let key: Result<[u8; 32], _> = decoded.as_slice().try_into();
+    wipe(&mut decoded);
+    key.map_err(|_| "that is not a key of 32 bytes. Nothing was done".to_owned())
 }
 
-pub(crate) fn run() -> Result<i32, String> {
-    println!("Nord's access token for your account is asked for once, exchanged with Nord for the account's NordLynx key, and not kept.");
-    let mut token = hidden_line("Nord access token (it is not shown): ")?;
-    if !token_shaped(&token) {
+/// `have`: the person has the key itself; nothing is asked of Nord.
+pub(crate) fn run(have: bool) -> Result<i32, String> {
+    let mut key = if have {
+        println!("The account's NordLynx key itself is asked for, and given to the service. It is not kept anywhere else.");
+        typed_key()?
+    } else {
+        println!("Nord's access token for your account is asked for once, exchanged with Nord for the account's NordLynx key, and not kept.");
+        let mut token = hidden_line("Nord access token (it is not shown): ")?;
+        if !token_shaped(&token) {
+            wipe_text(&mut token);
+            return Err("that is not the shape of a Nord access token (64 characters, each 0-9 or a-f). Nothing was sent".to_owned());
+        }
+        let mut held = authorization(&token);
         wipe_text(&mut token);
-        return Err("that is not the shape of a Nord access token (64 characters, each 0-9 or a-f). Nothing was sent".to_owned());
-    }
-    let mut held = authorization(&token);
-    wipe_text(&mut token);
-    let key = exchange(&held);
-    wipe_text(&mut held);
-    let mut key = match key {
-        Ok(key) => key,
-        Err(why) => {
-            log::event("key", &format!("not obtained: {why}"));
-            return Err(why);
+        let key = exchange(&held);
+        wipe_text(&mut held);
+        match key {
+            Ok(key) => key,
+            Err(why) => {
+                log::event("key", &format!("not obtained: {why}"));
+                return Err(why);
+            }
         }
     };
-    let stored = store(&key);
+    let given = give::give(&key);
     wipe(&mut key);
-    stored?;
-    log::event("key", "obtained from Nord with an access token and stored, encrypted to this Windows account; the token was not kept");
-    println!("The NordLynx key is stored for your Windows account, encrypted to it. The token was not kept.");
-    println!("`smuga-setup install`, from the folder the programs were unpacked to, gives the key to the service.");
-    Ok(0)
+    match given {
+        Ok(()) => {
+            log::event("key", if have { "given to the service" } else { "obtained from Nord with an access token and given to the service; the token was not kept" });
+            println!("The service has the key, and keeps it encrypted to its own account. No copy is kept for you{}.", if have { "" } else { ", and the token was not kept" });
+            Ok(0)
+        }
+        Err(why) => {
+            log::event("key", &format!("not given to the service: {why}"));
+            Err(why)
+        }
+    }
 }
 
 #[cfg(test)]

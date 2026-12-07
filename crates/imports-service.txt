@@ -31,6 +31,7 @@ cfgmgr32.dll!CM_Unregister_Notification
 crypt32.dll!CertFreeCertificateChain
 crypt32.dll!CertVerifyCertificateChainPolicy
 crypt32.dll!CryptEncodeObjectEx
+crypt32.dll!CryptProtectData
 crypt32.dll!CryptUnprotectData
 fwpuclnt.dll!FwpmEngineClose0
 fwpuclnt.dll!FwpmEngineOpen0
@@ -118,6 +119,7 @@ kernel32.dll!GetCommandLineW
 kernel32.dll!GetConsoleMode
 kernel32.dll!GetConsoleOutputCP
 kernel32.dll!GetCurrentDirectoryW
+kernel32.dll!GetCurrentPackageFamilyName
 kernel32.dll!GetCurrentProcess
 kernel32.dll!GetCurrentProcessId
 kernel32.dll!GetCurrentThread

@@ -113,12 +113,17 @@ fn check_server(pipe: &Pipe) -> Result<()> {
 }
 
 fn send(pipe: &Pipe, request: &Request) -> Result<()> {
-    let mut line = serde_json::to_string(request)?;
-    line.push('\n');
+    let mut line = serde_json::to_string(request)?.into_bytes();
+    line.push(b'\n');
     let mut count = 0u32;
     // SAFETY: the buffer and count outlive the call.
-    if unsafe { WriteFile(pipe.0, line.as_ptr(), line.len() as u32, &mut count, std::ptr::null_mut()) } == 0 {
-        bail!("could not send: {}", std::io::Error::last_os_error());
+    let sent = unsafe { WriteFile(pipe.0, line.as_ptr(), line.len() as u32, &mut count, std::ptr::null_mut()) } != 0;
+    let why = std::io::Error::last_os_error();
+    // A request may carry the service's key: no copy of it is left here.
+    line.fill(0);
+    std::hint::black_box(&line);
+    if !sent {
+        bail!("could not send: {why}");
     }
     Ok(())
 }
@@ -146,7 +151,7 @@ fn read_reply(pipe: &Pipe, pending: &mut Vec<u8>) -> Result<Response> {
 
 pub(crate) fn request(request: &Request) -> Result<Response> {
     // What needs an administrator goes by the administrators' pipe.
-    let pipe = open(matches!(request, Request::KillSwitch { .. } | Request::Dns { .. } | Request::Locate { list: true, .. }))?;
+    let pipe = open(matches!(request, Request::KillSwitch { .. } | Request::Dns { .. } | Request::Locate { list: true, .. } | Request::Key { .. }))?;
     check_server(&pipe)?;
     send(&pipe, request)?;
     read_reply(&pipe, &mut Vec::new())

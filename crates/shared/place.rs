@@ -52,13 +52,51 @@ pub(crate) const INSTALLED_FILES: [&str; 5] = ["smuga-service.exe", "wireguard.d
 
 pub(crate) static DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
 
-/// Where the log, settings and key live: `data` beside the program. The
-/// program is installed under Program Files, which only administrators
-/// can change.
+/// The family name of the package this program is part of, if Windows
+/// installed it as one (MSIX). None when the set-up program did.
+#[allow(dead_code)]
+pub(crate) fn package_family() -> Option<String> {
+    static FAMILY: OnceLock<Option<String>> = OnceLock::new();
+    FAMILY
+        .get_or_init(|| {
+            let (mut name, mut length) = ([0u16; 256], 256u32);
+            // SAFETY: a buffer of the length given.
+            let code = unsafe { windows_sys::Win32::Storage::Packaging::Appx::GetCurrentPackageFamilyName(&mut length, name.as_mut_ptr()) };
+            (code == 0).then(|| String::from_utf16_lossy(&name[..name.iter().position(|&unit| unit == 0).unwrap_or(0)]))
+        })
+        .clone()
+}
+
+/// The folder Windows keeps for a package's data for the whole
+/// computer, which the package's manifest asks for. Windows makes it
+/// when the package is installed, before any program of ours has run,
+/// in a place only SYSTEM and Windows' own installer may write; keeps
+/// it across updates; and removes it with the package. SYSTEM and that
+/// installer may write in it, administrators may read, nobody else may
+/// do anything. All seen in experiment 038, on Windows build 26300.
+///
+/// This program never makes it. A folder of that name which Windows
+/// did not make would have none of that.
+#[allow(dead_code)]
+pub(crate) fn machine_folder(family: &str) -> PathBuf {
+    PathBuf::from(std::env::var_os("ProgramData").unwrap_or_else(|| r"C:\ProgramData".into())).join(r"Microsoft\Windows\AppRepository\Families\ApplicationData").join(family).join("Machine")
+}
+
+/// Where the log, settings and key live.
+///
+/// Installed by the set-up program: `data` beside the program, under
+/// Program Files, which only administrators can change; set-up seals
+/// it, and takes it away when it removes the product.
+///
+/// Installed as a package: the package's folder for the whole computer
+/// (`machine_folder`). Beside the program will not do there: an update
+/// puts the program in a new folder and the old one goes, and what lies
+/// there may be read by every user (experiment 037).
 pub(crate) fn data_dir() -> PathBuf {
     DATA_DIR
-        .get_or_init(|| {
-            std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("data"))).unwrap_or_else(|| "data".into())
+        .get_or_init(|| match package_family() {
+            Some(family) => machine_folder(&family),
+            None => std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("data"))).unwrap_or_else(|| "data".into()),
         })
         .clone()
 }

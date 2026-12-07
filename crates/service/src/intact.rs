@@ -100,7 +100,26 @@ pub(crate) fn changed_files(record: &str, hash_of: impl Fn(&str) -> Option<Strin
 }
 
 /// What is wrong, each in a sentence. Empty: nothing found.
+/// In a package there is no set-up program to have sealed anything or
+/// written anything down, and none of it is ours to guard: Windows
+/// keeps the programs' folder (its installer and SYSTEM may write
+/// there, nobody else) and makes and guards the folder for the data
+/// (experiments 037 and 038). One thing is looked at: that Windows did
+/// make that folder. If not, the service has nowhere to keep a key
+/// that would go when the package goes, and keeps none.
+fn problems_in_a_package(family: &str) -> Vec<String> {
+    let folder = crate::place::machine_folder(family);
+    if folder.is_dir() {
+        Vec::new()
+    } else {
+        vec![format!("Windows has not made this package's folder for its data ({}): the service will keep no key", folder.display())]
+    }
+}
+
 pub(crate) fn problems() -> Vec<String> {
+    if let Some(family) = crate::place::package_family() {
+        return problems_in_a_package(&family);
+    }
     let mut found = Vec::new();
     let secret = crate::data_dir().join("secret");
     match permissions(&secret) {

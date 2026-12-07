@@ -75,6 +75,11 @@ pub(crate) enum Request {
         #[serde(default)]
         list: bool,
     },
+    /// The account's NordLynx key, as 64 hexadecimal characters, for the
+    /// service to keep and use from now on. Refused unless the caller
+    /// is an elevated administrator: whoever gives the key says whose
+    /// account this computer's VPN is.
+    Key { key: String },
 }
 
 /// The DNS choices a request can name: the word, and what a menu calls
@@ -303,6 +308,14 @@ pub(crate) struct Status {
     /// How names are looked up.
     #[serde(default)]
     pub(crate) dns: Option<DnsStatus>,
+    /// The service has a key to connect with. Absent from an older
+    /// service, which could not run without one: so absent means yes.
+    #[serde(default = "yes")]
+    pub(crate) has_key: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 #[derive(Debug, Serialize, Deserialize)]

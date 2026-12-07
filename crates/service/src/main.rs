@@ -138,6 +138,20 @@ fn start() -> Result<(mpsc::Sender<Command>, std::thread::JoinHandle<()>)> {
     let _ = rustls::crypto::ring::default_provider().install_default();
 
     let shared = new_shared();
+    // A key the set-up program left, encrypted to the machine, is taken
+    // into the service's own keeping now and not at the first connect:
+    // the less time any program that can read the file can decrypt it.
+    let from_set_up = keys::machine_key_path().is_file();
+    match keys::load_service_key() {
+        Ok(Some(mut key)) => {
+            key.fill(0);
+            if from_set_up && !keys::machine_key_path().is_file() {
+                log::event("key", "the key the set-up program left is now kept encrypted to the service's own account");
+            }
+        }
+        Ok(None) => log::event("key", "there is no key yet: `smuga key` gives the service one"),
+        Err(e) => log::event("warning", &format!("the key could not be read: {e:#}")),
+    }
     // Looked at, reported, not repaired: see intact.rs.
     let damage = intact::problems();
     if damage.is_empty() {
@@ -254,6 +268,41 @@ fn answer(request: Request, who: pipe::Caller, shared: &Mutex<Shared>, commands:
         }
         Request::Locate { how, list } => send(Command::Locate(how, list)),
         Request::Recover { on } => send(Command::Recover(on)),
+        // Whoever gives the key says whose account this computer's VPN
+        // is: an administrator's to say. Kept by the service itself,
+        // encrypted to its own account (`shared/keys.rs`).
+        Request::Key { key } => {
+            let mut text = key.into_bytes();
+            let given = std::str::from_utf8(&text).ok().and_then(keys::from_hex);
+            text.fill(0);
+            let answer = match given {
+                _ if !who.elevated => {
+                    log::event("refused", "giving the service its key: the caller is not an elevated administrator");
+                    Response::Refused("Giving the service its key needs an administrator.".into())
+                }
+                None => Response::Refused("the key is not 64 hexadecimal characters".into()),
+                Some(mut bytes) => {
+                    let kept = keys::store_own_key(&bytes);
+                    bytes.fill(0);
+                    match kept {
+                        Ok(()) => {
+                            log::event("key", "given by an administrator; kept encrypted to the service's own account");
+                            // Whoever watches the status is told there is a key now.
+                            if let Ok(mut s) = shared.lock() {
+                                s.version += 1;
+                                worker::CHANGED.notify_all();
+                            }
+                            Response::Accepted
+                        }
+                        Err(e) => {
+                            log::event("key", &format!("given by an administrator and not kept: {e:#}"));
+                            Response::Refused(format!("The key was not kept: {e:#}"))
+                        }
+                    }
+                }
+            };
+            answer
+        }
         Request::KillSwitch { on } => {
             if who.elevated {
                 send(Command::KillSwitch(on))
@@ -320,6 +369,7 @@ fn status_of(s: &Shared) -> Status {
         located: s.located.clone(),
         locates: s.locates,
         dns: Some(s.dns.clone()),
+        has_key: keys::key_present(),
     }
 }
 

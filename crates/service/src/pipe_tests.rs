@@ -105,6 +105,42 @@ fn only_an_administrator_changes_dns_and_only_by_a_word_we_know() {
     assert!(parse(r#"{"Dns":{}}"#).is_err());
 }
 
+/// **The service's key is an administrator's to give and nobody
+/// else's**: whoever gives it says whose account this computer's VPN
+/// is. And only a key: 64 hexadecimal characters. Given by an
+/// administrator it is kept, in the service's own keeping, and is the
+/// one read back.
+#[test]
+fn only_an_administrator_gives_the_service_its_key() {
+    use crate::proto::{Request, Response};
+    let _held = crate::keys::KEY_FILES.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _ = crate::place::DATA_DIR.set(std::env::temp_dir().join(format!("smuga-test-data-{}", std::process::id())));
+    std::fs::create_dir_all(crate::data_dir().join("secret")).unwrap();
+    let _ = std::fs::remove_file(crate::keys::own_key_path());
+    let _ = std::fs::remove_file(crate::keys::machine_key_path());
+    let shared = crate::new_shared();
+    let (sender, _queued) = std::sync::mpsc::channel();
+    let commands = std::sync::Mutex::new(sender);
+    let ask = |key: &str, elevated: bool| crate::answer(Request::Key { key: key.to_owned() }, Caller { elevated }, &shared, &commands);
+    let key = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
+    assert!(matches!(ask(key, false), Response::Refused(why) if why.contains("administrator")));
+    assert!(!crate::keys::key_present(), "nothing is kept for one who is not an administrator");
+    for wrong in ["", "00", &key[..63], &format!("{key}0"), &key.replace('f', "g"), &format!(" {}", &key[..63])] {
+        assert!(matches!(ask(wrong, true), Response::Refused(_)), "{wrong}");
+        assert!(!crate::keys::key_present(), "{wrong}");
+    }
+    let before = shared.lock().unwrap().version;
+    assert!(matches!(ask(key, true), Response::Accepted));
+    assert!(shared.lock().unwrap().version > before, "whoever watches the status is told");
+    let expected: [u8; 32] = core::array::from_fn(|i| i as u8);
+    assert_eq!(crate::keys::load_service_key().unwrap(), Some(expected));
+    assert!(crate::status_of(&shared.lock().unwrap()).has_key);
+    let _ = std::fs::remove_file(crate::keys::own_key_path());
+    // A request cannot carry anything but the key.
+    assert!(parse(r#"{"Key":{"key":"00","path":"C:/x"}}"#).is_err());
+    assert!(parse(r#"{"Key":{}}"#).is_err());
+}
+
 /// The longest status there can be still fits the line a client will
 /// read: the longest search (as many cities as one can time, every
 /// number as long as it can be) on top of the longest of everything
@@ -128,6 +164,7 @@ fn the_longest_status_fits_the_line_a_client_reads() {
         stats: Some(Stats { host: long, ping_ms: Some(u32::MAX), load: Some(u32::MAX) }),
         located: Some(Located { when: i64::MIN, timed, soonest: u16::MAX, proven: false, of: u16::MAX, stale: true }),
         locates: u64::MAX,
+        has_key: false,
         dns: Some(DnsStatus { choice: "x".repeat(40), asked: Some("x".repeat(120)), plain_to: 255, resolver_ms: Some(u32::MAX), names_found: Some(false), validates: Some(false) }),
     };
     let line = serde_json::to_string(&Response::Status(status)).unwrap();

@@ -31,7 +31,7 @@ pub(crate) struct Metadata {
 
 /// The key as the service reads it (`shared/keys.rs`), as libtelio's type.
 pub(crate) fn load_machine_key() -> Result<Option<SecretKey>> {
-    Ok(crate::keys::load_machine_key()?.map(|mut bytes| {
+    Ok(crate::keys::load_service_key()?.map(|mut bytes| {
         let key = SecretKey::new(bytes);
         bytes.fill(0);
         key

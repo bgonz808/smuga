@@ -14,13 +14,15 @@
 //!   smuga dns [nord | cloudflare | quad9 | dnssb | quad9+cloudflare | cloudflare+quad9]
 //!   smuga key
 //!
-//! `key` is how a computer comes by the account's NordLynx key: it asks
-//! for Nord's access token (never as an argument: it is typed or
-//! pasted unseen), exchanges it with Nord, keeps the key for this
-//! Windows account and the token nowhere (`key.rs`). `smuga-setup
-//! install` then gives the key to the service. This is the one thing
-//! here that is not a request to the service, and the one time this
-//! program asks Nord anything.
+//! `key` is how the service comes by the account's NordLynx key: it
+//! asks for Nord's access token (never as an argument: it is typed or
+//! pasted unseen), exchanges it with Nord, and gives the key to the
+//! service, which takes one from an administrator only: so Windows asks
+//! once, unless this was started as an administrator (`key.rs`,
+//! `give.rs`). The token is kept nowhere, and no copy of the key is
+//! kept for the user. `--have`: the key itself is asked for, and
+//! nothing of Nord. This is the one time this program asks Nord
+//! anything.
 //!
 //! `dns` says who is asked for names and how that is going; with a
 //! word, it changes who (from an elevated prompt: it is every lookup
@@ -42,10 +44,8 @@
 #[path = "../../shared/http.rs"]
 #[allow(dead_code)]
 mod http;
+mod give;
 mod key;
-#[path = "../../shared/keys.rs"]
-#[allow(dead_code)]
-mod keys;
 #[path = "../../tray/src/link.rs"]
 #[allow(dead_code)]
 mod link;
@@ -63,13 +63,8 @@ use std::time::{Duration, Instant};
 
 use proto::{Located, Phase, Request, Response, Seek, Status, Target};
 
-const USAGE: &str = "usage: smuga status | connect [fastest | COUNTRY [CITY]] [--refresh] [--no-wait] | disconnect | countries [TEXT] | locate [--again] [--fetch-list] | dns [CHOICE] | key";
+const USAGE: &str = "usage: smuga status | connect [fastest | COUNTRY [CITY]] [--refresh] [--no-wait] | disconnect | countries [TEXT] | locate [--again] [--fetch-list] | dns [CHOICE] | key [--have]";
 
-/// Where the service keeps its data: `shared/keys.rs` asks, for the
-/// service's own copy of the key, which this program never touches.
-pub(crate) fn data_dir() -> std::path::PathBuf {
-    link::install_dir().join("data")
-}
 /// How long `locate` waits for the service to have dealt with it; the
 /// longer when the list is to be fetched first.
 const LOCATE_WAIT: Duration = Duration::from_secs(25);
@@ -116,6 +111,9 @@ fn show(status: &Status) {
         let ping = stats.ping_ms.map_or("no answer".to_owned(), |ms| format!("{ms} ms"));
         let load = stats.load.map_or("unknown".to_owned(), |l| format!("{l}%"));
         println!("  server {}, round trip {ping}, load {load}", stats.host);
+    }
+    if !status.has_key {
+        println!("  the service has no key yet: `smuga key` gives it one");
     }
     println!(
         "  kill switch {}{}",
@@ -215,7 +213,7 @@ fn watch_connect() -> i32 {
 
 fn run(arguments: &[String]) -> Result<i32, String> {
     let (flags, words): (Vec<&String>, Vec<&String>) = arguments.iter().skip(1).partition(|a| a.starts_with("--"));
-    if let Some(unknown) = flags.iter().find(|f| !["--refresh", "--no-wait", "--again", "--fetch-list"].contains(&f.as_str())) {
+    if let Some(unknown) = flags.iter().find(|f| !["--refresh", "--no-wait", "--again", "--fetch-list", "--have", "--give"].contains(&f.as_str())) {
         return Err(format!("{unknown} is not an option. {USAGE}"));
     }
     let has = |flag: &str| flags.iter().any(|f| *f == flag);
@@ -225,7 +223,12 @@ fn run(arguments: &[String]) -> Result<i32, String> {
             show(&status()?);
             Ok(0)
         }
-        Some("key") if words.is_empty() => key::run(),
+        Some("key") => match (has("--give"), words.as_slice()) {
+            // This program's own second half, elevated (`give.rs`).
+            (true, [name]) if !has("--have") => give::take(name),
+            (false, []) => key::run(has("--have")),
+            _ => Err(USAGE.to_owned()),
+        },
         Some("disconnect") => match ask(&Request::Disconnect)? {
             Response::Refused(why) => Err(format!("refused: {why}")),
             _ => {

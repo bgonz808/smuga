@@ -257,11 +257,6 @@ pub(crate) fn elevate(argument: &str) -> Result<()> {
         let mut code = 1u32;
         GetExitCodeProcess(info.hProcess, &mut code);
         CloseHandle(info.hProcess);
-        if code == NoKey::EXIT_CODE {
-            // Said here, where the person installing can read it: the
-            // elevated half has no window.
-            return Err(NoKey.into());
-        }
         if code != 0 {
             bail!("the elevated half failed (exit code {code}); the reason is in the service log");
         }
@@ -269,24 +264,6 @@ pub(crate) fn elevate(argument: &str) -> Result<()> {
     Ok(())
 }
 
-/// Why an install stopped: there is no key to give the service, here or
-/// already installed. Its own kind of error, so that the elevated half
-/// can end with a code of its own and the half the person sees can say
-/// what to do.
-#[derive(Debug)]
-pub(crate) struct NoKey;
-
-impl NoKey {
-    pub(crate) const EXIT_CODE: u32 = 3;
-}
-
-impl std::fmt::Display for NoKey {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("there is no NordLynx key on this computer yet. Run `smuga key` first (the smuga.exe beside this program; it asks for your Nord access token), then `smuga-setup install` again")
-    }
-}
-
-impl std::error::Error for NoKey {}
 
 struct Handle(SC_HANDLE);
 impl Drop for Handle {
@@ -597,20 +574,27 @@ pub(crate) fn install() -> Result<()> {
     // The key experiment 007 cached is encrypted to the user. We are
     // elevated but still that user, so we can read it and store it again
     // encrypted to the machine, where SYSTEM can read it.
-    match keys::load_cached_key()? {
-        Some(mut key) => {
-            let stored = keys::store_machine_key(&key);
-            key.fill(0);
-            stored?;
-            log::event("install", "key stored for the service");
+    // The service keeps its own key (`shared/keys.rs`), given it by
+    // `smuga key`. One it already has is left as it is. A copy kept for
+    // this user by an earlier version (experiment 007's cache) is put
+    // where the service finds it at its start and takes it over.
+    if keys::key_present() {
+        log::event("install", "the service has its key; left as it is");
+    } else {
+        match keys::load_cached_key()? {
+            Some(mut key) => {
+                let stored = keys::store_machine_key(&key);
+                key.fill(0);
+                stored?;
+                log::event("install", "a key kept for this user by an earlier version is handed to the service");
+            }
+            // Not a reason to stop: the service runs without one, says
+            // so, and is given it by `smuga key`.
+            None => {
+                log::event("install", "no key yet: `smuga key` gives the service one");
+                println!("There is no NordLynx key on this computer yet: `smuga key` gives the service one (it asks for your Nord access token).");
+            }
         }
-        None if keys::machine_key_path().exists() => log::event("install", "no user key found; keeping the installed one"),
-        // For the virtual machine checks, which hold and resume without
-        // ever having a key to connect with.
-        None if std::env::args().any(|a| a == "--without-key") => log::event("install", "no key, as asked: connecting will fail"),
-        // `smuga key` makes it (until 2026-12-07 only experiment 007's
-        // test program did).
-        None => return Err(NoKey.into()),
     }
     // Before the service starts and looks: what was installed, written
     // down; then the folders closed to all but SYSTEM. If anything above
