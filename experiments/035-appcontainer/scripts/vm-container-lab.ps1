@@ -46,7 +46,8 @@
 # folder it was asked from. The password file is read here and nowhere
 # printed.
 #
-# NOT YET RUN.
+# Run 2026-12-07 (results/run-2026-12-07.txt): only the run whose
+# container had its profile made first could start its program.
 param(
     [Parameter(Mandatory)] [string] $Repo,
     [Parameter(Mandatory)] [string] $PasswordFile,
