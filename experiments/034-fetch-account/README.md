@@ -365,6 +365,12 @@ What was added, in the six runs of the first round:
 - **Who else may take 127.0.0.1 port 53.** No privilege was needed for
   it; whether an ordinary user's program can have it first was not
   tried.
+- **In an MSIX package.** What worked here was registered with `sc`.
+  By Microsoft's schema page for a packaged service (`desktop6:Service`,
+  read 2026-12-07) its account is one of `localSystem`, `localService`
+  and `networkService`, and the page has no place for an account of the
+  service's own, a list of privileges or the kind of identity. Page:
+  `learn.microsoft.com/en-us/uwp/schemas/appxpackage/uapmanifestschema/element-desktop6-service`.
 - **Long use**: sleep, a change of network, a second start.
 
 ## To run
