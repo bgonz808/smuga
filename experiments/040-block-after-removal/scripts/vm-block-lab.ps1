@@ -120,7 +120,11 @@ $library = {
         $from = if ($In) { " < `"$In`"" } else { '' }
         $line = '/v:on /c ""{0}" {1}{4} > "{2}" 2>&1 & echo exit: !ERRORLEVEL! > "{3}""' -f $exe, $arguments, $out, $err, $from
         $action = New-ScheduledTaskAction -Execute 'cmd.exe' -Argument $line
-        Register-ScheduledTask -TaskName 'smuga-lab' -Action $action -User 'SYSTEM' -RunLevel Highest -Force | Out-Null
+        # Started on battery power too: by default Windows will not start a
+        # task then, and a guest can be told its host is on battery (every
+        # command timed out for that reason, 2026-12-07).
+        $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+        Register-ScheduledTask -TaskName 'smuga-lab' -Action $action -User 'SYSTEM' -RunLevel Highest -Settings $settings -Force | Out-Null
         try { Start-ScheduledTask -TaskName 'smuga-lab' -ErrorAction Stop } catch { Unregister-ScheduledTask -TaskName 'smuga-lab' -Confirm:$false; "COULD NOT BE STARTED: $($_.Exception.Message)"; return }
         $deadline = (Get-Date).AddSeconds($seconds)
         while (-not (Test-Path $err) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 500 }

@@ -33,7 +33,9 @@
 #
 # The package is experiment 040's (its build.sh).
 #
-# NOT YET RUN.
+# Run once, 2026-12-07, and nothing measured: the host was on battery,
+# the guest was told so, and Windows would not start the tasks this
+# script runs its commands by. Mended; NOT YET RUN to an end.
 param(
     [Parameter(Mandatory)] [string] $Repo,
     [Parameter(Mandatory)] [string] $PasswordFile,
@@ -109,32 +111,36 @@ $culture = [Globalization.CultureInfo]::InvariantCulture
 $day = (Get-Date).Date
 # The monitor's text: a line with the time and what kind of sighting,
 # then a line with the packet. Times are the guest's local time.
-$seen = New-Object Collections.Generic.List[object]
-$time = $null; $tx = $false; $group = ''; $shape = @{}
+# One packet is written once for every place in the card's driver it
+# passes: the first sighting of each is kept, as it is read (the text
+# is in the order of time).
+$packets = New-Object Collections.Generic.List[object]
+$known = New-Object 'Collections.Generic.HashSet[string]'
+$time = $null; $group = ''; $shape = @{}; $sightings = 0
 $first = @()
 foreach ($line in [IO.File]::ReadLines($Capture)) {
     if ($first.Count -lt 4 -and $line.Trim()) { $first += $line }
     if ($line -match '(\d\d):(\d\d):(\d\d)\.(\d+)') {
         $frac = $Matches[4].PadRight(7, '0').Substring(0, 7)
         $time = $day.AddHours([int] $Matches[1]).AddMinutes([int] $Matches[2]).AddSeconds([int] $Matches[3]).AddTicks([long] $frac)
-        $tx = $line -match 'Direction\s+Tx'
         $group = if ($line -match 'PktGroupId\s+(\d+)') { $Matches[1] } else { '' }
         if ($line -match 'Appearance\s+(\d+)') { $shape["appearance $($Matches[1])"] = 1 + [int] $shape["appearance $($Matches[1])"] }
     }
     if ($line -match '\.(40999|40998):\s*UDP' -and $time) {
-        $seen.Add([pscustomobject] @{ At = $time; Port = [int] $Matches[1]; Tx = $tx; Group = $group })
+        $sightings++
+        if (-not $group -or $known.Add($group)) { $packets.Add([pscustomobject] @{ At = $time; Port = [int] $Matches[1] }) }
     }
 }
-"  the monitor's text: $($seen.Count) sightings of our packets; how often each appearance number was written: $(($shape.Keys | Sort-Object | ForEach-Object { "$_ x$($shape[$_])" }) -join ', ')"
-if (-not $seen.Count) { "  THE MONITOR SAW NONE OF OUR PACKETS. Its first lines:"; $first | ForEach-Object { "      $_" }; return }
-# One packet is written once for every place in the card's driver it
-# passes: the first sighting of each is kept.
-$packets = if ($seen[0].Group) { $seen | Group-Object Group | ForEach-Object { $_.Group | Sort-Object At | Select-Object -First 1 } } else { $seen }
+"  the monitor's text: $sightings sightings of our packets; how often each appearance number was written: $(($shape.Keys | Sort-Object | ForEach-Object { "$_ x$($shape[$_])" }) -join ', ')"
+if (-not $sightings) { "  THE MONITOR SAW NONE OF OUR PACKETS. Its first lines:"; $first | ForEach-Object { "      $_" }; return }
+"  the first of them, as the monitor writes it:"
+$first | Select-Object -First 2 | ForEach-Object { "      $_" }
 $packets = @($packets | Sort-Object At)
-"  packets seen leaving the card: $($packets.Count) (of them on the open flow: $(@($packets | Where-Object Port -eq 40999).Count); each a new flow: $(@($packets | Where-Object Port -eq 40998).Count))" + $(if (-not $seen[0].Group) { ' (sightings, not told apart by packet)' })
+"  packets seen leaving the card: $($packets.Count) (of them on the open flow: $(@($packets | Where-Object Port -eq 40999).Count); each a new flow: $(@($packets | Where-Object Port -eq 40998).Count))" + $(if (-not $known.Count) { ' (sightings, not told apart by packet)' })
 
 # The service's moments, in the guest's local time.
 $moment = @{}
+if (-not $ServiceLog -or -not (Test-Path $ServiceLog)) { "  the service's log is not there: nothing to set the packets against"; return }
 foreach ($line in [IO.File]::ReadLines($ServiceLog)) {
     if ($line -notmatch 'utc=(\S+)') { continue }
     $at = [datetime]::Parse($Matches[1], $culture, [Globalization.DateTimeStyles]::RoundtripKind).ToLocalTime()
@@ -201,7 +207,11 @@ $library = {
         $from = if ($In) { " < `"$In`"" } else { '' }
         $line = '/v:on /c ""{0}" {1}{4} > "{2}" 2>&1 & echo exit: !ERRORLEVEL! > "{3}""' -f $exe, $arguments, $out, $err, $from
         $action = New-ScheduledTaskAction -Execute 'cmd.exe' -Argument $line
-        Register-ScheduledTask -TaskName 'smuga-lab' -Action $action -User 'SYSTEM' -RunLevel Highest -Force | Out-Null
+        # Started on battery power too: by default Windows will not start a
+        # task then, and a guest can be told its host is on battery (every
+        # command timed out for that reason, 2026-12-07).
+        $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+        Register-ScheduledTask -TaskName 'smuga-lab' -Action $action -User 'SYSTEM' -RunLevel Highest -Settings $settings -Force | Out-Null
         try { Start-ScheduledTask -TaskName 'smuga-lab' -ErrorAction Stop } catch { Unregister-ScheduledTask -TaskName 'smuga-lab' -Confirm:$false; "COULD NOT BE STARTED: $($_.Exception.Message)"; return }
         $deadline = (Get-Date).AddSeconds($seconds)
         while (-not (Test-Path $err) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 250 }
@@ -210,7 +220,7 @@ $library = {
         else {
             Stop-ScheduledTask -TaskName 'smuga-lab' -ErrorAction SilentlyContinue
             if ($leaf -like 'smuga*') { Get-Process -Name $leaf -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne 'smuga-service' } | Stop-Process -Force -ErrorAction SilentlyContinue }
-            "exit: timed out after $seconds s"
+            "exit: timed out after $seconds s (the task's last result: $((Get-ScheduledTaskInfo -TaskName 'smuga-lab').LastTaskResult); 267011 means it never started)"
         }
         Unregister-ScheduledTask -TaskName 'smuga-lab' -Confirm:$false
         if (Test-Path $out) { try { Get-Content $out -ErrorAction Stop } catch { "(what it said could not be read: $($_.Exception.Message))" } }
@@ -336,8 +346,8 @@ try {
         "  the monitor's text: $([int]((Get-Item "$global:LabDir\capture.txt").Length / 1024)) KB"
         # The service's log is SYSTEM's to read: a copy is taken.
         $null = Lab-Run 'cmd.exe' ('/c copy /y "{0}\log\service.log" "{1}\service.log"' -f $global:LabData, $global:LabDir) 30
-        if (-not (Test-Path "$global:LabDir\service.log")) { "  the service's log could not be had"; return }
-        Get-Content "$global:LabDir\service.log" | Where-Object { $_ -match ' (kill-switch|resume|user|asked): | attempt \d+ given up ' } | ForEach-Object { "      $_" }
+        if (-not (Test-Path "$global:LabDir\service.log")) { "  the service's log could not be had" }
+        else { Get-Content "$global:LabDir\service.log" | Where-Object { $_ -match ' (kill-switch|resume|user|asked): | attempt \d+ given up ' } | ForEach-Object { "      $_" } }
         & "$global:LabDir\reader.ps1" -Capture "$global:LabDir\capture.txt" -Tally "$global:LabDir\tally.txt" -ServiceLog "$global:LabDir\service.log" -Killed $global:LabKilled -Started $global:LabStarted
     }
     Say "`nRAN TO THE END"
