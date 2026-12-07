@@ -1,0 +1,245 @@
+Experiment 033, 2026-12-06, the later runs: scripts/vm-msix-lab.ps1 in
+the test virtual machine (Windows build 26300). As the script wrote it
+(it masks the computer's own account name), less the lines PowerShell
+writes while it waits for the guest to answer.
+
+== 21:34:49 Prepare
+  the virtual machine is Off
+  msixlab.exe: SHA-256 f5710867f744e113078429ed34853e1f572d588a8a94078808bcbb72f773e341
+  lab-1.0.0.0.msix: SHA-256 bc66df453c53357a47d6bdb147427dfec3e0a478b4966a2921a8aeac2a243152
+  lab-1.0.1.0.msix: SHA-256 5522745dd1685277f01f8245d8d61722d2eea9ce3652744f09cf8be5f43fac4e
+  lab.cer: SHA-256 27c05e0b548279d75065ca71bff9d0a17625c2db321a537170be653013b1bd57
+  package-1.0.0.0\wireguard.dll: SHA-256 b1b85e072c45d81358be29d94c599dc76652f912be8c0f0a41e2d5d89a6461d3
+
+== 21:35:04 Run 'drop': start from the checkpoint
+  Windows 26300
+  the network card is up, with a way out: True
+  before: WireGuard driver Stopped, wireguard.sys v0.10
+  before: an outgoing connection is MADE
+  sc create: [SC] CreateService SUCCESS
+  the service is registered: Stopped, start Manual, account LocalSystem, program C:\smuga\msixlab\classic\msixlab.exe
+  told for its next start: drop adapter
+  the service is now: Stopped
+  its report:
+    started by Windows' service manager: yes; told to: drop adapter
+    this program: version 1.0.0.0, C:\smuga\msixlab\classic\msixlab.exe
+    account, as Windows names it to the program: <the computer's own account>
+    token: 28 privileges: SeAssignPrimaryTokenPrivilege (off), SeAuditPrivilege, SeBackupPrivilege (off), SeChangeNotifyPrivilege, SeCreateGlobalPrivilege, SeCreatePagefilePrivilege, SeCreatePermanentPrivilege, SeCreateSymbolicLinkPrivilege, SeDebugPrivilege, SeDelegateSessionUserImpersonatePrivilege, SeImpersonatePrivilege, SeIncreaseBasePriorityPrivilege, SeIncreaseQuotaPrivilege (off), SeIncreaseWorkingSetPrivilege, SeLoadDriverPrivilege (off), SeLockMemoryPrivilege, SeManageVolumePrivilege (off), SeProfileSingleProcessPrivilege, SeRestorePrivilege (off), SeSecurityPrivilege (off), SeShutdownPrivilege (off), SeSystemEnvironmentPrivilege (off), SeSystemProfilePrivilege, SeSystemtimePrivilege (off), SeTakeOwnershipPrivilege (off), SeTcbPrivilege, SeTimeZonePrivilege, SeUndockPrivilege (off)
+    its own folder can be written to: yes
+    dropped 25 privileges from its own token; token now: 3 privileges: SeChangeNotifyPrivilege, SeCreateGlobalPrivilege, SeLoadDriverPrivilege (off)
+    wireguard.dll loaded from C:\smuga\msixlab\classic\wireguard.dll
+    driver running before: none (error 2)
+    ADAPTER MADE
+    driver running after: 1.1
+    adapter closed
+    wireguard.dll said 6 things:
+      info: Waiting for existing driver to unload from kernel
+      info: Removing existing driver 0.10
+      info: Installing driver 1.1
+      info: Extracting driver
+      info: Installing driver
+      info: Creating adapter
+    did all it was told
+  after: WireGuard driver Stopped, wireguard.sys v1.1
+
+== 21:39:07 Run 'msix-drop': start from the checkpoint
+  Windows 26300
+  the network card is up, with a way out: True
+  before: WireGuard driver Stopped, wireguard.sys v0.10
+  before: an outgoing connection is MADE
+  trusted in this guest (machine, Trusted People): CN=smuga msix lab
+  Add-AppxPackage (from the file, 1.0.0.0): done
+  package: SmugaMsixLab_1.0.0.0_x64__b8vrasz3c15da, status Ok, at C:\Program Files\WindowsApps\SmugaMsixLab_1.0.0.0_x64__b8vrasz3c15da
+  the service is registered: Stopped, start Auto, account LocalSystem, program "C:\Program Files\WindowsApps\SmugaMsixLab_1.0.0.0_x64__b8vrasz3c15da\msixlab.exe"
+  told for its next start: drop adapter
+  the service is now: Stopped
+  its report:
+    started by Windows' service manager: yes; told to: drop adapter
+    this program: version 1.0.0.0, C:\Program Files\WindowsApps\SmugaMsixLab_1.0.0.0_x64__b8vrasz3c15da\msixlab.exe
+    account, as Windows names it to the program: <the computer's own account>
+    token: 28 privileges: SeAssignPrimaryTokenPrivilege (off), SeAuditPrivilege, SeBackupPrivilege (off), SeChangeNotifyPrivilege, SeCreateGlobalPrivilege, SeCreatePagefilePrivilege, SeCreatePermanentPrivilege, SeCreateSymbolicLinkPrivilege, SeDebugPrivilege, SeDelegateSessionUserImpersonatePrivilege, SeImpersonatePrivilege, SeIncreaseBasePriorityPrivilege, SeIncreaseQuotaPrivilege (off), SeIncreaseWorkingSetPrivilege, SeLoadDriverPrivilege (off), SeLockMemoryPrivilege, SeManageVolumePrivilege (off), SeProfileSingleProcessPrivilege, SeRestorePrivilege (off), SeSecurityPrivilege (off), SeShutdownPrivilege (off), SeSystemEnvironmentPrivilege (off), SeSystemProfilePrivilege, SeSystemtimePrivilege (off), SeTakeOwnershipPrivilege (off), SeTcbPrivilege, SeTimeZonePrivilege, SeUndockPrivilege (off)
+    its own folder can be written to: yes
+    dropped 25 privileges from its own token; token now: 3 privileges: SeChangeNotifyPrivilege, SeCreateGlobalPrivilege, SeLoadDriverPrivilege (off)
+    wireguard.dll loaded from C:\Program Files\WindowsApps\SmugaMsixLab_1.0.0.0_x64__b8vrasz3c15da\wireguard.dll
+    driver running before: none (error 2)
+    ADAPTER MADE
+    driver running after: 1.1
+    adapter closed
+    wireguard.dll said 6 things:
+      info: Waiting for existing driver to unload from kernel
+      info: Removing existing driver 0.10
+      info: Installing driver 1.1
+      info: Extracting driver
+      info: Installing driver
+      info: Creating adapter
+    did all it was told
+  after: WireGuard driver Stopped, wireguard.sys v1.1
+
+== 21:42:53 Run 'rules-unnamed': start from the checkpoint
+  Windows 26300
+  the network card is up, with a way out: True
+  before: WireGuard driver Stopped, wireguard.sys v0.10
+  before: an outgoing connection is MADE
+  sc create: [SC] CreateService SUCCESS
+  the service is registered: Stopped, start Auto, account LocalSystem, program C:\smuga\msixlab\classic\msixlab.exe
+  told for its next start: rules-unnamed
+  the service is now: Stopped
+  its report:
+    started by Windows' service manager: yes; told to: rules-unnamed
+    this program: version 1.0.0.0, C:\smuga\msixlab\classic\msixlab.exe
+    account, as Windows names it to the program: <the computer's own account>
+    token: 28 privileges: SeAssignPrimaryTokenPrivilege (off), SeAuditPrivilege, SeBackupPrivilege (off), SeChangeNotifyPrivilege, SeCreateGlobalPrivilege, SeCreatePagefilePrivilege, SeCreatePermanentPrivilege, SeCreateSymbolicLinkPrivilege, SeDebugPrivilege, SeDelegateSessionUserImpersonatePrivilege, SeImpersonatePrivilege, SeIncreaseBasePriorityPrivilege, SeIncreaseQuotaPrivilege (off), SeIncreaseWorkingSetPrivilege, SeLoadDriverPrivilege (off), SeLockMemoryPrivilege, SeManageVolumePrivilege (off), SeProfileSingleProcessPrivilege, SeRestorePrivilege (off), SeSecurityPrivilege (off), SeShutdownPrivilege (off), SeSystemEnvironmentPrivilege (off), SeSystemProfilePrivilege, SeSystemtimePrivilege (off), SeTakeOwnershipPrivilege (off), SeTcbPrivilege, SeTimeZonePrivilege, SeUndockPrivilege (off)
+    its own folder can be written to: yes
+    provider (naming no service): added
+    sublayer: added
+    rule blocking every outgoing IPv4 connection: added
+    did all it was told
+  rule added: provider: there; names the service ''; flags 0x1
+  rule added: rule: there; flags 0x1
+  rule added: an outgoing connection is NOT MADE
+  told for its next start: nothing
+  sc delete: [SC] DeleteService SUCCESS
+
+== 21:44:50   restart Windows (the service is deleted)
+  the network card is up, with a way out: True
+  NO SERVICE named smugamsixlab is registered
+  service deleted, after a restart: provider: there; names the service ''; flags 0x1
+  service deleted, after a restart: rule: there; flags 0x1
+  service deleted, after a restart: an outgoing connection is NOT MADE
+
+== 21:46:04 Run 'rules-named': start from the checkpoint
+  Windows 26300
+  the network card is up, with a way out: True
+  before: WireGuard driver Stopped, wireguard.sys v0.10
+  before: an outgoing connection is MADE
+  sc create: [SC] CreateService SUCCESS
+  the service is registered: Stopped, start Auto, account LocalSystem, program C:\smuga\msixlab\classic\msixlab.exe
+  told for its next start: rules-named
+  the service is now: Stopped
+  its report:
+    started by Windows' service manager: yes; told to: rules-named
+    this program: version 1.0.0.0, C:\smuga\msixlab\classic\msixlab.exe
+    account, as Windows names it to the program: <the computer's own account>
+    token: 28 privileges: SeAssignPrimaryTokenPrivilege (off), SeAuditPrivilege, SeBackupPrivilege (off), SeChangeNotifyPrivilege, SeCreateGlobalPrivilege, SeCreatePagefilePrivilege, SeCreatePermanentPrivilege, SeCreateSymbolicLinkPrivilege, SeDebugPrivilege, SeDelegateSessionUserImpersonatePrivilege, SeImpersonatePrivilege, SeIncreaseBasePriorityPrivilege, SeIncreaseQuotaPrivilege (off), SeIncreaseWorkingSetPrivilege, SeLoadDriverPrivilege (off), SeLockMemoryPrivilege, SeManageVolumePrivilege (off), SeProfileSingleProcessPrivilege, SeRestorePrivilege (off), SeSecurityPrivilege (off), SeShutdownPrivilege (off), SeSystemEnvironmentPrivilege (off), SeSystemProfilePrivilege, SeSystemtimePrivilege (off), SeTakeOwnershipPrivilege (off), SeTcbPrivilege, SeTimeZonePrivilege, SeUndockPrivilege (off)
+    its own folder can be written to: yes
+    provider (naming the service smugamsixlab): added
+    sublayer: added
+    rule blocking every outgoing IPv4 connection: added
+    did all it was told
+  rule added: provider: there; names the service 'smugamsixlab'; flags 0x1
+  rule added: rule: there; flags 0x1
+  rule added: an outgoing connection is NOT MADE
+  told for its next start: nothing
+
+== 21:47:15   restart Windows (the service is there and starts with Windows)
+  the network card is up, with a way out: True
+  the service is registered: Stopped, start Auto, account LocalSystem, program C:\smuga\msixlab\classic\msixlab.exe
+  service starts with Windows, after a restart: provider: there; names the service 'smugamsixlab'; flags 0x1
+  service starts with Windows, after a restart: rule: there; flags 0x1
+  service starts with Windows, after a restart: an outgoing connection is NOT MADE
+  sc config (start by hand only): [SC] ChangeServiceConfig SUCCESS
+
+== 21:48:15   restart Windows (the service is there and no longer starts with Windows)
+  the network card is up, with a way out: True
+  the service is registered: Stopped, start Manual, account LocalSystem, program C:\smuga\msixlab\classic\msixlab.exe
+  service started by hand only, after a restart: provider: there; names the service 'smugamsixlab'; flags 0x11 (Windows marks it disabled)
+  service started by hand only, after a restart: rule: there; flags 0x21 (Windows marks it disabled)
+  service started by hand only, after a restart: an outgoing connection is MADE
+  sc delete: [SC] DeleteService SUCCESS
+
+== 21:48:46   restart Windows (the service is deleted)
+  the network card is up, with a way out: True
+  NO SERVICE named smugamsixlab is registered
+  service deleted, after a restart: provider: there; names the service 'smugamsixlab'; flags 0x11 (Windows marks it disabled)
+  service deleted, after a restart: rule: there; flags 0x21 (Windows marks it disabled)
+  service deleted, after a restart: an outgoing connection is MADE
+
+== 21:49:55 Run 'rules-msix': start from the checkpoint
+  Windows 26300
+  the network card is up, with a way out: True
+  before: WireGuard driver Stopped, wireguard.sys v0.10
+  before: an outgoing connection is MADE
+  trusted in this guest (machine, Trusted People): CN=smuga msix lab
+  Add-AppxPackage (from the file, 1.0.0.0): done
+  package: SmugaMsixLab_1.0.0.0_x64__b8vrasz3c15da, status Ok, at C:\Program Files\WindowsApps\SmugaMsixLab_1.0.0.0_x64__b8vrasz3c15da
+  the service is registered: Stopped, start Auto, account LocalSystem, program "C:\Program Files\WindowsApps\SmugaMsixLab_1.0.0.0_x64__b8vrasz3c15da\msixlab.exe"
+  told for its next start: rules-named
+  the service is now: Stopped
+  its report:
+    started by Windows' service manager: yes; told to: rules-named
+    this program: version 1.0.0.0, C:\Program Files\WindowsApps\SmugaMsixLab_1.0.0.0_x64__b8vrasz3c15da\msixlab.exe
+    account, as Windows names it to the program: <the computer's own account>
+    token: 28 privileges: SeAssignPrimaryTokenPrivilege (off), SeAuditPrivilege, SeBackupPrivilege (off), SeChangeNotifyPrivilege, SeCreateGlobalPrivilege, SeCreatePagefilePrivilege, SeCreatePermanentPrivilege, SeCreateSymbolicLinkPrivilege, SeDebugPrivilege, SeDelegateSessionUserImpersonatePrivilege, SeImpersonatePrivilege, SeIncreaseBasePriorityPrivilege, SeIncreaseQuotaPrivilege (off), SeIncreaseWorkingSetPrivilege, SeLoadDriverPrivilege (off), SeLockMemoryPrivilege, SeManageVolumePrivilege (off), SeProfileSingleProcessPrivilege, SeRestorePrivilege (off), SeSecurityPrivilege (off), SeShutdownPrivilege (off), SeSystemEnvironmentPrivilege (off), SeSystemProfilePrivilege, SeSystemtimePrivilege (off), SeTakeOwnershipPrivilege (off), SeTcbPrivilege, SeTimeZonePrivilege, SeUndockPrivilege (off)
+    its own folder can be written to: yes
+    provider (naming the service smugamsixlab): added
+    sublayer: added
+    rule blocking every outgoing IPv4 connection: added
+    did all it was told
+  rule added: provider: there; names the service 'smugamsixlab'; flags 0x1
+  rule added: rule: there; flags 0x1
+  rule added: an outgoing connection is NOT MADE
+  told for its next start: nothing
+
+== 21:52:02   restart Windows (the package is there)
+  the network card is up, with a way out: True
+  the service is registered: Stopped, start Auto, account LocalSystem, program "C:\Program Files\WindowsApps\SmugaMsixLab_1.0.0.0_x64__b8vrasz3c15da\msixlab.exe"
+  package there, after a restart: provider: there; names the service 'smugamsixlab'; flags 0x1
+  package there, after a restart: rule: there; flags 0x1
+  package there, after a restart: an outgoing connection is NOT MADE
+  Remove-AppxPackage: done
+  NO PACKAGE of that name is on the computer
+  NO SERVICE named smugamsixlab is registered
+  package removed, no restart yet: provider: there; names the service 'smugamsixlab'; flags 0x1
+  package removed, no restart yet: rule: there; flags 0x1
+  package removed, no restart yet: an outgoing connection is NOT MADE
+
+== 21:52:47   restart Windows (the package is removed)
+  the network card is up, with a way out: True
+  NO SERVICE named smugamsixlab is registered
+  package removed, after a restart: provider: there; names the service 'smugamsixlab'; flags 0x11 (Windows marks it disabled)
+  package removed, after a restart: rule: there; flags 0x21 (Windows marks it disabled)
+  package removed, after a restart: an outgoing connection is MADE
+
+== 21:53:17 Run 'update': start from the checkpoint
+  Windows 26300
+  the network card is up, with a way out: True
+  before: WireGuard driver Stopped, wireguard.sys v0.10
+  before: an outgoing connection is MADE
+  trusted in this guest (machine, Trusted People): CN=smuga msix lab
+  Add-AppxPackage (from the file, 1.0.0.0): done
+  package: SmugaMsixLab_1.0.0.0_x64__b8vrasz3c15da, status Ok, at C:\Program Files\WindowsApps\SmugaMsixLab_1.0.0.0_x64__b8vrasz3c15da
+  the service is registered: Stopped, start Auto, account LocalSystem, program "C:\Program Files\WindowsApps\SmugaMsixLab_1.0.0.0_x64__b8vrasz3c15da\msixlab.exe"
+  told for its next start: stay
+  the service is now: Running
+  its report:
+    started by Windows' service manager: yes; told to: stay
+    this program: version 1.0.0.0, C:\Program Files\WindowsApps\SmugaMsixLab_1.0.0.0_x64__b8vrasz3c15da\msixlab.exe
+    account, as Windows names it to the program: <the computer's own account>
+    token: 28 privileges: SeAssignPrimaryTokenPrivilege (off), SeAuditPrivilege, SeBackupPrivilege (off), SeChangeNotifyPrivilege, SeCreateGlobalPrivilege, SeCreatePagefilePrivilege, SeCreatePermanentPrivilege, SeCreateSymbolicLinkPrivilege, SeDebugPrivilege, SeDelegateSessionUserImpersonatePrivilege, SeImpersonatePrivilege, SeIncreaseBasePriorityPrivilege, SeIncreaseQuotaPrivilege (off), SeIncreaseWorkingSetPrivilege, SeLoadDriverPrivilege (off), SeLockMemoryPrivilege, SeManageVolumePrivilege (off), SeProfileSingleProcessPrivilege, SeRestorePrivilege (off), SeSecurityPrivilege (off), SeShutdownPrivilege (off), SeSystemEnvironmentPrivilege (off), SeSystemProfilePrivilege, SeSystemtimePrivilege (off), SeTakeOwnershipPrivilege (off), SeTcbPrivilege, SeTimeZonePrivilege, SeUndockPrivilege (off)
+    its own folder can be written to: yes
+    did all it was told
+  the web server in the guest is listening: True
+  the second package is 633795 bytes
+  Add-AppxPackage, the update by its address: done
+  package: SmugaMsixLab_1.0.1.0_x64__b8vrasz3c15da, status Ok, at C:\Program Files\WindowsApps\SmugaMsixLab_1.0.1.0_x64__b8vrasz3c15da
+  the service is registered: Running, start Auto, account LocalSystem, program "C:\Program Files\WindowsApps\SmugaMsixLab_1.0.1.0_x64__b8vrasz3c15da\msixlab.exe"
+  its report:
+    started by Windows' service manager: yes; told to: stay
+    this program: version 1.0.1.0, C:\Program Files\WindowsApps\SmugaMsixLab_1.0.1.0_x64__b8vrasz3c15da\msixlab.exe
+    account, as Windows names it to the program: <the computer's own account>
+    token: 28 privileges: SeAssignPrimaryTokenPrivilege (off), SeAuditPrivilege, SeBackupPrivilege (off), SeChangeNotifyPrivilege, SeCreateGlobalPrivilege, SeCreatePagefilePrivilege, SeCreatePermanentPrivilege, SeCreateSymbolicLinkPrivilege, SeDebugPrivilege, SeDelegateSessionUserImpersonatePrivilege, SeImpersonatePrivilege, SeIncreaseBasePriorityPrivilege, SeIncreaseQuotaPrivilege (off), SeIncreaseWorkingSetPrivilege, SeLoadDriverPrivilege (off), SeLockMemoryPrivilege, SeManageVolumePrivilege (off), SeProfileSingleProcessPrivilege, SeRestorePrivilege (off), SeSecurityPrivilege (off), SeShutdownPrivilege (off), SeSystemEnvironmentPrivilege (off), SeSystemProfilePrivilege, SeSystemtimePrivilege (off), SeTakeOwnershipPrivilege (off), SeTcbPrivilege, SeTimeZonePrivilege, SeUndockPrivilege (off)
+    its own folder can be written to: yes
+    did all it was told
+  what the service was told is still there: True
+  the web server was asked 6 times; bytes sent in all: 128528
+    GET lab-1.0.1.0.msix range=[bytes=0-1] status=206 sent=2 by=[Microsoft-Delivery-Optimization/10.1]
+    GET lab-1.0.1.0.msix range=[bytes=0-1] status=206 sent=2 by=[Microsoft-Delivery-Optimization/10.1]
+    GET lab-1.0.1.0.msix range=[bytes=567235-633794] status=206 sent=66560 by=[Microsoft-Delivery-Optimization/10.1]
+    GET lab-1.0.1.0.msix range=[bytes=0-1] status=206 sent=2 by=[Microsoft-Delivery-Optimization/10.1]
+    GET lab-1.0.1.0.msix range=[bytes=41-35011] status=206 sent=34971 by=[Microsoft-Delivery-Optimization/10.1]
+    GET lab-1.0.1.0.msix range=[bytes=109041-136031] status=206 sent=26991 by=[Microsoft-Delivery-Optimization/10.1]
+
+RAN TO THE END
+
+== 21:55:36 Put the virtual machine back as it was
+  the virtual machine is Off, restored to 'before-msix-lab', which is then removed

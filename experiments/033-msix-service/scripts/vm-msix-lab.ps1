@@ -34,12 +34,15 @@
 # an adapter is made and closed again, with no peer. The blocking rule
 # exists in the guest only, and goes with the checkpoint.
 #
-#   sudo powershell -NoProfile -ExecutionPolicy Bypass -File vm-msix-lab.ps1 `
+#   sudo powershell -NoProfile -ExecutionPolicy Bypass -File <full path>\vm-msix-lab.ps1 `
 #       -Repo <repository> -PasswordFile <file> -Log <file> [-Runs classic,msix]
 #
 # The password file is read here and nowhere printed.
+# Give every path in full: the elevated window does not start in the
+# folder it was asked from.
 # 'classic' and 'msix' were run 2026-12-06 with an earlier form of this
-# script (results/run-2026-12-06.txt). The other runs: NOT YET RUN.
+# script (results/run-2026-12-06.txt); the other six the same day, with
+# this form (results/run-2026-12-06-more.txt).
 param(
     [Parameter(Mandatory)] [string] $Repo,
     [Parameter(Mandatory)] [string] $PasswordFile,

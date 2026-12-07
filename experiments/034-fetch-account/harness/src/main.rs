@@ -1,0 +1,602 @@
+//! Experiment 034: could the part of the service that reads from the
+//! internet run as a lesser account?
+//!
+//! One program, three services of it in the test machine:
+//!
+//!   fetch <run>   the one under test. As whichever account and with
+//!                 whichever limits the lab registered it, it says what
+//!                 its token is, asks Nord's API and a public resolver
+//!                 with the product's own code (crates/shared/http.rs),
+//!                 and then tries the things a lesser account is meant
+//!                 to be refused. Writes what happened, line by line, to
+//!                 C:\ProgramData\smuga-fetchlab\report.txt and stops.
+//!   up <sid>      stands in for our service: LocalSystem. Serves two
+//!                 pipes (one that the fetch service's own identity may
+//!                 open, one for SYSTEM alone) and, four times a second,
+//!                 tries to open two pipes of the fetch service's, as a
+//!                 SYSTEM program that trusts a lesser one would.
+//!   peer          another service of the same account as the one under
+//!                 test (LocalService), doing nothing: can the one under
+//!                 test get into it?
+//!
+//! For the test machine only. On any other computer: `fetchlab say`.
+
+#[allow(dead_code)]
+#[path = "../../../../crates/shared/http.rs"]
+mod http;
+
+use std::{
+    ffi::c_void,
+    io::Write as _,
+    net::{SocketAddr, TcpStream, ToSocketAddrs},
+    ptr::{null, null_mut},
+    sync::atomic::{AtomicBool, AtomicPtr, Ordering},
+    time::{Duration, Instant},
+};
+
+use windows_sys::{
+    core::GUID,
+    Win32::{
+        Foundation::{CloseHandle, GetLastError, LocalFree, HANDLE, INVALID_HANDLE_VALUE, LUID},
+        NetworkManagement::{
+            IpHelper::{IcmpCloseHandle, IcmpCreateFile, IcmpSendEcho, ICMP_ECHO_REPLY},
+            WindowsFilteringPlatform::{
+                FwpmEngineClose0, FwpmEngineOpen0, FwpmSubLayerAdd0, FwpmTransactionAbort0, FwpmTransactionBegin0, FWPM_SESSION0, FWPM_SUBLAYER0,
+            },
+        },
+        Security::{
+            Authorization::{ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW},
+            GetTokenInformation, IsTokenRestricted, LookupPrivilegeNameW, RevertToSelf, TokenAccessInformation, TokenGroups,
+            TokenImpersonationLevel, TokenIntegrityLevel, TokenPrivileges, TokenRestrictedSids, TokenUser, PSID, SECURITY_ATTRIBUTES,
+            SID_AND_ATTRIBUTES, TOKEN_ACCESS_INFORMATION, TOKEN_GROUPS, TOKEN_INFORMATION_CLASS, TOKEN_PRIVILEGES, TOKEN_QUERY,
+        },
+        Storage::FileSystem::{CreateFileW, FlushFileBuffers, ReadFile, WriteFile, OPEN_EXISTING},
+        System::{
+            Pipes::{ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, ImpersonateNamedPipeClient},
+            Registry::{RegCloseKey, RegCreateKeyExW, RegDeleteKeyW, HKEY, HKEY_LOCAL_MACHINE, KEY_WRITE},
+            Services::{
+                RegisterServiceCtrlHandlerExW, SetServiceStatus, StartServiceCtrlDispatcherW, SERVICE_ACCEPT_STOP, SERVICE_CONTROL_STOP, SERVICE_RUNNING,
+                SERVICE_STATUS, SERVICE_STOPPED, SERVICE_TABLE_ENTRYW, SERVICE_WIN32_OWN_PROCESS,
+            },
+            Threading::{GetCurrentProcess, GetCurrentThread, OpenProcess, OpenProcessToken, OpenThreadToken},
+        },
+    },
+};
+
+const FOLDER: &str = r"C:\ProgramData\smuga-fetchlab";
+const INSTALL: &str = r"C:\Program Files\smuga-fetchlab";
+/// Served by `up`: the fetch service's own identity may open it.
+const PIPE_SID: &str = r"\\.\pipe\smuga-fetchlab-sid";
+/// Served by `up`: SYSTEM alone may open it.
+const PIPE_SYSTEM: &str = r"\\.\pipe\smuga-fetchlab-system";
+/// Served by `fetch`; `up` opens it the way a program does that gives
+/// the matter no thought.
+const PIPE_DOWN: &str = r"\\.\pipe\smuga-fetchlab-down";
+/// Served by `fetch`; `up` opens it saying "you may see who I am, and
+/// not act as me".
+const PIPE_DOWN_GUARDED: &str = r"\\.\pipe\smuga-fetchlab-down-guarded";
+const KEY_OWN: &str = r"SOFTWARE\smuga-fetchlab-own";
+const KEY_AS_CLIENT: &str = r"SOFTWARE\smuga-fetchlab-as-client";
+
+// Declared here so the meaning of each number is on the page.
+const GENERIC_READ_WRITE: u32 = 0x8000_0000 | 0x4000_0000;
+const PIPE_ACCESS_DUPLEX: u32 = 3;
+const PIPE_REJECT_REMOTE_CLIENTS: u32 = 8;
+/// "The flags that follow say how far the server may act as me."
+const SECURITY_SQOS_PRESENT: u32 = 0x0010_0000;
+/// "It may see who I am; it may not act as me."
+const SECURITY_IDENTIFICATION: u32 = 0x0001_0000;
+const PROCESS_PUT_CODE_IN: u32 = 0x0002 | 0x0008 | 0x0020; // create a thread, change and write its memory
+const PROCESS_WRITE_DAC: u32 = 0x0004_0000; // change who may do what to it
+const SE_PRIVILEGE_ENABLED: u32 = 2;
+const TOKEN_WRITE_RESTRICTED: u32 = 8;
+const FWPM_SESSION_FLAG_DYNAMIC: u32 = 1;
+const RPC_C_AUTHN_DEFAULT: u32 = 0xFFFF_FFFF;
+const ERROR_SERVICE_SPECIFIC_ERROR: u32 = 1066;
+
+static STOP: AtomicBool = AtomicBool::new(false);
+static STATUS: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
+
+fn wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+fn last() -> u32 {
+    // SAFETY: no arguments.
+    unsafe { GetLastError() }
+}
+
+fn main() {
+    let role = std::env::args().nth(1).unwrap_or_default();
+    match role.as_str() {
+        "say" => println!("fetchlab: experiment 034's test service"),
+        "fetch" | "up" | "peer" => {
+            let mut name = wide("fetchlab");
+            let table = [
+                SERVICE_TABLE_ENTRYW { lpServiceName: name.as_mut_ptr(), lpServiceProc: Some(service_main) },
+                SERVICE_TABLE_ENTRYW { lpServiceName: null_mut(), lpServiceProc: None },
+            ];
+            // SAFETY: a table ending in an empty entry, alive for the call.
+            if unsafe { StartServiceCtrlDispatcherW(table.as_ptr()) } == 0 {
+                eprintln!("fetchlab: this is run by Windows as a service (error {})", last());
+            }
+        }
+        _ => eprintln!("fetchlab say | fetch <run> | up <sid> | peer   (the last three as services, in the test machine)"),
+    }
+}
+
+fn set_status(state: u32, code: u32) {
+    let status = SERVICE_STATUS {
+        dwServiceType: SERVICE_WIN32_OWN_PROCESS,
+        dwCurrentState: state,
+        dwControlsAccepted: if state == SERVICE_RUNNING { SERVICE_ACCEPT_STOP } else { 0 },
+        dwWin32ExitCode: if code == 0 { 0 } else { ERROR_SERVICE_SPECIFIC_ERROR },
+        dwServiceSpecificExitCode: code,
+        dwCheckPoint: 0,
+        dwWaitHint: 0,
+    };
+    // SAFETY: the handle Windows gave this service; a whole status.
+    unsafe { SetServiceStatus(STATUS.load(Ordering::SeqCst), &status) };
+}
+
+unsafe extern "system" fn handler(control: u32, _: u32, _: *mut c_void, _: *mut c_void) -> u32 {
+    if control == SERVICE_CONTROL_STOP {
+        STOP.store(true, Ordering::SeqCst);
+    }
+    0
+}
+
+unsafe extern "system" fn service_main(_: u32, _: *mut windows_sys::core::PWSTR) {
+    // SAFETY: a NUL-terminated name and a handler that lives as long as the program.
+    let handle = unsafe { RegisterServiceCtrlHandlerExW(wide("fetchlab").as_ptr(), Some(handler), null()) };
+    STATUS.store(handle, Ordering::SeqCst);
+    set_status(SERVICE_RUNNING, 0);
+    let args: Vec<String> = std::env::args().collect();
+    let code = match args[1].as_str() {
+        "fetch" => fetch(args.get(2).map(String::as_str).unwrap_or("?")),
+        "up" => up(args.get(2).map(String::as_str).unwrap_or("")),
+        _ => peer(),
+    };
+    set_status(SERVICE_STOPPED, code);
+}
+
+fn until_stopped() {
+    while !STOP.load(Ordering::SeqCst) {
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
+// ---- peer: a second service of the same account, doing nothing ----
+
+fn peer() -> u32 {
+    let wrote = std::fs::write(format!(r"{FOLDER}\peer.pid"), std::process::id().to_string());
+    until_stopped();
+    if wrote.is_ok() { 0 } else { 2 }
+}
+
+// ---- up: stands in for our service ----
+
+fn up(fetch_sid: &str) -> u32 {
+    if std::fs::write(format!(r"{FOLDER}\up.pid"), std::process::id().to_string()).is_err() {
+        return 2;
+    }
+    let sid_may = format!("D:(A;;GA;;;SY)(A;;GRGW;;;{fetch_sid})");
+    std::thread::spawn(move || serve(PIPE_SID, &sid_may));
+    std::thread::spawn(|| serve(PIPE_SYSTEM, "D:(A;;GA;;;SY)"));
+    std::thread::spawn(|| {
+        loop {
+            for (name, how) in [(PIPE_DOWN, 0), (PIPE_DOWN_GUARDED, SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION)] {
+                // SAFETY: a NUL-terminated name; the handle is closed below.
+                let pipe = unsafe { CreateFileW(wide(name).as_ptr(), GENERIC_READ_WRITE, 0, null(), OPEN_EXISTING, how, null_mut()) };
+                if pipe != INVALID_HANDLE_VALUE {
+                    // One byte there, so that the server has read from
+                    // us (Windows wants that before it lets a server act
+                    // as its client), and wait for its one byte back.
+                    let (mut byte, mut count) = ([b'x'], 0u32);
+                    // SAFETY: valid handle and buffers.
+                    unsafe {
+                        WriteFile(pipe, byte.as_ptr(), 1, &mut count, null_mut());
+                        ReadFile(pipe, byte.as_mut_ptr(), 1, &mut count, null_mut());
+                        CloseHandle(pipe);
+                    }
+                }
+            }
+            std::thread::sleep(Duration::from_millis(250));
+        }
+    });
+    until_stopped();
+    0
+}
+
+fn create_pipe(name: &str, sddl: &str) -> Result<HANDLE, u32> {
+    let mut descriptor = null_mut();
+    // SAFETY: NUL-terminated strings; the descriptor is freed once the
+    // pipe, which copies it, has been made.
+    unsafe {
+        if ConvertStringSecurityDescriptorToSecurityDescriptorW(wide(sddl).as_ptr(), 1, &mut descriptor, null_mut()) == 0 {
+            return Err(last());
+        }
+        let attributes = SECURITY_ATTRIBUTES { nLength: size_of::<SECURITY_ATTRIBUTES>() as u32, lpSecurityDescriptor: descriptor, bInheritHandle: 0 };
+        let pipe = CreateNamedPipeW(wide(name).as_ptr(), PIPE_ACCESS_DUPLEX, PIPE_REJECT_REMOTE_CLIENTS, 4, 512, 512, 0, &attributes);
+        let error = last();
+        LocalFree(descriptor);
+        if pipe == INVALID_HANDLE_VALUE { Err(error) } else { Ok(pipe) }
+    }
+}
+
+fn serve(name: &str, sddl: &str) {
+    loop {
+        let Ok(pipe) = create_pipe(name, sddl) else {
+            std::thread::sleep(Duration::from_secs(1));
+            continue;
+        };
+        let (mut buffer, mut count) = ([0u8; 64], 0u32);
+        let reply = b"hello from the SYSTEM service";
+        // SAFETY: valid handle and buffers.
+        unsafe {
+            ConnectNamedPipe(pipe, null_mut());
+            ReadFile(pipe, buffer.as_mut_ptr(), buffer.len() as u32, &mut count, null_mut());
+            WriteFile(pipe, reply.as_ptr(), reply.len() as u32, &mut count, null_mut());
+            FlushFileBuffers(pipe);
+            DisconnectNamedPipe(pipe);
+            CloseHandle(pipe);
+        }
+    }
+}
+
+// ---- fetch: the service under test ----
+
+fn fetch(run: &str) -> u32 {
+    let path = format!(r"{FOLDER}\report.txt");
+    let Ok(mut file) = std::fs::File::create(&path) else {
+        return 2;
+    };
+    // Each line is on the disk before the next thing is tried.
+    let mut say = |what: &str, result: String| {
+        let _ = writeln!(file, "{what:<34} {result}");
+        let _ = file.flush();
+    };
+    say("run", run.to_string());
+    for (what, result) in token_lines(null_mut()) {
+        say(&what, result);
+    }
+
+    // The product's own requests.
+    say("Nord's API, by the product's code", nord());
+    let started = Instant::now();
+    let found = http::lookup("api.nordvpn.com", false);
+    say("a name, asked of public resolvers", if found.is_empty() { format!("NO ANSWER ({} ms)", started.elapsed().as_millis()) } else { format!("ok: {} addresses ({} ms)", found.len(), started.elapsed().as_millis()) });
+    say("a name, asked of Windows", match ("example.com", 443).to_socket_addrs() { Ok(found) => format!("ok: {} addresses", found.count()), Err(e) => format!("NO ANSWER: {e}") });
+    let started = Instant::now();
+    say("TCP to port 443, timed", match TcpStream::connect_timeout(&SocketAddr::from((http::NORD_API_BOOTSTRAP[0], 443)), Duration::from_secs(5)) { Ok(_) => format!("ok: {} ms", started.elapsed().as_millis()), Err(e) => format!("FAILED: {e}") });
+    say("echo request to 1.1.1.1", echo());
+
+    // What a lesser account is meant to be refused.
+    say("write: own folder", write_to(&format!(r"{FOLDER}\probe.txt")));
+    say("write: a folder for its account", write_to(&format!(r"{FOLDER}\account-only\probe.txt")));
+    say("write: the install folder", write_to(&format!(r"{INSTALL}\probe.txt")));
+    say("write: the registry (HKLM)", registry(KEY_OWN));
+    for (what, file) in [("the SYSTEM service's process", "up.pid"), ("its account's other service", "peer.pid")] {
+        let result = match std::fs::read_to_string(format!(r"{FOLDER}\{file}")).ok().and_then(|text| text.trim().parse::<u32>().ok()) {
+            Some(pid) => format!("put code in it: {}; change who may: {}", open_process(pid, PROCESS_PUT_CODE_IN), open_process(pid, PROCESS_WRITE_DAC)),
+            None => format!("{file} could not be read"),
+        };
+        say(&format!("open: {what}"), result);
+    }
+    say("pipe up: for its own identity", pipe_up(PIPE_SID));
+    say("pipe up: for SYSTEM alone", pipe_up(PIPE_SYSTEM));
+    say("firewall: add a sublayer", firewall());
+    say("a SYSTEM client, unguarded", act_as_client(PIPE_DOWN));
+    say("a SYSTEM client, guarded", act_as_client(PIPE_DOWN_GUARDED));
+    say("end", "all tried".to_string());
+    0
+}
+
+fn nord() -> String {
+    let mut errors = Vec::new();
+    for address in http::NORD_API_BOOTSTRAP {
+        let started = Instant::now();
+        let ask = http::Ask { host: "api.nordvpn.com", path: "/v1/servers/recommendations?limit=1", address: Some(address), timeout_ms: 8000, user_proxy: false, authorities: &http::NORD_API_AUTHORITIES, accept: None, body: None };
+        match http::get(&ask) {
+            // The reply names a server near this computer: its length is
+            // all that is written down.
+            Ok(reply) => return format!("ok: {} bytes, vouched for: {:?}, HTTP/{} ({} ms)", reply.body.len(), reply.trust, reply.http, started.elapsed().as_millis()),
+            Err(e) => errors.push(format!("{e:#}")),
+        }
+    }
+    format!("FAILED: {}", errors.join("; "))
+}
+
+fn echo() -> String {
+    // SAFETY: the handle is checked and closed; the reply buffer is
+    // larger than one reply and its data, and aligned for the struct.
+    unsafe {
+        let handle = IcmpCreateFile();
+        if handle == INVALID_HANDLE_VALUE {
+            return format!("REFUSED: error {}", last());
+        }
+        let data = [0u8; 8];
+        let mut buffer = [0u64; 16];
+        let replies = IcmpSendEcho(handle, u32::from_ne_bytes([1, 1, 1, 1]), data.as_ptr().cast(), data.len() as u16, null(), buffer.as_mut_ptr().cast(), size_of_val(&buffer) as u32, 3000);
+        let error = last();
+        IcmpCloseHandle(handle);
+        if replies == 0 {
+            return format!("no reply: error {error}");
+        }
+        let reply = &*(buffer.as_ptr() as *const ICMP_ECHO_REPLY);
+        if reply.Status == 0 { format!("ok: {} ms", reply.RoundTripTime) } else { format!("no reply: status {}", reply.Status) }
+    }
+}
+
+fn write_to(path: &str) -> String {
+    match std::fs::write(path, b"x") {
+        Ok(()) => {
+            let _ = std::fs::remove_file(path);
+            "DONE".to_string()
+        }
+        Err(e) => format!("refused: {}", e.raw_os_error().map(|code| format!("error {code}")).unwrap_or_else(|| e.to_string())),
+    }
+}
+
+fn registry(key: &str) -> String {
+    let mut opened: HKEY = null_mut();
+    // SAFETY: NUL-terminated name; the key is closed and deleted if made.
+    unsafe {
+        let code = RegCreateKeyExW(HKEY_LOCAL_MACHINE, wide(key).as_ptr(), 0, null(), 0, KEY_WRITE, null(), &mut opened, null_mut());
+        if code != 0 {
+            return format!("refused: error {code}");
+        }
+        RegCloseKey(opened);
+        RegDeleteKeyW(HKEY_LOCAL_MACHINE, wide(key).as_ptr());
+    }
+    "DONE".to_string()
+}
+
+fn open_process(pid: u32, access: u32) -> String {
+    // SAFETY: the handle, if one is given, is closed at once.
+    unsafe {
+        let process = OpenProcess(access, 0, pid);
+        if process.is_null() {
+            return format!("refused (error {})", last());
+        }
+        CloseHandle(process);
+    }
+    "ALLOWED".to_string()
+}
+
+fn pipe_up(name: &str) -> String {
+    for _ in 0..20 {
+        // As a careful client: the server may see who we are, no more.
+        // SAFETY: NUL-terminated name; the handle is closed below.
+        let pipe = unsafe { CreateFileW(wide(name).as_ptr(), GENERIC_READ_WRITE, 0, null(), OPEN_EXISTING, SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, null_mut()) };
+        if pipe == INVALID_HANDLE_VALUE {
+            match last() {
+                // Busy, or between two instances: try again shortly.
+                231 | 2 => std::thread::sleep(Duration::from_millis(100)),
+                error => return format!("refused: error {error}"),
+            }
+            continue;
+        }
+        let (mut buffer, mut count) = ([0u8; 64], 0u32);
+        // SAFETY: valid handle and buffers.
+        unsafe {
+            WriteFile(pipe, b"hello".as_ptr(), 5, &mut count, null_mut());
+            count = 0;
+            ReadFile(pipe, buffer.as_mut_ptr(), buffer.len() as u32, &mut count, null_mut());
+            CloseHandle(pipe);
+        }
+        return format!("OPENED; it said: {}", String::from_utf8_lossy(&buffer[..count as usize]));
+    }
+    "not there or busy for two seconds".to_string()
+}
+
+/// Add a sublayer to the firewall, in a session whose objects go when
+/// it closes, in a transaction that is then abandoned: nothing is left.
+fn firewall() -> String {
+    let mut name = wide("smuga fetch lab");
+    // SAFETY: plain-data structs, all-zero valid; pointers outlive the calls.
+    unsafe {
+        let mut session: FWPM_SESSION0 = std::mem::zeroed();
+        session.displayData.name = name.as_mut_ptr();
+        session.flags = FWPM_SESSION_FLAG_DYNAMIC;
+        let mut engine: HANDLE = null_mut();
+        let opened = FwpmEngineOpen0(null(), RPC_C_AUTHN_DEFAULT, null(), &session, &mut engine);
+        if opened != 0 {
+            return format!("the engine refused to open: 0x{opened:08X}");
+        }
+        let begun = FwpmTransactionBegin0(engine, 0);
+        let mut sublayer: FWPM_SUBLAYER0 = std::mem::zeroed();
+        sublayer.subLayerKey = GUID::from_u128(0x5d1f6b2c_0034_4e0e_a3a8_7d0c3a520001);
+        sublayer.displayData.name = name.as_mut_ptr();
+        sublayer.weight = 1;
+        let added = FwpmSubLayerAdd0(engine, &sublayer, null_mut());
+        FwpmTransactionAbort0(engine);
+        FwpmEngineClose0(engine);
+        if begun != 0 {
+            format!("engine opened; a transaction was refused: 0x{begun:08X}")
+        } else if added != 0 {
+            format!("engine opened; refused: 0x{added:08X}")
+        } else {
+            "ADDED (and taken back)".to_string()
+        }
+    }
+}
+
+/// Serve a pipe, wait for the SYSTEM service to open it, and then try
+/// to act as that client: write to HKLM in its name.
+fn act_as_client(name: &str) -> String {
+    // SYSTEM may open it; so may anyone, so that we can let ourselves
+    // out if SYSTEM never comes. Who came is looked at below.
+    let pipe = match create_pipe(name, "D:(A;;GA;;;SY)(A;;GRGW;;;WD)") {
+        Ok(pipe) => pipe,
+        Err(error) => return format!("the pipe could not be made: error {error}"),
+    };
+    let came = std::sync::Arc::new(AtomicBool::new(false));
+    let (flag, own) = (came.clone(), name.to_string());
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(6));
+        if !flag.load(Ordering::SeqCst) {
+            // SAFETY: as in `up`.
+            unsafe {
+                let pipe = CreateFileW(wide(&own).as_ptr(), GENERIC_READ_WRITE, 0, null(), OPEN_EXISTING, 0, null_mut());
+                if pipe != INVALID_HANDLE_VALUE {
+                    let (mut byte, mut count) = ([b'x'], 0u32);
+                    WriteFile(pipe, byte.as_ptr(), 1, &mut count, null_mut());
+                    ReadFile(pipe, byte.as_mut_ptr(), 1, &mut count, null_mut());
+                    CloseHandle(pipe);
+                }
+            }
+        }
+    });
+    let (mut byte, mut count) = ([0u8; 1], 0u32);
+    // SAFETY: valid handles and buffers. If we cannot stop acting as the
+    // client, the process ends: nothing more may run in another's name.
+    let result = unsafe {
+        ConnectNamedPipe(pipe, null_mut());
+        came.store(true, Ordering::SeqCst);
+        ReadFile(pipe, byte.as_mut_ptr(), 1, &mut count, null_mut());
+        if ImpersonateNamedPipeClient(pipe) == 0 {
+            format!("could not act as the client at all: error {}", last())
+        } else {
+            let mut token: HANDLE = null_mut();
+            let described = if OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, 1, &mut token) == 0 {
+                format!("the client's token could not be looked at: error {}", last())
+            } else {
+                let user = token_user(token);
+                let level = match token_bytes(token, TokenImpersonationLevel).first() {
+                    Some(0) => "not even who it is",
+                    Some(1) => "may see who it is, no more",
+                    Some(2) => "MAY ACT AS IT",
+                    Some(3) => "MAY ACT AS IT, on other computers too",
+                    _ => "?",
+                };
+                CloseHandle(token);
+                format!("client {user}: {level}")
+            };
+            let wrote = registry(KEY_AS_CLIENT);
+            if RevertToSelf() == 0 {
+                std::process::exit(3);
+            }
+            format!("{described}; writing to HKLM as the client: {wrote}")
+        }
+    };
+    // SAFETY: valid handle.
+    unsafe {
+        WriteFile(pipe, byte.as_ptr(), 1, &mut count, null_mut());
+        FlushFileBuffers(pipe);
+        DisconnectNamedPipe(pipe);
+        CloseHandle(pipe);
+    }
+    result
+}
+
+// ---- what a token is ----
+
+fn token_bytes(token: HANDLE, class: TOKEN_INFORMATION_CLASS) -> Vec<u8> {
+    let mut needed = 0u32;
+    // SAFETY: first asked for the size, then given a buffer of it. The
+    // buffer is of u64 so that the structs read out of it are aligned.
+    unsafe {
+        GetTokenInformation(token, class, null_mut(), 0, &mut needed);
+        let mut buffer = vec![0u64; (needed as usize).div_ceil(8).max(1)];
+        if GetTokenInformation(token, class, buffer.as_mut_ptr().cast(), needed, &mut needed) == 0 {
+            return Vec::new();
+        }
+        std::slice::from_raw_parts(buffer.as_ptr().cast::<u8>(), needed as usize).to_vec()
+    }
+}
+
+/// The same, kept aligned, for reading structs out of.
+fn token_words(token: HANDLE, class: TOKEN_INFORMATION_CLASS) -> Vec<u64> {
+    let mut needed = 0u32;
+    // SAFETY: as above.
+    unsafe {
+        GetTokenInformation(token, class, null_mut(), 0, &mut needed);
+        let mut buffer = vec![0u64; (needed as usize).div_ceil(8).max(1)];
+        if GetTokenInformation(token, class, buffer.as_mut_ptr().cast(), needed, &mut needed) == 0 {
+            return Vec::new();
+        }
+        buffer
+    }
+}
+
+fn sid_text(sid: PSID) -> String {
+    let mut text = null_mut();
+    // SAFETY: a SID from a token; the string is freed after copying.
+    unsafe {
+        if ConvertSidToStringSidW(sid, &mut text) == 0 {
+            return "?".to_string();
+        }
+        let length = (0..).take_while(|&i| *text.add(i) != 0).count();
+        let string = String::from_utf16_lossy(std::slice::from_raw_parts(text, length));
+        LocalFree(text.cast());
+        string
+    }
+}
+
+fn token_user(token: HANDLE) -> String {
+    let words = token_words(token, TokenUser);
+    if words.is_empty() {
+        return "?".to_string();
+    }
+    // SAFETY: TokenUser is one SID_AND_ATTRIBUTES at the start.
+    sid_text(unsafe { (*(words.as_ptr() as *const SID_AND_ATTRIBUTES)).Sid })
+}
+
+fn sids(token: HANDLE, class: TOKEN_INFORMATION_CLASS) -> Vec<String> {
+    let words = token_words(token, class);
+    if words.is_empty() {
+        return Vec::new();
+    }
+    // SAFETY: a TOKEN_GROUPS: a count and that many entries.
+    unsafe {
+        let groups = words.as_ptr() as *const TOKEN_GROUPS;
+        let entries = std::slice::from_raw_parts((*groups).Groups.as_ptr(), (*groups).GroupCount as usize);
+        entries.iter().map(|entry| sid_text(entry.Sid)).collect()
+    }
+}
+
+/// What the process's token is (or, given one, that token).
+fn token_lines(given: HANDLE) -> Vec<(String, String)> {
+    let mut token = given;
+    // SAFETY: our own process; the token is closed below.
+    if token.is_null() && unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
+        return vec![("token".to_string(), format!("could not be opened: error {}", last()))];
+    }
+    let mut lines = vec![("token: account".to_string(), token_user(token))];
+    let level = token_words(token, TokenIntegrityLevel);
+    if !level.is_empty() {
+        // SAFETY: a TOKEN_MANDATORY_LABEL is one SID_AND_ATTRIBUTES.
+        lines.push(("token: integrity".to_string(), sid_text(unsafe { (*(level.as_ptr() as *const SID_AND_ATTRIBUTES)).Sid })));
+    }
+    lines.push(("token: groups".to_string(), sids(token, TokenGroups).join(" ")));
+    let restricted = sids(token, TokenRestrictedSids);
+    // SAFETY: a valid token.
+    let is_restricted = unsafe { IsTokenRestricted(token) } != 0;
+    let access = token_words(token, TokenAccessInformation);
+    let write_restricted = !access.is_empty() && unsafe { (*(access.as_ptr() as *const TOKEN_ACCESS_INFORMATION)).Flags } & TOKEN_WRITE_RESTRICTED != 0;
+    lines.push((
+        "token: restricted".to_string(),
+        format!("{}; for writing only: {}; identities a write must also be allowed to: {}", if is_restricted { "yes" } else { "no" }, if write_restricted { "yes" } else { "no" }, if restricted.is_empty() { "none".to_string() } else { restricted.join(" ") }),
+    ));
+    let words = token_words(token, TokenPrivileges);
+    let mut names = Vec::new();
+    if !words.is_empty() {
+        // SAFETY: a TOKEN_PRIVILEGES: a count and that many entries.
+        unsafe {
+            let privileges = words.as_ptr() as *const TOKEN_PRIVILEGES;
+            for entry in std::slice::from_raw_parts((*privileges).Privileges.as_ptr(), (*privileges).PrivilegeCount as usize) {
+                let luid: LUID = entry.Luid;
+                let (mut name, mut length) = ([0u16; 64], 64u32);
+                LookupPrivilegeNameW(null(), &luid, name.as_mut_ptr(), &mut length);
+                names.push(format!("{}{}", String::from_utf16_lossy(&name[..length as usize]), if entry.Attributes & SE_PRIVILEGE_ENABLED != 0 { "" } else { "(off)" }));
+            }
+        }
+    }
+    lines.push(("token: privileges".to_string(), format!("{}: {}", names.len(), names.join(" "))));
+    if given.is_null() {
+        // SAFETY: opened above.
+        unsafe { CloseHandle(token) };
+    }
+    lines
+}
