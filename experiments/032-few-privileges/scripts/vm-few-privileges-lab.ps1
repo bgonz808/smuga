@@ -55,7 +55,11 @@ function Mask([string] $text) {
     $text = [regex]::Replace($text, '\b\d{1,3}(?:\.\d{1,3}){3}\b', '<address>')
     $text = [regex]::Replace($text, '(?<![\w:.])(?:[0-9a-fA-F]{1,4}:){3,7}[0-9a-fA-F]{1,4}(?![\w:])', '<address>')
     $text = [regex]::Replace($text, '(?<![\w:.])(?:[0-9a-fA-F]{1,4}:){1,6}:(?:[0-9a-fA-F]{1,4}(?::[0-9a-fA-F]{1,4})*)?(?![\w])', '<address>')
-    [regex]::Replace($text, '\b[a-z]{2}\d+\.nordvpn\.com\b', '<server>')
+    $text = [regex]::Replace($text, '\b[a-z]{2}\d+\.nordvpn\.com\b', '<server>')
+    # A server's short name, and the place connected to: with "fastest"
+    # asked for, they say roughly where this computer is.
+    $text = [regex]::Replace($text, '\b[a-z]{2}\d{3,6}\b', '<server>')
+    [regex]::Replace($text, '(Connected: ).*', '$1<place>')
 }
 function Say($text) { Write-Host (Mask "$text") }
 function Step($text) { Say ("`n== {0:HH:mm:ss} {1}" -f (Get-Date), $text) }
