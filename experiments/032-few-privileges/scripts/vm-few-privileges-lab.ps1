@@ -4,8 +4,9 @@
 #
 # Two runs, each from the same checkpoint, so that each has to bring the
 # driver in for itself:
-#   all   `smuga-setup install`: the service as it is installed today
-#   few   `smuga-setup install --few-privileges`
+#   all       `smuga-setup install`: the service as it is installed today
+#   few       `smuga-setup install --few-privileges`
+#   all-doh, few-doh   the same, with DNS over HTTPS chosen
 # In each: install; the privileges in the running service's token (read
 # from the token, not from what was asked for); connect; is the outside
 # address another one; restart Windows; the same again; disconnect;
@@ -23,8 +24,17 @@
 # whether the file is there. Addresses are masked in all that is
 # written.
 #
-# Written 2026-12-06; NOT YET RUN (the elevation was not approved when
-# it was first started, so nothing ran and the guest was not touched).
+# Run 2026-12-06 with the runs 'all' and 'few' (results/run-2026-12-06.txt).
+# Changed since, and NOT YET RUN as it now is:
+#   - the adapter is looked for by its name too (it was reported as
+#     absent while the service's log said it was made);
+#   - what passes through the tunnel is tried three ways (the one way
+#     tried, a web page from 1.1.1.1, got no answer while connected in
+#     either run, the unchanged service's included);
+#   - the first connection is held for 45 s and asked about again;
+#   - runs 'all-doh' and 'few-doh': the same with DNS over HTTPS chosen
+#     (`smuga dns cloudflare`), which has the service write settings
+#     for the adapter that the plain choice does not.
 param(
     [Parameter(Mandatory)] [string] $Repo,
     [Parameter(Mandatory)] [string] $PasswordFile,
@@ -32,7 +42,11 @@ param(
     [string] $VmName = 'smuga-clean',
     [string] $User = 'smuga',
     [string] $Checkpoint = 'before-few-privileges-lab',
-    [string[]] $Runs = @('all', 'few')
+    [string[]] $Runs = @('all', 'few'),
+    # A checkpoint of that name left by a run that stopped before it
+    # started the guest is used in place of a new one. Only while the
+    # guest is off, as it has been since that checkpoint was made.
+    [switch] $UseLeftCheckpoint
 )
 
 $ErrorActionPreference = 'Stop'
@@ -151,19 +165,26 @@ public static string[] Privileges(int pid) {
         }
     }
 
+    # Does anything pass? Three ways, from small packets to large.
+    function Lab-Through([string] $when) {
+        $tcp = [bool](Test-NetConnection 1.1.1.1 -Port 443 -WarningAction SilentlyContinue).TcpTestSucceeded
+        $name = [bool](Resolve-DnsName example.com -Type A -DnsOnly -ErrorAction SilentlyContinue)
+        $now = Lab-Outside
+        "  ${when}: a TCP connection to port 443 outside: $tcp; a name found: $name; a web page fetched: {0}; the address the outside sees is {1}" -f [bool]$now, $(if (-not $now) { 'not known' } elseif (-not $global:LabOutsideBefore) { 'not comparable (none was kept)' } elseif ($now -eq $global:LabOutsideBefore) { 'THE SAME as before installing' } else { 'ANOTHER than before installing' })
+    }
+
     function Lab-State([string] $when) {
         $driver = Get-CimInstance Win32_SystemDriver -Filter "Name='WireGuard'"
         $sys = "$env:WINDIR\System32\drivers\wireguard.sys"
         "  ${when}: WireGuard driver {0}, wireguard.sys {1}; adapters: {2}" -f $(if ($driver) { $driver.State } else { 'absent' }),
             $(if (Test-Path $sys) { 'v' + (Get-Item $sys).VersionInfo.FileVersion } else { 'absent' }),
-            $(((Get-NetAdapter -IncludeHidden -ErrorAction SilentlyContinue | Where-Object InterfaceDescription -like 'WireGuard*' | ForEach-Object { "$($_.Name)=$($_.Status)" }) -join ', ') -replace '^$', 'none')
+            $(((Get-NetAdapter -IncludeHidden -ErrorAction SilentlyContinue | Where-Object { $_.InterfaceDescription -like '*WireGuard*' -or $_.Name -eq 'smuga' } | ForEach-Object { "$($_.Name)=$($_.Status), '$($_.InterfaceDescription)', packets up to $((Get-NetIPInterface -InterfaceIndex $_.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue).NlMtu) bytes" }) -join '; ') -replace '^$', 'none')
         $xml = Join-Path $global:LabDir 'filters.xml'
         Remove-Item $xml -ErrorAction SilentlyContinue
         netsh wfp show filters file=$xml | Out-Null
         $ours = if (Test-Path $xml) { @(Select-String -Path $xml -Pattern '7d0c3a52-91b4-4e0e-a3a8-5d1f6b2c0018' -AllMatches | ForEach-Object { $_.Matches }).Count } else { -1 }
         "  ${when}: rules of ours in Windows' filtering: $ours"
-        $now = Lab-Outside
-        "  ${when}: the outside answers: {0}; the address it sees is {1}" -f [bool]$now, $(if (-not $now) { 'not known' } elseif (-not $global:LabOutsideBefore) { 'not comparable (none was kept)' } elseif ($now -eq $global:LabOutsideBefore) { 'THE SAME as before installing' } else { 'ANOTHER than before installing' })
+        Lab-Through $when
     }
 }
 
@@ -179,10 +200,16 @@ function Open-Guest {
 function Guest([scriptblock] $block, $arguments) { Invoke-Command -Session $script:session -ScriptBlock $block -ArgumentList $arguments | ForEach-Object { Say $_ } }
 
 function Run-One([string] $label) {
-    $option = if ($label -eq 'few') { '--few-privileges' } else { '' }
+    $option = if ($label -like 'few*') { '--few-privileges' } else { '' }
+    $doh = $label -like '*-doh'
     Step "Run '$label': start from the checkpoint"
-    if ((Get-VM $VmName).State -ne 'Off') { Stop-VM -Name $VmName -TurnOff -Force }
-    Restore-VMSnapshot -VMName $VmName -Name $Checkpoint -Confirm:$false
+    # The first run starts where the checkpoint was just taken; each
+    # later one is put back to it.
+    if (-not $script:fresh) {
+        if ((Get-VM $VmName).State -ne 'Off') { Stop-VM -Name $VmName -TurnOff -Force }
+        Restore-VMSnapshot -VMName $VmName -Name $Checkpoint -Confirm:$false
+    }
+    $script:fresh = $false
     Start-VM $VmName
     Open-Guest
     Invoke-Command -Session $script:session { New-Item -ItemType Directory -Force C:\smuga\pkg | Out-Null }
@@ -200,6 +227,10 @@ function Run-One([string] $label) {
     Guest { param($option) Lab-Run 'C:\smuga\pkg\smuga-setup.exe' "install $option".Trim() 120 | ForEach-Object { "  $_" } } @($option)
     Start-Sleep -Seconds 5
     Guest { Lab-Privileges }
+    if ($doh) {
+        Step "Run '$label': choose DNS over HTTPS"
+        Guest { Lab-Cli 'dns cloudflare' 60 | ForEach-Object { "  dns: $_" } }
+    }
 
     Step "Run '$label': connect"
     Guest {
@@ -208,6 +239,9 @@ function Run-One([string] $label) {
         Start-Sleep -Seconds 3
         Lab-Cli 'status' | ForEach-Object { "  status: $_" }
         Lab-State 'connected'
+        Start-Sleep -Seconds 45
+        Lab-Cli 'status' | ForEach-Object { "  status, 45 s on: $_" }
+        Lab-Through 'connected, 45 s on'
     }
 
     Step "Run '$label': restart Windows"
@@ -263,9 +297,25 @@ try {
     $state = (Get-VM $VmName).State
     Say "  the virtual machine is $state"
     if ($state -ne 'Off') { throw 'the guest is running: this test installs a driver and a service in it, so it runs only on a guest that was off (to be put back by its checkpoint)' }
-    if (Get-VMSnapshot -VMName $VmName -Name $Checkpoint -ErrorAction SilentlyContinue) { throw "a checkpoint named '$Checkpoint' is already there: an earlier run did not finish putting the guest back. Look at it before running again." }
-    Checkpoint-VM -Name $VmName -SnapshotName $Checkpoint
+    function Checkpoints { (@(Get-VMSnapshot -VMName $VmName | ForEach-Object { "'$($_.Name)' ($($_.SnapshotType), made $($_.CreationTime.ToString('yyyy-MM-dd HH:mm:ss')))" }) -join '; ') -replace '^$', 'none' }
+    $vm = Get-VM $VmName
+    Say "  checkpoints: kind $($vm.CheckpointType), automatic ones $($vm.AutomaticCheckpointsEnabled); there now: $(Checkpoints)"
+    if (Get-VMSnapshot -VMName $VmName -Name $Checkpoint -ErrorAction SilentlyContinue) {
+        if (-not $UseLeftCheckpoint) { throw "a checkpoint named '$Checkpoint' is already there: an earlier run did not finish putting the guest back. Look at it before running again (or -UseLeftCheckpoint, if the guest has been off since)." }
+        Say "  the checkpoint '$Checkpoint' left by the earlier run is used"
+    } else {
+        Checkpoint-VM -Name $VmName -SnapshotName $Checkpoint
+        # Seen 2026-12-06: asked for by name two seconds after this, it
+        # was not found. So: wait until it is.
+        $deadline = (Get-Date).AddSeconds(90)
+        while (-not (Get-VMSnapshot -VMName $VmName -Name $Checkpoint -ErrorAction SilentlyContinue)) {
+            if ((Get-Date) -gt $deadline) { throw "the checkpoint '$Checkpoint' was asked for and is not there after 90 s; there now: $(Checkpoints)" }
+            Start-Sleep -Seconds 2
+        }
+        Say "  checkpoint made; there now: $(Checkpoints)"
+    }
     $checkpointed = $true
+    $script:fresh = $true
     foreach ($f in $files) { Say ("  {0}: SHA-256 {1}" -f $f, (Get-FileHash (Join-Path $Repo "built\winhttp\$f") -Algorithm SHA256).Hash.ToLower()) }
     foreach ($label in $Runs) { Run-One $label }
     Say "`nRAN TO THE END"
