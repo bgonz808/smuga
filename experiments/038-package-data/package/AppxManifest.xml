@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Experiment 038: a package whose one purpose is a LocalSystem service
+     that writes a marker in each place it might keep data, and says
+     what it finds there at each start.
+
+     Besides what experiment 033's manifest has, this one asks Windows
+     for the package's folder for the whole computer: the element is in
+     the Windows SDK's own schema (AppDataManifestSchema.xsd, in the
+     SDKs for builds 26100 and 28000), and the Windows App SDK's
+     written design says a LocalSystem service of a package may keep
+     its data there. Whether Windows makes the folder, here, is part of
+     the question. -->
+<Package
+  xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:uap10="http://schemas.microsoft.com/appx/manifest/uap/windows10/10"
+  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+  xmlns:desktop6="http://schemas.microsoft.com/appx/manifest/desktop/windows10/6"
+  xmlns:appdata="http://schemas.microsoft.com/appx/manifest/appdata/windows10"
+  IgnorableNamespaces="uap uap10 rescap desktop6 appdata">
+  <Identity Name="SmugaDataLab" Version="1.0.0.0" Publisher="CN=smuga msix lab" ProcessorArchitecture="x64" />
+  <Properties>
+    <DisplayName>smuga data lab</DisplayName>
+    <PublisherDisplayName>smuga lab</PublisherDisplayName>
+    <Description>A test: where a service in a package can keep its data</Description>
+    <Logo>images\logo50.png</Logo>
+    <appdata:ApplicationData>
+      <appdata:MachineFolder />
+    </appdata:ApplicationData>
+  </Properties>
+  <Resources>
+    <Resource Language="en-us" />
+  </Resources>
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.19041.0" MaxVersionTested="10.0.26100.0" />
+  </Dependencies>
+  <Capabilities>
+    <rescap:Capability Name="runFullTrust" />
+    <rescap:Capability Name="packagedServices" />
+    <rescap:Capability Name="localSystemServices" />
+  </Capabilities>
+  <Applications>
+    <Application Id="Lab" Executable="datalab.exe" uap10:RuntimeBehavior="packagedClassicApp" uap10:TrustLevel="mediumIL">
+      <uap:VisualElements DisplayName="smuga data lab" Description="A test service" Square150x150Logo="images\logo150.png" Square44x44Logo="images\logo44.png" BackgroundColor="transparent" AppListEntry="none" />
+      <Extensions>
+        <desktop6:Extension Category="windows.service" Executable="datalab.exe" EntryPoint="Windows.FullTrustApplication">
+          <desktop6:Service Name="smugadatalab" StartupType="auto" StartAccount="localSystem" />
+        </desktop6:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+</Package>
