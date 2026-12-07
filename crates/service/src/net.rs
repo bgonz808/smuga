@@ -4,7 +4,7 @@
 use std::{
     net::{IpAddr, Ipv4Addr, SocketAddr, ToSocketAddrs},
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         mpsc, Mutex,
     },
     time::{Duration, Instant},
@@ -20,6 +20,144 @@ use crate::helpers::*;
 
 pub(crate) const ADAPTER_NAME: &str = "smuga";
 pub(crate) const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(45);
+
+// Giving up a wait because someone asked
+//
+// The worker reads no requests while it waits for a server's handshake,
+// and that may be 45 s. A request to disconnect, to stop the service or
+// to turn the kill switch off must not wait that long: with the kill
+// switch on, the internet stays closed for as long as it does (seen in
+// experiment 040). So whoever passes such a request to the worker counts
+// it here first, and the worker takes it off the count when it reads
+// it. While the count is above none, a wait for a handshake ends.
+
+/// Requests on their way to the worker that end, or open, what it may be
+/// waiting for.
+static STOPS_WAITING: AtomicUsize = AtomicUsize::new(0);
+
+/// One such request is about to be passed to the worker.
+pub(crate) fn stop_is_waiting() {
+    one_more(&STOPS_WAITING);
+}
+
+/// The worker has read one, or it could not be passed on.
+pub(crate) fn stop_was_read() {
+    one_fewer(&STOPS_WAITING);
+}
+
+pub(crate) fn stop_waits() -> bool {
+    any(&STOPS_WAITING)
+}
+
+fn one_more(count: &AtomicUsize) {
+    count.fetch_add(1, Ordering::SeqCst);
+}
+
+/// Never below none: a stop the worker makes up for itself (its
+/// requests' channel closed) was not counted.
+fn one_fewer(count: &AtomicUsize) {
+    let _ = count.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1));
+}
+
+fn any(count: &AtomicUsize) -> bool {
+    count.load(Ordering::SeqCst) > 0
+}
+
+/// What a wait says when it was given up for that reason.
+const CUT_SHORT: &str = "the wait for the server was given up: a request to disconnect, to stop, or to turn the kill switch off is waiting";
+
+/// Whether an attempt ended for that reason, and not because of the
+/// server: nothing is then concluded about the server.
+pub(crate) fn cut_short(e: &anyhow::Error) -> bool {
+    format!("{e:#}").contains(CUT_SHORT)
+}
+
+/// How often a wait for a handshake looks whether it should go on.
+const WAIT_LOOK: Duration = Duration::from_millis(200);
+
+/// Wait until the server has answered (`true` on `events`): until
+/// `limit` after `started`, or until `stop` says a request to stop is
+/// waiting.
+fn await_handshake(events: &mpsc::Receiver<bool>, started: Instant, limit: Duration, stop: impl Fn() -> bool) -> Result<()> {
+    loop {
+        if stop() {
+            bail!("{CUT_SHORT}");
+        }
+        let Some(left) = limit.checked_sub(started.elapsed()) else {
+            bail!("no handshake within {} s", limit.as_secs());
+        };
+        match events.recv_timeout(left.min(WAIT_LOOK)) {
+            Ok(true) => return Ok(()),
+            Ok(false) | Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => bail!("no handshake within {} s", limit.as_secs()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod wait_tests {
+    use super::*;
+
+    #[test]
+    fn a_handshake_ends_the_wait() {
+        let (tx, rx) = mpsc::channel();
+        tx.send(false).unwrap();
+        tx.send(true).unwrap();
+        await_handshake(&rx, Instant::now(), Duration::from_secs(30), || false).expect("answered");
+    }
+
+    #[test]
+    fn a_silent_server_is_waited_for_until_the_limit_and_no_longer() {
+        let (_tx, rx) = mpsc::channel();
+        let started = Instant::now();
+        let e = await_handshake(&rx, started, Duration::from_millis(700), || false).expect_err("silent");
+        assert!(started.elapsed() >= Duration::from_millis(700), "gave up after {:?}", started.elapsed());
+        assert!(started.elapsed() < Duration::from_secs(5), "waited {:?}", started.elapsed());
+        // The worker counts servers that "said nothing" by these words.
+        assert!(format!("{e:#}").contains("no handshake"), "{e:#}");
+        assert!(!cut_short(&e));
+    }
+
+    #[test]
+    fn a_request_to_stop_ends_the_wait_long_before_the_limit() {
+        let (_tx, rx) = mpsc::channel::<bool>();
+        let started = Instant::now();
+        // Asked 300 ms into a wait of 45 s.
+        let e = await_handshake(&rx, started, HANDSHAKE_TIMEOUT, || started.elapsed() >= Duration::from_millis(300)).expect_err("cut short");
+        assert!(started.elapsed() < Duration::from_secs(2), "still waited {:?}", started.elapsed());
+        assert!(cut_short(&e), "{e:#}");
+        // Not taken for a server that said nothing.
+        assert!(!format!("{e:#}").contains("no handshake"), "{e:#}");
+    }
+
+    #[test]
+    fn without_a_request_to_stop_the_same_wait_goes_on() {
+        // The test above, less the request: it must still be waiting
+        // well after the moment the other gave up.
+        let (_tx, rx) = mpsc::channel::<bool>();
+        let started = Instant::now();
+        let e = await_handshake(&rx, started, Duration::from_millis(1500), || false).expect_err("silent");
+        assert!(started.elapsed() >= Duration::from_millis(1500));
+        assert!(!cut_short(&e));
+    }
+
+    #[test]
+    fn requests_to_stop_are_counted_on_and_off() {
+        // On a count of the test's own: the process's is touched by
+        // every test that passes a request on.
+        let count = AtomicUsize::new(0);
+        assert!(!any(&count));
+        one_fewer(&count);
+        assert!(!any(&count), "taking one off none leaves none");
+        one_more(&count);
+        one_more(&count);
+        assert!(any(&count));
+        one_fewer(&count);
+        assert!(any(&count), "one of two is still waiting");
+        one_fewer(&count);
+        assert!(!any(&count));
+    }
+}
 /// Nord's resolvers, as hard-coded in nordvpnlite's `config.rs`.
 pub(crate) const NORD_DNS: [Ipv4Addr; 2] = [Ipv4Addr::new(103, 86, 96, 100), Ipv4Addr::new(103, 86, 99, 100)];
 
@@ -647,19 +785,9 @@ impl Tunnel {
         // its result added to WireGuard as a preshared key and renewed
         // on a timer. See `client.rs`.
         self.client.connect(SocketAddr::new(station.into(), WIREGUARD_PORT), server_key, post_quantum_asked())?;
-        loop {
-            let left = limit
-                .checked_sub(started.elapsed())
-                .context("no handshake within the timeout")?;
-            match self.events.recv_timeout(left) {
-                Ok(true) => {
-                    crate::history::note(crate::history::Kind::Handshake, started.elapsed().as_millis(), 0);
-                    return Ok(());
-                }
-                Ok(false) => {}
-                Err(_) => bail!("no handshake within {} s", limit.as_secs()),
-            }
-        }
+        await_handshake(&self.events, started, limit, stop_waits)?;
+        crate::history::note(crate::history::Kind::Handshake, started.elapsed().as_millis(), 0);
+        Ok(())
     }
 
     /// Move to another server on the same adapter, so routes and firewall

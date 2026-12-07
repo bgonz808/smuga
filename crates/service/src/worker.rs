@@ -46,6 +46,16 @@ pub(crate) enum Command {
     Quit,
 }
 
+impl Command {
+    /// Whether this ends, or opens, what the worker may be waiting for:
+    /// a wait for a server's handshake is given up for it (`net.rs`).
+    /// Whoever passes one on counts it; the worker takes it off the
+    /// count when it reads it.
+    pub(crate) fn stops_a_wait(&self) -> bool {
+        matches!(self, Command::Disconnect | Command::Quit | Command::KillSwitch(false))
+    }
+}
+
 /// What clients are told; written by the worker thread.
 pub(crate) struct Shared {
     pub(crate) phase: Phase,
@@ -653,7 +663,7 @@ fn mend_dns(s: &Session, told: bool) -> Mend {
 /// Without it, and with the kill switch wanted, the rules go in after
 /// the tunnel as before.
 fn connect(conn: u32, pick: &net::Pick, held: &mut Option<wfp::KillSwitch>, wanted: bool, limit: Duration) -> Result<Session> {
-    let key = helpers::load_machine_key()?.context("no key installed; run `smuga-setup install`")?;
+    let key = helpers::load_machine_key()?.context("the service has no key: `smuga key` gives it one")?;
     crate::history::server(&pick.hostname);
     at_step("making the adapter");
     let mut tunnel = net::Tunnel::create(key)?;
@@ -883,7 +893,12 @@ pub(crate) fn run(commands: mpsc::Receiver<Command>, shared: Arc<Mutex<Shared>>)
             sleep = sleep.min(BACKSTOP);
         }
         let command = match commands.recv_timeout(sleep) {
-            Ok(c) => Some(c),
+            Ok(c) => {
+                if c.stops_a_wait() {
+                    net::stop_was_read();
+                }
+                Some(c)
+            }
             Err(mpsc::RecvTimeoutError::Timeout) => None,
             Err(mpsc::RecvTimeoutError::Disconnected) => Some(Command::Quit),
         };
@@ -1389,6 +1404,16 @@ impl Worker {
         }
         // Lived to see it end, whichever way.
         survived_an_attempt();
+        // Given up because a request to disconnect, to stop or to turn
+        // the kill switch off is waiting: not the server's doing. Nothing
+        // is concluded about the server and nothing is put off; the
+        // request is the next thing read.
+        if let Err(e) = &result {
+            if net::cut_short(e) {
+                log::event("attempt", &format!("conn={conn} attempt {attempt} given up after {} ms: a request to disconnect, to stop, or to turn the kill switch off is waiting", started.elapsed().as_millis()));
+                return;
+            }
+        }
         // For `blocked`: servers that Nord named and that then said nothing.
         if let (Ok(pick), Some(_), Some(s)) = (&result, from_kept, self.session.as_mut()) {
             s.unconfirmed = Some(pick.clone());
@@ -1858,6 +1883,9 @@ impl Worker {
                     sh.current = Some(Current { country: pick.country_id, city: pick.city_id, group: group.clone() });
                     sh.notice = Some(format!("The server stopped answering. Moved to {} ({}).", pick.place, pick.hostname));
                 });
+            }
+            Err(e) if net::cut_short(&e) => {
+                log::event("recover", &format!("conn={conn} no longer waiting for {}: a request to disconnect, to stop, or to turn the kill switch off is waiting", pick.hostname));
             }
             Err(e) => {
                 log::event("recover", &format!("conn={conn} {} did not answer: {e:#}", pick.hostname));

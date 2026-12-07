@@ -12,6 +12,12 @@
 #   D. the service is ended by force, the package left, Windows
 #      restarted: does the block still hold when the product is there;
 #      then `smuga disconnect`.
+#   E0, E1. the service is asked to connect and, 8 s on, while it waits
+#      for a server that will not answer, to disconnect: how long until
+#      a connection out is made. E0 with the package of an earlier
+#      commit (built/before, see build.sh), E1 with the present one.
+#
+# -Runs names the ones to do, with commas (all of them if not given).
 #
 # In each, after every step: is a connection out made; and our provider
 # and our rules as Windows lists them (netsh wfp show state).
@@ -32,15 +38,17 @@
 # Give every path in full: the elevated window does not start in the
 # folder it was asked from.
 #
-# Run 2026-12-07 (results/run-2026-12-07.txt). Mended since, and not run
-# again: Windows' list of our rules was not read (see Lab-Rules).
+# Run 2026-12-07 (results/run-2026-12-07.txt). Mended since: Windows'
+# list of our rules was not read (see Lab-Rules). Runs E0 and E1 added
+# since, NOT YET RUN.
 param(
     [Parameter(Mandatory)] [string] $Repo,
     [Parameter(Mandatory)] [string] $PasswordFile,
     [Parameter(Mandatory)] [string] $Log,
     [string] $VmName = 'smuga-clean',
     [string] $User = 'smuga',
-    [string] $Checkpoint = 'before-block-lab'
+    [string] $Checkpoint = 'before-block-lab',
+    [string] $Runs = 'A,B,C,D,E0,E1'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -48,11 +56,13 @@ Start-Transcript -Path $Log -Force | Out-Null
 $script:guestName = $null
 $built = Join-Path $Repo 'experiments\040-block-after-removal\built'
 $files = 'smuga.msix', 'lab.cer'
-$version = if (Test-Path (Join-Path $built 'version.txt')) { (Get-Content (Join-Path $built 'version.txt') -Raw).Trim() } else { '' }
+# The packages' versions: the present one's, and that of the one kept
+# from an earlier commit, if there is one.
+$versions = @($built, (Join-Path $built 'before') | ForEach-Object { Join-Path $_ 'version.txt' } | Where-Object { Test-Path $_ } | ForEach-Object { (Get-Content $_ -Raw).Trim() } | Where-Object { $_ })
 function Mask([string] $text) {
-    # Addresses (not the package's version, which is written the same
+    # Addresses (not the packages' versions, which are written the same
     # way), Nord's servers by name, and the guest's own name.
-    $spare = if ($version) { '(?!' + [regex]::Escape($version) + '\b)' } else { '' }
+    $spare = if ($versions) { '(?!(?:' + (($versions | ForEach-Object { [regex]::Escape($_) }) -join '|') + ')\b)' } else { '' }
     $text = [regex]::Replace($text, '\b' + $spare + '\d{1,3}(?:\.\d{1,3}){3}\b', '<address>')
     $text = [regex]::Replace($text, '\b[a-z]{2}\d+\.nordvpn\.com\b', '<server>')
     if ($script:guestName) { $text = $text -replace [regex]::Escape($script:guestName), '<guest>' }
@@ -189,7 +199,7 @@ $library = {
     # installation. (Which server it tried is not what is asked here.)
     function Lab-Lines([string] $when, [int] $last = 8) {
         $said = @(Lab-Run 'cmd.exe' ('/c type "{0}\log\service.log"' -f $global:LabData) 60 'system')
-        $text = @($said | Select-Object -Skip 1 | Where-Object { "$_" -match ' (kill-switch|resume|installation|key|user): ' })
+        $text = @($said | Select-Object -Skip 1 | Where-Object { "$_" -match ' (kill-switch|resume|installation|key|user): | attempt \d+ given up ' })
         "  ${when}: the service's log ($($said[0])), of the kill switch, its key and taking up again; the last ${last} of $($text.Count):"
         $text | Select-Object -Last $last | ForEach-Object { "      $_" }
     }
@@ -230,12 +240,14 @@ function Back-To-Checkpoint {
 
 # One run. $lever: the option is set before the connection is asked for.
 # $kill: the service is ended by force. $remove: the package is removed.
-function Run([string] $label, [string] $what, [bool] $lever, [bool] $kill, [bool] $remove) {
+# $disconnect: the service is asked to disconnect while it waits for a
+# server. $from: the folder under built/ the package is taken from.
+function Run([string] $label, [string] $what, [bool] $lever, [bool] $kill, [bool] $remove, [bool] $disconnect, [string] $from) {
     Step "Run ${label}: $what"
     Start-VM $VmName
     Open-Guest
     Invoke-Command -Session $script:session { New-Item -ItemType Directory -Force C:\smuga\package | Out-Null }
-    foreach ($file in $files) { Copy-Item -ToSession $script:session -Path (Join-Path $built $file) -Destination 'C:\smuga\package\' }
+    foreach ($file in $files) { Copy-Item -ToSession $script:session -Path (Join-Path (Join-Path $built $from) $file) -Destination 'C:\smuga\package\' }
     Invoke-Command -Session $script:session { param($put)
         Set-Content -Path "$global:LabDir\put-option.ps1" -Value $put -Encoding Ascii
         # A made-up key, as Nord writes one: 32 bytes in base64.
@@ -264,14 +276,34 @@ function Run([string] $label, [string] $what, [bool] $lever, [bool] $kill, [bool
     }
 
     Step "Run ${label}: the service is asked to connect"
-    Guest {
+    Guest { param($brief)
         # What the program says back names a place, so only how it ended
-        # is kept. It is not waited for beyond 20 s: no tunnel will come.
-        '  smuga connect fastest, as SYSTEM: ' + (Lab-Cli 'connect fastest' 20 | Select-Object -First 1)
-        Start-Sleep -Seconds 6
+        # is kept. It is not waited for long: no tunnel will come. Brief,
+        # where a disconnect is to find the service in its first wait
+        # for a server (45 s from about the first second).
+        '  smuga connect fastest, as SYSTEM: ' + (Lab-Cli 'connect fastest' $(if ($brief) { 4 } else { 20 }) | Select-Object -First 1)
+        if (-not $brief) { Start-Sleep -Seconds 6 }
         Lab-Lines 'holding'
-        Lab-Rules 'holding'
+        if (-not $brief) { Lab-Rules 'holding' }
         Lab-Out 'holding'
+    } $disconnect
+
+    if ($disconnect) {
+        Step "Run ${label}: the service is asked to disconnect, while it waits for a server"
+        Guest {
+            Lab-Status 'before disconnect'
+            # From the moment the program that asks is started: a try at
+            # a connection out four times a second, for a minute.
+            $asked = Get-Date
+            '  smuga disconnect, as SYSTEM: ' + (Lab-Cli 'disconnect' 40 | Select-Object -First 1)
+            "  the program that asked was started and had ended within $([math]::Round(((Get-Date) - $asked).TotalSeconds, 1)) s"
+            $made = Lab-Try
+            while (-not $made -and ((Get-Date) - $asked).TotalSeconds -lt 60) { Start-Sleep -Milliseconds 250; $made = Lab-Try }
+            '  after disconnect was asked: a connection out: ' + $(if ($made) { "MADE, $([math]::Round(((Get-Date) - $asked).TotalSeconds, 1)) s after" } else { 'not made in 60 s' })
+            Lab-Lines 'after disconnect' 6
+            Lab-Rules 'after disconnect'
+            Lab-Status 'after disconnect'
+        }
     }
 
     if ($kill) {
@@ -325,12 +357,27 @@ try {
     $state = (Get-VM $VmName).State
     Say "  the virtual machine is $state"
     if ($state -ne 'Off') { throw 'the guest is running: this test adds a package to it, so it runs only on a guest that was off (to be put back by its checkpoint)' }
-    foreach ($file in $files) {
-        $path = Join-Path $built $file
-        if (-not (Test-Path $path)) { throw "$path is not there (experiments/040-block-after-removal/build.sh)" }
-        Say ("  {0}: {1} bytes, SHA-256 {2}" -f $file, (Get-Item $path).Length, (Get-FileHash $path -Algorithm SHA256).Hash.ToLower())
+    $all = @(
+        @{ Label = 'A'; What = 'as the product is now. The service ended by force, the package removed, Windows restarted'; Lever = $false; Kill = $true; Remove = $true; Disconnect = $false; From = '' },
+        @{ Label = 'B'; What = 'the same, with block_outlives_service=1 (as the rules were until 2026-12-07)'; Lever = $true; Kill = $true; Remove = $true; Disconnect = $false; From = '' },
+        @{ Label = 'C'; What = 'the package removed while the service runs and holds'; Lever = $false; Kill = $false; Remove = $true; Disconnect = $false; From = '' },
+        @{ Label = 'D'; What = 'the service ended by force, the package left, Windows restarted'; Lever = $false; Kill = $true; Remove = $false; Disconnect = $false; From = '' },
+        @{ Label = 'E0'; What = 'disconnect while waiting for a server, with the package of an earlier commit'; Lever = $false; Kill = $false; Remove = $false; Disconnect = $true; From = 'before' },
+        @{ Label = 'E1'; What = 'disconnect while waiting for a server, with the present package'; Lever = $false; Kill = $false; Remove = $false; Disconnect = $true; From = '' }
+    )
+    $asked = @($Runs -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+    $unknown = @($asked | Where-Object { $_ -notin $all.Label })
+    if ($unknown) { throw "no run is named $($unknown -join ', '): there are $($all.Label -join ', ')" }
+    $runs = @($all | Where-Object { $_.Label -in $asked })
+    Say "  the runs: $(($runs | ForEach-Object { $_.Label }) -join ', ')"
+    foreach ($from in @($runs | ForEach-Object { $_.From } | Select-Object -Unique)) {
+        foreach ($file in $files + 'version.txt') {
+            $path = Join-Path (Join-Path $built $from) $file
+            if (-not (Test-Path $path)) { throw "$path is not there (experiments/040-block-after-removal/build.sh)" }
+            if ($file -eq 'version.txt') { Say ("  {0}: version {1}" -f $(if ($from) { "the package kept in built\$from" } else { 'the present package' }), (Get-Content $path -Raw).Trim()) }
+            else { Say ("  {0}{1}: {2} bytes, SHA-256 {3}" -f $(if ($from) { "$from\" } else { '' }), $file, (Get-Item $path).Length, (Get-FileHash $path -Algorithm SHA256).Hash.ToLower()) }
+        }
     }
-    Say "  the package's version: $version"
     if (Get-VMSnapshot -VMName $VmName -Name $Checkpoint -ErrorAction SilentlyContinue) { throw "a checkpoint named '$Checkpoint' is already there: an earlier run did not finish putting the guest back. Look at it before running again." }
     Checkpoint-VM -Name $VmName -SnapshotName $Checkpoint
     $deadline = (Get-Date).AddSeconds(90)
@@ -340,15 +387,9 @@ try {
     }
     $checkpointed = $true
 
-    $runs = @(
-        @{ Label = 'A'; What = 'as the product is now. The service ended by force, the package removed, Windows restarted'; Lever = $false; Kill = $true; Remove = $true },
-        @{ Label = 'B'; What = 'the same, with block_outlives_service=1 (as the rules were until 2026-12-07)'; Lever = $true; Kill = $true; Remove = $true },
-        @{ Label = 'C'; What = 'the package removed while the service runs and holds'; Lever = $false; Kill = $false; Remove = $true },
-        @{ Label = 'D'; What = 'the service ended by force, the package left, Windows restarted'; Lever = $false; Kill = $true; Remove = $false }
-    )
     $ended = 0
     foreach ($run in $runs) {
-        try { Run $run.Label $run.What $run.Lever $run.Kill $run.Remove; $ended++ }
+        try { Run $run.Label $run.What $run.Lever $run.Kill $run.Remove $run.Disconnect $run.From; $ended++ }
         catch { Say "`nRun $($run.Label) FAILED: $($_.Exception.Message)"; Say $_.ScriptStackTrace }
         Step "Run $($run.Label): the virtual machine is put back"
         Back-To-Checkpoint

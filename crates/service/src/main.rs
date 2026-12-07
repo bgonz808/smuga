@@ -227,9 +227,22 @@ fn new_shared() -> Arc<Mutex<Shared>> {
 /// for passes through here: status is read, and the rest becomes a
 /// command for the worker or is refused.
 fn answer(request: Request, who: pipe::Caller, shared: &Mutex<Shared>, commands: &Mutex<mpsc::Sender<Command>>) -> Response {
-    let send = |command: Command| match commands.lock().map(|tx| tx.send(command)) {
-        Ok(Ok(())) => Response::Accepted,
-        _ => Response::Refused("the service is stopping".into()),
+    let send = |command: Command| {
+        // Counted before it is passed on, so that a wait for a server
+        // is given up for it (net.rs); taken off again if it cannot be.
+        let stops = command.stops_a_wait();
+        if stops {
+            net::stop_is_waiting();
+        }
+        match commands.lock().map(|tx| tx.send(command)) {
+            Ok(Ok(())) => Response::Accepted,
+            _ => {
+                if stops {
+                    net::stop_was_read();
+                }
+                Response::Refused("the service is stopping".into())
+            }
+        }
     };
     match request {
         Request::Status => match shared.lock() {
@@ -413,7 +426,11 @@ unsafe extern "system" fn control(
             log::event("service", if control == SERVICE_CONTROL_STOP { "asked to stop" } else { "Windows is shutting down" });
             report(SERVICE_STOP_PENDING);
             if let Some(Ok(tx)) = STOP.get().map(|m| m.lock()) {
-                let _ = tx.send(Command::Quit);
+                // As in `answer`: a wait for a server is given up for it.
+                net::stop_is_waiting();
+                if tx.send(Command::Quit).is_err() {
+                    net::stop_was_read();
+                }
             }
             0
         }

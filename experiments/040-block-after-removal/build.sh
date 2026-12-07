@@ -3,6 +3,9 @@
 #
 #   ./build.sh        built/smuga.msix (signed), built/lab.cer and
 #                     built/version.txt
+#   ./build.sh before what is in built/ now is kept as built/before/: the
+#                     package of an earlier commit, with the certificate
+#                     it was signed with, for a run that compares the two
 #
 # Nothing is compiled here. The package is the one scripts/package.sh
 # makes from built/winhttp (scripts/build.sh winhttp) and the product's
@@ -23,8 +26,20 @@ subject="CN=smuga msix lab"
 kit="$(find "/c/Program Files (x86)/Windows Kits/10/bin" -maxdepth 3 -path '*/x64/signtool.exe' | sort -V | awk 'END { print }')"
 [ -n "$kit" ] || { echo "build.sh: signtool.exe (the Windows SDK) is not on this computer" >&2; exit 1; }
 
-rm -rf "$out"
+if [ "${1:-}" = before ]; then
+    for file in smuga.msix lab.cer version.txt; do
+        [ -f "$out/$file" ] || { echo "build.sh: built/$file is not there to keep" >&2; exit 1; }
+    done
+    rm -rf "$out/before"
+    mkdir -p "$out/before"
+    cp "$out/smuga.msix" "$out/lab.cer" "$out/version.txt" "$out/before/"
+    echo "kept as built/before: the package of version $(cat "$out/before/version.txt")"
+    exit 0
+fi
+
+# All of built/ but before/ is made again.
 mkdir -p "$out"
+find "$out" -mindepth 1 -maxdepth 1 ! -name before -exec rm -rf {} +
 
 # The subject is the manifest's Publisher, letter for letter. For code
 # signing, not an authority, thirty days. (The subject starts with a
