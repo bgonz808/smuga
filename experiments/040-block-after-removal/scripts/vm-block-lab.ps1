@@ -1,0 +1,371 @@
+# Experiment 040 in the clean virtual machine: the product's own package,
+# its kill switch holding, and what becomes of the block when the
+# product is no longer there. Four runs, each from the same checkpoint:
+#
+#   A. the service is ended by force, the package removed, Windows
+#      restarted. As the product is now: the rules are in the service's
+#      name.
+#   B. the same, with `block_outlives_service=1` in the service's
+#      options: the rules in no service's name, as they were until
+#      2026-12-07.
+#   C. the package is removed while the service runs and holds.
+#   D. the service is ended by force, the package left, Windows
+#      restarted: does the block still hold when the product is there;
+#      then `smuga disconnect`.
+#
+# In each, after every step: is a connection out made; and our provider
+# and our rules as Windows lists them (netsh wfp show state).
+#
+# How the block is had: the service is given a made-up key (32 random
+# bytes, nobody's) and asked to connect. It holds from the request,
+# before any tunnel. No tunnel comes of it: a server does not answer a
+# key it does not know. What goes out is what the service sends while
+# trying (requests to Nord's API; handshakes no server answers).
+#
+# Elevated, on the host. The guest is put back as it was after each run
+# (a checkpoint taken before the first and removed after the last).
+# Nothing on the host is changed.
+#
+#   sudo powershell -NoProfile -ExecutionPolicy Bypass -File <full path>\vm-block-lab.ps1 `
+#       -Repo <repository> -PasswordFile <file> -Log <file>
+#
+# Give every path in full: the elevated window does not start in the
+# folder it was asked from.
+#
+# NOT YET RUN.
+param(
+    [Parameter(Mandatory)] [string] $Repo,
+    [Parameter(Mandatory)] [string] $PasswordFile,
+    [Parameter(Mandatory)] [string] $Log,
+    [string] $VmName = 'smuga-clean',
+    [string] $User = 'smuga',
+    [string] $Checkpoint = 'before-block-lab'
+)
+
+$ErrorActionPreference = 'Stop'
+Start-Transcript -Path $Log -Force | Out-Null
+$script:guestName = $null
+$built = Join-Path $Repo 'experiments\040-block-after-removal\built'
+$files = 'smuga.msix', 'lab.cer'
+$version = if (Test-Path (Join-Path $built 'version.txt')) { (Get-Content (Join-Path $built 'version.txt') -Raw).Trim() } else { '' }
+function Mask([string] $text) {
+    # Addresses (not the package's version, which is written the same
+    # way), Nord's servers by name, and the guest's own name.
+    $spare = if ($version) { '(?!' + [regex]::Escape($version) + '\b)' } else { '' }
+    $text = [regex]::Replace($text, '\b' + $spare + '\d{1,3}(?:\.\d{1,3}){3}\b', '<address>')
+    $text = [regex]::Replace($text, '\b[a-z]{2}\d+\.nordvpn\.com\b', '<server>')
+    if ($script:guestName) { $text = $text -replace [regex]::Escape($script:guestName), '<guest>' }
+    $text
+}
+function Say($text) { Write-Host (Mask "$text") }
+function Step($text) { Say ("`n== {0:HH:mm:ss} {1}" -f (Get-Date), $text) }
+
+$password = (Get-Content -Path $PasswordFile -Raw).Trim()
+$cred = New-Object pscredential($User, (ConvertTo-SecureString $password -AsPlainText -Force))
+$password = $null
+$script:session = $null
+$checkpointed = $false
+
+# What the guest needs to know how to do. Defined again in each new
+# session (a restart ends the session).
+$library = {
+    $global:LabDir = 'C:\smuga\lab'
+    $global:LabName = 'smuga'
+    New-Item -ItemType Directory -Force $global:LabDir | Out-Null
+    # Each session counts its own runs, under a name of its own: after a
+    # restart the count begins again, and files left by the runs before
+    # it must not be taken for a new run's.
+    $global:LabRuns = 0
+    $global:LabSession = (Get-Date).ToString('HHmmss')
+
+    # A program run to its end or to a time limit: "exit: N" and what it
+    # said. As this session, or as SYSTEM by a task. `$In`: a file it
+    # reads as if typed. Each run writes to files of its own; one that
+    # outlives its time limit is ended (ours only: programs named
+    # smuga..., and never the service).
+    function Lab-Run([string] $exe, [string] $arguments, [int] $seconds = 60, [string] $As = 'session', [string] $In = '') {
+        $global:LabRuns++
+        $out = Join-Path $global:LabDir "run-$($global:LabSession)-$($global:LabRuns)-out.txt"
+        $err = Join-Path $global:LabDir "run-$($global:LabSession)-$($global:LabRuns)-end.txt"
+        Remove-Item $out, $err -Force -ErrorAction SilentlyContinue
+        $leaf = [IO.Path]::GetFileNameWithoutExtension($exe)
+        if ($As -eq 'session') {
+            try {
+                $how = @{ FilePath = $exe; ArgumentList = $arguments; RedirectStandardOutput = $out; RedirectStandardError = $err; PassThru = $true; WindowStyle = 'Hidden'; ErrorAction = 'Stop' }
+                if ($In) { $how.RedirectStandardInput = $In }
+                $p = Start-Process @how
+                $null = $p.Handle
+                if (-not $p.WaitForExit($seconds * 1000)) { Stop-Process -Id $p.Id -Force; "exit: timed out after $seconds s" } else { "exit: $($p.ExitCode)" }
+                foreach ($f in $out, $err) { if (Test-Path $f) { Get-Content $f } }
+            } catch { "COULD NOT BE STARTED: $($_.Exception.Message)" }
+            return
+        }
+        $from = if ($In) { " < `"$In`"" } else { '' }
+        $line = '/v:on /c ""{0}" {1}{4} > "{2}" 2>&1 & echo exit: !ERRORLEVEL! > "{3}""' -f $exe, $arguments, $out, $err, $from
+        $action = New-ScheduledTaskAction -Execute 'cmd.exe' -Argument $line
+        Register-ScheduledTask -TaskName 'smuga-lab' -Action $action -User 'SYSTEM' -RunLevel Highest -Force | Out-Null
+        try { Start-ScheduledTask -TaskName 'smuga-lab' -ErrorAction Stop } catch { Unregister-ScheduledTask -TaskName 'smuga-lab' -Confirm:$false; "COULD NOT BE STARTED: $($_.Exception.Message)"; return }
+        $deadline = (Get-Date).AddSeconds($seconds)
+        while (-not (Test-Path $err) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 500 }
+        Start-Sleep -Milliseconds 300
+        if (Test-Path $err) { "$(Get-Content $err | Select-Object -First 1)".Trim() }
+        else {
+            Stop-ScheduledTask -TaskName 'smuga-lab' -ErrorAction SilentlyContinue
+            if ($leaf -like 'smuga*') { Get-Process -Name $leaf -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne 'smuga-service' } | Stop-Process -Force -ErrorAction SilentlyContinue }
+            "exit: timed out after $seconds s (the task's last result: $((Get-ScheduledTaskInfo -TaskName 'smuga-lab').LastTaskResult))"
+        }
+        Unregister-ScheduledTask -TaskName 'smuga-lab' -Confirm:$false
+        Start-Sleep -Milliseconds 300
+        if (Test-Path $out) { try { Get-Content $out -ErrorAction Stop } catch { "(what it said could not be read: $($_.Exception.Message))" } }
+    }
+    function Lab-Said($lines) { (@($lines) | Where-Object { "$_".Trim() } | ForEach-Object { "$_".Trim() }) -join ' | ' }
+
+    # One try at a connection out, to an address on the internet, by
+    # this session's own PowerShell (a program the rules let through
+    # nowhere).
+    function Lab-Try {
+        $client = New-Object Net.Sockets.TcpClient
+        try { $client.ConnectAsync('1.1.1.1', 443).Wait(4000) -and $client.Connected } catch { $false } finally { $client.Close() }
+    }
+    # The same, and what it comes to. With `$wait`: tried for that many
+    # seconds before "not made" is said (after a restart, a network
+    # takes its time).
+    function Lab-Out([string] $when, [int] $wait = 0) {
+        $deadline = (Get-Date).AddSeconds($wait)
+        $made = Lab-Try
+        while (-not $made -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 3; $made = Lab-Try }
+        $has = [bool](Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.IPAddress -notlike '127.*' -and $_.IPAddress -notlike '169.254.*' })
+        "  ${when}: a connection out: " + $(if ($made) { 'MADE' } else { 'not made' + $(if ($wait) { " (tried for $wait s)" }) }) + "; the guest has an address: $has"
+    }
+    # Our provider and our rules, as Windows lists them. Ours are the
+    # ones that carry our provider's key (crates/shared/wfp_engine.rs).
+    function Lab-Rules([string] $when) {
+        $file = Join-Path $global:LabDir 'wfp-state.xml'
+        Remove-Item $file -Force -ErrorAction SilentlyContinue
+        $null = & netsh.exe wfp show state "file=$file" 2>&1
+        if (-not (Test-Path $file)) { "  ${when}: Windows' list of firewall rules COULD NOT BE HAD"; return }
+        try { $xml = New-Object xml; $xml.Load($file) } catch { "  ${when}: Windows' list of firewall rules could not be read: $($_.Exception.Message)"; return }
+        $ours = '{7d0c3a52-91b4-4e0e-a3a8-5d1f6b2c0018}'
+        $items = @($xml.SelectNodes("//*[local-name()='providerKey']") | Where-Object { $_.InnerText.Trim() -ieq $ours } | ForEach-Object { $_.ParentNode })
+        $marks = { param($item) $m = @($item.SelectNodes("*[local-name()='flags']/*") | ForEach-Object { $_.InnerText.Trim() } | Where-Object { $_ }); if ($m) { $m -join '+' } else { 'nothing' } }
+        $filters = @($items | Where-Object { $_.SelectSingleNode("*[local-name()='filterId']") })
+        $provider = @($items | Where-Object { -not $_.SelectSingleNode("*[local-name()='filterId']") -and -not $_.SelectSingleNode("*[local-name()='subLayerKey']") })
+        if ($provider) {
+            $name = "$($provider[0].SelectSingleNode("*[local-name()='serviceName']").InnerText)".Trim()
+            "  ${when}: our provider: there, " + $(if ($name) { "in the name of the service $name" } else { "in no service's name" }) + "; marked $(& $marks $provider[0])"
+        } else { "  ${when}: our provider: not there" }
+        if ($filters) {
+            $kinds = @($filters | Group-Object { & $marks $_ } | ForEach-Object { "$($_.Count) marked $($_.Name)" })
+            "  ${when}: our rules: $($filters.Count) ($($kinds -join '; '))"
+        } else { "  ${when}: our rules: none" }
+        Remove-Item $file -Force -ErrorAction SilentlyContinue
+    }
+    function Lab-Add([string] $file) {
+        try { Add-AppxPackage -Path "C:\smuga\package\$file" -ErrorAction Stop; "  Add-AppxPackage ($file): done" }
+        catch { "  Add-AppxPackage ($file): FAILED: " + (($_.Exception.Message -split "`n" | Where-Object { $_.Trim() } | Select-Object -First 6) -join ' | ') }
+    }
+    # Says what is there, and keeps where: the package's folder, its
+    # family name, and the folder Windows keeps for its data.
+    function Lab-Package {
+        $package = @(Get-AppxPackage -AllUsers -Name $global:LabName -ErrorAction SilentlyContinue)
+        if ($package) {
+            $global:LabAt = $package[0].InstallLocation
+            $global:LabFamily = $package[0].PackageFamilyName
+            $global:LabData = "$env:ProgramData\Microsoft\Windows\AppRepository\Families\ApplicationData\$($global:LabFamily)\Machine"
+            $package | ForEach-Object { "  package: $($_.PackageFullName), status $($_.Status)" }
+        } else { '  NO PACKAGE of that name is on the computer' }
+    }
+    function Lab-Service {
+        $service = Get-CimInstance Win32_Service -Filter "Name='smuga-poc'"
+        if (-not $service) { return '  the service smuga-poc is NOT REGISTERED' }
+        "  the service smuga-poc: $($service.State), start mode $($service.StartMode), account $($service.StartName), process $($service.ProcessId)"
+    }
+    # The service's log, read as SYSTEM: only what it says of the kill
+    # switch, of taking up after an earlier run, of its key and of its
+    # installation. (Which server it tried is not what is asked here.)
+    function Lab-Lines([string] $when, [int] $last = 8) {
+        $said = @(Lab-Run 'cmd.exe' ('/c type "{0}\log\service.log"' -f $global:LabData) 60 'system')
+        $text = @($said | Select-Object -Skip 1 | Where-Object { "$_" -match ' (kill-switch|resume|installation|key|user): ' })
+        "  ${when}: the service's log ($($said[0])), of the kill switch, its key and taking up again; the last ${last} of $($text.Count):"
+        $text | Select-Object -Last $last | ForEach-Object { "      $_" }
+    }
+    function Lab-Cli([string] $arguments, [int] $seconds = 30) { Lab-Run (Join-Path $global:LabAt 'smuga.exe') $arguments $seconds 'system' }
+    function Lab-Status([string] $when) { "  ${when}: smuga status, as SYSTEM: " + (Lab-Said (Lab-Cli 'status')) }
+}
+
+$putOption = @'
+param([string] $Path, [string] $Line)
+try { Set-Content -Path $Path -Value $Line -Encoding Ascii -ErrorAction Stop; "written: $Line" } catch { "COULD NOT BE WRITTEN: $($_.Exception.Message)" }
+'@
+
+function Open-Guest {
+    $deadline = (Get-Date).AddMinutes(10)
+    $script:session = $null
+    while (-not $script:session) {
+        try { $script:session = New-PSSession -VMName $VmName -Credential $cred -ErrorAction Stop }
+        catch { if ((Get-Date) -gt $deadline) { throw 'the guest did not answer within 10 minutes' }; Start-Sleep -Seconds 5 }
+    }
+    Invoke-Command -Session $script:session -ScriptBlock $library
+    $script:guestName = Invoke-Command -Session $script:session { $env:COMPUTERNAME }
+}
+function Guest([scriptblock] $block, $arguments) { Invoke-Command -Session $script:session -ScriptBlock $block -ArgumentList $arguments | ForEach-Object { Say $_ } }
+function Restart-Guest {
+    Step 'Windows is restarted'
+    try { Invoke-Command -Session $script:session { Restart-Computer -Force } } catch { }
+    Remove-PSSession $script:session -ErrorAction SilentlyContinue
+    Start-Sleep -Seconds 25
+    Open-Guest
+    Guest { '  Windows is up again'; Lab-Package }
+    Start-Sleep -Seconds 20
+}
+function Back-To-Checkpoint {
+    if ($script:session) { Remove-PSSession $script:session -ErrorAction SilentlyContinue; $script:session = $null }
+    if ((Get-VM $VmName).State -ne 'Off') { Stop-VM -Name $VmName -TurnOff -Force }
+    Restore-VMSnapshot -VMName $VmName -Name $Checkpoint -Confirm:$false
+}
+
+# One run. $lever: the option is set before the connection is asked for.
+# $kill: the service is ended by force. $remove: the package is removed.
+function Run([string] $label, [string] $what, [bool] $lever, [bool] $kill, [bool] $remove) {
+    Step "Run ${label}: $what"
+    Start-VM $VmName
+    Open-Guest
+    Invoke-Command -Session $script:session { New-Item -ItemType Directory -Force C:\smuga\package | Out-Null }
+    foreach ($file in $files) { Copy-Item -ToSession $script:session -Path (Join-Path $built $file) -Destination 'C:\smuga\package\' }
+    Invoke-Command -Session $script:session { param($put)
+        Set-Content -Path "$global:LabDir\put-option.ps1" -Value $put -Encoding Ascii
+        # A made-up key, as Nord writes one: 32 bytes in base64.
+        $bytes = New-Object byte[] 32
+        [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
+        Set-Content -Path "$global:LabDir\made-up-key.txt" -Value ([Convert]::ToBase64String($bytes)) -Encoding Ascii
+    } -ArgumentList $putOption
+
+    Step "Run ${label}: the package is added, and the service given a made-up key"
+    Guest {
+        "  Windows $([Environment]::OSVersion.Version.Build)"
+        Import-Certificate -FilePath C:\smuga\package\lab.cer -CertStoreLocation Cert:\LocalMachine\TrustedPeople | ForEach-Object { "  trusted in this guest (machine, Trusted People): $($_.Subject)" }
+        Lab-Add 'smuga.msix'
+        Lab-Package
+        Start-Sleep -Seconds 10
+        Lab-Service
+        # The key is read from a file, as if typed.
+        '  smuga key --have, as SYSTEM: ' + (Lab-Said (Lab-Run (Join-Path $global:LabAt 'smuga.exe') 'key --have' 60 'system' "$global:LabDir\made-up-key.txt"))
+        Lab-Status 'with the key'
+        Lab-Out 'before anything is asked' 60
+        Lab-Rules 'before anything is asked'
+    }
+    if ($lever) {
+        Step "Run ${label}: block_outlives_service=1 is put in the service's options"
+        Guest { '  as SYSTEM: ' + (Lab-Said (Lab-Run 'powershell.exe' "-NoProfile -ExecutionPolicy Bypass -File $global:LabDir\put-option.ps1 -Path $global:LabData\options -Line block_outlives_service=1" 60 'system' | Select-Object -Skip 1)) }
+    }
+
+    Step "Run ${label}: the service is asked to connect"
+    Guest {
+        # What the program says back names a place, so only how it ended
+        # is kept. It is not waited for beyond 20 s: no tunnel will come.
+        '  smuga connect fastest, as SYSTEM: ' + (Lab-Cli 'connect fastest' 20 | Select-Object -First 1)
+        Start-Sleep -Seconds 6
+        Lab-Lines 'holding'
+        Lab-Rules 'holding'
+        Lab-Out 'holding'
+    }
+
+    if ($kill) {
+        Step "Run ${label}: the service is ended by force"
+        Guest {
+            '  taskkill /f, as SYSTEM: ' + (Lab-Said (Lab-Run 'taskkill.exe' '/f /im smuga-service.exe' 30 'system'))
+            Start-Sleep -Seconds 3
+            Lab-Service
+            Lab-Rules 'the service ended'
+            Lab-Out 'the service ended'
+        }
+    }
+    if ($remove) {
+        Step "Run ${label}: the package is removed"
+        Guest {
+            $package = @(Get-AppxPackage -AllUsers -Name $global:LabName -ErrorAction SilentlyContinue)[0]
+            if ($package) {
+                try { Remove-AppxPackage -Package $package.PackageFullName -AllUsers -ErrorAction Stop; '  Remove-AppxPackage: done' }
+                catch { '  Remove-AppxPackage: FAILED: ' + (($_.Exception.Message -split "`n" | Where-Object { $_.Trim() } | Select-Object -First 4) -join ' | ') }
+            } else { '  there was no package to remove' }
+            Start-Sleep -Seconds 5
+            Lab-Service
+            Lab-Rules 'the package removed, no restart yet'
+            Lab-Out 'the package removed, no restart yet'
+        }
+    }
+    if ($kill) {
+        Restart-Guest
+        Guest {
+            Lab-Service
+            Lab-Rules 'after the restart'
+            Lab-Out 'after the restart' 90
+        }
+        if (-not $remove) {
+            Step "Run ${label}: the product still there: what the service made of it, and the way out"
+            Guest {
+                Lab-Lines 'after the restart' 10
+                Lab-Status 'after the restart'
+                '  smuga disconnect, as SYSTEM: ' + (Lab-Cli 'disconnect' 40 | Select-Object -First 1)
+                Start-Sleep -Seconds 3
+                Lab-Lines 'after disconnect' 4
+                Lab-Rules 'after disconnect'
+                Lab-Out 'after disconnect' 30
+            }
+        }
+    }
+}
+
+try {
+    Step 'Prepare'
+    $state = (Get-VM $VmName).State
+    Say "  the virtual machine is $state"
+    if ($state -ne 'Off') { throw 'the guest is running: this test adds a package to it, so it runs only on a guest that was off (to be put back by its checkpoint)' }
+    foreach ($file in $files) {
+        $path = Join-Path $built $file
+        if (-not (Test-Path $path)) { throw "$path is not there (experiments/040-block-after-removal/build.sh)" }
+        Say ("  {0}: {1} bytes, SHA-256 {2}" -f $file, (Get-Item $path).Length, (Get-FileHash $path -Algorithm SHA256).Hash.ToLower())
+    }
+    Say "  the package's version: $version"
+    if (Get-VMSnapshot -VMName $VmName -Name $Checkpoint -ErrorAction SilentlyContinue) { throw "a checkpoint named '$Checkpoint' is already there: an earlier run did not finish putting the guest back. Look at it before running again." }
+    Checkpoint-VM -Name $VmName -SnapshotName $Checkpoint
+    $deadline = (Get-Date).AddSeconds(90)
+    while (-not (Get-VMSnapshot -VMName $VmName -Name $Checkpoint -ErrorAction SilentlyContinue)) {
+        if ((Get-Date) -gt $deadline) { throw "the checkpoint '$Checkpoint' was asked for and is not there after 90 s" }
+        Start-Sleep -Seconds 2
+    }
+    $checkpointed = $true
+
+    $runs = @(
+        @{ Label = 'A'; What = 'as the product is now. The service ended by force, the package removed, Windows restarted'; Lever = $false; Kill = $true; Remove = $true },
+        @{ Label = 'B'; What = 'the same, with block_outlives_service=1 (as the rules were until 2026-12-07)'; Lever = $true; Kill = $true; Remove = $true },
+        @{ Label = 'C'; What = 'the package removed while the service runs and holds'; Lever = $false; Kill = $false; Remove = $true },
+        @{ Label = 'D'; What = 'the service ended by force, the package left, Windows restarted'; Lever = $false; Kill = $true; Remove = $false }
+    )
+    $ended = 0
+    foreach ($run in $runs) {
+        try { Run $run.Label $run.What $run.Lever $run.Kill $run.Remove; $ended++ }
+        catch { Say "`nRun $($run.Label) FAILED: $($_.Exception.Message)"; Say $_.ScriptStackTrace }
+        Step "Run $($run.Label): the virtual machine is put back"
+        Back-To-Checkpoint
+        Say "  the virtual machine is $((Get-VM $VmName).State), as at '$Checkpoint'"
+    }
+    Say "`nRAN TO THE END ($ended of $($runs.Count) runs without a failure of the lab's own)"
+}
+catch {
+    Say "`nFAILED: $($_.Exception.Message)"
+    Say $_.ScriptStackTrace
+}
+finally {
+    try {
+        if ($script:session) { Remove-PSSession $script:session -ErrorAction SilentlyContinue }
+        if ($checkpointed) {
+            Step 'Put the virtual machine back as it was'
+            if ((Get-VM $VmName).State -ne 'Off') { Stop-VM -Name $VmName -TurnOff -Force }
+            Restore-VMSnapshot -VMName $VmName -Name $Checkpoint -Confirm:$false
+            Remove-VMSnapshot -VMName $VmName -Name $Checkpoint
+            Say "  the virtual machine is $((Get-VM $VmName).State), restored to '$Checkpoint', which is then removed"
+        }
+    } catch { Say "cleanup: $($_.Exception.Message)" }
+    Stop-Transcript | Out-Null
+}
