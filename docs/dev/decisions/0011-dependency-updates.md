@@ -91,3 +91,11 @@ since a certification is the owner's to make.
   how an address of ours is written out; ours are plain `https` paths
   with a query, which none of the four touches as far as reading shows,
   but that is what the real run is for.
+
+**Taken 2026-12-07**, after its 14 days, on our decision that day. Read
+again, with the same findings, and `form_urlencoded` 1.2.3 read too
+(one function no longer panics on a start position beyond the end).
+Recorded in `crates/supply-chain/audits.toml`, naming the reader. The
+lock file moved by those two crates and nothing else. Tests of the
+own-TLS build and one live test against Nord's API on it passed. The
+whole of it: `experiments/021-own-glue/README.md`, under that date.

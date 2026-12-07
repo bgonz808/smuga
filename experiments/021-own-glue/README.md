@@ -5049,3 +5049,85 @@ any, back in its place). Unit test
 `worker::tests::the_list_coming_withdraws_the_message_that_it_had_not`;
 it fails with the withdrawing removed. Not built for release or
 installed yet.
+
+## 2026-12-07: libtelio v8.1.2 read; `url` 2.5.9 taken; two advisories against `serde_json` set aside
+
+**libtelio v8.1.1 to v8.1.2** (last commit 2026-12-02): five commits,
+eleven files, read whole. No line of source changed in any crate. What
+changed: the version number; `smoltcp` 0.12 to 0.14; Nord's fork of
+hickory, v3.0.3 to v3.0.5, which `telio-dns` alone asks for; the lock
+file; one advisory more set aside in their `deny.toml`; changelog
+notes. Nothing under the eight crates we build from (`telio-wg`, `-pq`,
+`-sockets`, `-task`, `-crypto`, `-model`, `-utils`, `-pinger`). What we
+compile is the same from either tag, so we stay on v8.1.1
+(`crates/updates-seen.txt`).
+
+The advisories their release note names, and where each stands for us:
+
+| Advisory | Crate | Theirs | Ours |
+|---|---|---|---|
+| RUSTSEC-2026-0592 | `url` | to 2.5.9 | in the own-TLS build only; taken, below |
+| RUSTSEC-2026-0620 | `curve25519-dalek` | set aside ("we build on stable") | set aside since 2026-12-01: we build on a nightly, and force the plain backend, which is the advisory's own way round it |
+| RUSTSEC-2026-0582 | `heapless` | to 0.9.4, with `smoltcp` | not in our lock file |
+| RUSTSEC-2026-0486 | `rustix` | to 1.1.6 | not in our lock file |
+| RUSTSEC-2026-0491, -0119 | `hickory-proto` | their fork's newer tag | not in our lock file |
+
+**`url` 2.5.8 to 2.5.9**, by decision 0011.
+
+- *Needed?* Only the own-TLS build has the crate (`reqwest` and
+  `tower-http` ask for it); our code does not call `Url::origin()`. So
+  not urgent, and the 14 days apply: published 2026-11-20, taken
+  2026-12-07.
+- *The difference*, every changed line outside `tests/`
+  (`cargo vet diff url 2.5.8 2.5.9 --mode local`). The fix: the origin
+  of a `blob:` URL is taken from the URL inside it only when that is
+  `http`, `https` or `file`, so `Url::origin()` no longer calls itself
+  without limit. Besides the fix: `^` is now percent-encoded in paths;
+  a `file:` URL with a host and a drive-letter path keeps its host; a
+  backslash after a port is refused unless the scheme is a special one;
+  the search for the slash before a `..` looks in the path only
+  (parsing was quadratic); two rewrites that change no meaning;
+  documentation. No build script, no `unsafe`, nothing of files,
+  network, processes or environment, no new dependency.
+- *What it pulls in*: `form_urlencoded` 1.2.2 to 1.2.3, read whole:
+  `Serializer::for_suffix` sets a start position beyond the target's
+  length to that length, where it used to panic. Nothing else moved:
+  the lock file differs in those two crates' four lines, and their
+  checksums are the ones in libtelio v8.1.2's own lock file.
+- *Written down*: `crates/supply-chain/audits.toml`, two entries.
+- *Tests and a real run*: the service's tests on its own HTTP and TLS
+  (`scripts/build.sh test-own-tls`, new: `test` runs the WinHTTP build
+  only), 62 passed; and `net::tests::live_a_server_is_confirmed_by_number`
+  on that build, against Nord's API, passed. That test had never run on
+  that build: it stopped inside `reqwest` for want of a cryptography
+  provider, which the service names at its start and the test did not.
+  The other live tests have not been run on that build. A release
+  build of the own-TLS programs was not made.
+
+The line for RUSTSEC-2026-0592 is out of `crates/deny.toml`.
+
+**RUSTSEC-2026-0649 and -0650, `serde_json` 1.0.151**, published
+2026-12-07; from then the checks failed on every push. 0649: a
+`RawValue` read out of a `Map` is not checked to be one JSON value.
+0650: input that names serde_json's private key for a `RawValue` gets
+past the limit on nesting and can overflow the stack.
+
+- Both are in the code for `RawValue`. In 1.0.151 every line that names
+  that key is behind `#[cfg(feature = "raw_value")]` (`src/de.rs`,
+  `src/value/de.rs`).
+- No build of ours has the feature: `cargo tree -e features -i
+  serde_json` gives `default` and `std`, for the own-TLS build and the
+  WinHTTP one. Our code reads JSON into types of its own, never into
+  `Value` or `RawValue`.
+- So the installed programs do not hold the code, and by decision 0011
+  the fixed version (1.0.157, published 2026-12-07) waits its 14 days,
+  to 2026-12-21. The two are set aside in `crates/deny.toml` with that
+  reason.
+- `scripts/check.sh deps` now fails if anything in the tree asks
+  serde_json for `raw_value`. Tried: with the feature asked for in the
+  command line program's manifest it failed, naming the two advisories;
+  without, it passes.
+
+**Seen and not looked into:** `pin-project-lite` 0.2.16, 0.2.17 (ours)
+and 0.2.18 are withdrawn at crates.io, with no reason given there;
+0.2.19 is of 2026-12-02. `cargo deny` warns and does not fail.

@@ -1,4 +1,14 @@
 
 # cargo-vet audits file
 
-[audits]
+[[audits.form_urlencoded]]
+who = "Claude Fable 5.2 <noreply@anthropic.com>"
+criteria = "safe-to-deploy"
+delta = "1.2.2 -> 1.2.3"
+notes = "Whole difference read, 2026-12-07. Serializer::for_suffix sets a start position beyond the target's length to that length, where it used to panic; percent-encoding is required at 2.3.2 (already locked). No build script, no unsafe. Read by Claude; taken with url 2.5.9, which requires it."
+
+[[audits.url]]
+who = "Claude Fable 5.2 <noreply@anthropic.com>"
+criteria = "safe-to-deploy"
+delta = "2.5.8 -> 2.5.9"
+notes = "Every changed line outside tests/ read, 2026-12-07. The fix for RUSTSEC-2026-0592: Url::origin() of a blob: URL takes the inner URL's origin only when that is http, https or file, so it no longer calls itself without limit. Besides the fix: '^' is now percent-encoded in paths; a file: URL with a host and a drive-letter path keeps its host; a backslash after a port is refused unless the scheme is a special one; last_slash_can_be_removed searches the path only (parsing was quadratic); two rewrites that change no meaning; documentation. No build script, no unsafe, nothing of files, network, processes or environment, no new dependency (form_urlencoded 1.2.3 is required; read separately). Read by Claude; taken on the project's decision of the same day (decision 0011)."

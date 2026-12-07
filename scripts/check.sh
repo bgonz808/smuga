@@ -33,6 +33,18 @@ deps() {
     trap "'$python' -I '$here/slim.py' revert" EXIT
     cd "$repo/crates"
     cargo deny check
+    # crates/deny.toml sets two advisories against serde_json aside
+    # (RUSTSEC-2026-0649 and -0650) because the code they are in is
+    # compiled only with the feature `raw_value`, which no build of ours
+    # has. That is held here: with every feature of ours on and for
+    # every target, nothing in the tree may ask serde_json for it.
+    local features
+    features="$(cargo tree --locked --workspace --all-features --target all -e features -i serde_json)"
+    if grep -q 'serde_json feature "raw_value"' <<<"$features"; then
+        echo "serde_json is built with the feature raw_value: RUSTSEC-2026-0649 and -0650 apply (crates/deny.toml)" >&2
+        exit 1
+    fi
+    grep -q 'serde_json feature "default"' <<<"$features" || { echo "check.sh: could not read serde_json's features from cargo tree" >&2; exit 1; }
     # --locked: against the reviews already imported, fetching nothing.
     cargo vet --locked
     # Experiment 023's hostile-resolver test lets a test authority's

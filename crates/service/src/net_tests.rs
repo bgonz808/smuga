@@ -233,6 +233,12 @@ fn the_fastest_is_kept_for_each_network_and_another_networks_is_the_last_resort(
 #[test]
 #[ignore]
 fn live_a_server_is_confirmed_by_number() {
+    // On its own TLS the service names the cryptography library at its
+    // start (main.rs); a test has no such start. Without this the test
+    // stopped inside reqwest ("No rustls crypto provider is
+    // configured") when first run on that build, 2026-12-07.
+    #[cfg(feature = "own-tls")]
+    let _ = rustls::crypto::ring::default_provider().install_default();
     let _ = crate::place::DATA_DIR.set(std::env::temp_dir().join("smuga-live-test"));
     let list = fetch_servers(&Target::Fastest, 3).unwrap();
     assert!(list.iter().all(|p| p.id != 0 && !p.virtual_location), "numbers and no virtual server among Nord's own choice");

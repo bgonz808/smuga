@@ -11,10 +11,21 @@ all-features = true
 
 [advisories]
 ignore = [
-    # `url` 2.5.8, stack overflow in Url::origin(). In the own-TLS build
-    # only (through reqwest); our code never calls it. Take this line out
-    # when the lock file has url 2.5.9 or later.
-    { id = "RUSTSEC-2026-0592", reason = "own-TLS build only, function not called; update owed" },
+    # `serde_json` 1.0.151 (both first seen here 2026-12-07, the day
+    # they were published). 0649: a `RawValue` read out of a `Map` is
+    # not checked to be one JSON value. 0650: input that names
+    # serde_json's private key for a RawValue gets past the limit on
+    # nesting and can overflow the stack. Both are in the code for
+    # RawValue, which is compiled only with the feature `raw_value`:
+    # every line of 1.0.151 that names that key is behind
+    # `#[cfg(feature = "raw_value")]`. No build of ours has the feature
+    # (`cargo tree -e features -i serde_json`: `default` and `std`, for
+    # the own-TLS build and the WinHTTP one), and scripts/check.sh fails
+    # if one ever does. So by decision 0011 the fixed version (1.0.157,
+    # published 2026-12-07) waits its 14 days, to 2026-12-21. Take these
+    # lines out when the lock file has 1.0.157 or later.
+    { id = "RUSTSEC-2026-0649", reason = "in RawValue's code, compiled only with the feature raw_value, which no build of ours has (scripts/check.sh holds that)" },
+    { id = "RUSTSEC-2026-0650", reason = "in RawValue's code, compiled only with the feature raw_value, which no build of ours has (scripts/check.sh holds that)" },
     # `curve25519-dalek` 4.1.3 (first seen here 2026-12-01): its AVX-512
     # code can multiply wrongly. In 4.0.0 to 4.1.3 a nightly compiler
     # (ours is one) builds that code in and it is picked at run time on

@@ -6,3 +6,4 @@
 # The reading itself is in experiments/021-own-glue/README.md (the experiment the product grew in).
 
 wireguard-nt-wrapper  v1.6.0  2026-11-29: one line changed (a newer wireguard-uapi). Staying on v1.5.0, which libtelio v8.1.1 names.
+libtelio  v8.1.2  2026-12-07: read whole (five commits, eleven files). No line of source changed in any crate: dependency versions only (smoltcp, Nord's fork of hickory for telio-dns, the lock file), and one advisory more set aside. The crates we build from are the same in both, so staying on v8.1.1. Of the crates it moves we have one, url, taken as 2.5.9 the same day.

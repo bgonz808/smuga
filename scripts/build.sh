@@ -8,6 +8,8 @@
 #   scripts/build.sh test [name] the tests of all four programs
 #   scripts/build.sh test-one <program> [name]
 #                          the tests of one (not the service)
+#   scripts/build.sh test-own-tls [name]
+#                          the service's tests on its own HTTP and TLS
 #   scripts/build.sh fetch       download the crates in the lock file
 #   scripts/build.sh bloat [fn]  where the service's bytes are
 #
@@ -145,6 +147,13 @@ test)
     cargo test "${paths[@]}" --locked --offline --target $triple -p smuga-setup -- --nocapture "${@:2}"
     cargo test "${paths[@]}" --locked --offline --target $triple -p smuga-cli -- --nocapture "${@:2}"
     cargo test "${paths[@]}" --locked --offline --target $triple -p smuga-tray -- --nocapture "${@:2}"
+    ;;
+test-own-tls)
+    # The service's tests once more, on its own HTTP and TLS (the default
+    # features). `test` runs them on Windows' HTTP client, which is what
+    # is installed; this is for a change to a crate only the other build
+    # has (reqwest, rustls and what they bring).
+    cargo test "${paths[@]}" --locked --offline --target $triple -p smuga-service --features small -- --nocapture "${@:2}"
     ;;
 test-one)
     # One program's tests: for the long live ones in the files several
