@@ -11,11 +11,15 @@
 # makes from built/winhttp (scripts/build.sh winhttp) and the product's
 # manifest, with this test's certificate named as its publisher.
 #
-# The certificate is made here by OpenSSL, for this test only: a key
-# that exists as a file under built/ (which git ignores) and nowhere
-# else. Nothing is put in any certificate store on this computer; the
-# test machine is given the certificate (not the key) and forgets it
-# when it is put back.
+# The certificate is made here by OpenSSL, for this one package: a key
+# that exists as a file under built/ (which git ignores) only while the
+# package is being signed, and is destroyed as soon as it is. So nothing
+# else can ever be signed as this certificate, by us or by anyone who
+# comes by this folder; the next run makes another. (Until 2026-12-09
+# the key stayed there, in a file whose password is written below.)
+# Nothing is put in any certificate store by this script; whoever is to
+# accept the package is given the certificate (not the key): the test
+# machine, which forgets it when it is put back.
 #
 # The package is for the test machine. It is not passed on to anyone.
 set -euo pipefail
@@ -56,6 +60,9 @@ SMUGA_PUBLISHER="$subject" "$repo/scripts/package.sh"
 version="$("$repo/scripts/package.sh" version)"
 cp "$repo/built/package/smuga-$version.msix" "$out/smuga.msix"
 "$kit" sign //fd SHA256 //f "$(cygpath -w "$out/lab.pfx")" //p lab "$(cygpath -w "$out/smuga.msix")" >"$out/signtool.log" 2>&1 || { awk 'NR <= 40' "$out/signtool.log" >&2; exit 1; }
+# The key has done all it is for.
+rm -f "$out/lab.pfx"
+[ ! -e "$out/lab.pfx" ] && [ ! -e "$out/lab-key.pem" ] || { echo "build.sh: the signing key could not be destroyed" >&2; exit 1; }
 printf '%s\n' "$version" >"$out/version.txt"
 
 for file in smuga.msix lab.cer; do

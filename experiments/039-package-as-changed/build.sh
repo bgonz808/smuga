@@ -42,6 +42,10 @@ MSYS_NO_PATHCONV=1 openssl req -x509 -newkey rsa:2048 -sha256 -days 30 -nodes -s
     -addext "basicConstraints=critical,CA:FALSE" -addext "keyUsage=critical,digitalSignature" -addext "extendedKeyUsage=codeSigning" \
     -keyout "$(cygpath -w "$out/lab-key.pem")" -out "$(cygpath -w "$out/lab-cert.pem")" 2>"$out/openssl.log" || { awk 'NR <= 20' "$out/openssl.log" >&2; exit 1; }
 openssl pkcs12 -export -out "$out/lab.pfx" -inkey "$out/lab-key.pem" -in "$out/lab-cert.pem" -passout pass:lab
+# The key is for the packages signed below and nothing else: however
+# this script ends, it is destroyed, so that nothing more can ever be
+# signed as this certificate. (Until 2026-12-09 it was left here.)
+trap 'rm -f "$out/lab.pfx"' EXIT
 openssl x509 -in "$out/lab-cert.pem" -outform DER -out "$out/lab.cer"
 rm -f "$out/lab-key.pem" "$out/openssl.log"
 
