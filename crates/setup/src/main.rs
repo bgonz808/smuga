@@ -25,6 +25,9 @@ mod keys;
 mod log;
 #[path = "../../shared/place.rs"]
 mod place;
+// Shared with the service and the command-line program.
+#[path = "../../shared/settings.rs"]
+mod settings;
 #[path = "../../service/src/verify.rs"]
 mod verify;
 #[path = "../../shared/wfp_engine.rs"]

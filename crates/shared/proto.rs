@@ -80,6 +80,18 @@ pub(crate) enum Request {
     /// is an elevated administrator: whoever gives the key says whose
     /// account this computer's VPN is.
     Key { key: String },
+    /// One line of the service's settings, `name=value`, or `name=` to
+    /// take a line out. Only a setting the service knows, with a value
+    /// it takes (`shared/settings.rs`). Refused unless the caller is an
+    /// elevated administrator. The service writes the line itself: in a
+    /// package nobody else can.
+    Option { line: String },
+    /// Have WireGuard's library remove its driver from the computer, if
+    /// no adapter of anyone's is using it. The reply says whether it
+    /// went: `Accepted`, or `Refused` with why it was left. Refused
+    /// unless the caller is an elevated administrator. Whatever uses
+    /// WireGuard next, ours included, installs its driver again.
+    RemoveDriver,
 }
 
 /// The DNS choices a request can name: the word, and what a menu calls

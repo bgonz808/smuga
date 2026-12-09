@@ -38,6 +38,7 @@ mod net;
 #[cfg(test)]
 mod neptun_tests;
 mod locate;
+mod options;
 mod pipe;
 mod position;
 #[path = "../../shared/place.rs"]
@@ -46,6 +47,9 @@ mod place;
 #[path = "../../shared/proto.rs"]
 #[allow(dead_code)]
 mod proto;
+// Shared with the set-up program and the command-line program.
+#[path = "../../shared/settings.rs"]
+mod settings;
 mod shared_driver;
 mod store;
 #[allow(dead_code)]
@@ -84,9 +88,9 @@ fn dll_defences() -> Result<()> {
     };
     let dll = std::env::current_exe()?.parent().context("exe has no folder")?.join("wireguard.dll");
     if !dll.exists() {
-        bail!("wireguard.dll is not beside the program");
+        bail!("wireguard.dll is not beside the program. {}", put_right(place::package_family().is_some()));
     }
-    verify::wireguard_dll(&dll)?;
+    verify::wireguard_dll(&dll).with_context(|| put_right(place::package_family().is_some()))?;
     let wide: Vec<u16> = dll.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
     // SAFETY: plain flags; NUL-terminated absolute path. The module handle
     // is kept for the life of the process on purpose.
@@ -108,6 +112,20 @@ fn dll_defences() -> Result<()> {
         shared_driver::loaded(library);
     }
     Ok(())
+}
+
+/// What to do when `wireguard.dll` is missing or is not the file this
+/// program was built to use. The service does not mend it: the file is
+/// the installation's, and the service will not run without it. (The
+/// driver is another matter: the library carries it and installs it
+/// when it makes an adapter, so a missing driver mends itself at the
+/// next connection.)
+fn put_right(packaged: bool) -> &'static str {
+    if packaged {
+        "smuga's package is not as it was installed. Removing smuga and adding it again puts the file back; the key goes with the package, so give it again afterwards: smuga key"
+    } else {
+        "Run smuga-setup install again: it puts the file back"
+    }
 }
 
 /// Name of the thread that owns the tunnel and the rules.
@@ -223,6 +241,12 @@ fn new_shared() -> Arc<Mutex<Shared>> {
     }))
 }
 
+/// How long a request to remove WireGuard's driver waits for the worker
+/// to have tried. The worker reads a command at once unless it is in
+/// the middle of a connection's step, and then the answer would be "not
+/// while connecting" anyway.
+const DRIVER_ANSWER: Duration = Duration::from_secs(20);
+
 /// The answer to one request from a client. Everything a client can ask
 /// for passes through here: status is read, and the rest becomes a
 /// command for the worker or is refused.
@@ -333,6 +357,50 @@ fn answer(request: Request, who: pipe::Caller, shared: &Mutex<Shared>, commands:
                 }
             };
             answer
+        }
+        // A setting is an administrator's to change, as it was when
+        // only the set-up program wrote them. And only one the service
+        // knows, to a value it takes: the line written is ours, never
+        // the caller's text (`options.rs`).
+        Request::Option { line } => {
+            if !who.elevated {
+                log::event("refused", "changing a setting: the caller is not an elevated administrator");
+                Response::Refused("Changing a setting needs an administrator.".into())
+            } else {
+                match options::set(&line) {
+                    Ok(now) => {
+                        log::event("option", &format!("{now}, by an administrator"));
+                        Response::Accepted
+                    }
+                    Err(why) => Response::Refused(why),
+                }
+            }
+        }
+        // WireGuard's driver serves every program on the computer that
+        // uses WireGuard: an administrator's to have removed. Done by
+        // the worker, which owns the tunnel, and answered when it has
+        // been: the reply says whether the driver went.
+        Request::RemoveDriver => {
+            if !who.elevated {
+                log::event("refused", "removing WireGuard's driver: the caller is not an elevated administrator");
+                Response::Refused("Removing WireGuard's driver needs an administrator.".into())
+            } else if shared.lock().map(|s| matches!(s.phase, Phase::Connecting(_) | Phase::Waiting(_) | Phase::Connected(_) | Phase::Reconnecting(_))).unwrap_or(false) {
+                // Said at once: the worker, in the middle of a
+                // connection, would not read the request for a while,
+                // and would then say the same.
+                log::event("driver", "asked by an administrator to remove WireGuard's driver; left: smuga is connected or connecting");
+                Response::Refused("smuga is connected or connecting: disconnect first".into())
+            } else {
+                let (reply, outcome) = mpsc::channel();
+                match send(Command::RemoveDriver(reply)) {
+                    Response::Accepted => match outcome.recv_timeout(DRIVER_ANSWER) {
+                        Ok(Ok(())) => Response::Accepted,
+                        Ok(Err(why)) => Response::Refused(why),
+                        Err(_) => Response::Refused("the service was busy and has not said; `smuga remove-driver` again asks again".into()),
+                    },
+                    refused => refused,
+                }
+            }
         }
         Request::KillSwitch { on } => {
             if who.elevated {

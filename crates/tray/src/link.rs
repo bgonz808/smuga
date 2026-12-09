@@ -151,7 +151,10 @@ fn read_reply(pipe: &Pipe, pending: &mut Vec<u8>) -> Result<Response> {
 
 pub(crate) fn request(request: &Request) -> Result<Response> {
     // What needs an administrator goes by the administrators' pipe.
-    let pipe = open(matches!(request, Request::KillSwitch { .. } | Request::Dns { .. } | Request::Locate { list: true, .. } | Request::Key { .. }))?;
+    let pipe = open(matches!(
+        request,
+        Request::KillSwitch { .. } | Request::Dns { .. } | Request::Locate { list: true, .. } | Request::Key { .. } | Request::Option { .. } | Request::RemoveDriver
+    ))?;
     check_server(&pipe)?;
     send(&pipe, request)?;
     read_reply(&pipe, &mut Vec::new())

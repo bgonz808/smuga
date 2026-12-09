@@ -254,3 +254,71 @@ fn lines_are_read_as_the_rule_says() {
     println!("{cases} cases through a real pipe: {given} gave a line, {edge} ended within two bytes of the limit");
     assert!(given > 0 && given < cases);
 }
+
+/// **A setting is an administrator's to change and nobody else's**,
+/// and only one the service knows, to a value it takes: the line
+/// written is the service's own, never the caller's text. Tried with
+/// the tray's setting, which nothing in the service reads, so that no
+/// other test is disturbed.
+#[test]
+fn only_an_administrator_changes_a_setting_and_only_a_listed_one() {
+    use crate::proto::{Request, Response};
+    let _ = crate::place::DATA_DIR.set(std::env::temp_dir().join(format!("smuga-test-data-{}", std::process::id())));
+    std::fs::create_dir_all(crate::data_dir()).unwrap();
+    let shared = crate::new_shared();
+    let (sender, queued) = std::sync::mpsc::channel();
+    let commands = std::sync::Mutex::new(sender);
+    let ask = |line: &str, elevated: bool| crate::answer(Request::Option { line: line.to_owned() }, Caller { elevated }, &shared, &commands);
+    let read = || std::fs::read_to_string(crate::data_dir().join("options")).unwrap_or_default();
+    assert!(matches!(ask("list_refresh_days=7", false), Response::Refused(why) if why.contains("administrator")));
+    assert!(!read().contains("list_refresh_days"), "nothing is written for one who is not an administrator");
+    for wrong in ["", "list_refresh_days", "list_refresh_days=8", "anything=1", "list_refresh_days=7\nanything=1", "log_readers=users", "dns_over_https=192.168.1.1 https://dns.example/q"] {
+        assert!(matches!(ask(wrong, true), Response::Refused(_)), "{wrong:?}");
+        let now = read();
+        assert!(!now.contains("list_refresh_days") && !now.contains("anything") && !now.contains("log_readers") && !now.contains("dns_over_https"), "{wrong:?}: {now:?}");
+    }
+    assert!(matches!(ask("list_refresh_days=7", true), Response::Accepted));
+    assert!(read().lines().any(|line| line == "list_refresh_days=7"));
+    assert!(matches!(ask("list_refresh_days=", true), Response::Accepted));
+    assert!(!read().contains("list_refresh_days"), "the line is taken out by its name alone");
+    assert!(queued.try_recv().is_err(), "none of it is the worker's");
+    // A request cannot carry anything but the line.
+    assert!(parse(r#"{"Option":{"line":"list_refresh_days=7","file":"elsewhere"}}"#).is_err());
+    assert!(parse(r#"{"Option":{}}"#).is_err());
+}
+
+/// **WireGuard's driver is removed for an administrator and for nobody
+/// else**, and the reply is what the worker, which owns the tunnel,
+/// found: left, with why, or gone.
+#[test]
+fn only_an_administrator_has_the_driver_removed() {
+    use crate::proto::{Request, Response};
+    use crate::worker::Command;
+    let shared = crate::new_shared();
+    let (sender, queued) = std::sync::mpsc::channel();
+    let commands = std::sync::Mutex::new(sender);
+    assert!(matches!(parse(r#""RemoveDriver""#), Ok(Request::RemoveDriver)));
+    assert!(matches!(crate::answer(Request::RemoveDriver, Caller { elevated: false }, &shared, &commands), Response::Refused(why) if why.contains("administrator")));
+    assert!(queued.try_recv().is_err(), "nothing reaches the worker");
+    // While a connection is up or being made it is said at once, and
+    // the worker is not asked.
+    for phase in [crate::proto::Phase::Connecting("x".into()), crate::proto::Phase::Waiting("x".into()), crate::proto::Phase::Connected("x".into()), crate::proto::Phase::Reconnecting("x".into())] {
+        shared.lock().unwrap().phase = phase;
+        assert!(matches!(crate::answer(Request::RemoveDriver, Caller { elevated: true }, &shared, &commands), Response::Refused(why) if why.contains("disconnect first")));
+        assert!(queued.try_recv().is_err());
+    }
+    shared.lock().unwrap().phase = crate::proto::Phase::Disconnected;
+    // In the worker's place: once that it was left, once that it went.
+    let worker = std::thread::spawn(move || {
+        for outcome in [Err("in use by a WireGuard adapter: another product's".to_owned()), Ok(())] {
+            match queued.recv().unwrap() {
+                Command::RemoveDriver(reply) => reply.send(outcome).unwrap(),
+                _ => panic!("another command reached the worker"),
+            }
+        }
+        queued
+    });
+    assert!(matches!(crate::answer(Request::RemoveDriver, Caller { elevated: true }, &shared, &commands), Response::Refused(why) if why.contains("in use by")));
+    assert!(matches!(crate::answer(Request::RemoveDriver, Caller { elevated: true }, &shared, &commands), Response::Accepted));
+    assert!(worker.join().unwrap().try_recv().is_err(), "one command for each asking, and no more");
+}

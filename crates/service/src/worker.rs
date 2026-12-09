@@ -39,6 +39,11 @@ pub(crate) enum Command {
     /// Show, or find by timing, the city nearest this network; and
     /// whether Nord's list may first be fetched from our own address.
     Locate(crate::proto::Seek, bool),
+    /// Have WireGuard's library remove its driver, from an
+    /// administrator; whether it went is sent back (`shared_driver.rs`).
+    /// Here, with the tunnel's owner, so that it cannot fall between a
+    /// connection's steps.
+    RemoveDriver(mpsc::Sender<Result<(), String>>),
     /// Nothing to do in itself: something happened that the worker
     /// should look at now (news from the tunnel, a change of network).
     Wake,
@@ -666,6 +671,10 @@ fn connect(conn: u32, pick: &net::Pick, held: &mut Option<wfp::KillSwitch>, want
     let key = helpers::load_machine_key()?.context("the service has no key: `smuga key` gives it one")?;
     crate::history::server(&pick.hostname);
     at_step("making the adapter");
+    // With the line after it, how long the adapter took by our own
+    // clock: the library installs WireGuard's driver first if it is not
+    // on the computer (experiment 042 reads the two).
+    log::event("adapter", &format!("conn={conn} making '{}'", net::ADAPTER_NAME));
     let mut tunnel = net::Tunnel::create(key)?;
     at_step("waiting for the server's handshake");
     log::event("adapter", &format!("conn={conn} created '{}'", net::ADAPTER_NAME));
@@ -963,11 +972,11 @@ impl Worker {
                         // computer opens, not one that opens because we
                         // are unwell. So the rules stay, and the ways to
                         // open them are said: here, and in the notice.
-                        log::event("error", "the rules stay in place. To open them: Disconnect from the tray; or, if the service does not answer, `smuga-setup unblock` as an administrator");
+                        log::event("error", "the rules stay in place. To open them: Disconnect from the tray; or, if the service does not answer, `smuga unblock`, which asks for an administrator");
                     }
                     let why = format!(
                         "The service stopped {died} times in a row while connecting to {label} (it was {step}), so it is not trying again by itself.{} The log has more: Open log.",
-                        if holding { " Internet stays held closed until you decide: Connect to try again, Disconnect to open it; if that does not answer, an administrator can run smuga-setup unblock." } else { " Choose Connect to try again, or Disconnect." }
+                        if holding { " Internet stays held closed until you decide: Connect to try again, Disconnect to open it; if that does not answer, an administrator can run smuga unblock." } else { " Choose Connect to try again, or Disconnect." }
                     );
                     update(&self.shared, &|s| {
                         s.phase = Phase::Failed(why.clone());
@@ -1200,6 +1209,21 @@ impl Worker {
                 return After::Skip;
             }
             Command::Dns(word) => self.change_dns(&word),
+            Command::RemoveDriver(reply) => {
+                // Not while a tunnel of ours is up, being made or asked
+                // for: the library would be making its adapter.
+                let outcome = if self.session.is_some() || self.intent.is_some() {
+                    Err("smuga is connected or connecting: disconnect first".to_owned())
+                } else {
+                    crate::shared_driver::remove()
+                };
+                log::event("driver", &match &outcome {
+                    Ok(()) => "WireGuard's driver removed, at an administrator's word; its library installs it again at the next connection".to_owned(),
+                    Err(why) => format!("asked by an administrator to remove WireGuard's driver; left: {why}"),
+                });
+                let _ = reply.send(outcome);
+                return After::Skip;
+            }
             Command::Locate(how, list) => {
                 self.locate(how, list);
                 update(&self.shared, &|s| s.locates += 1);

@@ -18,7 +18,10 @@
 
      The set-up program is not in the package: Windows does what it
      does (puts the files in place, registers the service, removes
-     both). Its `unblock` and `option` have no place here yet. -->
+     both). Its `unblock` and `option` are the command-line program's
+     here (`smuga unblock`, `smuga option`): the first removes the
+     rules itself, the second asks the service, which alone may write
+     in the folder for the package's data. -->
 <Package
   xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
   xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"

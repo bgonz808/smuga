@@ -13,6 +13,19 @@
 //!   smuga locate [--again] [--fetch-list]
 //!   smuga dns [nord | cloudflare | quad9 | dnssb | quad9+cloudflare | cloudflare+quad9]
 //!   smuga key
+//!   smuga option [NAME=VALUE | NAME=]
+//!   smuga unblock
+//!   smuga remove-driver
+//!
+//! `option` changes one of the service's settings, or with `NAME=`
+//! takes its line out; alone, it lists them. The service writes the
+//! line itself, for an administrator: from an elevated prompt.
+//! `unblock` is the way out when the service cannot run and the kill
+//! switch's rules still hold: it removes them (`unblock.rs`).
+//! `remove-driver` has WireGuard's library take its driver off the
+//! computer, which Windows allows only while no WireGuard adapter of
+//! anyone's is there; from an elevated prompt. For before smuga itself
+//! is removed: whatever uses WireGuard next installs the driver again.
 //!
 //! `key` is how the service comes by the account's NordLynx key: it
 //! asks for Nord's access token (never as an argument: it is typed or
@@ -58,12 +71,25 @@ mod net;
 #[path = "../../shared/proto.rs"]
 #[allow(dead_code)]
 mod proto;
+#[path = "../../shared/settings.rs"]
+mod settings;
+mod unblock;
+#[path = "../../shared/wfp_engine.rs"]
+#[allow(dead_code)]
+mod wfp;
 
 use std::time::{Duration, Instant};
 
 use proto::{Located, Phase, Request, Response, Seek, Status, Target};
 
-const USAGE: &str = "usage: smuga status | connect [fastest | COUNTRY [CITY]] [--refresh] [--no-wait] | disconnect | countries [TEXT] | locate [--again] [--fetch-list] | dns [CHOICE] | key [--have]";
+const USAGE: &str = "usage: smuga status | connect [fastest | COUNTRY [CITY]] [--refresh] [--no-wait] | disconnect | countries [TEXT] | locate [--again] [--fetch-list] | dns [CHOICE] | key [--have] | option [NAME=VALUE | NAME=] | unblock | remove-driver";
+
+/// Whether `line` is worth asking the service for: a listed setting
+/// with a value it takes, a line to take out, or a resolver of the
+/// user's own, which the service judges.
+fn option_shaped(line: &str) -> bool {
+    settings::setting(line).is_some() || settings::cleared(line).is_some() || line.strip_prefix(settings::OWN_RESOLVER).is_some_and(|rest| rest.starts_with('=') && rest.len() > 1)
+}
 
 /// How long `locate` waits for the service to have dealt with it; the
 /// longer when the list is to be fetched first.
@@ -229,6 +255,39 @@ fn run(arguments: &[String]) -> Result<i32, String> {
             (false, []) => key::run(has("--have")),
             _ => Err(USAGE.to_owned()),
         },
+        Some("option") => {
+            let line = words.join(" ");
+            if line.is_empty() {
+                println!("The settings, and what each takes: {}.", settings::known());
+                println!("`smuga option NAME=VALUE` sets one; `smuga option NAME=` takes its line out, so that it is as it comes. From an elevated prompt.");
+                return Ok(0);
+            }
+            if !option_shaped(&line) {
+                return Err(format!("\"{line}\" is not a setting, or not a value it takes. The settings: {}", settings::known()));
+            }
+            match ask(&Request::Option { line: line.clone() }) {
+                // The administrators' pipe did not open for us.
+                Err(why) => Err(format!("changing a setting needs an administrator: run it from an elevated prompt ({why})")),
+                Ok(Response::Refused(why)) => Err(format!("refused: {why}")),
+                Ok(_) => {
+                    println!("{}. The service reads it at its next connection; the tray at its next start.", if line.ends_with('=') { format!("{} is as it comes", line.trim_end_matches('=')) } else { line });
+                    Ok(0)
+                }
+            }
+        }
+        Some("unblock") if words.is_empty() => unblock::run(),
+        Some("remove-driver") if words.is_empty() => match ask(&Request::RemoveDriver) {
+            // The administrators' pipe did not open for us.
+            Err(why) => Err(format!("removing WireGuard's driver needs an administrator: run it from an elevated prompt ({why})")),
+            Ok(Response::Refused(why)) => {
+                println!("WireGuard's driver is left: {why}");
+                Ok(1)
+            }
+            Ok(_) => {
+                println!("WireGuard's driver is removed. Whatever uses WireGuard next, smuga included, installs its own again.");
+                Ok(0)
+            }
+        },
         Some("disconnect") => match ask(&Request::Disconnect)? {
             Response::Refused(why) => Err(format!("refused: {why}")),
             _ => {
@@ -340,6 +399,21 @@ mod tests {
 
     fn words(text: &str) -> Vec<String> {
         text.split_whitespace().map(str::to_owned).collect()
+    }
+
+    /// The service is asked only for what could be a setting: nobody is
+    /// sent to an elevated prompt for a word it does not know.
+    #[test]
+    fn only_what_could_be_a_setting_is_asked_for() {
+        for line in ["post_quantum=0", "block_outlives_service=1", "post_quantum=", "dns_over_https=", "dns_over_https=9.9.9.9 https://dns.quad9.net/dns-query"] {
+            assert!(option_shaped(line), "{line}");
+        }
+        for line in ["", "post_quantum", "post_quantum=2", "anything=1", "dns_over_https", "=1"] {
+            assert!(!option_shaped(line), "{line:?}");
+        }
+        // `run` takes it from the words typed, joined by one space.
+        assert!(option_shaped(&words("dns_over_https=9.9.9.9,149.112.112.112   https://dns.quad9.net/dns-query").join(" ")));
+        assert!(USAGE.contains("option") && USAGE.contains("unblock") && USAGE.contains("remove-driver"));
     }
 
     #[test]

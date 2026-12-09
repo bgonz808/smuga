@@ -178,34 +178,10 @@ fn run_tray_as_desktop_user(argument: Option<&str>) -> Result<Option<u32>> {
 /// they are, so only these exact words are.
 pub(crate) const OPTIONS: [&str; 3] = ["--without-key", "--few-privileges", "--keep-user-data"];
 
-/// The settings the service and the tray read from `data\options`,
-/// and what each may be set to. Only these are written.
-const SETTINGS: [(&str, &[&str]); 9] = [
-    // Ask Nord's API for a server at every connect, as before the kept list.
-    ("ask_nord_first", &["0", "1"]),
-    // How old the copy of Nord's whole server list may grow; 0: keep none up to date.
-    ("server_list_days", &["0", "1", "7", "30"]),
-    // Who may read the service's log.
-    ("log_readers", &["admins", "users"]),
-    // Servers registered in a country but not in it: used and marked, or refused.
-    ("virtual_locations", &["use", "refuse"]),
-    // How old the tray's saved country list may be before Nord is asked again.
-    ("list_refresh_days", &["0", "1", "7", "30", "90"]),
-    ("post_quantum", &["0", "1"]),
-    ("link_on_network_change", &["0", "1"]),
-    ("no_reports", &["0", "1"]),
-    // 1: the kill switch's rules hold whatever becomes of the service,
-    // until something deletes them. Otherwise Windows lets them go at
-    // the restart after smuga is removed (service/src/wfp.rs).
-    ("block_outlives_service", &["0", "1"]),
-];
-
-/// `name=value`, if it is one of the settings above with a value it takes.
-fn setting(argument: &str) -> Option<(&'static str, &'static str)> {
-    let (name, value) = argument.split_once('=')?;
-    let (name, values) = SETTINGS.iter().find(|(n, _)| *n == name)?;
-    values.iter().find(|v| **v == value).map(|value| (*name, *value))
-}
+// The settings the service and the tray read from `data\options`, and
+// what each may be set to, are in `shared/settings.rs`: the service
+// writes them too now, for `smuga option`. Only those are written.
+use crate::settings::{setting, SETTINGS};
 
 pub(crate) fn is_setting(argument: &str) -> bool {
     setting(argument).is_some()

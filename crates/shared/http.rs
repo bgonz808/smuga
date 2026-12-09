@@ -732,6 +732,9 @@ const RESOLVER_STAGGER: std::time::Duration = std::time::Duration::from_millis(1
 /// limit, before the next is tried. What it costs: when the first is
 /// only slow, a second request is made that turns out not to have been
 /// needed.
+// (The tray's; the service, which shares this file, uses the form below
+// that can be given up.)
+#[allow(dead_code)]
 pub(crate) fn first_of<T: Send + 'static>(tries: Vec<Box<dyn FnOnce() -> Result<T> + Send>>, stagger: std::time::Duration) -> Result<T> {
     first_of_unless(tries, stagger, &|| false)
 }

@@ -40,6 +40,7 @@ use windows_sys::Win32::{
         SetupDiDestroyDeviceInfoList, SetupDiEnumDeviceInfo, SetupDiGetClassDevsExW, SetupDiGetDeviceInstanceIdW, SetupDiGetDeviceRegistryPropertyW,
         DIGCF_PRESENT, GUID_DEVCLASS_NET, SPDRP_FRIENDLYNAME, SP_DEVINFO_DATA,
     },
+    Foundation::GetLastError,
     Security::Cryptography::{BCryptHash, BCRYPT_SHA256_ALG_HANDLE},
     System::LibraryLoader::GetProcAddress,
 };
@@ -114,6 +115,14 @@ fn other_devices(our_name: &str) -> Vec<String> {
         // Without our own identifiers every device would look foreign.
         return Vec::new();
     }
+    devices(&ours)
+}
+
+/// WireGuard devices present on the computer, but for those whose
+/// instance identifiers are in `but`: each by the name Windows shows
+/// for it (or its identifier if it has none).
+fn devices(but: &[String]) -> Vec<String> {
+    let ours = but;
     let enumerator = crate::wide(r"SWD\WireGuard");
     let mut found = Vec::new();
     // SAFETY: NUL-terminated strings; the list is destroyed once; each
@@ -162,6 +171,60 @@ pub(crate) fn would_interrupt(our_name: &str) -> Option<Vec<String>> {
     (!others.is_empty()).then_some(others)
 }
 
+/// Why the driver is not to be asked away, given the WireGuard devices
+/// present; None if there are none.
+fn in_use(present: &[String]) -> Option<String> {
+    (!present.is_empty()).then(|| format!("in use by {}: {}", if present.len() == 1 { "a WireGuard adapter".to_owned() } else { format!("{} WireGuard adapters", present.len()) }, present.join(", ")))
+}
+
+/// Have WireGuard's library remove its driver from the computer. At an
+/// administrator's word, and only while smuga itself has no tunnel
+/// (`worker.rs`).
+///
+/// Whether the driver may go is not ours to decide and is not decided
+/// here. The library asks Windows to remove the driver's package
+/// without forcing it (`SetupUninstallOEMInfW` with no flags, in its
+/// `WireGuardDeleteDriver`: read from its source 2026-12-08), and
+/// Windows leaves a package in place while any device is installed
+/// from it, whoever made the device. Nor need it be known who else
+/// uses WireGuard: each program carries the driver in its own
+/// `wireguard.dll`, which installs it when it next makes an adapter
+/// (as ours does: experiments 013 and 033).
+///
+/// The look at the devices first is for the reply, which can then say
+/// what is using it; and because the library, before it removes
+/// anything, clears away adapters that Windows marks as faulty without
+/// asking whose they are. With none present there is nothing for that
+/// to touch. An adapter made between this look and the call is not
+/// caught by the look; Windows' own refusal still holds for it.
+pub(crate) fn remove() -> Result<(), String> {
+    if let Some(why) = in_use(&devices(&[])) {
+        return Err(why);
+    }
+    let library = LIBRARY.load(Ordering::Relaxed);
+    if library.is_null() {
+        return Err("WireGuard's library is not loaded".to_owned());
+    }
+    // SAFETY: a module we loaded and never unload; a NUL-terminated
+    // name. The function's form is the one in wireguard.h, the same in
+    // 0.10.1 and 1.1: `BOOL WINAPI WireGuardDeleteDriver(VOID)`, zero
+    // on failure with the reason in the thread's last error, read at
+    // once after it.
+    let (gone, code) = unsafe {
+        let Some(found) = GetProcAddress(library, c"WireGuardDeleteDriver".as_ptr().cast()) else {
+            return Err("this wireguard.dll has no way to remove its driver".to_owned());
+        };
+        let ask: unsafe extern "system" fn() -> i32 = std::mem::transmute(found);
+        let gone = ask() != 0;
+        (gone, GetLastError())
+    };
+    if gone {
+        Ok(())
+    } else {
+        Err(format!("WireGuard's library did not remove it (Windows error {code})"))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -190,5 +253,27 @@ mod tests {
         let others = other_devices("smuga");
         println!("WireGuard devices present that are not ours: {others:?}");
         assert!(others.iter().all(|name| !name.is_empty()));
+        // With nothing left out there are at least as many.
+        assert!(devices(&[]).len() >= others.len());
+    }
+
+    /// The driver is asked away only when no WireGuard device is
+    /// present, ours or anyone's; and the reply names what is.
+    #[test]
+    fn with_any_adapter_present_the_driver_is_not_asked_away() {
+        assert_eq!(in_use(&[]), None);
+        let one = in_use(&["WireGuard Tunnel".to_owned()]).unwrap();
+        assert!(one.contains("a WireGuard adapter") && one.contains("WireGuard Tunnel"), "{one}");
+        let two = in_use(&["one".to_owned(), "two".to_owned()]).unwrap();
+        assert!(two.contains("2 WireGuard adapters") && two.contains("one, two"), "{two}");
+    }
+
+    /// In a test the library is not loaded: nothing is asked of it, and
+    /// that is what is said (or, where a WireGuard adapter is up on the
+    /// computer the test runs on, that it is in use).
+    #[test]
+    fn without_the_library_nothing_is_removed() {
+        let why = remove().unwrap_err();
+        assert!(why.contains("not loaded") || why.contains("in use"), "{why}");
     }
 }

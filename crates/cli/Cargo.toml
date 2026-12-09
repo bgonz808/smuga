@@ -13,13 +13,16 @@ path = "src/main.rs"
 # country list, behind words typed at a prompt. Linked besides, for
 # `smuga key`: Windows' console, to read a line unseen; and what it
 # takes to start this program again as an administrator and pass it the
-# key (the shell's "run as", a pipe).
+# key (the shell's "run as", a pipe). And, for `smuga unblock` in a
+# package, where there is no set-up program to do it: the part of the
+# firewall code that finds our rules and removes them.
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 anyhow = "1"
 windows-sys = { version = "0.61", features = [
   "Win32_Foundation",
+  "Win32_NetworkManagement_WindowsFilteringPlatform",
   "Win32_Networking_WinHttp",
   "Win32_Security",
   "Win32_Security_Authorization",
@@ -29,6 +32,7 @@ windows-sys = { version = "0.61", features = [
   "Win32_System_IO",
   "Win32_System_Pipes",
   "Win32_System_Registry",
+  "Win32_System_Rpc",
   "Win32_System_Services",
   "Win32_System_Threading",
   "Win32_UI_Shell",

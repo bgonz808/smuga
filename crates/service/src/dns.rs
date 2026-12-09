@@ -182,6 +182,13 @@ impl Choice {
     }
 }
 
+/// Whether `text` is a resolver of the user's own as the service would
+/// read it from `options`; if not, why not. For whoever is about to
+/// write it there (`options.rs`).
+pub(crate) fn understood(text: &str) -> Result<(), String> {
+    parse(text).map(|_| ())
+}
+
 /// "address[,address] https://name/path".
 fn parse(text: &str) -> Result<Choice, String> {
     let mut parts = text.split_whitespace();
