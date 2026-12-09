@@ -56,7 +56,7 @@ fn one_more(count: &AtomicUsize) {
 /// Never below none: a stop the worker makes up for itself (its
 /// requests' channel closed) was not counted.
 fn one_fewer(count: &AtomicUsize) {
-    let _ = count.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1));
+    let _ = count.try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1));
 }
 
 fn any(count: &AtomicUsize) -> bool {

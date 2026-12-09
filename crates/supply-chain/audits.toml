@@ -7,6 +7,12 @@ criteria = "safe-to-deploy"
 delta = "1.2.2 -> 1.2.3"
 notes = "Whole difference read, 2026-12-07. Serializer::for_suffix sets a start position beyond the target's length to that length, where it used to panic; percent-encoding is required at 2.3.2 (already locked). No build script, no unsafe. Read by Claude; taken with url 2.5.9, which requires it."
 
+[[audits.serde_json]]
+who = "Claude Fable 5.2 <noreply@anthropic.com>"
+criteria = "safe-to-deploy"
+delta = "1.0.151 -> 1.0.157"
+notes = """Every changed line outside tests/ read, 2026-12-08 (cargo vet diff --mode local; 14 files). The fixes: RUSTSEC-2026-0659, a map key read as bool is now looked at before it is taken, not after (de.rs); RUSTSEC-2026-0649 and -0650, a RawValue is checked to be one JSON value with no RawValue inside it (raw.rs, read.rs, a new ignore_raw_value in de.rs, two new error codes), all behind the feature raw_value, which no build of ours has. Besides the fixes: build.rs now writes two small generated source files into cargo's OUT_DIR (a hidden module named with the patch number, which re-exports crate::private) and lib.rs includes one; it reads OUT_DIR and CARGO_PKG_VERSION_PATCH and touches nothing else. Display for Value collects small writes in a 128-byte buffer before passing them on; the unsafe from_utf8_unchecked is the one that was there, now in a helper, and only whole writes are buffered. "-0" is no longer read as an integer; Number::as_f32 gives None for a value too large for f32; an invalid UTF-8 byte in a string is reported at its own place. A new optional dependency, foldhash, only for preserve_order without std: not in our build, and the lock file gains nothing. Comments and usize::MAX in lexical/math.rs; authors taken out of the manifest. No network, no process, no file outside OUT_DIR, nothing generated or obscured."""
+
 [[audits.url]]
 who = "Claude Fable 5.2 <noreply@anthropic.com>"
 criteria = "safe-to-deploy"
