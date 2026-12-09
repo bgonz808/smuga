@@ -21,6 +21,13 @@
 #      built/before (from before the service refused such a request), D1
 #      with the present one. The two together show that the test can
 #      tell the difference.
+#   E. An update under a block. The package kept in built/before is
+#      added, given a made-up key and asked to connect, so that it holds;
+#      then the present package is put over it: first as it comes, then,
+#      if Windows refuses, with Windows told it may close what is
+#      running. At once after, and twenty seconds on: our rules, a
+#      connection out, the service, and how the old service ended by its
+#      own log (asked to stop, or not).
 #   C. The way out. The service holds (asked to connect, with a made-up
 #      key), is ended by force, and `smuga unblock` is run: is a
 #      connection out then made, and are our rules gone.
@@ -56,7 +63,7 @@ param(
     [string] $VmName = 'smuga-clean',
     [string] $User = 'smuga',
     [string] $Checkpoint = 'before-commands-lab',
-    [string] $Runs = 'A,B,C,D0,D1'
+    [string] $Runs = 'A,B,C,D0,D1,E'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -190,6 +197,17 @@ $library = {
         try { Add-AppxPackage -Path "C:\smuga\package\$file" -ErrorAction Stop; "  Add-AppxPackage ($file): done" }
         catch { "  Add-AppxPackage ($file): FAILED: " + (($_.Exception.Message -split "`n" | Where-Object { $_.Trim() } | Select-Object -First 6) -join ' | ') }
     }
+    # A newer package put over the one that is there. `$force`: Windows is
+    # told it may close what of the package is running. Says whether it
+    # was done; the first two lines of Windows' reason if it was not.
+    function Lab-Update([string] $file, [bool] $force) {
+        $how = if ($force) { 'Add-AppxPackage -ForceApplicationShutdown' } else { 'Add-AppxPackage' }
+        try {
+            if ($force) { Add-AppxPackage -Path "C:\smuga\package\$file" -ForceApplicationShutdown -ErrorAction Stop } else { Add-AppxPackage -Path "C:\smuga\package\$file" -ErrorAction Stop }
+            "  $how ($file): done"; $true
+        }
+        catch { "  $how ($file): FAILED: " + (($_.Exception.Message -split "`n" | Where-Object { $_.Trim() } | Select-Object -First 2) -join ' | '); $false }
+    }
     # Says what is there, and keeps where: the package's folder, its
     # family name, and the folder Windows keeps for its data.
     function Lab-Package {
@@ -311,6 +329,13 @@ function Run([string] $label, [string] $what, [string] $from = '', [bool] $withK
     Open-Guest
     Invoke-Command -Session $script:session { New-Item -ItemType Directory -Force C:\smuga\package | Out-Null }
     foreach ($file in $files) { Copy-Item -ToSession $script:session -Path (Join-Path (Join-Path $built $from) $file) -Destination 'C:\smuga\package\' }
+    # For a run that puts the present package over an earlier one: the
+    # present one beside it, under names of its own, with its certificate
+    # (each package is signed by a certificate made for it alone).
+    if ($label -like 'E*') {
+        Copy-Item -ToSession $script:session -Path (Join-Path $built 'smuga.msix') -Destination 'C:\smuga\package\newer.msix'
+        Copy-Item -ToSession $script:session -Path (Join-Path $built 'lab.cer') -Destination 'C:\smuga\package\newer.cer'
+    }
     Invoke-Command -Session $script:session {
         # A made-up key, as Nord writes one: 32 bytes in base64.
         $bytes = New-Object byte[] 32
@@ -411,6 +436,58 @@ function Run([string] $label, [string] $what, [string] $from = '', [bool] $withK
         }
     }
 
+    if ($label -like 'E*') {
+        Step "Run ${label}: the service is asked to connect, and holds"
+        Guest {
+            Lab-Connect
+            Lab-Rules 'holding'
+            Lab-Out 'holding'
+            Lab-Status 'holding'
+        }
+        Step "Run ${label}: the newer package is put over it, Windows not told it may close anything"
+        Invoke-Command -Session $script:session {
+            Import-Certificate -FilePath C:\smuga\package\newer.cer -CertStoreLocation Cert:\LocalMachine\TrustedPeople | ForEach-Object { "  trusted in this guest (machine, Trusted People): $($_.Subject), thumbprint $($_.Thumbprint.Substring(0, 8))" }
+            $out = @(Lab-Update 'newer.msix' $false)
+            $out | Where-Object { $_ -is [string] }
+            $global:LabUpdated = [bool]($out | Where-Object { $_ -is [bool] } | Select-Object -Last 1)
+        } | ForEach-Object { Say $_ }
+        Guest {
+            Lab-Package
+            Lab-Service
+            Lab-Rules 'after the first try'
+            Lab-Out 'after the first try'
+            if (-not $global:LabUpdated) {
+                '  so, with Windows told it may close what is running:'
+                $out = @(Lab-Update 'newer.msix' $true)
+                $out | Where-Object { $_ -is [string] }
+                $global:LabUpdated = [bool]($out | Where-Object { $_ -is [bool] } | Select-Object -Last 1)
+                Lab-Package
+            }
+        }
+        Step "Run ${label}: at once after the newer package is there"
+        Guest {
+            Lab-Service
+            Lab-Rules 'at once'
+            Lab-Out 'at once'
+            Lab-Status 'at once'
+        }
+        Step "Run ${label}: twenty seconds on"
+        Guest {
+            Start-Sleep -Seconds 20
+            Lab-Service
+            Lab-Rules 'twenty seconds on'
+            Lab-Out 'twenty seconds on'
+            Lab-Status 'twenty seconds on'
+            # How the old service ended and what the new one made of it:
+            # "user: quit" is an orderly stop; "resume" is taking up
+            # after a run that ended without one.
+            Lab-Lines 'twenty seconds on' 14
+            Lab-Disconnect
+            Lab-Rules 'after disconnect'
+            Lab-Out 'after disconnect' 30
+        }
+    }
+
     if ($label -like 'D*') {
         Step "Run ${label}: with no key, the service is asked to connect"
         Guest {
@@ -476,7 +553,8 @@ try {
         @{ Label = 'B'; What = 'a setting set and taken out by smuga option, where only the service can write' },
         @{ Label = 'C'; What = 'the service ended by force while it holds, and smuga unblock' },
         @{ Label = 'D0'; What = 'no key, and asked to connect: the package from before the service refused that (built\before)'; From = 'before'; NoKey = $true },
-        @{ Label = 'D1'; What = 'no key, and asked to connect: the present package'; NoKey = $true }
+        @{ Label = 'D1'; What = 'no key, and asked to connect: the present package'; NoKey = $true },
+        @{ Label = 'E'; What = 'the present package put over the one before it while that one holds: what becomes of the block, and of what it was asked'; From = 'before' }
     )
     # (Not kept under the name $runs: to PowerShell that is the
     # parameter -Runs, which is text; 2026-12-07.)
