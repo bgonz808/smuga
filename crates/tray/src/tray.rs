@@ -353,6 +353,9 @@ pub(crate) fn trim_soon() {
 
 /// The greyed rows at the top of the menu: state; place, step or
 /// reason; figures; and what the kill switch is doing.
+/// The status row that says the service has no key.
+const NO_KEY_ROW: &str = "No Nord key yet: cannot connect";
+
 fn status_rows(s: &Shared) -> Vec<String> {
     // An open menu cannot gain or lose rows, so every state from
     // "connecting" to "failed" has the same three: state, place, detail.
@@ -400,6 +403,11 @@ fn status_rows(s: &Shared) -> Vec<String> {
                 rows.push("Internet: blocked until it returns".to_owned());
             }
         }
+    }
+    // Without the account's key nothing can connect: said here, where
+    // someone who has just installed smuga looks first.
+    if !s.has_key && !matches!(s.phase, Phase::NoService(_)) {
+        rows.push(NO_KEY_ROW.to_owned());
     }
     if s.kill_switch && !matches!(s.phase, Phase::NoService(_)) {
         rows.push(if s.kill_switch_engaged { "Internet: VPN only" } else { "Internet: open" }.to_owned());
@@ -524,6 +532,8 @@ const ID_MAP: usize = 6;
 const ID_STAY: usize = 7;
 const ID_RECOVER: usize = 8;
 const ID_AUTOSTART: usize = 9;
+/// "Give smuga your Nord key...": shown only while the service has none.
+const ID_KEY: usize = 10;
 /// The DNS choices, in the order of `proto::DNS_CHOICES`: this and the
 /// few after it.
 const ID_DNS: usize = 20;
@@ -941,6 +951,7 @@ fn show_menu(hwnd: HWND) {
         // With no service to ask, the entries that need it are greyed.
         (if matches!(s.phase, Phase::NoService(_)) { MF_GRAYED } else { 0 }, status_rows(&s), s.session, s.kill_switch, s.countries.clone(), s.recent.clone(), s.current.clone(), s.recover, s.dns.clone(), s.kill_switch_engaged)
     };
+    let has_key = app.shared.lock().map(|s| s.has_key).unwrap_or(true);
     if let Ok(mut table) = ROWS.lock() {
         table.clear();
     }
@@ -968,6 +979,13 @@ fn show_menu(hwnd: HWND) {
             *shown = status.clone();
         }
         Building::line(menu);
+        // The service has no key: the way to give it one comes first.
+        // The places below stay, to be looked through; choosing one is
+        // answered by the service, which begins nothing without a key.
+        if !has_key && offline == 0 {
+            Building::row(menu, MF_STRING, ID_KEY, "Give smuga your Nord &key...");
+            Building::line(menu);
+        }
         // "&" marks the key that picks a row while the menu is open: Q, D.
         b.connects(menu, 0, "&Quick connect", Target::Fastest, "fastest server".into());
         // No row for "ask Nord again" (there was one, 2026-11-29 to 30):
@@ -1010,6 +1028,7 @@ fn show_menu(hwnd: HWND) {
         ID_DISCONNECT => send(Command::Disconnect),
         ID_KILL_SWITCH => send(Command::KillSwitch(!kill_switch)),
         ID_AUTOSTART => crate::set_start_at_sign_in(!crate::starts_at_sign_in()),
+        ID_KEY => crate::give_key(),
         ID_STAY => send(Command::Recover(false)),
         ID_RECOVER => send(Command::Recover(true)),
         id if (ID_DNS..ID_DNS + crate::proto::DNS_CHOICES.len()).contains(&id) => send(Command::Dns(crate::proto::DNS_CHOICES[id - ID_DNS].0.to_owned())),
@@ -1167,4 +1186,26 @@ pub(crate) fn run(commands: Sender<Command>, shared: Arc<Mutex<Shared>>) -> anyh
         WINDOW.store(std::ptr::null_mut(), Ordering::Relaxed);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn state(has_key: bool, phase: Phase) -> Shared {
+        Shared { phase, session: false, at: None, current: None, kill_switch: true, kill_switch_engaged: false, recover: true, step: None, stats: None, located: None, dns: None, countries: Vec::new(), recent: Vec::new(), notice: None, has_key, quit: false }
+    }
+
+    /// A service with no key is said so among the status rows, where
+    /// someone who has just installed smuga looks first; and nothing is
+    /// claimed of a service that does not answer.
+    #[test]
+    fn a_service_with_no_key_is_said_so_in_the_status() {
+        let says = |has_key, phase| status_rows(&state(has_key, phase)).iter().any(|row| row == NO_KEY_ROW);
+        assert!(says(false, Phase::Disconnected));
+        assert!(!says(true, Phase::Disconnected));
+        assert!(!says(false, Phase::NoService("not asked yet".into())));
+        // A row longer than this is cut short, and would not be found.
+        assert!(NO_KEY_ROW.chars().count() <= 44);
+    }
 }

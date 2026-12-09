@@ -244,7 +244,7 @@ fn new_shared() -> Arc<Mutex<Shared>> {
 /// What is said to a request to connect while the service has no key.
 /// It says that nothing was changed: the person may have expected the
 /// kill switch to have closed the computer.
-pub(crate) const NO_KEY: &str = "smuga has no key yet, so it cannot connect. Nothing was changed: the internet is as it was. Give it the key with `smuga key` at a prompt.";
+pub(crate) const NO_KEY: &str = "smuga has no key yet, so it cannot connect. Nothing was changed: the internet is as it was. Give it the key from the tray's menu, or with `smuga key` at a prompt.";
 
 /// How long a request to remove WireGuard's driver waits for the worker
 /// to have tried. The worker reads a command at once unless it is in

@@ -15,6 +15,12 @@
 #      in the folder Windows keeps for the package's data, where an
 #      administrator cannot write; takes it out again; and is refused
 #      what is not a setting. The file is read after each.
+#   D0, D1. No key at all, as on a computer where smuga has just been
+#      installed, and the service is asked to connect: is anything held,
+#      and is a connection out still made. D0 with the package kept in
+#      built/before (from before the service refused such a request), D1
+#      with the present one. The two together show that the test can
+#      tell the difference.
 #   C. The way out. The service holds (asked to connect, with a made-up
 #      key), is ended by force, and `smuga unblock` is run: is a
 #      connection out then made, and are our rules gone.
@@ -50,7 +56,7 @@ param(
     [string] $VmName = 'smuga-clean',
     [string] $User = 'smuga',
     [string] $Checkpoint = 'before-commands-lab',
-    [string] $Runs = 'A,B,C'
+    [string] $Runs = 'A,B,C,D0,D1'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -299,12 +305,12 @@ function Back-To-Checkpoint {
 
 # One run: the package is added and the service given a made-up key,
 # then what the run is for.
-function Run([string] $label, [string] $what) {
+function Run([string] $label, [string] $what, [string] $from = '', [bool] $withKey = $true) {
     Step "Run ${label}: $what"
     Start-VM $VmName
     Open-Guest
     Invoke-Command -Session $script:session { New-Item -ItemType Directory -Force C:\smuga\package | Out-Null }
-    foreach ($file in $files) { Copy-Item -ToSession $script:session -Path (Join-Path $built $file) -Destination 'C:\smuga\package\' }
+    foreach ($file in $files) { Copy-Item -ToSession $script:session -Path (Join-Path (Join-Path $built $from) $file) -Destination 'C:\smuga\package\' }
     Invoke-Command -Session $script:session {
         # A made-up key, as Nord writes one: 32 bytes in base64.
         $bytes = New-Object byte[] 32
@@ -312,8 +318,8 @@ function Run([string] $label, [string] $what) {
         Set-Content -Path "$global:LabDir\made-up-key.txt" -Value ([Convert]::ToBase64String($bytes)) -Encoding Ascii
     }
 
-    Step "Run ${label}: the package is added, and the service given a made-up key"
-    Guest {
+    Step "Run ${label}: the package is added$(if ($withKey) { ', and the service given a made-up key' } else { ', and the service given no key' })"
+    Guest { param($withKey)
         "  Windows $([Environment]::OSVersion.Version.Build)"
         Lab-Driver 'before the package is added'
         Import-Certificate -FilePath C:\smuga\package\lab.cer -CertStoreLocation Cert:\LocalMachine\TrustedPeople | ForEach-Object { "  trusted in this guest (machine, Trusted People): $($_.Subject)" }
@@ -322,10 +328,10 @@ function Run([string] $label, [string] $what) {
         Start-Sleep -Seconds 10
         Lab-Service
         # The key is read from a file, as if typed.
-        '  smuga key --have, as SYSTEM: ' + (Lab-Said (Lab-Run (Join-Path $global:LabAt 'smuga.exe') 'key --have' 60 'system' "$global:LabDir\made-up-key.txt"))
-        Lab-Status 'with the key'
+        if ($withKey) { '  smuga key --have, as SYSTEM: ' + (Lab-Said (Lab-Run (Join-Path $global:LabAt 'smuga.exe') 'key --have' 60 'system' "$global:LabDir\made-up-key.txt")) }
+        Lab-Status $(if ($withKey) { 'with the key' } else { 'with no key' })
         Lab-Out 'before anything is asked' 60
-    }
+    } $withKey
 
     if ($label -eq 'A') {
         Step 'Run A: the driver asked away before anything has connected'
@@ -405,6 +411,24 @@ function Run([string] $label, [string] $what) {
         }
     }
 
+    if ($label -like 'D*') {
+        Step "Run ${label}: with no key, the service is asked to connect"
+        Guest {
+            Lab-Rules 'before'
+            '  smuga connect fastest --no-wait, as SYSTEM: ' + (Lab-Said (Lab-Cli 'connect fastest --no-wait' 20))
+            Start-Sleep -Seconds 8
+            Lab-Rules 'after connect was asked'
+            Lab-Out 'after connect was asked'
+            Lab-Status 'after connect was asked'
+            Lab-Lines 'after connect was asked' 8
+            Lab-Asked 'after connect was asked' 4
+            '  smuga disconnect, as SYSTEM: ' + (Lab-Cli 'disconnect' 40 | Select-Object -First 1)
+            Start-Sleep -Seconds 3
+            Lab-Rules 'after disconnect'
+            Lab-Out 'after disconnect' 30
+        }
+    }
+
     if ($label -eq 'C') {
         Step 'Run C: the service is asked to connect, and holds'
         Guest {
@@ -450,7 +474,9 @@ try {
     $all = @(
         @{ Label = 'A'; What = "WireGuard's driver: asked away, installed again by the next connection, and left while an adapter is there" },
         @{ Label = 'B'; What = 'a setting set and taken out by smuga option, where only the service can write' },
-        @{ Label = 'C'; What = 'the service ended by force while it holds, and smuga unblock' }
+        @{ Label = 'C'; What = 'the service ended by force while it holds, and smuga unblock' },
+        @{ Label = 'D0'; What = 'no key, and asked to connect: the package from before the service refused that (built\before)'; From = 'before'; NoKey = $true },
+        @{ Label = 'D1'; What = 'no key, and asked to connect: the present package'; NoKey = $true }
     )
     # (Not kept under the name $runs: to PowerShell that is the
     # parameter -Runs, which is text; 2026-12-07.)
@@ -459,12 +485,12 @@ try {
     if ($unknown) { throw "no run is named $($unknown -join ', '): there are $($all.Label -join ', ')" }
     $todo = @($all | Where-Object { $_.Label -in $asked })
     Say "  the runs: $(($todo | ForEach-Object { $_.Label }) -join ', ')"
-    foreach ($file in $files + 'version.txt') {
-        $path = Join-Path $built $file
+    foreach ($from in @($todo | ForEach-Object { "$($_.From)" } | Select-Object -Unique)) { foreach ($file in $files + 'version.txt') {
+        $path = Join-Path (Join-Path $built $from) $file
         if (-not (Test-Path $path)) { throw "$path is not there (experiments/040-block-after-removal/build.sh)" }
-        if ($file -eq 'version.txt') { Say ("  the package: version {0}" -f (Get-Content $path -Raw).Trim()) }
-        else { Say ("  {0}: {1} bytes, SHA-256 {2}" -f $file, (Get-Item $path).Length, (Get-FileHash $path -Algorithm SHA256).Hash.ToLower()) }
-    }
+        if ($file -eq 'version.txt') { Say ("  {0}: version {1}" -f $(if ($from) { "the package kept in built\$from" } else { 'the present package' }), (Get-Content $path -Raw).Trim()) }
+        else { Say ("  {0}{1}: {2} bytes, SHA-256 {3}" -f $(if ($from) { "$from\" } else { '' }), $file, (Get-Item $path).Length, (Get-FileHash $path -Algorithm SHA256).Hash.ToLower()) }
+    } }
     if (Get-VMSnapshot -VMName $VmName -Name $Checkpoint -ErrorAction SilentlyContinue) { throw "a checkpoint named '$Checkpoint' is already there: an earlier run did not finish putting the guest back. Look at it before running again." }
     Checkpoint-VM -Name $VmName -SnapshotName $Checkpoint
     $deadline = (Get-Date).AddSeconds(90)
@@ -476,7 +502,7 @@ try {
 
     $ended = 0
     foreach ($run in $todo) {
-        try { Run $run.Label $run.What; $ended++ }
+        try { Run $run.Label $run.What "$($run.From)" (-not [bool] $run.NoKey); $ended++ }
         catch { Say "`nRun $($run.Label) FAILED: $($_.Exception.Message)"; Say $_.ScriptStackTrace }
         Step "Run $($run.Label): the virtual machine is put back"
         Back-To-Checkpoint

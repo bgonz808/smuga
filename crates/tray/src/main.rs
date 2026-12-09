@@ -76,6 +76,11 @@ pub(crate) struct Shared {
     pub(crate) recent: Vec<(net::Target, String)>,
     /// A message to show once as a notification.
     pub(crate) notice: Option<String>,
+    /// Whether the service has the account's key. Without one it
+    /// cannot connect, and the menu says so and offers the way to
+    /// give it. True until the service has said otherwise, so that
+    /// nothing is claimed of a service not yet heard from.
+    pub(crate) has_key: bool,
     pub(crate) quit: bool,
 }
 
@@ -117,6 +122,28 @@ fn save_recent(list: &[(net::Target, String)]) {
         let _ = std::fs::create_dir_all(dir);
     }
     let _ = std::fs::write(path, text);
+}
+
+/// What is said once when the service has no key.
+const NO_KEY_YET: &str = "smuga is installed and has no key yet, so it cannot connect. Right-click this icon and choose \"Give smuga your Nord key\". Until then nothing is blocked.";
+
+/// Open a console in which `smuga key` asks for Nord's access token
+/// and gives the key to the service (`cli/src/key.rs`): the tray
+/// itself never sees the token. The window stays when the program
+/// has ended, so that what it said can be read. Windows' own
+/// command interpreter is named by its full path.
+pub(crate) fn give_key() {
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    let Some(cli) = std::env::current_exe().ok().and_then(|exe| exe.parent().map(|folder| folder.join("smuga.exe"))) else { return };
+    let Some(root) = std::env::var_os("SystemRoot") else { return };
+    let shell = PathBuf::from(root).join("System32").join("cmd.exe");
+    let (verb, shell) = (tray::wide("open"), tray::wide(&shell.to_string_lossy()));
+    // The whole of what follows /k is one command; its outer quotes
+    // are the interpreter's own.
+    let arguments = tray::wide(&format!("/k \"\"{}\" key\"", cli.display()));
+    log::event("key", "a console is opened for `smuga key`");
+    // SAFETY: NUL-terminated strings that outlive the call.
+    unsafe { ShellExecuteW(std::ptr::null_mut(), verb.as_ptr(), shell.as_ptr(), arguments.as_ptr(), std::ptr::null(), 1) };
 }
 
 /// Start an elevated copy of this program to make one request that
@@ -197,6 +224,7 @@ fn follow(shared: Arc<Mutex<Shared>>) {
     let mut take = |status: proto::Status| {
         let number = status.notice.as_ref().map(|(n, _)| *n).unwrap_or(0);
         let fresh = seen.is_some_and(|s| number > s);
+        let first = seen.is_none();
         seen = Some(number);
         if let Ok(mut s) = shared.lock() {
             s.phase = status.phase;
@@ -210,8 +238,13 @@ fn follow(shared: Arc<Mutex<Shared>>) {
             s.stats = status.stats;
             s.located = status.located.and_then(proto::Located::checked);
             s.dns = status.dns;
+            s.has_key = status.has_key;
             if fresh {
                 s.notice = status.notice.map(|(_, text)| text);
+            } else if first && !status.has_key {
+                // Once for each start of the tray: someone who has just
+                // installed smuga is told what it waits for, and where.
+                s.notice = Some(NO_KEY_YET.to_owned());
             }
         }
         tray::state_changed();
@@ -395,6 +428,7 @@ fn main() {
         countries: stored_list,
         recent: load_recent(),
         notice: None,
+        has_key: true,
         quit: false,
     }));
     // The country list: public, fetched and parsed here. Tried again
