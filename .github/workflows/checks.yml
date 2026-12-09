@@ -15,14 +15,22 @@ on:
   schedule:
     # Mondays 09:00 UTC: a new advisory can concern code that has not changed.
     - cron: "0 9 * * 1"
+    # Every day 06:30 UTC, the dependencies' check alone (about a
+    # minute): an advisory published on a Tuesday was otherwise not
+    # heard of until the next push or the next Monday (2026-12-08, one
+    # against serde_json). Every other job below passes this run by,
+    # by this same line.
+    - cron: "30 6 * * *"
   workflow_dispatch:
 
 # The token this workflow gets can read the repository and nothing else.
 permissions:
   contents: read
 
+# The daily run is in a group of its own, so that it neither ends a
+# push's run nor is ended by one.
 concurrency:
-  group: checks-${{ github.ref }}
+  group: checks-${{ github.ref }}-${{ github.event.schedule == '30 6 * * *' && 'daily' || 'all' }}
   cancel-in-progress: true
 
 jobs:
@@ -46,6 +54,7 @@ jobs:
 
   workflows:
     name: workflows (zizmor)
+    if: github.event.schedule != '30 6 * * *'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -63,6 +72,7 @@ jobs:
     # addresses): values of our own are kept on our own
     # computer, never here.
     name: leaks
+    if: github.event.schedule != '30 6 * * *'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -81,7 +91,7 @@ jobs:
     # not ours to have signed: the merge, made and signed by us,
     # is what vouches for them (scripts/check-signatures.sh says how).
     name: signed commits
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && github.event.schedule != '30 6 * * *'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -98,7 +108,7 @@ jobs:
     # Weekly and on request only: a newer release upstream is news, not
     # a fault in a push. A failure here is how we hear of one.
     name: newer releases upstream
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: (github.event_name == 'schedule' && github.event.schedule != '30 6 * * *') || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -109,6 +119,7 @@ jobs:
 
   build:
     name: build and test (Windows)
+    if: github.event.schedule != '30 6 * * *'
     runs-on: windows-latest
     timeout-minutes: 45
     defaults:

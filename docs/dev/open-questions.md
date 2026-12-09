@@ -72,3 +72,8 @@ it moves to a decision record and is deleted from here.
 - Rouler, the successor to TunnlTo, and how its driver is licensed.
 - Whether a Tailscale subnet route in our tailnet overlaps
   `10.5.0.0/16`.
+- `smuga unblock` at Windows' own question (may this run as an
+  administrator?), answered by a person: that it waits for the answer,
+  removes the rules at "yes" and says nothing was removed at "no".
+  Experiment 042 ran it as SYSTEM, which is not asked. To try from an
+  ordinary prompt, with the kill switch holding.
