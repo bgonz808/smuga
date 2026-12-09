@@ -1165,6 +1165,15 @@ impl Worker {
     fn obey(&mut self, command: Command) -> After {
         match command {
             Command::Connect(target, label) => {
+                // Whoever asks is refused before this while there is no
+                // key (`main.rs`). Held to here as well, where the
+                // request is taken up: by no way in is the computer
+                // closed for a tunnel that cannot come.
+                if !crate::keys::key_present() {
+                    log::event("user", &format!("connect: {label}: not begun, the service has no key; nothing is held"));
+                    update(&self.shared, &|s| s.notice = Some(crate::NO_KEY.to_owned()));
+                    return After::Skip;
+                }
                 log::event("user", &format!("connect: {label}"));
                 // A person asking is a fresh start for the count of
                 // attempts not lived through.

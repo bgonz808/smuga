@@ -241,6 +241,11 @@ fn new_shared() -> Arc<Mutex<Shared>> {
     }))
 }
 
+/// What is said to a request to connect while the service has no key.
+/// It says that nothing was changed: the person may have expected the
+/// kill switch to have closed the computer.
+pub(crate) const NO_KEY: &str = "smuga has no key yet, so it cannot connect. Nothing was changed: the internet is as it was. Give it the key with `smuga key` at a prompt.";
+
 /// How long a request to remove WireGuard's driver waits for the worker
 /// to have tried. The worker reads a command at once unless it is in
 /// the middle of a connection's step, and then the answer would be "not
@@ -284,6 +289,18 @@ fn answer(request: Request, who: pipe::Caller, shared: &Mutex<Shared>, commands:
         // Answered by the pipe itself, which keeps the connection.
         Request::Watch => Response::Refused("not on this pipe".into()),
         Request::Connect { target, label, fresh } => {
+            // No key, no tunnel: nothing is asked of the worker, and so
+            // nothing is held. With the kill switch on, a request to
+            // connect closes the computer to everything but the tunnel
+            // from that moment, before Nord is asked anything; with no
+            // key the tunnel could never come. Whoever had just
+            // installed smuga and chose Connect would have lost their
+            // internet until they found Disconnect (seen on reading the
+            // code, 2026-12-09, before anyone else had the product).
+            if !keys::key_present() {
+                log::event("refused", "connect: the service has no key, so nothing is begun and nothing is held");
+                return Response::Refused(NO_KEY.into());
+            }
             if fresh {
                 worker::ASK_NORD_NEXT.store(true, std::sync::atomic::Ordering::Relaxed);
             }

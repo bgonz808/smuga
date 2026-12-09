@@ -255,6 +255,41 @@ fn lines_are_read_as_the_rule_says() {
     assert!(given > 0 && given < cases);
 }
 
+/// **While the service has no key, a request to connect is refused and
+/// nothing reaches the worker**, which is where the kill switch's rules
+/// are put in: so nothing is held, and the internet is as it was. With
+/// the kill switch on (as it comes), the worker closes the computer to
+/// everything but the tunnel the moment it takes up a request to
+/// connect; with no key that tunnel could never come. Whoever asks, an
+/// administrator or not.
+#[test]
+fn without_a_key_a_request_to_connect_is_refused_and_nothing_is_held() {
+    use crate::proto::{Request, Response, Target};
+    use crate::worker::Command;
+    let _held = crate::keys::KEY_FILES.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _ = crate::place::DATA_DIR.set(std::env::temp_dir().join(format!("smuga-test-data-{}", std::process::id())));
+    std::fs::create_dir_all(crate::data_dir().join("secret")).unwrap();
+    let _ = std::fs::remove_file(crate::keys::own_key_path());
+    let _ = std::fs::remove_file(crate::keys::machine_key_path());
+    let shared = crate::new_shared();
+    assert!(shared.lock().unwrap().kill_switch, "the kill switch is on as it comes: that is the case that would have held");
+    let (sender, queued) = std::sync::mpsc::channel();
+    let commands = std::sync::Mutex::new(sender);
+    let ask = |target: Target, fresh: bool, elevated: bool| crate::answer(Request::Connect { target, label: "a place".to_owned(), fresh }, Caller { elevated }, &shared, &commands);
+    for (target, fresh, elevated) in [(Target::Fastest, false, false), (Target::Country(228), true, false), (Target::City(8787782), false, true), (Target::Group("legacy_double_vpn".to_owned()), false, true)] {
+        let said = ask(target, fresh, elevated);
+        assert!(matches!(&said, Response::Refused(why) if why.contains("no key") && why.contains("smuga key") && why.contains("Nothing was changed")), "{said:?}");
+        assert!(queued.try_recv().is_err(), "nothing reaches the worker, so nothing is held");
+    }
+    assert!(!crate::worker::ASK_NORD_NEXT.load(std::sync::atomic::Ordering::Relaxed), "nor is anything else of the request kept");
+    assert_eq!(shared.lock().unwrap().phase, crate::proto::Phase::Disconnected);
+    // With a key it is the worker's, as before.
+    crate::keys::store_own_key(&[7u8; 32]).unwrap();
+    assert!(matches!(ask(Target::Fastest, false, false), Response::Accepted));
+    assert!(matches!(queued.try_recv(), Ok(Command::Connect(Target::Fastest, _))));
+    let _ = std::fs::remove_file(crate::keys::own_key_path());
+}
+
 /// **A setting is an administrator's to change and nobody else's**,
 /// and only one the service knows, to a value it takes: the line
 /// written is the service's own, never the caller's text. Tried with
