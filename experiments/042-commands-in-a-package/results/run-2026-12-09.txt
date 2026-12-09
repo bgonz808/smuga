@@ -1,0 +1,181 @@
+Experiment 042, runs D0, D1, E0 and E1, 2026-12-09 in the test virtual machine (scripts/vm-commands-lab.ps1), as the lab wrote it.
+Left out: PowerShell's own lines for each try at reaching the guest before it had started (4 of them).
+Addresses are written <address> by the lab. Times at the left are the host's; those in the service's lines are its own, in UTC.
+
+== 01:08:19 Prepare
+  the virtual machine is Off
+  the runs: D0, D1, E0, E1
+  before\smuga.msix: 1625679 bytes, SHA-256 367ca8081a0a241a9e4d1d18366ad2c85bbf7b392e5dd62bdc8ec3de3994f15d
+  before\lab.cer: 825 bytes, SHA-256 d15df1c823510d32d65c3db1e915415df551d59321ee51acf920d5b43f082c90
+  the package kept in built\before: version 0.0.0.414
+  smuga.msix: 1626935 bytes, SHA-256 efd7a66314452d7cd490fe4472c658e81f6f878dff13ed7d4e145ca28b6c621b
+  lab.cer: 825 bytes, SHA-256 5a3b7931579393b2ecb93f2bf66a5a1b3b0f78621b0082ce86eac86ff0ed170d
+  the present package: version 0.0.0.417
+== 01:08:27 Run D0: no key, and asked to connect: the package from before the service refused that (built\before)
+== 01:09:07 Run D0: the package is added, and the service given no key
+  Windows 26300
+  before the package is added: WireGuard's driver: 1 package(s) in Windows' driver store; wireguard.sys there: True; listed among the services: True; WireGuard devices: 0 there, 0 only remembered
+  trusted in this guest (machine, Trusted People): CN=smuga msix lab
+  Add-AppxPackage (smuga.msix): done
+  package: smuga_0.0.0.414_x64__b8vrasz3c15da, status Ok
+  the service smuga-poc: Running, start mode Auto, account LocalSystem, process 6800
+  with no key: smuga status, as SYSTEM: exit: 0 | Not connected | the service has no key yet: `smuga key` gives it one | kill switch on | DNS: Nord's own (not encrypted) [nord] | Not connected: no names are asked through the VPN
+  before anything is asked: a connection out: MADE; the guest has an address: True
+== 01:09:31 Run D0: with no key, the service is asked to connect
+  before: our provider: not there
+  before: our rules: none
+  smuga connect fastest --no-wait, as SYSTEM: exit: 0 | asked to connect: fastest server
+  after connect was asked: our provider: there, in the name of the service smuga-poc; marked FWPM_PROVIDER_FLAG_PERSISTENT
+  after connect was asked: our rules: 36 (24 marked FWPM_FILTER_FLAG_PERSISTENT; 12 marked FWPM_FILTER_FLAG_PERSISTENT+FWPM_FILTER_FLAG_INDEXED)
+  after connect was asked: a connection out: not made; the guest has an address: True
+  after connect was asked: smuga status, as SYSTEM: exit: 0 | Waiting to connect: fastest server | the service has no key yet: `smuga key` gives it one | kill switch on: internet is allowed only through the VPN | DNS: Nord's own (not encrypted) [nord] | Not connected: no names are asked through the VPN | note: Not connected yet (the service has no key: `smuga key` gives it one). Internet is paused and I keep trying; Disconnect to stop.
+  after connect was asked: the service's log (exit: 0), of the kill switch, its key and taking up again; the last 8 of 10:
+      seq=8 utc=2026-12-09T09:09:32.715Z tick_ms=61718 user: connect: fastest server
+      seq=11 utc=2026-12-09T09:09:32.879Z tick_ms=61890 kill-switch: the rules are in the name of the service smuga-poc: Windows lets them go at the restart after smuga is removed, or after the service is kept from starting with Windows
+      seq=12 utc=2026-12-09T09:09:32.907Z tick_ms=61921 kill-switch: holding from the request, before any tunnel: 36 filters
+      seq=17 utc=2026-12-09T09:09:33.098Z tick_ms=62109 error: conn=1 attempt 1 failed after 374 ms: the service has no key: `smuga key` gives it one
+      seq=22 utc=2026-12-09T09:09:36.229Z tick_ms=65218 error: conn=2 attempt 2 failed after 126 ms: the service has no key: `smuga key` gives it one
+      seq=27 utc=2026-12-09T09:09:39.381Z tick_ms=68390 error: conn=3 attempt 3 failed after 141 ms: the service has no key: `smuga key` gives it one
+      seq=32 utc=2026-12-09T09:09:42.518Z tick_ms=71531 error: conn=4 attempt 4 failed after 122 ms: the service has no key: `smuga key` gives it one
+      seq=37 utc=2026-12-09T09:09:45.649Z tick_ms=74656 error: conn=5 attempt 5 failed after 122 ms: the service has no key: `smuga key` gives it one
+  after connect was asked: the service's log (exit: 0), of the driver, a setting and what it refused; the last 4 of 0:
+  smuga disconnect, as SYSTEM: exit: 0
+  after disconnect: our provider: there, in the name of the service smuga-poc; marked FWPM_PROVIDER_FLAG_PERSISTENT
+  after disconnect: our rules: none
+  after disconnect: a connection out: MADE; the guest has an address: True
+== 01:09:55 Run D0: the virtual machine is put back
+  the virtual machine is Off, as at 'before-commands-lab'
+== 01:09:57 Run D1: no key, and asked to connect: the present package
+== 01:10:37 Run D1: the package is added, and the service given no key
+  Windows 26300
+  before the package is added: WireGuard's driver: 1 package(s) in Windows' driver store; wireguard.sys there: True; listed among the services: True; WireGuard devices: 0 there, 0 only remembered
+  trusted in this guest (machine, Trusted People): CN=smuga msix lab
+  Add-AppxPackage (smuga.msix): done
+  package: smuga_0.0.0.417_x64__b8vrasz3c15da, status Ok
+  the service smuga-poc: Running, start mode Auto, account LocalSystem, process 3372
+  with no key: smuga status, as SYSTEM: exit: 0 | Not connected | the service has no key yet: `smuga key` gives it one | kill switch on | DNS: Nord's own (not encrypted) [nord] | Not connected: no names are asked through the VPN
+  before anything is asked: a connection out: MADE; the guest has an address: True
+== 01:10:59 Run D1: with no key, the service is asked to connect
+  before: our provider: not there
+  before: our rules: none
+  smuga connect fastest --no-wait, as SYSTEM: exit: 1 | refused: smuga has no key yet, so it cannot connect. Nothing was changed: the internet is as it was. Give it the key from the tray's menu, or with `smuga key` at a prompt.
+  after connect was asked: our provider: not there
+  after connect was asked: our rules: none
+  after connect was asked: a connection out: MADE; the guest has an address: True
+  after connect was asked: smuga status, as SYSTEM: exit: 0 | Not connected | the service has no key yet: `smuga key` gives it one | kill switch on | DNS: Nord's own (not encrypted) [nord] | Not connected: no names are asked through the VPN
+  after connect was asked: the service's log (exit: 0), of the kill switch, its key and taking up again; the last 8 of 2:
+      seq=5 utc=2026-12-09T09:10:42.151Z tick_ms=41578 key: there is no key yet: `smuga key` gives the service one
+      seq=6 utc=2026-12-09T09:10:42.152Z tick_ms=41578 installation: in a package: the programs are Windows' to guard; the folder Windows keeps for this package's data is there
+  after connect was asked: the service's log (exit: 0), of the driver, a setting and what it refused; the last 4 of 1:
+      seq=8 utc=2026-12-09T09:11:00.016Z tick_ms=59437 refused: connect: the service has no key, so nothing is begun and nothing is held
+  smuga disconnect, as SYSTEM: exit: 0
+  after disconnect: our provider: not there
+  after disconnect: our rules: none
+  after disconnect: a connection out: MADE; the guest has an address: True
+== 01:11:21 Run D1: the virtual machine is put back
+  the virtual machine is Off, as at 'before-commands-lab'
+== 01:11:22 Run E0: the present package put over the one before it while that one is idle, with a key and nothing asked of it
+== 01:12:03 Run E0: the package is added, and the service given a made-up key
+  Windows 26300
+  before the package is added: WireGuard's driver: 1 package(s) in Windows' driver store; wireguard.sys there: True; listed among the services: True; WireGuard devices: 0 there, 0 only remembered
+  trusted in this guest (machine, Trusted People): CN=smuga msix lab
+  Add-AppxPackage (smuga.msix): done
+  package: smuga_0.0.0.414_x64__b8vrasz3c15da, status Ok
+  the service smuga-poc: Running, start mode Auto, account LocalSystem, process 1244
+  smuga key --have, as SYSTEM: exit: 0 | The account's NordLynx key itself is asked for, and given to the service. It is not kept anywhere else. | The service has the key, and keeps it encrypted to its own account. No copy is kept for you.
+  with the key: smuga status, as SYSTEM: exit: 0 | Not connected | kill switch on | DNS: Nord's own (not encrypted) [nord] | Not connected: no names are asked through the VPN
+  before anything is asked: a connection out: MADE; the guest has an address: True
+== 01:12:52 Run E0: the service is left idle
+  idle: our provider: not there
+  idle: our rules: none
+  idle: a connection out: MADE; the guest has an address: True
+  idle: smuga status, as SYSTEM: exit: 0 | Not connected | kill switch on | DNS: Nord's own (not encrypted) [nord] | Not connected: no names are asked through the VPN
+== 01:12:57 Run E0: the newer package is put over it, Windows not told it may close anything
+  trusted in this guest (machine, Trusted People): CN=smuga msix lab, thumbprint B0F09449
+  Add-AppxPackage (newer.msix): done
+  package: smuga_0.0.0.417_x64__b8vrasz3c15da, status Ok
+  the service smuga-poc: Running, start mode Auto, account LocalSystem, process 852
+  after the first try: our provider: not there
+  after the first try: our rules: none
+  after the first try: a connection out: MADE; the guest has an address: True
+== 01:13:02 Run E0: at once after the newer package is there
+  the service smuga-poc: Running, start mode Auto, account LocalSystem, process 852
+  at once: our provider: not there
+  at once: our rules: none
+  at once: a connection out: MADE; the guest has an address: True
+  at once: smuga status, as SYSTEM: exit: 0 | Not connected | kill switch on | DNS: Nord's own (not encrypted) [nord] | Not connected: no names are asked through the VPN
+== 01:13:04 Run E0: twenty seconds on
+  the service smuga-poc: Running, start mode Auto, account LocalSystem, process 852
+  twenty seconds on: our provider: not there
+  twenty seconds on: our rules: none
+  twenty seconds on: a connection out: MADE; the guest has an address: True
+  twenty seconds on: smuga status, as SYSTEM: exit: 0 | Not connected | kill switch on | DNS: Nord's own (not encrypted) [nord] | Not connected: no names are asked through the VPN
+  twenty seconds on: the service's log (exit: 0), of the kill switch, its key and taking up again; the last 14 of 5:
+      seq=5 utc=2026-12-09T09:12:12.449Z tick_ms=45812 key: there is no key yet: `smuga key` gives the service one
+      seq=6 utc=2026-12-09T09:12:12.452Z tick_ms=45828 installation: in a package: the programs are Windows' to guard; the folder Windows keeps for this package's data is there
+      seq=8 utc=2026-12-09T09:12:42.410Z tick_ms=75781 key: given by an administrator; kept encrypted to the service's own account
+      seq=10 utc=2026-12-09T09:12:58.752Z tick_ms=92125 user: quit
+      seq=5 utc=2026-12-09T09:13:00.922Z tick_ms=94281 installation: in a package: the programs are Windows' to guard; the folder Windows keeps for this package's data is there
+  smuga disconnect, as SYSTEM: exit: 0
+  after disconnect: our provider: not there
+  after disconnect: our rules: none
+  after disconnect: a connection out: MADE; the guest has an address: True
+== 01:13:36 Run E0: the virtual machine is put back
+  the virtual machine is Off, as at 'before-commands-lab'
+== 01:13:39 Run E1: the present package put over the one before it while that one holds: what becomes of the block, and of what it was asked
+== 01:14:19 Run E1: the package is added, and the service given a made-up key
+  Windows 26300
+  before the package is added: WireGuard's driver: 1 package(s) in Windows' driver store; wireguard.sys there: True; listed among the services: True; WireGuard devices: 0 there, 0 only remembered
+  trusted in this guest (machine, Trusted People): CN=smuga msix lab
+  Add-AppxPackage (smuga.msix): done
+  package: smuga_0.0.0.414_x64__b8vrasz3c15da, status Ok
+  the service smuga-poc: Running, start mode Auto, account LocalSystem, process 6732
+  smuga key --have, as SYSTEM: exit: 0 | The account's NordLynx key itself is asked for, and given to the service. It is not kept anywhere else. | The service has the key, and keeps it encrypted to its own account. No copy is kept for you.
+  with the key: smuga status, as SYSTEM: exit: 0 | Not connected | kill switch on | DNS: Nord's own (not encrypted) [nord] | Not connected: no names are asked through the VPN
+  before anything is asked: a connection out: MADE; the guest has an address: True
+== 01:14:42 Run E1: the service is asked to connect, and holds
+  smuga connect fastest --no-wait, as SYSTEM: exit: 0
+  holding: our provider: there, in the name of the service smuga-poc; marked FWPM_PROVIDER_FLAG_PERSISTENT
+  holding: our rules: 37 (25 marked FWPM_FILTER_FLAG_PERSISTENT; 12 marked FWPM_FILTER_FLAG_PERSISTENT+FWPM_FILTER_FLAG_INDEXED)
+  holding: a connection out: not made; the guest has an address: True
+  holding: smuga status, as SYSTEM: exit: 0 | Connecting: fastest server | kill switch on: internet is allowed only through the VPN | DNS: Nord's own (not encrypted) [nord] | Not connected: no names are asked through the VPN
+== 01:14:57 Run E1: the newer package is put over it, Windows not told it may close anything
+  trusted in this guest (machine, Trusted People): CN=smuga msix lab, thumbprint B0F09449
+  Add-AppxPackage (newer.msix): done
+  package: smuga_0.0.0.417_x64__b8vrasz3c15da, status Ok
+  the service smuga-poc: Running, start mode Auto, account LocalSystem, process 3820
+  after the first try: our provider: there, in the name of the service smuga-poc; marked FWPM_PROVIDER_FLAG_PERSISTENT
+  after the first try: our rules: none
+  after the first try: a connection out: MADE; the guest has an address: True
+== 01:15:00 Run E1: at once after the newer package is there
+  the service smuga-poc: Running, start mode Auto, account LocalSystem, process 3820
+  at once: our provider: there, in the name of the service smuga-poc; marked FWPM_PROVIDER_FLAG_PERSISTENT
+  at once: our rules: none
+  at once: a connection out: MADE; the guest has an address: True
+  at once: smuga status, as SYSTEM: exit: 0 | Not connected | kill switch on | DNS: Nord's own (not encrypted) [nord] | Not connected: no names are asked through the VPN
+== 01:15:02 Run E1: twenty seconds on
+  the service smuga-poc: Running, start mode Auto, account LocalSystem, process 3820
+  twenty seconds on: our provider: there, in the name of the service smuga-poc; marked FWPM_PROVIDER_FLAG_PERSISTENT
+  twenty seconds on: our rules: none
+  twenty seconds on: a connection out: MADE; the guest has an address: True
+  twenty seconds on: smuga status, as SYSTEM: exit: 0 | Not connected | kill switch on | DNS: Nord's own (not encrypted) [nord] | Not connected: no names are asked through the VPN
+  twenty seconds on: the service's log (exit: 0), of the kill switch, its key and taking up again; the last 14 of 10:
+      seq=5 utc=2026-12-09T09:14:23.918Z tick_ms=41796 key: there is no key yet: `smuga key` gives the service one
+      seq=6 utc=2026-12-09T09:14:23.918Z tick_ms=41796 installation: in a package: the programs are Windows' to guard; the folder Windows keeps for this package's data is there
+      seq=8 utc=2026-12-09T09:14:35.375Z tick_ms=53265 key: given by an administrator; kept encrypted to the service's own account
+      seq=9 utc=2026-12-09T09:14:42.371Z tick_ms=60250 user: connect: fastest server
+      seq=11 utc=2026-12-09T09:14:42.485Z tick_ms=60375 kill-switch: the rules are in the name of the service smuga-poc: Windows lets them go at the restart after smuga is removed, or after the service is kept from starting with Windows
+      seq=12 utc=2026-12-09T09:14:42.550Z tick_ms=60437 kill-switch: holding from the request, before any tunnel: 36 filters
+      seq=20 utc=2026-12-09T09:14:58.471Z tick_ms=76359 attempt: conn=1 attempt 1 given up after 16099 ms: a request to disconnect, to stop, or to turn the kill switch off is waiting
+      seq=21 utc=2026-12-09T09:14:58.471Z tick_ms=76359 user: quit
+      seq=22 utc=2026-12-09T09:14:58.641Z tick_ms=76531 kill-switch: released
+      seq=5 utc=2026-12-09T09:14:59.811Z tick_ms=77703 installation: in a package: the programs are Windows' to guard; the folder Windows keeps for this package's data is there
+  smuga disconnect, as SYSTEM: exit: 0
+  after disconnect: our provider: there, in the name of the service smuga-poc; marked FWPM_PROVIDER_FLAG_PERSISTENT
+  after disconnect: our rules: none
+  after disconnect: a connection out: MADE; the guest has an address: True
+== 01:15:31 Run E1: the virtual machine is put back
+  the virtual machine is Off, as at 'before-commands-lab'
+RAN TO THE END (4 of 4 runs without a failure of the lab's own)
+== 01:15:33 Put the virtual machine back as it was
+  the virtual machine is Off, restored to 'before-commands-lab', which is then removed

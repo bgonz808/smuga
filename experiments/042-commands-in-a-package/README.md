@@ -25,6 +25,16 @@ the run showed that the commands did not say:
 Both are mended in the product since (the wording of the first; the
 status of the second).
 
+Two more questions were put to the same lab on 2026-12-09 (D and E
+below):
+
+- **With no key, Connect used to close the computer to the internet**
+  for a tunnel that could not come. Seen with the package from before;
+  with the present one the request is refused and nothing is held.
+- **An update under a block opens the computer and leaves it open**,
+  the VPN off. That is not mended: it is what a hand-over between
+  versions has to be built for.
+
 ## What is known before the run
 
 - **Whether the driver may go is Windows' to say.** WireGuard's library
@@ -128,8 +138,59 @@ device).
 - Our provider stayed throughout, in the service's name: `unblock`
   removes rules, not the provider.
 
+### D. No key at all, and asked to connect (2026-12-09)
+
+Asked after the three commands: what does someone meet who has just
+installed smuga, has given it no key, and chooses Connect? Whole
+output: `results/run-2026-12-09.txt`.
+
+| | The package before (0.0.0.414) | The present one (0.0.0.417) |
+|---|---|---|
+| What `smuga connect` said | "asked to connect" | **refused**: no key yet, nothing was changed, and how to give one |
+| Our rules after | **36** | none |
+| A connection out | **not made** | made |
+| `smuga status` | "Waiting to connect", "internet is allowed only through the VPN" | "Not connected" |
+| The service's log | "holding from the request", then every three seconds "the service has no key" | "refused: connect: the service has no key, so nothing is begun and nothing is held" |
+
+- **Before, a new installation lost its internet at the first
+  Connect**, and kept trying for a tunnel that could not come. It stayed
+  so until `smuga disconnect`.
+- **Now the request is refused at the door** and nothing is held. The
+  two runs differ in nothing but the package.
+
+### E. A newer package put over a running one (2026-12-09)
+
+0.0.0.417 over 0.0.0.414, by `Add-AppxPackage` with nothing more said.
+
+| | E0: the old one idle, with a key | E1: the old one holding (37 rules, no connection out) |
+|---|---|---|
+| The update | done | done |
+| How the old service ended, by its own log | "user: quit": asked to stop | asked to stop: the attempt given up, "user: quit", **"kill-switch: released"** |
+| The new service | running 2.2 s after | running 1.2 s after |
+| Our rules after | none | **none** |
+| A connection out after | made | **made** |
+| `smuga status` after | "Not connected"; the key is there | **"Not connected"** |
+
+- **Windows asks the service to stop, and does not end it by force.**
+  So what the service does at an orderly stop is what an update does.
+- **An update under a block opens the computer and leaves it open.** At
+  an orderly stop the service disconnects, releases the rules and
+  forgets what it was asked. Nothing is closed in between, and the new
+  version does not connect again. Not a fault of the update: it is how
+  a stop is written. It is what a hand-over from one version to the
+  next has to change.
+- **An idle service is replaced in about two seconds**, with its key
+  kept and nothing held before or after.
+- On a computer in daily use the same update was refused the same day
+  (`0x80073D02`: Windows named the package's app as running, with only
+  the service running). Here it was not. **Why the two differ is not
+  known.**
+
 ## What this does not show
 
+- **An update with Windows told it may close what is running**
+  (`-ForceApplicationShutdown`): the lab's updates went through without
+  it, so that way was not taken.
 - **Windows' own question** (may this run as an administrator?): the
   commands are run as SYSTEM, which is already one. That `unblock`
   waits for the answer, and what it does at "no", is for a person to
