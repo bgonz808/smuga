@@ -21,9 +21,11 @@
 #      built/before (from before the service refused such a request), D1
 #      with the present one. The two together show that the test can
 #      tell the difference.
-#   E. An update under a block. The package kept in built/before is
-#      added, given a made-up key and asked to connect, so that it holds;
-#      then the present package is put over it: first as it comes, then,
+#   E0, E1. An update. The package kept in built/before is added and
+#      given a made-up key. E0: it is left idle, as on a computer where
+#      smuga is installed and nothing is asked of it. E1: it is asked to
+#      connect, so that it holds.
+#      Then the present package is put over it: first as it comes, then,
 #      if Windows refuses, with Windows told it may close what is
 #      running. At once after, and twenty seconds on: our rules, a
 #      connection out, the service, and how the old service ended by its
@@ -63,7 +65,7 @@ param(
     [string] $VmName = 'smuga-clean',
     [string] $User = 'smuga',
     [string] $Checkpoint = 'before-commands-lab',
-    [string] $Runs = 'A,B,C,D0,D1,E'
+    [string] $Runs = 'A,B,C,D0,D1,E0,E1'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -437,12 +439,23 @@ function Run([string] $label, [string] $what, [string] $from = '', [bool] $withK
     }
 
     if ($label -like 'E*') {
-        Step "Run ${label}: the service is asked to connect, and holds"
-        Guest {
-            Lab-Connect
-            Lab-Rules 'holding'
-            Lab-Out 'holding'
-            Lab-Status 'holding'
+        if ($label -eq 'E0') {
+            # As on a computer where smuga is installed and idle: nothing
+            # asked of it, nothing held.
+            Step "Run ${label}: the service is left idle"
+            Guest {
+                Lab-Rules 'idle'
+                Lab-Out 'idle'
+                Lab-Status 'idle'
+            }
+        } else {
+            Step "Run ${label}: the service is asked to connect, and holds"
+            Guest {
+                Lab-Connect
+                Lab-Rules 'holding'
+                Lab-Out 'holding'
+                Lab-Status 'holding'
+            }
         }
         Step "Run ${label}: the newer package is put over it, Windows not told it may close anything"
         Invoke-Command -Session $script:session {
@@ -554,7 +567,8 @@ try {
         @{ Label = 'C'; What = 'the service ended by force while it holds, and smuga unblock' },
         @{ Label = 'D0'; What = 'no key, and asked to connect: the package from before the service refused that (built\before)'; From = 'before'; NoKey = $true },
         @{ Label = 'D1'; What = 'no key, and asked to connect: the present package'; NoKey = $true },
-        @{ Label = 'E'; What = 'the present package put over the one before it while that one holds: what becomes of the block, and of what it was asked'; From = 'before' }
+        @{ Label = 'E0'; What = 'the present package put over the one before it while that one is idle, with a key and nothing asked of it'; From = 'before' },
+        @{ Label = 'E1'; What = 'the present package put over the one before it while that one holds: what becomes of the block, and of what it was asked'; From = 'before' }
     )
     # (Not kept under the name $runs: to PowerShell that is the
     # parameter -Runs, which is text; 2026-12-07.)
