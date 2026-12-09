@@ -370,6 +370,16 @@ fn answer(request: Request, who: pipe::Caller, shared: &Mutex<Shared>, commands:
                 match options::set(&line) {
                     Ok(now) => {
                         log::event("option", &format!("{now}, by an administrator"));
+                        // The status says who is asked for names. A
+                        // resolver of the user's own, set or taken out,
+                        // shows there now and not at the next connection
+                        // (experiment 042: it went on naming Nord's).
+                        if let Ok(mut s) = shared.lock() {
+                            let word = dns::word_in_force(&s.dns_saved);
+                            s.dns.choice = word;
+                            s.version += 1;
+                            worker::CHANGED.notify_all();
+                        }
                         Response::Accepted
                     }
                     Err(why) => Response::Refused(why),

@@ -1218,7 +1218,7 @@ impl Worker {
                     crate::shared_driver::remove()
                 };
                 log::event("driver", &match &outcome {
-                    Ok(()) => "WireGuard's driver removed, at an administrator's word; its library installs it again at the next connection".to_owned(),
+                    Ok(()) => "WireGuard's driver taken out of Windows' driver store, at an administrator's word; its library installs it again at the next connection".to_owned(),
                     Err(why) => format!("asked by an administrator to remove WireGuard's driver; left: {why}"),
                 });
                 let _ = reply.send(outcome);

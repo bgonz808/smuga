@@ -1,0 +1,154 @@
+Experiment 042, run 2026-12-08 in the test virtual machine (scripts/vm-commands-lab.ps1), as the lab wrote it.
+Left out: PowerShell's own lines for each try at reaching the guest before it had started (3 of them).
+Addresses are written <address> by the lab. Times at the left are the host's; those in the service's lines are its own, in UTC.
+
+== 23:02:38 Prepare
+  the virtual machine is Off
+  the runs: A, B, C
+  smuga.msix: 1625486 bytes, SHA-256 6698c4af76e2918762cb6dd72ad692de46466dc5171dfc1e20e5f88e3a06d681
+  lab.cer: 825 bytes, SHA-256 89d94820d56343711ca0f696a03176f417e1908ee0dd9a44a87d2ae14b6fc51f
+  the package: version 0.0.0.412
+== 23:02:46 Run A: WireGuard's driver: asked away, installed again by the next connection, and left while an adapter is there
+== 23:03:28 Run A: the package is added, and the service given a made-up key
+  Windows 26300
+  before the package is added: WireGuard's driver: 1 package(s) in Windows' driver store; wireguard.sys there: True; listed among the services: True; WireGuard devices: 0 there, 0 only remembered
+  trusted in this guest (machine, Trusted People): CN=smuga msix lab
+  Add-AppxPackage (smuga.msix): done
+  package: smuga_0.0.0.412_x64__b8vrasz3c15da, status Ok
+  the service smuga-poc: Running, start mode Auto, account LocalSystem, process 6568
+  smuga key --have, as SYSTEM: exit: 0 | The account's NordLynx key itself is asked for, and given to the service. It is not kept anywhere else. | The service has the key, and keeps it encrypted to its own account. No copy is kept for you.
+  with the key: smuga status, as SYSTEM: exit: 0 | Not connected | kill switch on | DNS: Nord's own (not encrypted) [nord] | Not connected: no names are asked through the VPN
+  before anything is asked: a connection out: MADE; the guest has an address: True
+== 23:03:54 Run A: the driver asked away before anything has connected
+  the package added, nothing asked: WireGuard's driver: 1 package(s) in Windows' driver store; wireguard.sys there: True; listed among the services: True; WireGuard devices: 0 there, 0 only remembered
+  smuga remove-driver, as SYSTEM: exit: 0 | WireGuard's driver is removed. Whatever uses WireGuard next, smuga included, installs its own again.
+  after remove-driver: WireGuard's driver: 0 package(s) in Windows' driver store; wireguard.sys there: True; listed among the services: True; WireGuard devices: 0 there, 0 only remembered
+== 23:03:58 Run A: the service is asked to connect, the first time
+  smuga connect fastest --no-wait, as SYSTEM: exit: 0
+  the first connection: by the service's own clock: the adapter took 1036 ms to make
+  while its adapter is there: WireGuard's driver: 1 package(s) in Windows' driver store; wireguard.sys there: True; listed among the services: True; WireGuard devices: 1 there, 0 only remembered
+  smuga remove-driver, as SYSTEM: exit: 1 | WireGuard's driver is left: smuga is connected or connecting: disconnect first
+  after remove-driver, asked while the adapter is there: WireGuard's driver: 1 package(s) in Windows' driver store; wireguard.sys there: True; listed among the services: True; WireGuard devices: 1 there, 0 only remembered
+== 23:04:16 Run A: disconnected, and the driver asked away
+  smuga disconnect, as SYSTEM: exit: 0
+  disconnected: WireGuard's driver: 1 package(s) in Windows' driver store; wireguard.sys there: True; listed among the services: True; WireGuard devices: 0 there, 0 only remembered
+  smuga remove-driver, as SYSTEM: exit: 0 | WireGuard's driver is removed. Whatever uses WireGuard next, smuga included, installs its own again.
+  after remove-driver: WireGuard's driver: 0 package(s) in Windows' driver store; wireguard.sys there: True; listed among the services: True; WireGuard devices: 0 there, 0 only remembered
+  after remove-driver: a connection out: MADE; the guest has an address: True
+== 23:04:23 Run A: asked to connect again, the driver gone
+  smuga connect fastest --no-wait, as SYSTEM: exit: 0
+  the connection after the driver was removed: by the service's own clock: the adapter took 579 ms to make
+  while its adapter is there: WireGuard's driver: 1 package(s) in Windows' driver store; wireguard.sys there: True; listed among the services: True; WireGuard devices: 1 there, 0 only remembered
+  smuga disconnect, as SYSTEM: exit: 0
+  disconnected, the driver left this time: WireGuard's driver: 1 package(s) in Windows' driver store; wireguard.sys there: True; listed among the services: True; WireGuard devices: 0 there, 0 only remembered
+== 23:04:43 Run A: asked to connect once more, the driver there
+  smuga connect fastest --no-wait, as SYSTEM: exit: 0
+  a connection with the driver already there: by the service's own clock: the adapter took 150 ms to make
+  smuga disconnect, as SYSTEM: exit: 0
+  at the end: the service's log (exit: 0), of the driver, a setting and what it refused; the last 8 of 3:
+      seq=9 utc=2026-12-09T07:03:55.896Z tick_ms=63968 driver: WireGuard's driver removed, at an administrator's word; its library installs it again at the next connection
+      seq=20 utc=2026-12-09T07:04:14.285Z tick_ms=82359 driver: asked by an administrator to remove WireGuard's driver; left: smuga is connected or connecting
+      seq=25 utc=2026-12-09T07:04:21.619Z tick_ms=89687 driver: WireGuard's driver removed, at an administrator's word; its library installs it again at the next connection
+  at the end: smuga status, as SYSTEM: exit: 0 | Not connected | kill switch on | DNS: Nord's own (not encrypted) [nord] | Not connected: no names are asked through the VPN
+== 23:05:22 Run A: the virtual machine is put back
+  the virtual machine is Off, as at 'before-commands-lab'
+== 23:05:25 Run B: a setting set and taken out by smuga option, where only the service can write
+== 23:06:23 Run B: the package is added, and the service given a made-up key
+  Windows 26300
+  before the package is added: WireGuard's driver: 1 package(s) in Windows' driver store; wireguard.sys there: True; listed among the services: True; WireGuard devices: 0 there, 0 only remembered
+  trusted in this guest (machine, Trusted People): CN=smuga msix lab
+  Add-AppxPackage (smuga.msix): done
+  package: smuga_0.0.0.412_x64__b8vrasz3c15da, status Ok
+  the service smuga-poc: Running, start mode Auto, account LocalSystem, process 2260
+  smuga key --have, as SYSTEM: exit: 0 | The account's NordLynx key itself is asked for, and given to the service. It is not kept anywhere else. | The service has the key, and keeps it encrypted to its own account. No copy is kept for you.
+  with the key: smuga status, as SYSTEM: exit: 0 | Not connected | kill switch on | DNS: Nord's own (not encrypted) [nord] | Not connected: no names are asked through the VPN
+  before anything is asked: a connection out: MADE; the guest has an address: True
+== 23:06:51 Run B: the settings, and one set
+  as installed: the options file (exit: 0): [there is no such file]
+  smuga option, as SYSTEM: exit: 0 | The settings, and what each takes: ask_nord_first=0|1, server_list_days=0|1|7|30, log_readers=admins|users, virtual_locations=use|refuse, list_refresh_days=0|1|7|30|90, post_quantum=0|1, link_on_network_change=0|1, no_reports=0|1, block_outlives_service=0|1, dns_over_https=ADDRESS[,ADDRESS] https://NAME/PATH. | `smuga option NAME=VALUE` sets one; `smuga option NAME=` takes its line out, so that it is as it comes. From an elevated prompt.
+  smuga option block_outlives_service=1, as SYSTEM: exit: 0 | block_outlives_service=1. The service reads it at its next connection; the tray at its next start.
+  after one was set: the options file (exit: 0): block_outlives_service=1
+  smuga option post_quantum=0, as SYSTEM: exit: 0 | post_quantum=0. The service reads it at its next connection; the tray at its next start.
+  after a second: the options file (exit: 0): block_outlives_service=1 | post_quantum=0
+  smuga option block_outlives_service=, as SYSTEM: exit: 0 | block_outlives_service is as it comes. The service reads it at its next connection; the tray at its next start.
+  after the first was taken out: the options file (exit: 0): post_quantum=0
+== 23:07:09 Run B: what is not a setting
+  smuga option anything=1, as SYSTEM: exit: 1 | "anything=1" is not a setting, or not a value it takes. The settings: ask_nord_first=0|1, server_list_days=0|1|7|30, log_readers=admins|users, virtual_locations=use|refuse, list_refresh_days=0|1|7|30|90, post_quantum=0|1, link_on_network_change=0|1, no_reports=0|1, block_outlives_service=0|1, dns_over_https=ADDRESS[,ADDRESS] https://NAME/PATH
+  smuga option post_quantum=2, as SYSTEM: exit: 1 | "post_quantum=2" is not a setting, or not a value it takes. The settings: ask_nord_first=0|1, server_list_days=0|1|7|30, log_readers=admins|users, virtual_locations=use|refuse, list_refresh_days=0|1|7|30|90, post_quantum=0|1, link_on_network_change=0|1, no_reports=0|1, block_outlives_service=0|1, dns_over_https=ADDRESS[,ADDRESS] https://NAME/PATH
+  smuga option log_readers=users, as SYSTEM: exit: 1 | refused: log_readers cannot be set in a package: who may open the folder the log is in is Windows' to say (administrators may read it).
+  after three that are refused: the options file (exit: 0): post_quantum=0
+== 23:07:16 Run B: a resolver of our own, set and taken out
+  smuga option dns_over_https=<address>,<address> https://dns.quad9.net/dns-query, as SYSTEM: exit: 0 | dns_over_https=<address>,<address> https://dns.quad9.net/dns-query. The service reads it at its next connection; the tray at its next start.
+  with it: the options file (exit: 0): post_quantum=0 | dns_over_https=<address>,<address> https://dns.quad9.net/dns-query
+  with it: smuga status, as SYSTEM: exit: 0 | Not connected | kill switch on | DNS: Nord's own (not encrypted) [nord] | Not connected: no names are asked through the VPN
+  smuga option dns_over_https=<address> https://dns.example/dns-query, as SYSTEM: exit: 1 | refused: dns_over_https is not understood: <address> is not an address on the internet
+  smuga option dns_over_https=, as SYSTEM: exit: 0 | dns_over_https is as it comes. The service reads it at its next connection; the tray at its next start.
+  with it taken out: the options file (exit: 0): post_quantum=0
+== 23:07:27 Run B: the same file, written to directly by an administrator
+  written directly: refused (Access to the path 'C:\ProgramData\Microsoft\Windows\AppRepository\Families\ApplicationData\smuga_b8vrasz3c15da\Machine\options' is denied.)
+  at the end: the options file (exit: 0): post_quantum=0
+  at the end: the service's log (exit: 0), of the driver, a setting and what it refused; the last 12 of 5:
+      seq=9 utc=2026-12-09T07:06:55.355Z tick_ms=84031 option: block_outlives_service=1, by an administrator
+      seq=10 utc=2026-12-09T07:06:59.427Z tick_ms=88093 option: post_quantum=0, by an administrator
+      seq=11 utc=2026-12-09T07:07:03.364Z tick_ms=92031 option: block_outlives_service is as it comes (its line is taken out), by an administrator
+      seq=12 utc=2026-12-09T07:07:16.732Z tick_ms=105406 option: dns_over_https=<address>,<address> https://dns.quad9.net/dns-query, by an administrator
+      seq=13 utc=2026-12-09T07:07:23.957Z tick_ms=112625 option: dns_over_https is as it comes (its line is taken out), by an administrator
+== 23:07:31 Run B: the virtual machine is put back
+  the virtual machine is Off, as at 'before-commands-lab'
+== 23:07:32 Run C: the service ended by force while it holds, and smuga unblock
+== 23:08:14 Run C: the package is added, and the service given a made-up key
+  Windows 26300
+  before the package is added: WireGuard's driver: 1 package(s) in Windows' driver store; wireguard.sys there: True; listed among the services: True; WireGuard devices: 0 there, 0 only remembered
+  trusted in this guest (machine, Trusted People): CN=smuga msix lab
+  Add-AppxPackage (smuga.msix): done
+  package: smuga_0.0.0.412_x64__b8vrasz3c15da, status Ok
+  the service smuga-poc: Running, start mode Auto, account LocalSystem, process 6008
+  smuga key --have, as SYSTEM: exit: 0 | The account's NordLynx key itself is asked for, and given to the service. It is not kept anywhere else. | The service has the key, and keeps it encrypted to its own account. No copy is kept for you.
+  with the key: smuga status, as SYSTEM: exit: 0 | Not connected | kill switch on | DNS: Nord's own (not encrypted) [nord] | Not connected: no names are asked through the VPN
+  before anything is asked: a connection out: MADE; the guest has an address: True
+== 23:08:39 Run C: the service is asked to connect, and holds
+  smuga connect fastest --no-wait, as SYSTEM: exit: 0
+  holding: our provider: there, in the name of the service smuga-poc; marked FWPM_PROVIDER_FLAG_PERSISTENT
+  holding: our rules: 37 (25 marked FWPM_FILTER_FLAG_PERSISTENT; 12 marked FWPM_FILTER_FLAG_PERSISTENT+FWPM_FILTER_FLAG_INDEXED)
+  holding: a connection out: not made; the guest has an address: True
+== 23:08:52 Run C: the service is ended by force
+  taskkill /f, as SYSTEM: exit: 0 | SUCCESS: The process "smuga-service.exe" with PID 6008 has been terminated.
+  the service smuga-poc: Stopped, start mode Auto, account LocalSystem, process 0
+  the service ended: our provider: there, in the name of the service smuga-poc; marked FWPM_PROVIDER_FLAG_PERSISTENT
+  the service ended: our rules: 37 (25 marked FWPM_FILTER_FLAG_PERSISTENT; 12 marked FWPM_FILTER_FLAG_PERSISTENT+FWPM_FILTER_FLAG_INDEXED)
+  the service ended: a connection out: not made; the guest has an address: True
+== 23:08:58 Run C: smuga unblock
+  smuga unblock, as SYSTEM: exit: 0 | 37 rules found and removed. | smuga's firewall rules are removed. | The service did not answer. What it was asked to keep to is still written where only it can reach, | so if it starts again it will connect and block again: `smuga disconnect` then ends that, and so does removing smuga.
+  the service smuga-poc: Stopped, start mode Auto, account LocalSystem, process 0
+  after unblock: our provider: there, in the name of the service smuga-poc; marked FWPM_PROVIDER_FLAG_PERSISTENT
+  after unblock: our rules: none
+  after unblock: a connection out: MADE; the guest has an address: True
+== 23:09:00 Windows is restarted
+  Windows is up again
+  package: smuga_0.0.0.412_x64__b8vrasz3c15da, status Ok
+== 23:09:55 Run C: after the restart: what the service made of what it had been asked, and the ordinary way out
+  the service smuga-poc: Running, start mode Auto, account LocalSystem, process 3432
+  after the restart: our provider: there, in the name of the service smuga-poc; marked FWPM_PROVIDER_FLAG_PERSISTENT
+  after the restart: our rules: 37 (25 marked FWPM_FILTER_FLAG_PERSISTENT; 12 marked FWPM_FILTER_FLAG_PERSISTENT+FWPM_FILTER_FLAG_INDEXED)
+  after the restart: a connection out: not made (tried for 90 s); the guest has an address: True
+  after the restart: the service's log (exit: 0), of the kill switch, its key and taking up again; the last 10 of 10:
+      seq=5 utc=2026-12-09T07:08:21.536Z tick_ms=45671 key: there is no key yet: `smuga key` gives the service one
+      seq=6 utc=2026-12-09T07:08:21.536Z tick_ms=45671 installation: in a package: the programs are Windows' to guard; the folder Windows keeps for this package's data is there
+      seq=8 utc=2026-12-09T07:08:33.439Z tick_ms=57562 key: given by an administrator; kept encrypted to the service's own account
+      seq=9 utc=2026-12-09T07:08:39.442Z tick_ms=63578 user: connect: fastest server
+      seq=11 utc=2026-12-09T07:08:39.572Z tick_ms=63703 kill-switch: the rules are in the name of the service smuga-poc: Windows lets them go at the restart after smuga is removed, or after the service is kept from starting with Windows
+      seq=12 utc=2026-12-09T07:08:39.591Z tick_ms=63734 kill-switch: holding from the request, before any tunnel: 36 filters
+      seq=5 utc=2026-12-09T07:09:08.600Z tick_ms=4312 installation: in a package: the programs are Windows' to guard; the folder Windows keeps for this package's data is there
+      seq=7 utc=2026-12-09T07:09:08.736Z tick_ms=4453 resume: the last run ended while asked to connect to fastest server; 0 of its rules are still in place
+      seq=8 utc=2026-12-09T07:09:08.737Z tick_ms=4453 resume: that makes 1 in a row ended in the middle of connecting; the last was waiting for the server's handshake
+      seq=10 utc=2026-12-09T07:09:08.999Z tick_ms=4718 kill-switch: holding from the request, before any tunnel: 36 filters
+  after the restart: smuga status, as SYSTEM: exit: 0 | Connecting: fastest server | kill switch on: internet is allowed only through the VPN | DNS: Nord's own (not encrypted) [nord] | Not connected: no names are asked through the VPN | note: Not connected yet (no handshake within 45 s). Internet is paused and I keep trying; Disconnect to stop.
+  smuga disconnect, as SYSTEM: exit: 0
+  after disconnect: our provider: there, in the name of the service smuga-poc; marked FWPM_PROVIDER_FLAG_PERSISTENT
+  after disconnect: our rules: none
+  after disconnect: a connection out: MADE; the guest has an address: True
+== 23:11:40 Run C: the virtual machine is put back
+  the virtual machine is Off, as at 'before-commands-lab'
+RAN TO THE END (3 of 3 runs without a failure of the lab's own)
+== 23:11:41 Put the virtual machine back as it was
+  the virtual machine is Off, restored to 'before-commands-lab', which is then removed

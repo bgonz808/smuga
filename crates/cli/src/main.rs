@@ -284,7 +284,11 @@ fn run(arguments: &[String]) -> Result<i32, String> {
                 Ok(1)
             }
             Ok(_) => {
-                println!("WireGuard's driver is removed. Whatever uses WireGuard next, smuga included, installs its own again.");
+                // What goes is the driver's package in Windows' store of
+                // drivers. Its file and its entry among the services
+                // are not the library's to take (experiment 042).
+                println!("WireGuard's driver is taken out of Windows' driver store. Whatever uses WireGuard next, smuga included, installs its own again.");
+                println!("Left by WireGuard's library: the file wireguard.sys and the driver's entry among the services.");
                 Ok(0)
             }
         },

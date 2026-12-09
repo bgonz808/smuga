@@ -277,8 +277,10 @@ fn only_an_administrator_changes_a_setting_and_only_a_listed_one() {
         let now = read();
         assert!(!now.contains("list_refresh_days") && !now.contains("anything") && !now.contains("log_readers") && !now.contains("dns_over_https"), "{wrong:?}: {now:?}");
     }
+    let before = shared.lock().unwrap().version;
     assert!(matches!(ask("list_refresh_days=7", true), Response::Accepted));
     assert!(read().lines().any(|line| line == "list_refresh_days=7"));
+    assert!(shared.lock().unwrap().version > before, "whoever watches the status is told: it may read differently now");
     assert!(matches!(ask("list_refresh_days=", true), Response::Accepted));
     assert!(!read().contains("list_refresh_days"), "the line is taken out by its name alone");
     assert!(queued.try_recv().is_err(), "none of it is the worker's");

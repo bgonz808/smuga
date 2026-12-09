@@ -13,7 +13,17 @@ did, or nothing did, are the command-line program's since today:
 Does each do in the test machine what it says, as far as Windows then
 shows?
 
-**Built, not yet run.**
+Run in the test machine, 2026-12-08: **each does.** With two things
+the run showed that the commands did not say:
+
+- **"Removed" is the driver's package in Windows' driver store.** The
+  file `wireguard.sys` and the driver's entry among the services stay
+  after it. The next connection puts the package back.
+- **`smuga status` went on naming Nord's resolvers** after a resolver
+  of our own had been set, until the next connection.
+
+Both are mended in the product since (the wording of the first; the
+status of the second).
 
 ## What is known before the run
 
@@ -48,12 +58,85 @@ and makes its adapter. Each command is run as SYSTEM.
 | B | `option` sets a line, a second, takes the first out; three that are not settings; a resolver of our own set and taken out; then the same file written to directly by an administrator | The options file, read as SYSTEM after each; what the program said; the service's log |
 | C | The service is asked to connect and holds; is ended by force; `unblock`; Windows restarted; `smuga disconnect` | A connection out, made or not; our rules as Windows lists them; what the service made of its saved request after the restart |
 
-## What this will not show
+## Results
+
+Whole output: `results/run-2026-12-08.txt`. The package: version
+0.0.0.412, built from commit `06ca41c`. The guest had WireGuard's
+driver from earlier tests (one package in the driver store, no
+device).
+
+### A. The driver
+
+| Step | The driver's package in the store | WireGuard devices | The adapter took |
+|---|---|---|---|
+| The package added, nothing asked | 1 | 0 | |
+| `remove-driver` | **0** | 0 | |
+| Connect | 1 | 1 | **1036 ms** |
+| `remove-driver`, the adapter there | 1: "left: smuga is connected or connecting: disconnect first" | 1 | |
+| Disconnect | 1 | 0 | |
+| `remove-driver` | **0** | 0 | |
+| Connect | 1 | 1 | **579 ms** |
+| Disconnect, the driver left | 1 | 0 | |
+| Connect | 1 | 1 | **150 ms** |
+
+- **The driver goes when nothing uses it, and is left when something
+  does.** The refusal here was the service's own (it was connecting);
+  Windows' refusal, for an adapter of another product, was not met.
+- **The next connection installs it again**, by itself. That costs
+  about 0.4 to 0.9 s on top of the 150 ms an adapter takes with the
+  driver there.
+- **`wireguard.sys` and the driver's entry among the services were
+  there after every step**, the removals included.
+- A connection out was made after the removal: taking the driver away
+  touched nothing else.
+
+### B. A setting
+
+| Asked | Said | The options file after |
+|---|---|---|
+| (as installed) | | no such file |
+| `option block_outlives_service=1` | set | `block_outlives_service=1` |
+| `option post_quantum=0` | set | both lines |
+| `option block_outlives_service=` | "is as it comes" | `post_quantum=0` |
+| `option anything=1`, `option post_quantum=2` | not a setting, or not a value it takes | unchanged |
+| `option log_readers=users` | refused: Windows' to say, in a package | unchanged |
+| `option dns_over_https=` two addresses and Quad9's | set | that line added |
+| `option dns_over_https=` a private address | refused: not an address on the internet | unchanged |
+| `option dns_over_https=` | "is as it comes" | `post_quantum=0` |
+| The same file, written directly by an administrator | **access denied** | unchanged |
+
+- **The service is the only way in**: an administrator with all of an
+  administrator's rights could not write the file.
+- `smuga status` named Nord's own resolvers with the resolver of our
+  own set (see above).
+
+### C. The way out
+
+| Step | Our rules | A connection out |
+|---|---|---|
+| Before anything is asked | none | made |
+| Asked to connect: holding | 37 | **not made** |
+| The service ended by force | 37 | not made |
+| `smuga unblock`: "37 rules found and removed" | none | **made** |
+| Windows restarted: the service started, found its saved request, held and tried again | 37 | not made (90 s) |
+| `smuga disconnect` | none | made |
+
+- **`unblock` opens the way with the service dead.**
+- **After a restart the service took up what it had been asked and
+  blocked again**, as `unblock` had said it would: in a package the
+  saved request is where only the service can reach.
+- Our provider stayed throughout, in the service's name: `unblock`
+  removes rules, not the provider.
+
+## What this does not show
 
 - **Windows' own question** (may this run as an administrator?): the
   commands are run as SYSTEM, which is already one. That `unblock`
   waits for the answer, and what it does at "no", is for a person to
   try.
+- **Whether Windows ever clears `wireguard.sys` and the driver's entry
+  among the services** once the package is gone from its store: they
+  were there at every look, and no restart followed a removal.
 - **Another product's WireGuard adapter beside ours**: the guest has
   none. That the driver is left while one is there is seen only with
   our own.
