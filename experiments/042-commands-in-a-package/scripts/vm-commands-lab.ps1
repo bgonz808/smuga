@@ -30,6 +30,13 @@
 #      running. At once after, and twenty seconds on: our rules, a
 #      connection out, the service, and how the old service ended by its
 #      own log (asked to stop, or not).
+#   F. An update as a package's own updater makes it. The package kept
+#      in built/before is added from its file, given a made-up key and
+#      left idle. The present one is put on a web server in the guest
+#      (experiment 033's, which writes down which bytes are asked for)
+#      with an App Installer file that names it, and added by that
+#      file's address. Then: how much of the package Windows fetched,
+#      and the service, our rules and a connection out.
 #   C. The way out. The service holds (asked to connect, with a made-up
 #      key), is ended by force, and `smuga unblock` is run: is a
 #      connection out then made, and are our rules gone.
@@ -65,7 +72,7 @@ param(
     [string] $VmName = 'smuga-clean',
     [string] $User = 'smuga',
     [string] $Checkpoint = 'before-commands-lab',
-    [string] $Runs = 'A,B,C,D0,D1,E0,E1'
+    [string] $Runs = 'A,B,C,D0,D1,E0,E1,F'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -334,9 +341,14 @@ function Run([string] $label, [string] $what, [string] $from = '', [bool] $withK
     # For a run that puts the present package over an earlier one: the
     # present one beside it, under names of its own, with its certificate
     # (each package is signed by a certificate made for it alone).
-    if ($label -like 'E*') {
+    if ($label -like 'E*' -or $label -eq 'F') {
         Copy-Item -ToSession $script:session -Path (Join-Path $built 'smuga.msix') -Destination 'C:\smuga\package\newer.msix'
         Copy-Item -ToSession $script:session -Path (Join-Path $built 'lab.cer') -Destination 'C:\smuga\package\newer.cer'
+    }
+    # For the update fetched from an address: experiment 033's web
+    # server, which writes down which bytes of a file were asked for.
+    if ($label -eq 'F') {
+        Copy-Item -ToSession $script:session -Path (Join-Path $Repo 'experiments\033-msix-service\scripts\guest-web-server.ps1') -Destination 'C:\smuga\lab\'
     }
     Invoke-Command -Session $script:session {
         # A made-up key, as Nord writes one: 32 bytes in base64.
@@ -502,6 +514,54 @@ function Run([string] $label, [string] $what, [string] $from = '', [bool] $withK
         }
     }
 
+    if ($label -eq 'F') {
+        $newer = (Get-Content (Join-Path $built 'version.txt') -Raw).Trim()
+        Step 'Run F: the service is left idle, and the newer package is offered at an address by an App Installer file'
+        Guest { param($newer)
+            Lab-Rules 'idle'
+            Lab-Out 'idle'
+            Lab-Status 'idle'
+            Import-Certificate -FilePath C:\smuga\package\newer.cer -CertStoreLocation Cert:\LocalMachine\TrustedPeople | ForEach-Object { "  trusted in this guest (machine, Trusted People): $($_.Subject), thumbprint $($_.Thumbprint.Substring(0, 8))" }
+            New-Item -ItemType Directory -Force C:\smuga\www | Out-Null
+            Copy-Item C:\smuga\package\newer.msix C:\smuga\www\smuga.msix
+            # What a package's own updater reads: where the newest package
+            # is, and which version it is.
+            $installer = '<?xml version="1.0" encoding="utf-8"?><AppInstaller xmlns="http://schemas.microsoft.com/appx/appinstaller/2018" Version="' + $newer + '" Uri="http://127.0.0.1:8099/smuga.appinstaller"><MainPackage Name="smuga" Publisher="CN=smuga msix lab" Version="' + $newer + '" ProcessorArchitecture="x64" Uri="http://127.0.0.1:8099/smuga.msix" /><UpdateSettings><OnLaunch HoursBetweenUpdateChecks="0" /></UpdateSettings></AppInstaller>'
+            Set-Content -Path C:\smuga\www\smuga.appinstaller -Value $installer -Encoding UTF8
+            Remove-Item C:\smuga\www.log -Force -ErrorAction SilentlyContinue
+            Start-Process powershell -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'C:\smuga\lab\guest-web-server.ps1', '-Root', 'C:\smuga\www', '-LogFile', 'C:\smuga\www.log' -WindowStyle Hidden
+            $deadline = (Get-Date).AddSeconds(30)
+            while (-not (Test-Path C:\smuga\www.log) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 500 }
+            "  the web server in the guest is listening: " + (Test-Path C:\smuga\www.log)
+            $size = (Get-Item C:\smuga\www\smuga.msix).Length
+            "  the newer package ($newer) is $size bytes"
+            $done = $false
+            foreach ($force in $false, $true) {
+                $how = 'Add-AppxPackage -AppInstallerFile' + $(if ($force) { ' -ForceApplicationShutdown' } else { '' })
+                try {
+                    if ($force) { Add-AppxPackage -AppInstallerFile 'http://127.0.0.1:8099/smuga.appinstaller' -ForceApplicationShutdown -ErrorAction Stop } else { Add-AppxPackage -AppInstallerFile 'http://127.0.0.1:8099/smuga.appinstaller' -ErrorAction Stop }
+                    "  $how`: done"; $done = $true
+                } catch { "  $how`: FAILED: " + (($_.Exception.Message -split "`n" | Where-Object { $_.Trim() } | Select-Object -First 2) -join ' | ') }
+                if ($done) { break }
+            }
+            Start-Sleep -Seconds 8
+            Lab-Package
+            Lab-Service
+            Lab-Rules 'after the update'
+            Lab-Out 'after the update'
+            Lab-Status 'after the update'
+            # What Windows asked the server for.
+            $asked = @(Get-Content C:\smuga\www.log -ErrorAction SilentlyContinue | Select-Object -Skip 1)
+            "  asked of the web server, $($asked.Count) requests:"
+            $asked | ForEach-Object { "      $_" }
+            $sent = 0
+            foreach ($line in $asked) { if ("$line" -match '^GET smuga\.msix .* sent=(\d+) ') { $sent += [int64]$Matches[1] } }
+            "  of the package's $size bytes, sent: $sent ($([math]::Round(100 * $sent / $size))%)"
+            Lab-Lines 'after the update' 8
+            try { $null = Invoke-WebRequest -Uri 'http://127.0.0.1:8099/stop' -UseBasicParsing -TimeoutSec 5 } catch { }
+        } $newer
+    }
+
     if ($label -like 'D*') {
         Step "Run ${label}: with no key, the service is asked to connect"
         Guest {
@@ -574,7 +634,8 @@ try {
         @{ Label = 'D0'; What = 'no key, and asked to connect: the package from before the service refused that (built\before)'; From = 'before'; NoKey = $true },
         @{ Label = 'D1'; What = 'no key, and asked to connect: the present package'; NoKey = $true },
         @{ Label = 'E0'; What = 'the present package put over the one before it while that one is idle, with a key and nothing asked of it'; From = 'before' },
-        @{ Label = 'E1'; What = 'the present package put over the one before it while that one holds: what becomes of the block, and of what it was asked'; From = 'before' }
+        @{ Label = 'E1'; What = 'the present package put over the one before it while that one holds: what becomes of the block, and of what it was asked'; From = 'before' },
+        @{ Label = 'F'; What = 'the present package fetched over the one before it from an address, by an App Installer file: what is asked of the server, and what becomes of the service'; From = 'before' }
     )
     # (Not kept under the name $runs: to PowerShell that is the
     # parameter -Runs, which is text; 2026-12-07.)
