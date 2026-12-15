@@ -65,7 +65,7 @@ fn any(count: &AtomicUsize) -> bool {
 
 /// What a wait says when it was given up for that reason: a wait for a
 /// server's handshake, or for Nord's API to say which server.
-const CUT_SHORT: &str = "the wait was given up: a request to disconnect, to stop, or to turn the kill switch off is waiting";
+const CUT_SHORT: &str = "the wait was given up: a request to disconnect, to stop, or to change the kill switch is waiting";
 
 /// Whether an attempt ended for that reason, and not because of the
 /// server: nothing is then concluded about the server.

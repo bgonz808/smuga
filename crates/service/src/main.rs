@@ -268,6 +268,7 @@ fn answer(request: Request, who: pipe::Caller, shared: &Mutex<Shared>, commands:
             log::event("asked", match command {
                 Command::Disconnect => "to disconnect",
                 Command::KillSwitch(false) => "to turn the kill switch off",
+                Command::KillSwitch(true) => "to turn the kill switch on",
                 _ => "to stop",
             });
         }

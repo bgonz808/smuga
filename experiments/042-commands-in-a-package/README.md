@@ -186,8 +186,66 @@ output: `results/run-2026-12-09.txt`.
   the service running). Here it was not. **Why the two differ is not
   known.**
 
+### F. An update fetched from an address, by an App Installer file (2026-12-14)
+
+Whole output for F and G: `results/run-2026-12-14.txt`. 0.0.0.417 added
+from its file, given a made-up key and left idle; 0.0.0.422 on a web
+server in the guest (experiment 033's), with an App Installer file that
+names it; added by that file's address.
+
+| | |
+|---|---|
+| The update | done, with nothing more said to Windows |
+| The service | asked to stop; the new one running about a second later |
+| The key | kept |
+| Our rules, a connection out | none; made |
+| The kill switch | "on" before (as 0.0.0.417 came), **"off" after**: no setting had been saved, so the new version's own was taken |
+
+What Windows asked the server for, of the package's 1,628,383 bytes:
+
+| Asked for | Bytes |
+|---|---|
+| The App Installer file | 418 |
+| The package's first two bytes, five times | 10 |
+| Its last 66,560 bytes (the list of files, the signature, the block list, the manifest), twice | 133,120 |
+| Three runs of blocks: the service, the tray and the command-line program, each whole | 1,143,866 |
+| `wireguard.dll` | **none** |
+| **Of the package, in all** | **1,276,996 (78%)** |
+
+- **Windows fetches what differs, by itself**: nothing was made for it
+  but a server that answers for a range of bytes. What did not differ
+  was `wireguard.dll`, as experiment 033 reckoned: an optimised build
+  changes every block of our own three programs.
+- **An App Installer file is all an update needs to be found**, where
+  033 had added the new package by its own address.
+
+### G. The kill switch as it comes (2026-12-14)
+
+0.0.0.422, a made-up key, nothing else set.
+
+| Step | Our rules | A connection out | `smuga status` |
+|---|---|---|---|
+| `smuga kill-switch` | | | "kill switch off" |
+| Asked to connect; while it tries | none, and no provider | **made** | "Connecting", "kill switch off" |
+| `smuga kill-switch on`, three seconds on | **none** | **made** | **"kill switch off"** |
+| `smuga kill-switch off`, three seconds on | none | made | |
+| `smuga disconnect` | none | made | |
+
+- **As it comes, a connection being tried closes nothing** (decision
+  0017).
+- **Turned on while a connection was being tried, the kill switch was
+  not on three seconds later**, though the command had said so. The
+  service reads a request between the steps of an attempt, and with a
+  server that does not answer an attempt runs for most of a minute; a
+  request to turn the kill switch off, to disconnect or to stop ended
+  that wait, one to turn it on did not. Mended in the product since:
+  it ends the wait too. Not yet seen again in the test machine.
+
 ## What this does not show
 
+- **An update that Windows finds by itself**: the App Installer file was
+  added by a command. That a package installed from one looks there
+  again without being asked, and when, was not waited for.
 - **An update with Windows told it may close what is running**
   (`-ForceApplicationShutdown`): the lab's updates went through without
   it, so that way was not taken.

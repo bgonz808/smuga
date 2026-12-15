@@ -52,12 +52,17 @@ pub(crate) enum Command {
 }
 
 impl Command {
-    /// Whether this ends, or opens, what the worker may be waiting for:
-    /// a wait for a server's handshake is given up for it (`net.rs`).
+    /// Whether this ends, opens or closes what the worker may be waiting
+    /// for: a wait for a server's handshake is given up for it (`net.rs`).
+    /// Turning the kill switch on is among them since 2026-12-14: asked
+    /// for while a connection was being tried, it was not acted on until
+    /// that try had run its time, up to 45 s, with the computer open
+    /// meanwhile and the reply already saying it was on (experiment 042,
+    /// run G).
     /// Whoever passes one on counts it; the worker takes it off the
     /// count when it reads it.
     pub(crate) fn stops_a_wait(&self) -> bool {
-        matches!(self, Command::Disconnect | Command::Quit | Command::KillSwitch(false))
+        matches!(self, Command::Disconnect | Command::Quit | Command::KillSwitch(_))
     }
 }
 
@@ -1441,7 +1446,7 @@ impl Worker {
         // Nord cannot be asked, and being told to stop looks like that.)
         if net::stop_waits() {
             survived_an_attempt();
-            log::event("attempt", &format!("conn={conn} attempt {attempt} given up after {} ms, before a server was tried: a request to disconnect, to stop, or to turn the kill switch off is waiting", started.elapsed().as_millis()));
+            log::event("attempt", &format!("conn={conn} attempt {attempt} given up after {} ms, before a server was tried: a request to disconnect, to stop, or to change the kill switch is waiting", started.elapsed().as_millis()));
             return;
         }
         let from_kept = chosen.as_ref().ok().filter(|(_, limit)| *limit == REMEMBERED_HANDSHAKE).map(|(pick, _)| pick.station);
@@ -1471,7 +1476,7 @@ impl Worker {
         // request is the next thing read.
         if let Err(e) = &result {
             if net::cut_short(e) {
-                log::event("attempt", &format!("conn={conn} attempt {attempt} given up after {} ms: a request to disconnect, to stop, or to turn the kill switch off is waiting", started.elapsed().as_millis()));
+                log::event("attempt", &format!("conn={conn} attempt {attempt} given up after {} ms: a request to disconnect, to stop, or to change the kill switch is waiting", started.elapsed().as_millis()));
                 return;
             }
         }
@@ -1946,7 +1951,7 @@ impl Worker {
                 });
             }
             Err(e) if net::cut_short(&e) => {
-                log::event("recover", &format!("conn={conn} no longer waiting for {}: a request to disconnect, to stop, or to turn the kill switch off is waiting", pick.hostname));
+                log::event("recover", &format!("conn={conn} no longer waiting for {}: a request to disconnect, to stop, or to change the kill switch is waiting", pick.hostname));
             }
             Err(e) => {
                 log::event("recover", &format!("conn={conn} {} did not answer: {e:#}", pick.hostname));
@@ -2047,6 +2052,20 @@ mod tests {
         assert_eq!(settings_from("  kill_switch=1  \r\n"), (true, true));
         for not_on in ["kill_switch=", "kill_switch=true", "kill_switch=on", "kill_switch = 1", "KILL_SWITCH=1", "kill_switch=11", "#kill_switch=1", "recover=1"] {
             assert!(!settings_from(not_on).0, "{not_on:?}");
+        }
+    }
+
+    /// **A change to the kill switch is not left waiting behind a
+    /// connection being tried**, on or off: with a server that does not
+    /// answer, that try runs for most of a minute. Nor are a disconnect
+    /// and a stop. What only asks or adds to the work does wait.
+    #[test]
+    fn a_change_to_the_kill_switch_ends_a_wait_whichever_way() {
+        for command in [Command::KillSwitch(true), Command::KillSwitch(false), Command::Disconnect, Command::Quit] {
+            assert!(command.stops_a_wait());
+        }
+        for command in [Command::Probe, Command::Wake, Command::Recover(true), Command::Dns("nord".to_owned()), Command::Connect(net::Target::Fastest, "a place".to_owned())] {
+            assert!(!command.stops_a_wait());
         }
     }
 

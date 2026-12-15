@@ -1,0 +1,103 @@
+Experiment 042, runs F and G, 2026-12-14 in the test virtual machine (scripts/vm-commands-lab.ps1), as the lab wrote it.
+Left out: PowerShell's own lines for each try at reaching the guest before it had started (2 of them).
+Addresses are written <address> by the lab. Times at the left are the host's; those in the service's lines are its own, in UTC.
+
+== 21:45:29 Prepare
+  the virtual machine is Off
+  the runs: F, G
+  before\smuga.msix: 1626935 bytes, SHA-256 efd7a66314452d7cd490fe4472c658e81f6f878dff13ed7d4e145ca28b6c621b
+  before\lab.cer: 825 bytes, SHA-256 5a3b7931579393b2ecb93f2bf66a5a1b3b0f78621b0082ce86eac86ff0ed170d
+  the package kept in built\before: version 0.0.0.417
+  smuga.msix: 1628383 bytes, SHA-256 7e79df00fd31af24733644016b3ac649599bb7cd943db8d0f8db49cb45b85a6d
+  lab.cer: 825 bytes, SHA-256 ad2d824f2fbc78029a323f840dce5b0220d752a1e29081f77eb473a2abc6e0bc
+  the present package: version 0.0.0.422
+== 21:45:37 Run F: the present package fetched over the one before it from an address, by an App Installer file: what is asked of the server, and what becomes of the service
+== 21:46:24 Run F: the package is added, and the service given a made-up key
+  Windows 26300
+  before the package is added: WireGuard's driver: 1 package(s) in Windows' driver store; wireguard.sys there: True; listed among the services: True; WireGuard devices: 0 there, 0 only remembered
+  trusted in this guest (machine, Trusted People): CN=smuga msix lab
+  Add-AppxPackage (smuga.msix): done
+  package: smuga_0.0.0.417_x64__b8vrasz3c15da, status Ok
+  the service smuga-poc: Running, start mode Auto, account LocalSystem, process 6740
+  smuga key --have, as SYSTEM: exit: 0 | The account's NordLynx key itself is asked for, and given to the service. It is not kept anywhere else. | The service has the key, and keeps it encrypted to its own account. No copy is kept for you.
+  with the key: smuga status, as SYSTEM: exit: 0 | Not connected | kill switch on | DNS: Nord's own (not encrypted) [nord] | Not connected: no names are asked through the VPN
+  before anything is asked: a connection out: MADE; the guest has an address: True
+== 21:47:08 Run F: the service is left idle, and the newer package is offered at an address by an App Installer file
+  idle: our provider: not there
+  idle: our rules: none
+  idle: a connection out: MADE; the guest has an address: True
+  idle: smuga status, as SYSTEM: exit: 0 | Not connected | kill switch on | DNS: Nord's own (not encrypted) [nord] | Not connected: no names are asked through the VPN
+  trusted in this guest (machine, Trusted People): CN=smuga msix lab, thumbprint 2DF9F7BC
+  the web server in the guest is listening: True
+  the newer package (0.0.0.422) is 1628383 bytes
+  Add-AppxPackage -AppInstallerFile: done
+  package: smuga_0.0.0.422_x64__b8vrasz3c15da, status Ok
+  the service smuga-poc: Running, start mode Auto, account LocalSystem, process 1320
+  after the update: our provider: not there
+  after the update: our rules: none
+  after the update: a connection out: MADE; the guest has an address: True
+  after the update: smuga status, as SYSTEM: exit: 0 | Not connected | kill switch off | DNS: Nord's own (not encrypted) [nord] | Not connected: no names are asked through the VPN
+  asked of the web server, 12 requests:
+      HEAD smuga.appinstaller range=[] status=200 sent=0 by=[App Virt Client/1.0]
+      GET smuga.appinstaller range=[bytes=0-417] status=206 sent=418 by=[App Virt Client/1.0]
+      GET smuga.msix range=[bytes=0-1] status=206 sent=2 by=[Microsoft-Delivery-Optimization/10.1]
+      GET smuga.msix range=[bytes=0-1] status=206 sent=2 by=[Microsoft-Delivery-Optimization/10.1]
+      GET smuga.msix range=[bytes=1561823-1628382] status=206 sent=66560 by=[Microsoft-Delivery-Optimization/10.1]
+      GET smuga.msix range=[bytes=0-1] status=206 sent=2 by=[Microsoft-Delivery-Optimization/10.1]
+      GET smuga.msix range=[bytes=0-1] status=206 sent=2 by=[Microsoft-Delivery-Optimization/10.1]
+      GET smuga.msix range=[bytes=1561823-1628382] status=206 sent=66560 by=[Microsoft-Delivery-Optimization/10.1]
+      GET smuga.msix range=[bytes=0-1] status=206 sent=2 by=[Microsoft-Delivery-Optimization/10.1]
+      GET smuga.msix range=[bytes=47-648510] status=206 sent=648464 by=[Microsoft-Delivery-Optimization/10.1]
+      GET smuga.msix range=[bytes=648581-934123] status=206 sent=285543 by=[Microsoft-Delivery-Optimization/10.1]
+      GET smuga.msix range=[bytes=934189-1144047] status=206 sent=209859 by=[Microsoft-Delivery-Optimization/10.1]
+  of the package's 1628383 bytes, sent: 1276996 (78%)
+  after the update: the service's log (exit: 0), of the kill switch, its key and taking up again; the last 8 of 5:
+      seq=5 utc=2026-12-15T05:46:28.438Z tick_ms=40812 key: there is no key yet: `smuga key` gives the service one
+      seq=6 utc=2026-12-15T05:46:28.439Z tick_ms=40812 installation: in a package: the programs are Windows' to guard; the folder Windows keeps for this package's data is there
+      seq=8 utc=2026-12-15T05:46:59.747Z tick_ms=72109 key: given by an administrator; kept encrypted to the service's own account
+      seq=10 utc=2026-12-15T05:47:12.792Z tick_ms=85156 user: quit
+      seq=5 utc=2026-12-15T05:47:13.870Z tick_ms=86234 installation: in a package: the programs are Windows' to guard; the folder Windows keeps for this package's data is there
+== 21:47:26 Run F: the virtual machine is put back
+  the virtual machine is Off, as at 'before-commands-lab'
+== 21:47:28 Run G: the kill switch as it comes (off): asked to connect, is anything held; then turned on, and off again
+== 21:48:06 Run G: the package is added, and the service given a made-up key
+  Windows 26300
+  before the package is added: WireGuard's driver: 1 package(s) in Windows' driver store; wireguard.sys there: True; listed among the services: True; WireGuard devices: 0 there, 0 only remembered
+  trusted in this guest (machine, Trusted People): CN=smuga msix lab
+  Add-AppxPackage (smuga.msix): done
+  package: smuga_0.0.0.422_x64__b8vrasz3c15da, status Ok
+  the service smuga-poc: Running, start mode Auto, account LocalSystem, process 5392
+  smuga key --have, as SYSTEM: exit: 0 | The account's NordLynx key itself is asked for, and given to the service. It is not kept anywhere else. | The service has the key, and keeps it encrypted to its own account. No copy is kept for you.
+  with the key: smuga status, as SYSTEM: exit: 0 | Not connected | kill switch off | DNS: Nord's own (not encrypted) [nord] | Not connected: no names are asked through the VPN
+  before anything is asked: a connection out: MADE; the guest has an address: True
+== 21:49:03 Run G: as it comes, the kill switch not turned on, the service is asked to connect
+  smuga kill-switch, as SYSTEM: exit: 0 | kill switch off | While the VPN is down or connecting, the internet is open. `smuga kill-switch on`, from an elevated prompt, changes that.
+  smuga connect fastest --no-wait, as SYSTEM: exit: 0
+  while it tries: our provider: not there
+  while it tries: our rules: none
+  while it tries: a connection out: MADE; the guest has an address: True
+  while it tries: smuga status, as SYSTEM: exit: 0 | Connecting: fastest server | kill switch off | DNS: Nord's own (not encrypted) [nord] | Not connected: no names are asked through the VPN
+  while it tries: the service's log (exit: 0), of the kill switch, its key and taking up again; the last 8 of 4:
+      seq=5 utc=2026-12-15T05:48:10.449Z tick_ms=40140 key: there is no key yet: `smuga key` gives the service one
+      seq=6 utc=2026-12-15T05:48:10.451Z tick_ms=40140 installation: in a package: the programs are Windows' to guard; the folder Windows keeps for this package's data is there
+      seq=8 utc=2026-12-15T05:48:37.147Z tick_ms=66843 key: given by an administrator; kept encrypted to the service's own account
+      seq=9 utc=2026-12-15T05:49:06.111Z tick_ms=95812 user: connect: fastest server
+== 21:49:23 Run G: the kill switch turned on while it tries, and off again
+  smuga kill-switch on, as SYSTEM: exit: 0 | kill switch on. From the moment you ask to connect, nothing leaves this computer except through the VPN, until you disconnect. | That holds while the VPN cannot connect, and after sleep or a shutdown that found it connected: the internet is then closed, not open. | `smuga disconnect` opens it; `smuga unblock` does if the service does not answer; `smuga kill-switch off` turns this off again.
+  turned on: our provider: not there
+  turned on: our rules: none
+  turned on: a connection out: MADE; the guest has an address: True
+  turned on: smuga status, as SYSTEM: exit: 0 | Connecting: fastest server | kill switch off | DNS: Nord's own (not encrypted) [nord] | Not connected: no names are asked through the VPN
+  smuga kill-switch off, as SYSTEM: exit: 0 | kill switch off. While the VPN is down or connecting, the internet is open.
+  turned off again: our provider: there, in the name of the service smuga-poc; marked FWPM_PROVIDER_FLAG_PERSISTENT
+  turned off again: our rules: none
+  turned off again: a connection out: MADE; the guest has an address: True
+  smuga disconnect, as SYSTEM: exit: 0
+  after disconnect: our provider: there, in the name of the service smuga-poc; marked FWPM_PROVIDER_FLAG_PERSISTENT
+  after disconnect: our rules: none
+  after disconnect: a connection out: MADE; the guest has an address: True
+== 21:49:41 Run G: the virtual machine is put back
+  the virtual machine is Off, as at 'before-commands-lab'
+RAN TO THE END (2 of 2 runs without a failure of the lab's own)
+== 21:49:42 Put the virtual machine back as it was
+  the virtual machine is Off, restored to 'before-commands-lab', which is then removed
