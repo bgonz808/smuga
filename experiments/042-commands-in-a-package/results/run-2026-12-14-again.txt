@@ -1,0 +1,52 @@
+Experiment 042, run G once more, 2026-12-14 in the test virtual machine (scripts/vm-commands-lab.ps1), with the package of version 0.0.0.426, as the lab wrote it.
+Left out: PowerShell's own lines for each try at reaching the guest before it had started (1 of them).
+Addresses are written <address> by the lab. Times at the left are the host's; those in the service's lines are its own, in UTC.
+
+== 22:08:28 Prepare
+  the virtual machine is Off
+  the runs: G
+  smuga.msix: 1628215 bytes, SHA-256 1b0296488810450178525d1b3aaff09c3a43495ef7d2fbd55834dc8bb10c4b89
+  lab.cer: 825 bytes, SHA-256 a10ee7ed249d34f44c70762ded43c0b330a905df7d992a63fb03da868d70090e
+  the present package: version 0.0.0.426
+== 22:08:36 Run G: the kill switch as it comes (off): asked to connect, is anything held; then turned on, and off again
+== 22:10:17 Run G: the package is added, and the service given a made-up key
+  Windows 26300
+  before the package is added: WireGuard's driver: 1 package(s) in Windows' driver store; wireguard.sys there: True; listed among the services: True; WireGuard devices: 0 there, 0 only remembered
+  trusted in this guest (machine, Trusted People): CN=smuga msix lab
+  Add-AppxPackage (smuga.msix): done
+  package: smuga_0.0.0.426_x64__b8vrasz3c15da, status Ok
+  the service smuga-poc: Running, start mode Auto, account LocalSystem, process 3260
+  smuga key --have, as SYSTEM: exit: 0 | The account's NordLynx key itself is asked for, and given to the service. It is not kept anywhere else. | The service has the key, and keeps it encrypted to its own account. No copy is kept for you.
+  with the key: smuga status, as SYSTEM: exit: 0 | Not connected | kill switch off | DNS: Nord's own (not encrypted) [nord] | Not connected: no names are asked through the VPN
+  before anything is asked: a connection out: MADE; the guest has an address: True
+== 22:11:25 Run G: as it comes, the kill switch not turned on, the service is asked to connect
+  smuga kill-switch, as SYSTEM: exit: 0 | kill switch off | While the VPN is down or connecting, the internet is open. `smuga kill-switch on`, from an elevated prompt, changes that.
+  smuga connect fastest --no-wait, as SYSTEM: exit: 0
+  while it tries: our provider: not there
+  while it tries: our rules: none
+  while it tries: a connection out: MADE; the guest has an address: True
+  while it tries: smuga status, as SYSTEM: exit: 0 | Connecting: fastest server | kill switch off | DNS: Nord's own (not encrypted) [nord] | Not connected: no names are asked through the VPN
+  while it tries: the service's log (exit: 0), of the kill switch, its key and taking up again; the last 8 of 4:
+      seq=5 utc=2026-12-15T06:10:35.545Z tick_ms=110593 key: there is no key yet: `smuga key` gives the service one
+      seq=6 utc=2026-12-15T06:10:35.546Z tick_ms=110593 installation: in a package: the programs are Windows' to guard; the folder Windows keeps for this package's data is there
+      seq=8 utc=2026-12-15T06:10:59.646Z tick_ms=134687 key: given by an administrator; kept encrypted to the service's own account
+      seq=9 utc=2026-12-15T06:11:28.881Z tick_ms=163921 user: connect: fastest server
+== 22:11:54 Run G: the kill switch turned on while it tries, and off again
+  smuga kill-switch on, as SYSTEM: exit: 0 | kill switch on. From the moment you ask to connect, nothing leaves this computer except through the VPN, until you disconnect. | That holds while the VPN cannot connect, and after sleep or a shutdown that found it connected: the internet is then closed, not open. | `smuga disconnect` opens it; `smuga unblock` does if the service does not answer; `smuga kill-switch off` turns this off again.
+  turned on: our provider: there, in the name of the service smuga-poc; marked FWPM_PROVIDER_FLAG_PERSISTENT
+  turned on: our rules: 37 (25 marked FWPM_FILTER_FLAG_PERSISTENT; 12 marked FWPM_FILTER_FLAG_PERSISTENT+FWPM_FILTER_FLAG_INDEXED)
+  turned on: a connection out: not made; the guest has an address: True
+  turned on: smuga status, as SYSTEM: exit: 0 | Connecting: fastest server | kill switch on: internet is allowed only through the VPN | DNS: Nord's own (not encrypted) [nord] | Not connected: no names are asked through the VPN
+  smuga kill-switch off, as SYSTEM: exit: 0 | kill switch off. While the VPN is down or connecting, the internet is open.
+  turned off again: our provider: there, in the name of the service smuga-poc; marked FWPM_PROVIDER_FLAG_PERSISTENT
+  turned off again: our rules: none
+  turned off again: a connection out: MADE; the guest has an address: True
+  smuga disconnect, as SYSTEM: exit: 0
+  after disconnect: our provider: there, in the name of the service smuga-poc; marked FWPM_PROVIDER_FLAG_PERSISTENT
+  after disconnect: our rules: none
+  after disconnect: a connection out: MADE; the guest has an address: True
+== 22:12:28 Run G: the virtual machine is put back
+  the virtual machine is Off, as at 'before-commands-lab'
+RAN TO THE END (1 of 1 runs without a failure of the lab's own)
+== 22:12:30 Put the virtual machine back as it was
+  the virtual machine is Off, restored to 'before-commands-lab', which is then removed

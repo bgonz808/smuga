@@ -239,7 +239,20 @@ What Windows asked the server for, of the package's 1,628,383 bytes:
   server that does not answer an attempt runs for most of a minute; a
   request to turn the kill switch off, to disconnect or to stop ended
   that wait, one to turn it on did not. Mended in the product since:
-  it ends the wait too. Not yet seen again in the test machine.
+  it ends the wait too.
+
+The same run again that day, with 0.0.0.426, which has the mend
+(`results/run-2026-12-14-again.txt`):
+
+| Step | Our rules | A connection out | `smuga status` |
+|---|---|---|---|
+| Asked to connect; while it tries | none, and no provider | made | "kill switch off" |
+| `smuga kill-switch on`, three seconds on | **37** | **not made** | **"kill switch on: internet is allowed only through the VPN"** |
+| `smuga kill-switch off`, three seconds on | none | made | |
+| `smuga disconnect` | none | made | |
+
+- **Turned on, the kill switch is on at once**, also while a connection
+  is being tried; turned off, it is off at once.
 
 ## What this does not show
 
