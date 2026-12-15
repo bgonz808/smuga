@@ -37,6 +37,11 @@
 #      with an App Installer file that names it, and added by that
 #      file's address. Then: how much of the package Windows fetched,
 #      and the service, our rules and a connection out.
+#   G. The kill switch as it comes, which since decision 0017 is off.
+#      The present package, a made-up key, and the service asked to
+#      connect with nothing else set: are there rules, and is a
+#      connection out made while it tries. Then the kill switch is
+#      turned on while it tries, and off again.
 #   C. The way out. The service holds (asked to connect, with a made-up
 #      key), is ended by force, and `smuga unblock` is run: is a
 #      connection out then made, and are our rules gone.
@@ -72,7 +77,7 @@ param(
     [string] $VmName = 'smuga-clean',
     [string] $User = 'smuga',
     [string] $Checkpoint = 'before-commands-lab',
-    [string] $Runs = 'A,B,C,D0,D1,E0,E1,F'
+    [string] $Runs = 'A,B,C,D0,D1,E0,E1,F,G'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -514,6 +519,33 @@ function Run([string] $label, [string] $what, [string] $from = '', [bool] $withK
         }
     }
 
+    if ($label -eq 'G') {
+        Step 'Run G: as it comes, the kill switch not turned on, the service is asked to connect'
+        Guest {
+            Lab-Ask 'kill-switch'
+            Lab-Connect
+            Lab-Rules 'while it tries'
+            Lab-Out 'while it tries'
+            Lab-Status 'while it tries'
+            Lab-Lines 'while it tries' 8
+        }
+        Step 'Run G: the kill switch turned on while it tries, and off again'
+        Guest {
+            Lab-Ask 'kill-switch on'
+            Start-Sleep -Seconds 3
+            Lab-Rules 'turned on'
+            Lab-Out 'turned on'
+            Lab-Status 'turned on'
+            Lab-Ask 'kill-switch off'
+            Start-Sleep -Seconds 3
+            Lab-Rules 'turned off again'
+            Lab-Out 'turned off again'
+            Lab-Disconnect
+            Lab-Rules 'after disconnect'
+            Lab-Out 'after disconnect' 30
+        }
+    }
+
     if ($label -eq 'F') {
         $newer = (Get-Content (Join-Path $built 'version.txt') -Raw).Trim()
         Step 'Run F: the service is left idle, and the newer package is offered at an address by an App Installer file'
@@ -635,7 +667,8 @@ try {
         @{ Label = 'D1'; What = 'no key, and asked to connect: the present package'; NoKey = $true },
         @{ Label = 'E0'; What = 'the present package put over the one before it while that one is idle, with a key and nothing asked of it'; From = 'before' },
         @{ Label = 'E1'; What = 'the present package put over the one before it while that one holds: what becomes of the block, and of what it was asked'; From = 'before' },
-        @{ Label = 'F'; What = 'the present package fetched over the one before it from an address, by an App Installer file: what is asked of the server, and what becomes of the service'; From = 'before' }
+        @{ Label = 'F'; What = 'the present package fetched over the one before it from an address, by an App Installer file: what is asked of the server, and what becomes of the service'; From = 'before' },
+        @{ Label = 'G'; What = 'the kill switch as it comes (off): asked to connect, is anything held; then turned on, and off again' }
     )
     # (Not kept under the name $runs: to PowerShell that is the
     # parameter -Runs, which is text; 2026-12-07.)
