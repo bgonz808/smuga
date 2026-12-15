@@ -81,6 +81,20 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+# Windows PowerShell looks for its modules in the folders PSModulePath
+# names. Started from a shell that was itself started under PowerShell 7
+# (Git Bash in a PowerShell 7 terminal, say), it is handed PowerShell
+# 7's folders, finds that one's Microsoft.PowerShell.Security first, and
+# cannot load it: the run of 2026-12-14 ended at ConvertTo-SecureString,
+# before the virtual machine was touched. So its own folders are named
+# here, whatever was handed on.
+if ($PSVersionTable.PSEdition -ne 'Core') {
+    $env:PSModulePath = @(
+        (Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'WindowsPowerShell\Modules'),
+        (Join-Path $env:ProgramFiles 'WindowsPowerShell\Modules'),
+        (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\Modules')
+    ) -join ';'
+}
 Start-Transcript -Path $Log -Force | Out-Null
 $script:guestName = $null
 $built = Join-Path $Repo 'experiments\040-block-after-removal\built'
