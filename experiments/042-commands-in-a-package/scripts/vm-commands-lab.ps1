@@ -451,6 +451,7 @@ function Run([string] $label, [string] $what, [string] $from = '', [bool] $withK
         } else {
             Step "Run ${label}: the service is asked to connect, and holds"
             Guest {
+                Lab-Ask 'kill-switch on'
                 Lab-Connect
                 Lab-Rules 'holding'
                 Lab-Out 'holding'
@@ -504,6 +505,10 @@ function Run([string] $label, [string] $what, [string] $from = '', [bool] $withK
     if ($label -like 'D*') {
         Step "Run ${label}: with no key, the service is asked to connect"
         Guest {
+            # The kill switch is off as it comes (decision 0017): on, for
+            # this is about what it would hold. A package from before the
+            # command existed says so and has it on already.
+            Lab-Ask 'kill-switch on'
             Lab-Rules 'before'
             '  smuga connect fastest --no-wait, as SYSTEM: ' + (Lab-Said (Lab-Cli 'connect fastest --no-wait' 20))
             Start-Sleep -Seconds 8
@@ -522,6 +527,7 @@ function Run([string] $label, [string] $what, [string] $from = '', [bool] $withK
     if ($label -eq 'C') {
         Step 'Run C: the service is asked to connect, and holds'
         Guest {
+            Lab-Ask 'kill-switch on'
             Lab-Connect
             Lab-Rules 'holding'
             Lab-Out 'holding'

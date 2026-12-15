@@ -1149,6 +1149,13 @@ pub(crate) fn run(commands: Sender<Command>, shared: Arc<Mutex<Shared>>) -> anyh
     // SAFETY: standard window-class registration and message loop; every
     // pointer passed outlives its call.
     unsafe {
+        // One tray for each person signed in. A second (started from the
+        // Start menu, or by `smuga key`, with one already there) would be
+        // a second icon saying the same.
+        if !FindWindowW(class.as_ptr(), std::ptr::null()).is_null() {
+            crate::log::event("start", "a tray is already here for this session: this one ends");
+            return Ok(());
+        }
         let instance = GetModuleHandleW(std::ptr::null());
         let mut wc: WNDCLASSW = std::mem::zeroed();
         wc.lpfnWndProc = Some(window_proc);

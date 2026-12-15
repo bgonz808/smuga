@@ -13,10 +13,16 @@
 //!   smuga locate [--again] [--fetch-list]
 //!   smuga dns [nord | cloudflare | quad9 | dnssb | quad9+cloudflare | cloudflare+quad9]
 //!   smuga key
+//!   smuga kill-switch [on | off]
 //!   smuga option [NAME=VALUE | NAME=]
 //!   smuga unblock
 //!   smuga remove-driver
 //!
+//! `kill-switch` says whether the kill switch is on, and with a word
+//! turns it on or off (from an elevated prompt). It is off until it is
+//! turned on (decision 0017): on, nothing leaves the computer but
+//! through the VPN from the moment a connection is asked for until
+//! `smuga disconnect`, also while the VPN cannot connect.
 //! `option` changes one of the service's settings, or with `NAME=`
 //! takes its line out; alone, it lists them. The service writes the
 //! line itself, for an administrator: from an elevated prompt.
@@ -82,7 +88,42 @@ use std::time::{Duration, Instant};
 
 use proto::{Located, Phase, Request, Response, Seek, Status, Target};
 
-const USAGE: &str = "usage: smuga status | connect [fastest | COUNTRY [CITY]] [--refresh] [--no-wait] | disconnect | countries [TEXT] | locate [--again] [--fetch-list] | dns [CHOICE] | key [--have] | option [NAME=VALUE | NAME=] | unblock | remove-driver";
+const USAGE: &str = "usage: smuga status | connect [fastest | COUNTRY [CITY]] [--refresh] [--no-wait] | disconnect | countries [TEXT] | locate [--again] [--fetch-list] | dns [CHOICE] | key [--have] | kill-switch [on | off] | option [NAME=VALUE | NAME=] | unblock | remove-driver";
+
+/// What turning the kill switch on means, said when it is turned on:
+/// it is the one setting that can leave a computer without internet.
+const KILL_SWITCH_ON: [&str; 3] = [
+    "kill switch on. From the moment you ask to connect, nothing leaves this computer except through the VPN, until you disconnect.",
+    "That holds while the VPN cannot connect, and after sleep or a shutdown that found it connected: the internet is then closed, not open.",
+    "`smuga disconnect` opens it; `smuga unblock` does if the service does not answer; `smuga kill-switch off` turns this off again.",
+];
+
+/// Start the tray for the person at this session, if it lies beside this
+/// program: so that whoever has just given smuga its key also has, near
+/// the clock, what it is doing. Not as an administrator (the tray would
+/// then run as one), and not where there is no desktop (session 0).
+/// A tray that is already there ends the new one itself.
+fn start_tray() -> bool {
+    use windows_sys::Win32::System::{RemoteDesktop::ProcessIdToSessionId, Threading::GetCurrentProcessId};
+    use windows_sys::Win32::UI::Shell::{IsUserAnAdmin, ShellExecuteExW, SHELLEXECUTEINFOW};
+    let Some(tray) = std::env::current_exe().ok().and_then(|own| own.parent().map(|folder| folder.join("smuga-tray.exe"))).filter(|tray| tray.is_file()) else { return false };
+    let wide = |text: &str| text.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>();
+    let (verb, file) = (wide("open"), wide(&tray.to_string_lossy()));
+    // SAFETY: plain calls; a zeroed structure is a valid one; the strings
+    // outlive the call. No handle is asked for, so none is left open.
+    unsafe {
+        let mut session = 0u32;
+        if IsUserAnAdmin() != 0 || ProcessIdToSessionId(GetCurrentProcessId(), &mut session) == 0 || session == 0 {
+            return false;
+        }
+        let mut start: SHELLEXECUTEINFOW = std::mem::zeroed();
+        start.cbSize = size_of::<SHELLEXECUTEINFOW>() as u32;
+        start.lpVerb = verb.as_ptr();
+        start.lpFile = file.as_ptr();
+        start.nShow = 1;
+        ShellExecuteExW(&mut start) != 0
+    }
+}
 
 /// Whether `line` is worth asking the service for: a listed setting
 /// with a value it takes, a line to take out, or a resolver of the
@@ -255,6 +296,30 @@ fn run(arguments: &[String]) -> Result<i32, String> {
             (false, []) => key::run(has("--have")),
             _ => Err(USAGE.to_owned()),
         },
+        Some("kill-switch") => match words.as_slice() {
+            [] => {
+                let now = status()?;
+                println!("kill switch {}{}", if now.kill_switch { "on" } else { "off" }, if now.kill_switch_engaged { ": internet is allowed only through the VPN" } else { "" });
+                if !now.kill_switch {
+                    println!("  While the VPN is down or connecting, the internet is open. `smuga kill-switch on`, from an elevated prompt, changes that.");
+                }
+                Ok(0)
+            }
+            [word] if word == "on" || word == "off" => match ask(&Request::KillSwitch { on: word == "on" }) {
+                // The administrators' pipe did not open for us.
+                Err(why) => Err(format!("changing the kill switch needs an administrator: run it from an elevated prompt ({why})")),
+                Ok(Response::Refused(why)) => Err(format!("refused: {why}")),
+                Ok(_) => {
+                    if word == "on" {
+                        KILL_SWITCH_ON.iter().for_each(|line| println!("{line}"));
+                    } else {
+                        println!("kill switch off. While the VPN is down or connecting, the internet is open.");
+                    }
+                    Ok(0)
+                }
+            },
+            _ => Err(USAGE.to_owned()),
+        },
         Some("option") => {
             let line = words.join(" ");
             if line.is_empty() {
@@ -417,7 +482,7 @@ mod tests {
         }
         // `run` takes it from the words typed, joined by one space.
         assert!(option_shaped(&words("dns_over_https=9.9.9.9,149.112.112.112   https://dns.quad9.net/dns-query").join(" ")));
-        assert!(USAGE.contains("option") && USAGE.contains("unblock") && USAGE.contains("remove-driver"));
+        assert!(USAGE.contains("option") && USAGE.contains("unblock") && USAGE.contains("remove-driver") && USAGE.contains("kill-switch"));
     }
 
     #[test]

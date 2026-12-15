@@ -418,7 +418,7 @@ fn main() {
         session: false,
         at: None,
         current: None,
-        kill_switch: true,
+        kill_switch: false,
         kill_switch_engaged: false,
         recover: true,
         step: None,

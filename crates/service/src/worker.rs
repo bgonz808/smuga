@@ -148,11 +148,21 @@ fn settings_path() -> std::path::PathBuf {
     crate::data_dir().join("settings")
 }
 
-/// (kill switch, recover), both on unless the file says otherwise.
+/// (kill switch, recover), as the saved settings have them.
 pub(crate) fn load_settings() -> (bool, bool) {
-    let text = std::fs::read_to_string(settings_path()).unwrap_or_default();
-    let off = |name: &str| text.lines().any(|l| l.trim() == format!("{name}=0"));
-    (!off("kill_switch"), !off("recover"))
+    settings_from(&std::fs::read_to_string(settings_path()).unwrap_or_default())
+}
+
+/// The same, from the file's text. **The kill switch is off unless the
+/// file says it was turned on** (decision 0017): it can leave a
+/// computer without internet, so it is asked for, by someone who has
+/// been told what it does. Until 2026-12-14 it was on unless turned
+/// off, and a computer came back from a shutdown held closed with
+/// nothing on the screen to say so. Moving to a similar server when one
+/// is lost stays on unless turned off.
+fn settings_from(text: &str) -> (bool, bool) {
+    let says = |line: &str| text.lines().any(|l| l.trim() == line);
+    (says("kill_switch=1"), !says("recover=0"))
 }
 
 fn save_settings(shared: &Arc<Mutex<Shared>>) {
@@ -948,7 +958,7 @@ impl Worker {
             log::event("warning", &format!("could not look for earlier rules: {e:#}"));
             0
         });
-        let wanted_at_start = self.shared.lock().map(|s| s.kill_switch).unwrap_or(true);
+        let wanted_at_start = self.shared.lock().map(|s| s.kill_switch).unwrap_or_else(|poisoned| poisoned.into_inner().kill_switch);
         match load_intent() {
             Some((target, label)) => {
                 log::event("resume", &format!("the last run ended while asked to connect to {label}; {left} of its rules are still in place"));
@@ -1403,7 +1413,7 @@ impl Worker {
             s.phase = Phase::Connecting(label.clone());
             s.session = true;
         });
-        let wanted = self.shared.lock().map(|s| s.kill_switch).unwrap_or(true);
+        let wanted = self.shared.lock().map(|s| s.kill_switch).unwrap_or_else(|poisoned| poisoned.into_inner().kill_switch);
         // The kill switch means: from the moment you ask, nothing
         // leaves except through the tunnel. So the rules go in now,
         // before the first request to Nord, not after the handshake.
@@ -2025,6 +2035,20 @@ impl Worker {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// **The kill switch is off until someone turns it on**: with no
+    /// settings saved, and with anything but its own line for "on". A
+    /// new installation, asked to connect, closes nothing.
+    #[test]
+    fn the_kill_switch_is_off_unless_turned_on() {
+        assert_eq!(settings_from(""), (false, true), "as it comes: off; moving to a similar server on");
+        assert_eq!(settings_from("kill_switch=1\nrecover=1\ndns=nord\n"), (true, true));
+        assert_eq!(settings_from("kill_switch=0\nrecover=0\n"), (false, false));
+        assert_eq!(settings_from("  kill_switch=1  \r\n"), (true, true));
+        for not_on in ["kill_switch=", "kill_switch=true", "kill_switch=on", "kill_switch = 1", "KILL_SWITCH=1", "kill_switch=11", "#kill_switch=1", "recover=1"] {
+            assert!(!settings_from(not_on).0, "{not_on:?}");
+        }
+    }
 
     fn fresh() -> Mutex<Shared> {
         Mutex::new(Shared {

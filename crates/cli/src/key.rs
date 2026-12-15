@@ -264,6 +264,12 @@ pub(crate) fn run(have: bool) -> Result<i32, String> {
         Ok(()) => {
             log::event("key", if have { "given to the service" } else { "obtained from Nord with an access token and given to the service; the token was not kept" });
             println!("The service has the key, and keeps it encrypted to its own account. No copy is kept for you{}.", if have { "" } else { ", and the token was not kept" });
+            // Whoever has just made smuga usable has its icon from now
+            // on: Windows starts a package's tray at sign-in only once
+            // it has been started a first time.
+            if crate::start_tray() {
+                println!("The tray icon is started, near the clock: it shows what smuga is doing, and is where to connect.");
+            }
             Ok(0)
         }
         Err(why) => {

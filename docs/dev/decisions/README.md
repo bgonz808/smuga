@@ -27,6 +27,7 @@ Status values:
 | [0014](0014-crypto-per-build.md) | One cryptography library per build: Windows' CNG in the default, aws-lc in the opt-in | Accepted, not implemented |
 | [0015](0015-local-names.md) | Local names are answered on the local network, and never enter the tunnel | Accepted, not implemented |
 | [0016](0016-single-file-setup.md) | Setup is one file: it carries the other programs, packed by Windows' own LZMS in one block | Accepted, not implemented |
+| [0017](0017-kill-switch-is-asked-for.md) | The kill switch is off until it is turned on | Accepted |
 
 ## Template
 

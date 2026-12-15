@@ -170,6 +170,7 @@ user32.dll!EndMenu
 user32.dll!EndPaint
 user32.dll!EnumThreadWindows
 user32.dll!FillRect
+user32.dll!FindWindowW
 user32.dll!GetClassNameW
 user32.dll!GetCursorPos
 user32.dll!GetDC

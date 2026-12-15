@@ -272,7 +272,9 @@ fn without_a_key_a_request_to_connect_is_refused_and_nothing_is_held() {
     let _ = std::fs::remove_file(crate::keys::own_key_path());
     let _ = std::fs::remove_file(crate::keys::machine_key_path());
     let shared = crate::new_shared();
-    assert!(shared.lock().unwrap().kill_switch, "the kill switch is on as it comes: that is the case that would have held");
+    // The case that would have held: the kill switch on. (It is off as
+    // it comes, since decision 0017.)
+    shared.lock().unwrap().kill_switch = true;
     let (sender, queued) = std::sync::mpsc::channel();
     let commands = std::sync::Mutex::new(sender);
     let ask = |target: Target, fresh: bool, elevated: bool| crate::answer(Request::Connect { target, label: "a place".to_owned(), fresh }, Caller { elevated }, &shared, &commands);
