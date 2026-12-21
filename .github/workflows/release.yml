@@ -104,7 +104,7 @@ jobs:
       # As in checks.yml: the action below needs `unzip` for a .zip.
       - run: scripts/ci-unzip.sh
         shell: bash
-      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
         with:
           tool: cargo-auditable@0.7.7,cargo-audit@0.22.2
           fallback: none
