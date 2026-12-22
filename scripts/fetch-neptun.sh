@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Make sure third_party/neptun-v3.0.8 is NepTUN (Nord's WireGuard in Rust,
-# which libtelio's key exchange uses) at the commit libtelio v8.1.1 names
-# by tag. cargo used to fetch it itself; it is fetched here so that
-# rules.toml can change it. As with libtelio: where it is already
-# present, this only checks the commit.
+# which libtelio's key exchange uses) at the commit of its tag v3.0.8.
+# (libtelio v8.1.3 names v3.0.6; crates/rules.toml says where it is
+# written why we are ahead.) cargo used to fetch it itself; it is
+# fetched here so that rules.toml can change it. As with libtelio: where
+# it is already present, this only checks the commit.
 set -euo pipefail
 repo="$(cd "$(dirname "$0")/.." && pwd)"
 dir="$repo/third_party/neptun-v3.0.8"

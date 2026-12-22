@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build smuga (crates/) on libtelio v8.1.1 (third_party/libtelio-v8.1.1),
+# Build smuga (crates/) on libtelio v8.1.3 (third_party/libtelio-v8.1.3),
 # with the few changes listed in crates/rules.toml.
 #
 #   scripts/build.sh winhttp     the service on Windows' HTTP client, the set-up

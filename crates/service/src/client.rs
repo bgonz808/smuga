@@ -10,7 +10,7 @@
 //! What is ours here is the glue, about a hundred lines of logic: keep
 //! the adapter's key and its one peer equal to what is wanted, given
 //! what the post-quantum exchange has produced so far. It follows what
-//! `telio-core` does (`wg_controller.rs`, v8.1.1), point for point:
+//! `telio-core` does (`wg_controller.rs`, v8.1.3), point for point:
 //!
 //!   - With the exchange asked for and no keys yet, the server is NOT
 //!     added as a peer. There is never a tunnel without the extra key
@@ -20,6 +20,9 @@
 //!     WireGuard's preshared key.
 //!   - When the secret is renewed (every 90 s), the peer is updated.
 //!   - If no keys have arrived for 180 s, the exchange is started again.
+//!     Before that, a renewal not done within 98 s of the last is asked
+//!     for at once (`telio-pq`, from v8.1.3): the timer that asks for
+//!     it can be up to a minute late after the computer has slept.
 //!
 //! The exchange itself (the packets, Kyber, the authentication) is all
 //! in `telio-pq`, untouched.

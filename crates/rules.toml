@@ -1,11 +1,11 @@
-# Changes made to the vendored libtelio v8.1.1 before a build, and undone
+# Changes made to the vendored libtelio v8.1.3 before a build, and undone
 # after it. The format and the tool are experiment 019's: each rule names
 # a file, the exact text to find (it must occur exactly once) and what
 # replaces it.
 
 # The libtelio commit these rules were written against.
-commit = "0fc0172a"
-# The NepTUN commit (tag v3.0.8; libtelio v8.1.1 names v3.0.6, see the
+commit = "13aad06e"
+# The NepTUN commit (tag v3.0.8; libtelio v8.1.3 names v3.0.6, see the
 # README for why we are ahead of it) for the
 # rules that say `tree = "neptun"`.
 neptun_commit = "2a8f5bea"

@@ -50,7 +50,7 @@ report() {
 
 # name, repository, the tag we build from
 pinned=(
-    "libtelio https://github.com/NordSecurity/libtelio.git v8.1.1"
+    "libtelio https://github.com/NordSecurity/libtelio.git v8.1.3"
     "NepTUN https://github.com/NordSecurity/neptun.git v3.0.8"
     "wireguard-nt-wrapper https://github.com/NordSecurity/wireguard-nt-rust-wrapper.git v1.5.0"
 )

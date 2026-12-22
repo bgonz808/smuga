@@ -5131,3 +5131,80 @@ past the limit on nesting and can overflow the stack.
 **Seen and not looked into:** `pin-project-lite` 0.2.16, 0.2.17 (ours)
 and 0.2.18 are withdrawn at crates.io, with no reason given there;
 0.2.19 is of 2026-12-02. `cargo deny` warns and does not fail.
+
+## 2026-12-21: libtelio v8.1.3 taken
+
+**libtelio v8.1.1 to v8.1.3** (commit `13aad06e`, last commit
+2026-12-14; eight commits since v8.1.2). Fetched by commit beside the
+old tree, and the two compared file by file. In the eight crates we
+build from, three files differ, read whole:
+
+- `telio-pq/src/entity.rs` (171 lines added, 35 removed).
+  `maybe_restart` does one thing more. It already began the exchange
+  again when the last keys were older than 180 s. Now, before that, it
+  asks for a renewal that is overdue: not done within 98 s of the last
+  (the 90 s between renewals and the 8 s between tries), asked for
+  once for each set of keys. `restart_rotation`, which began the
+  renewing task again on a change of network, is gone.
+- `telio-pq/src/conn.rs` (59 added, 1 removed). The renewing task
+  wakes for that request as well as for its timer; after a renewal it
+  starts the timer anew and drops a request that came meanwhile.
+- `telio-model/src/mesh.rs` (3 added). `ExitNode` gains
+  `supported_ciphers`.
+
+About 140 of the 233 added lines are tests. Nothing of the kinds
+decision 0011 names: no build script, no `unsafe`, nothing of files,
+processes or environment, no new dependency. No packet and no
+cryptography is changed: only when a renewal is asked for.
+
+**Why**, from the code: the timer that asks for a renewal counts the
+time a computer sleeps by looking at such a clock at most a minute
+apart (`telio-utils`, `CHECK_PERIOD`), so after a wake it can be up to
+60 s late. That is enough to carry keys that were about to be renewed
+past 180 s, and then the exchange was begun again for nothing.
+
+**For us.** The service calls `maybe_restart` every ten seconds while
+the exchange runs (`client.rs`), so the request is made with no change
+of ours: our code compiles as it was. It never called
+`restart_rotation` and builds no `ExitNode`. A sleep that leaves the
+keys older than 180 s goes as before: the exchange is begun again.
+
+**Outside what we build** (`telio-core`): it no longer begins the
+renewing task again when the network changes; and a second request to
+connect to the server a post-quantum connection is already being made
+to is passed over, because several handshakes in a short time are
+refused by the server. Our glue stops and starts the exchange at every
+request to connect (`client.rs`). Whether the worker can ask twice for
+one server that quickly: to be looked at.
+
+**Their lock file** moves `serde_json` to 1.0.157, which ours has, with
+the same checksum. Ours did not move.
+
+**What was run**, on the new tree:
+
+- `scripts/slim.py apply`: all 32 rules of `crates/rules.toml` found
+  their text exactly once (24 in libtelio, 8 in NepTUN).
+- The tests of the four programs (`scripts/build.sh test`: 98, 10, 25
+  and 14 passed) and the service's on its own HTTP and TLS (89 passed).
+- `scripts/check.sh`, whole: passes. What each program can ask Windows
+  for is as recorded (the service: 258).
+- Release builds of both kinds. The WinHTTP service is 1,214,464 bytes,
+  1,536 more than the build of 2026-12-14, which was of the same source
+  of ours on v8.1.1. The other three programs are the length they were.
+
+**Not done:**
+
+- libtelio's seven new tests were not run. They need crates we do not
+  have (`mockall`, `proptest`), and so libtelio's own workspace.
+- No connection has been made on this build, and a renewal after a
+  sleep has not been seen. That takes a real key, so not the test
+  machine.
+- Installed nowhere.
+
+**Decision 0011** speaks of crate versions and their 14 days. This is a
+tag of Nord's repository, taken seven days after its last commit, on
+our decision of 2026-12-21, with every changed line of what we compile
+read. The one real run its rule 2 asks for is owed (above).
+
+`crates/updates-seen.txt` loses its line for v8.1.2, which is behind us
+now.
