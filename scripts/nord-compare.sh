@@ -7,8 +7,10 @@
 #   scripts/nord-compare.sh version   Nord's newest version only (updates.sh
 #                                     asks, to tell when the record is stale)
 #   scripts/nord-compare.sh files     what Nord's installer holds: fetched,
-#                                     unpacked and summed up. For a GitHub
-#                                     runner (nord-files.yml), not for a
+#                                     unpacked and summed up, and the
+#                                     settings it ships for libtelio
+#                                     printed. For a GitHub runner
+#                                     (nord-files.yml), not for a
 #                                     development computer
 #   scripts/nord-compare.sh keep <run>
 #                                     put the summary that run printed into
@@ -167,6 +169,26 @@ if [ "${1:-}" = files ]; then
         "NordVPN $version (released ${released:-unknown}): installer $bytes bytes ($(mb "$bytes") MB), SHA-256 $sha" \
         "unpacked $today on a GitHub runner by innoextract at $(git -C "$work/innoextract/src" rev-parse --short=12 HEAD); nothing of it was run"
     echo "=== nord files: end"
+    # What Nord's app asks of libtelio, as shipped: each name in its
+    # settings file, and the value. After the summary's end, so that
+    # `keep` leaves it in the run's log: the file is Nord's, and what the
+    # repository says of it is said in our own words. The runner is told
+    # to take nothing printed here for a command (the token is the way
+    # back), and scripts/settings.py prints no line that could be one,
+    # which is tested first.
+    python="$(command -v python3 || command -v python)"
+    "$python" -I -B "$repo/scripts/settings.py" self-test
+    settings="$work/files/commonappdata/NordVPN/FeatureConfigs/LibTelio.json"
+    resume="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+    echo "::group::LibTelio.json (each name and its value)"
+    echo "::stop-commands::$resume"
+    if [ -f "$settings" ]; then
+        "$python" -I -B "$repo/scripts/settings.py" "$settings" || echo "(not read)"
+    else
+        echo "(this version has no such file)"
+    fi
+    echo "::$resume::"
+    echo "::endgroup::"
     echo "::group::every file (bytes, path)"
     (cd "$work/files" && find . -type f -printf '%12s  %P\n' | LC_ALL=C sort -k2)
     echo "::endgroup::"
