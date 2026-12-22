@@ -26,7 +26,8 @@ runs `scripts/nord-compare.sh files`): the installer fetched there,
 checked against winget's SHA-256, and unpacked by innoextract built
 from a pinned commit. Nothing of Nord's is run, and nothing of it
 reaches a development computer. `scripts/nord-compare.sh keep <run>`
-puts the run's summary in `nord-files/`.
+puts the run's summary in `nord-files/`. The run also prints the
+settings the installer ships for libtelio, into its log only.
 
 | Nord version | Files | Unpacked, bytes | Driver files (`.sys`) | WireGuard-NT | Summary |
 |---|---|---|---|---|---|
@@ -130,11 +131,61 @@ installer is 93,790,840 bytes, 4,710,280 fewer. Unpacked: 817 files,
   by SHA-256.
 - **Nord's settings for libtelio changed with it**:
   `commonappdata/NordVPN/FeatureConfigs/LibTelio.json` is 2,321 bytes
-  where it was 1,553. Which settings, the list does not say. Of what
-  changed here it is the file most worth reading: it is what Nord's
-  own app asks of the library we build from.
+  where it was 1,553. What it holds is read below.
 - The same limits as above: a length for every file, a SHA-256 for
   few.
+
+## What Nord's app asks of libtelio (8.18.3.0)
+
+`commonappdata/NordVPN/FeatureConfigs/LibTelio.json`: each name in it
+and its value was printed into the log of run 51123719213 (at
+`b20e033`), and is not kept here, the file being Nord's. This is what
+we make of it.
+
+It is libtelio's own settings (the names are those of
+`telio-model/src/features.rs`) three times over, each for a range of
+the app's versions: below 8.10.0, from 8.10.0, and from 8.18.0. The
+third is new in this release, which is why the file grew, and differs
+from the second in one setting. Against what we give the same library
+(`crates/service/src/client.rs`):
+
+| Setting | Nord's app, from 8.18.0 | Ours |
+| --- | --- | --- |
+| Post-quantum exchange, `post_quantum_vpn.version` | 2 | 1, libtelio's default |
+| Post-quantum renewal, and retry | not set: 90 s, 8 s | the same defaults |
+| Keepalive to a VPN server | not set: 25 s | 25 s |
+| Link detection | on, 15 s | on unless turned off, 15 s |
+| How often WireGuard is asked its state | not set: 1 s | the same default |
+| The adapter with nothing connected, `wireguard.enable_dynamic_wg_nt_control` | on from 8.10.0: kept, and taken down | none: made for a connection, removed after |
+
+- **Version 2 of the post-quantum exchange is the one difference to
+  weigh.** Both versions are in `telio-pq`, which we build. In
+  version 2:
+  - the first request is signed with a key drawn from two key
+    agreements with the server, the session's key and the account's
+    own, where version 1 uses the session's alone;
+  - a renewal carries the time and a tag made with the shared key in
+    use. In version 1 a renewal is eight bytes with no tag, and rests
+    on being sent inside the tunnel;
+  - the server's answer says which request it answers, and can carry
+    an error's number.
+
+  The same file leaves Nord's apps before 8.18.0 on version 1. To be
+  looked at: for us it is one field, and whether it works shows only
+  on a real connection.
+- **Everything else we share is the same**, by Nord's not setting it
+  or setting the default.
+- **The adapter is a difference of design, not of a number.** Nord's
+  app keeps its adapter and takes it down while nothing is connected.
+  We have none then.
+- **Not ours**: the keepalives for meshnet's peers and relays, the
+  library's reports of its own state, and the error notification
+  service (on, at its defaults), which is in crates we do not build.
+
+What this does not show: the file is what the installer ships, and
+the app may be given other values once it runs. That the app picks
+among the three by its version is our reading of two names
+(`AppVersion`, `Weight`), not something seen.
 
 ## Rows
 
