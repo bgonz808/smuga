@@ -787,7 +787,8 @@ impl Tunnel {
         let (tx, rx) = mpsc::channel::<bool>();
         // Link detection: the adapter's byte counters are watched and the
         // link reported down after about 15 s of sending with nothing back.
-        let client = crate::client::Client::start(key, ADAPTER_NAME, option("link_detection"), tx)?;
+        let exchange = crate::client::exchange_version(setting("post_quantum_version").as_deref());
+        let client = crate::client::Client::start(key, ADAPTER_NAME, option("link_detection"), exchange, tx)?;
         let luid = client.luid;
         let mut tunnel = Tunnel { client, borrowed: None, luid, events: rx, dns: crate::dns::Choice::nords(), dns_https_key: None };
         if luid == 0 {

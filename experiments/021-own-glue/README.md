@@ -5208,3 +5208,29 @@ read. The one real run its rule 2 asks for is owed (above).
 
 `crates/updates-seen.txt` loses its line for v8.1.2, which is behind us
 now.
+
+## 2026-12-29: which version of the exchange is asked for is a setting
+
+`telio-pq` holds two versions of the post-quantum exchange, and we
+asked for libtelio's default, 1. Nord's own Windows app asks for 2 from
+its 8.18.0 (`docs/dev/nord-compare.md`, where the two are set side by
+side). Now `post_quantum_version=2` in `data\options` (set by `smuga
+option`, like the others) has the service ask for version 2. As it
+comes, it is 1, and that is said by us (`client.rs`,
+`exchange_version`), not left to libtelio's default.
+
+**Why 1 as it comes.** Version 1 is what has been seen to work.
+`telio-pq` does not fall back from one version to the other: it asks
+again in the same one. The worker asks for the exchange on the first
+attempt and makes the next without it, so with a server that did not
+answer version 2 every connection would wait out its first attempt and
+then be made with no exchange at all.
+
+**What changed**: the setting's name and its two values
+(`shared/settings.rs`); the version given to `telio-pq` when the
+adapter is made (`net.rs`, `client.rs`), so a change takes hold at the
+next connection; and the log's line for keys agreed now says the
+version ("exchange version 1").
+
+**Not done:** no connection has been made with version 2. Like the
+real run owed for v8.1.3 (above), that takes a real key.

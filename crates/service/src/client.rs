@@ -25,7 +25,8 @@
 //!     it can be up to a minute late after the computer has slept.
 //!
 //! The exchange itself (the packets, Kyber, the authentication) is all
-//! in `telio-pq`, untouched.
+//! in `telio-pq`, untouched. It has two versions, and which is asked of
+//! the server is ours to say: `exchange_version`.
 
 use std::{net::SocketAddr, sync::Arc, time::Duration};
 
@@ -47,6 +48,27 @@ const KEEPALIVE_S: u32 = 25;
 /// How often to look whether the exchange has gone stale, while one runs.
 const STALE_CHECK: Duration = Duration::from_secs(10);
 
+/// Which version of the post-quantum exchange to ask of the server: 2
+/// where `post_quantum_version=2` is in `data\options`, and 1 otherwise,
+/// whatever libtelio's default becomes.
+///
+/// Version 2 signs the first request with our own key as well as the
+/// session's, and puts the time and a tag on each renewal (in version 1
+/// a renewal is eight bytes that rest on being sent inside the tunnel).
+/// The key agreed is made the same way in both. Nord's own Windows app
+/// asks for version 2 from its 8.18.0 (docs/dev/nord-compare.md).
+///
+/// Why 1 as it comes: version 1 is what we have seen work. `telio-pq`
+/// does not fall back from one version to the other, so with a server
+/// that did not answer version 2 every connection would wait out its
+/// first attempt and then be made without the exchange at all.
+pub(crate) fn exchange_version(asked: Option<&str>) -> u32 {
+    match asked {
+        Some("2") => 2,
+        _ => 1,
+    }
+}
+
 enum Ask {
     Connect { endpoint: SocketAddr, server: PublicKey, post_quantum: bool },
     Disconnect,
@@ -66,8 +88,8 @@ pub(crate) struct Client {
 impl Client {
     /// Create the adapter and start the task that looks after it. `news`
     /// gets true when the server is connected and answering, false when
-    /// it is not.
-    pub(crate) fn start(key: SecretKey, name: &str, link_detection: bool, news: std::sync::mpsc::Sender<bool>) -> Result<Self> {
+    /// it is not. `exchange`: see `exchange_version`.
+    pub(crate) fn start(key: SecretKey, name: &str, link_detection: bool, exchange: u32, news: std::sync::mpsc::Sender<bool>) -> Result<Self> {
         // Two threads: the adapter's own polling and ours. libtelio's
         // core starts one per processor.
         let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).thread_name("wg").enable_all().build()?;
@@ -111,8 +133,8 @@ impl Client {
             wg.set_secret_key(key.clone()).await.map_err(|e| anyhow!("setting the key: {e:?}"))?;
             let luid = wg.get_adapter_luid().await.map_err(|e| anyhow!("reading the adapter's LUID: {e:?}"))?;
             let pq_events = Chan::default();
-            let pq = telio_pq::Entity::new(FeaturePostQuantumVPN::default(), pool, pq_events.tx);
-            let task = tokio::spawn(look_after(wg, pq, key, asked, wg_events.rx, pq_events.rx, ports.rx, news));
+            let pq = telio_pq::Entity::new(FeaturePostQuantumVPN { version: exchange, ..Default::default() }, pool, pq_events.tx);
+            let task = tokio::spawn(look_after(wg, pq, exchange, key, asked, wg_events.rx, pq_events.rx, ports.rx, news));
             anyhow::Ok((luid, observer, task))
         })?;
         Ok(Self { runtime: Some(runtime), asks, luid, network_change, task: Some(task) })
@@ -174,6 +196,7 @@ impl Drop for Client {
 async fn look_after(
     wg: DynamicWg,
     pq: telio_pq::Entity,
+    exchange: u32,
     key: SecretKey,
     mut asked: mpsc::Receiver<Ask>,
     mut wg_events: mpsc::Receiver<Box<telio_wg::uapi::Event>>,
@@ -213,7 +236,7 @@ async fn look_after(
             }
             Some(event) = pq_events.recv() => {
                 match &event {
-                    telio_pq::Event::KeyFetch(..) => crate::log::event("post-quantum", "keys agreed with the server; tunnel key and preshared key set"),
+                    telio_pq::Event::KeyFetch(..) => crate::log::event("post-quantum", &format!("keys agreed with the server (exchange version {exchange}); tunnel key and preshared key set")),
                     telio_pq::Event::Rekey(..) => crate::log::event("post-quantum", "preshared key renewed"),
                     _ => {}
                 }
@@ -286,4 +309,25 @@ async fn reconcile(wg: &DynamicWg, pq: &telio_pq::Entity, key: &SecretKey, wante
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Version 2 at its exact word only. Anything else is version 1,
+    /// and that is ours to say, not libtelio's default.
+    #[test]
+    fn the_exchange_is_version_1_unless_2_is_asked_for() {
+        assert_eq!(exchange_version(Some("2")), 2);
+        for other in [None, Some("1"), Some(""), Some("0"), Some("3"), Some("02"), Some("2 "), Some("two")] {
+            assert_eq!(exchange_version(other), 1, "{other:?}");
+        }
+        // What the exchange is started with is what was said: every
+        // other setting of it stays libtelio's.
+        let asked = FeaturePostQuantumVPN { version: exchange_version(Some("2")), ..Default::default() };
+        let usual = FeaturePostQuantumVPN::default();
+        assert_eq!(asked.version, 2);
+        assert_eq!((asked.rekey_interval_s, asked.handshake_retry_interval_s), (usual.rekey_interval_s, usual.handshake_retry_interval_s));
+    }
 }

@@ -11,7 +11,7 @@
 //! exception, `OWN_RESOLVER`, whose value the service judges itself.
 
 /// The settings, and the values each takes.
-pub(crate) const SETTINGS: [(&str, &[&str]); 9] = [
+pub(crate) const SETTINGS: [(&str, &[&str]); 10] = [
     // Ask Nord's API for a server at every connect, as before the kept list.
     ("ask_nord_first", &["0", "1"]),
     // How old the copy of Nord's whole server list may grow; 0: keep none up to date.
@@ -23,6 +23,9 @@ pub(crate) const SETTINGS: [(&str, &[&str]); 9] = [
     // How old the tray's saved country list may be before Nord is asked again.
     ("list_refresh_days", &["0", "1", "7", "30", "90"]),
     ("post_quantum", &["0", "1"]),
+    // Which version of the post-quantum exchange is asked of the server.
+    // As it comes, 1 (service/src/client.rs, `exchange_version`).
+    ("post_quantum_version", &["1", "2"]),
     ("link_on_network_change", &["0", "1"]),
     ("no_reports", &["0", "1"]),
     // 1: the kill switch's rules hold whatever becomes of the service,
@@ -80,7 +83,9 @@ mod tests {
     fn only_a_listed_setting_with_a_value_it_takes() {
         assert_eq!(setting("post_quantum=0"), Some(("post_quantum", "0")));
         assert_eq!(setting("block_outlives_service=1"), Some(("block_outlives_service", "1")));
-        for wrong in ["", "post_quantum", "post_quantum=", "post_quantum=2", "post_quantum =0", "POST_QUANTUM=0", "nothing=1", "dns_over_https=9.9.9.9 https://dns.quad9.net/dns-query", "post_quantum=0\nno_reports=1"] {
+        // A name that begins another's is not that other, and takes its own values.
+        assert_eq!(setting("post_quantum_version=2"), Some(("post_quantum_version", "2")));
+        for wrong in ["", "post_quantum", "post_quantum=", "post_quantum=2", "post_quantum_version=0", "post_quantum_version=3", "post_quantum =0", "POST_QUANTUM=0", "nothing=1", "dns_over_https=9.9.9.9 https://dns.quad9.net/dns-query", "post_quantum=0\nno_reports=1"] {
             assert_eq!(setting(wrong), None, "{wrong:?}");
         }
     }

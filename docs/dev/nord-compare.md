@@ -170,9 +170,11 @@ from the second in one setting. Against what we give the same library
   - the server's answer says which request it answers, and can carry
     an error's number.
 
-  The same file leaves Nord's apps before 8.18.0 on version 1. To be
-  looked at: for us it is one field, and whether it works shows only
-  on a real connection.
+  The same file leaves Nord's apps before 8.18.0 on version 1. For us
+  it is a setting since 2026-12-29, `post_quantum_version=2`, and 1 as
+  it comes (`crates/service/src/client.rs`, `exchange_version`, says
+  why). Whether version 2 works for us shows only on a real
+  connection, and none has been made with it.
 - **Everything else we share is the same**, by Nord's not setting it
   or setting the default.
 - **The adapter is a difference of design, not of a number.** Nord's
