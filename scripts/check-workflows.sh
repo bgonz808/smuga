@@ -14,8 +14,9 @@
 #
 # Offline on purpose. zizmor's online audits (a pinned commit that is
 # not really the action's, actions with known advisories) need a GitHub
-# token, and the only one a workflow has here can read this private
-# repository; it is not handed to a tool for that.
+# token, and no tool here is handed the workflow's token. (That token
+# reads only what anyone can, the repository being public since
+# 2026-12-07; the online audits have not been weighed again since.)
 #
 # Any finding fails the check (zizmor's exit codes 11 to 14).
 set -euo pipefail
