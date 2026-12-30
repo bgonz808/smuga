@@ -1,7 +1,8 @@
-# 0011: New crate versions wait 14 days, unless they fix something, and then the difference is read
+# 0011: New crate versions wait 7 days, unless they fix something, and then the difference is read
 
 Status: Proposed
 Date: 2026-11-27
+Changed: 2026-12-30 (the wait was 14 days; a known bug counts as well as an advisory; actions and tools are held to it too)
 
 ## Context
 
@@ -13,7 +14,10 @@ before taking new versions avoids most of that.
 
 But a version that fixes a vulnerability should not wait. Our
 condition for taking one early (2026-11-27): "audit deltas to ensure
-we're JUST getting the fix and nothing bad added on".
+we're JUST getting the fix and nothing bad added on". Said again on
+2026-12-30, with the wait set to 7 days: sooner only to fix a known bug
+or an advisory, and only once the difference is audited and holds the
+fix and nothing else.
 
 `cargo vet` (set up in `crates/supply-chain/`)
 can show the difference between two versions of a crate and record that
@@ -22,11 +26,12 @@ someone read it.
 ## Decision
 
 1. **By default a new version is not taken until it has been published
-   for 14 days.** The lock file is the record of what we build from;
+   for 7 days.** The lock file is the record of what we build from;
    `--locked` builds mean nothing changes without a commit to it.
 
-2. **A version that fixes an advisory affecting us can be taken at
-   once**, on these conditions, all recorded in the commit that takes it:
+2. **A version that fixes an advisory or a known bug affecting us can
+   be taken sooner**, on these conditions, all recorded in the commit
+   that takes it:
 
    - **Is it needed?** Which of our builds contains the crate, and
      whether our code can reach the flaw. If the installed product is
@@ -45,13 +50,21 @@ someone read it.
    - **Tests and one real run** of the build that contains the crate.
 
 3. **If the difference holds more than the fix**, that is said plainly
-   and we decide: take it anyway, wait out the 14 days, or carry
+   and we decide: take it anyway, wait out the 7 days, or carry
    the fix alone as a patch.
 
 4. **`cargo deny check` and `cargo vet` gate every push** (see
    `scripts/check.sh`). An advisory we have decided to
    wait on is listed in `deny.toml` with its reason, so the gate stays
    meaningful.
+
+5. **What the workflows run is held to the same wait** (2026-12-30). A
+   release of an action is not proposed until it has been out 7 days
+   (`.github/dependabot.yml`). The tools an action installs are named
+   by version in the workflows, and the versions on offer are those in
+   that action's list at the commit we pin, so each has been out at
+   least as long. `scripts/check.sh updates` says when one is newer
+   than ours; what changed in it is read before it is taken.
 
 ## Consequences
 
