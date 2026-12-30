@@ -19,6 +19,15 @@
 # telling us about the next one. (The first version of this script
 # missed WireGuard-NT 1.1 altogether: only Nord's tags were asked for.)
 #
+# The same for the tools the workflows install (cargo-deny, cargo-audit
+# and the others, each named with its version in a `tool:` line): the
+# checks are only as good as they are, and two of them read the
+# advisory database, one every day. The versions on offer are those in
+# the list of the action that installs them, at the commit we pin. That
+# commit has been out its 7 days when we take it (decision 0011), so
+# every version it lists has too. Until 2026-12-30 nothing watched
+# these: four of the five were behind, two by about five months.
+#
 # Crates from crates.io that have newer versions are counted and do not
 # fail the check: there are always some, and advisories against the
 # versions we have are caught by `scripts/check.sh deps`.
@@ -30,20 +39,21 @@ here="$(cd "$(dirname "$0")/.." && pwd)"
 newer=0
 
 # Say what is known about one part: its name, what we build from, the
-# newest there is.
+# newest there is. (A fourth word or two, where "we build from" is not
+# how we have it.)
 report() {
-    local name="$1" have="$2" latest="$3"
+    local name="$1" have="$2" latest="$3" ours="${4:-we build from}"
     if [ -z "$latest" ]; then
         echo "updates: $name: the newest release could not be read" >&2
         newer=1
     elif [ "$latest" = "$have" ]; then
         echo "updates: $name: $have is the newest"
     elif [ "$(printf '%s\n%s\n' "$have" "$latest" | sort -V | tail -1)" != "$latest" ]; then
-        echo "updates: $name: we build from $have, the newest listed is $latest (older?)"
+        echo "updates: $name: $ours $have, the newest listed is $latest (older?)"
     elif awk -v n="$name" -v v="$latest" '$1 == n && $2 == v { found = 1 } END { exit !found }' "$here/crates/updates-seen.txt"; then
-        echo "updates: $name: $latest exists (we build from $have); looked at, see crates/updates-seen.txt"
+        echo "updates: $name: $latest exists ($ours $have); looked at, see crates/updates-seen.txt"
     else
-        echo "updates: $name: NEWER, NOT LOOKED AT: $latest (we build from $have)"
+        echo "updates: $name: NEWER, NOT LOOKED AT: $latest ($ours $have)"
         newer=1
     fi
 }
@@ -65,6 +75,33 @@ done
 have="$(sed -n 's/^version=//p' "$here/scripts/fetch-wireguard.sh")"
 page="$(curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 https://download.wireguard.com/wireguard-nt/ || true)"
 report "WireGuard-NT" "$have" "$(printf '%s' "$page" | grep -oE 'wireguard-nt-[0-9]+(\.[0-9]+)+\.zip' | sed 's/wireguard-nt-//; s/\.zip//' | sort -uV | tail -1)"
+
+# The tools the workflows install. Which action installs them, at which
+# commit, and which versions we name, are read from the workflows; what
+# that commit's list holds for each is asked of GitHub, one small file a
+# tool. Only a version's own letters are taken from the answer.
+python="$(command -v python || command -v python3)"
+pins="$(grep -ohE 'taiki-e/install-action@[0-9a-f]{40}' "$here"/.github/workflows/*.yml | sort -u)"
+tools="$(sed -nE 's/^[[:space:]]*tool:[[:space:]]*([^#]*).*/\1/p' "$here"/.github/workflows/*.yml | tr ', ' '\n\n' | grep -E '^[a-z0-9-]+@[0-9]+(\.[0-9]+)*$' | sort -u)"
+if [ "$(printf '%s\n' "$pins" | grep -c .)" != 1 ] || [ -z "$tools" ]; then
+    echo "updates: the tools: the workflows do not name one commit of the action and a version for each tool; not read" >&2
+    newer=1
+elif [ "$(printf '%s\n' "$tools" | cut -d@ -f1 | sort | uniq -d | grep -c .)" != 0 ]; then
+    echo "updates: the tools: one is named at two versions in the workflows: $(printf '%s\n' "$tools" | cut -d@ -f1 | sort | uniq -d | tr '\n' ' ')" >&2
+    newer=1
+else
+    commit="${pins#*@}"
+    for tool in $tools; do
+        list="$(curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 "https://raw.githubusercontent.com/taiki-e/install-action/$commit/manifests/${tool%@*}.json" || true)"
+        latest="$(printf '%s' "$list" | "$python" -I -c 'import json, re, sys
+try:
+    version = json.load(sys.stdin)["latest"]["version"]
+except Exception:
+    version = ""
+print(version if isinstance(version, str) and re.fullmatch(r"[0-9]+(\.[0-9]+){1,3}", version) else "")' || true)"
+        report "${tool%@*}" "${tool#*@}" "$latest" "the workflows install"
+    done
+fi
 
 # Nord's own Windows app. Nothing of ours is built from it; but what we
 # say of its size is a dated record (docs/dev/nord-compare.md), and a
