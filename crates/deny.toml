@@ -10,6 +10,11 @@ targets = ["x86_64-pc-windows-msvc"]
 all-features = true
 
 [advisories]
+# An unmaintained crate is reported wherever it is in the tree, not only
+# where we depend on it directly. Said outright since 2026-12-30:
+# cargo-deny 0.22.0 changed what it does when nothing is said, from
+# this to direct dependencies only.
+unmaintained = "all"
 ignore = [
     # (Two against `serde_json` 1.0.151 stood here from 2026-12-07,
     # RUSTSEC-2026-0649 and -0650, with a third published the day after,
