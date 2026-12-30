@@ -49,6 +49,8 @@ jobs:
           # the SHA-256 recorded there. Without this, a tool missing
           # from the list would quietly come from cargo-binstall instead
           # (prebuilt by whoever, and handed the workflow's token).
+          # Every step that installs tools has to say so:
+          # scripts/check-workflows.sh fails if one does not.
           fallback: none
       - run: scripts/check.sh deps
 

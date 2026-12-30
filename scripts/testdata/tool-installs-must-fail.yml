@@ -1,0 +1,65 @@
+# NOT A WORKFLOW THAT RUNS: it lives outside .github/workflows on
+# purpose. scripts/check-workflows.sh hands it to
+# scripts/tool_installs.py, which has to refuse exactly the lines marked
+# below and pass the two sound steps, so a pass on our real workflows is
+# known to be able to fail. The commit named is no commit.
+name: tool-installs-must-fail
+on: workflow_dispatch
+permissions: {}
+jobs:
+  bad:
+    runs-on: ubuntu-latest
+    steps:
+      # Sound: as our workflows have it.
+      - uses: taiki-e/install-action@0000000000000000000000000000000000000000 # v0.0.0
+        with:
+          tool: cargo-deny@0.20.2
+          # A comment between the inputs changes nothing.
+          fallback: none
+      # Sound: the name first, other letters' case, quotes, the checksum said to be on.
+      - name: sound
+        uses: "Taiki-E/Install-Action@0000000000000000000000000000000000000000"
+        with:
+          tool: zizmor@1.33.1
+          checksum: true
+          fallback: 'none' # as it must be
+
+      - uses: taiki-e/install-action@0000000000000000000000000000000000000000 # must be refused: no fallback given
+        with:
+          tool: cargo-deny@0.20.2
+      - uses: taiki-e/install-action@0000000000000000000000000000000000000000 # must be refused: no inputs at all
+      - uses: taiki-e/install-action@0000000000000000000000000000000000000000 # must be refused: the fallback named
+        with:
+          tool: cargo-deny@0.20.2
+          fallback: cargo-binstall
+      - uses: taiki-e/install-action@0000000000000000000000000000000000000000 # must be refused: the checksum off
+        with:
+          tool: cargo-deny@0.20.2
+          fallback: none
+          checksum: false
+      - name: the name first
+        uses: taiki-e/install-action@0000000000000000000000000000000000000000 # must be refused: no fallback, after a name
+        with:
+          tool: cargo-deny@0.20.2
+      - uses: taiki-e/install-action@0000000000000000000000000000000000000000 # must be refused: inputs on one line
+        with: { tool: cargo-deny@0.20.2, fallback: none }
+      - uses: taiki-e/install-action@0000000000000000000000000000000000000000 # must be refused: the fallback given twice
+        with:
+          fallback: none
+          tool: cargo-deny@0.20.2
+          fallback: cargo-binstall
+      - uses: taiki-e/install-action@0000000000000000000000000000000000000000 # must be refused: the fallback left to a variable
+        with:
+          tool: cargo-deny@0.20.2
+          fallback: ${{ vars.FALLBACK }}
+      - uses: taiki-e/install-action@0000000000000000000000000000000000000000 # must be refused: the next step's input is not this one's
+        with:
+          tool: cargo-deny@0.20.2
+      - uses: actions/checkout@0000000000000000000000000000000000000000
+        with:
+          fallback: none
+      - uses: taiki-e/install-action@0000000000000000000000000000000000000000 # must be refused: the words inside another input
+        with:
+          tool: |
+            fallback: none
+      - { uses: taiki-e/install-action@0000000000000000000000000000000000000000, with: { fallback: none } } # must be refused: a step on one line

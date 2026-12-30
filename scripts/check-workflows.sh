@@ -1,11 +1,16 @@
 #!/usr/bin/env bash
 # The repository's GitHub Actions files (.github/: workflows and the
-# Dependabot file) checked by zizmor. zizmor only reads them: nothing in
-# them is run. Run by hand, and by checks.yml on every push, which
-# installs zizmor by checksum and calls this script, so there is one
-# definition of "the workflows pass".
+# Dependabot file) checked, by a script of ours and then by zizmor.
+# Both only read them: nothing in them is run. Run by hand, and by
+# checks.yml on every push, which installs zizmor by checksum and calls
+# this script, so there is one definition of "the workflows pass".
 #
 #   scripts/check-workflows.sh
+#
+# Ours (scripts/tool_installs.py, which says why): every step that
+# installs tools takes them from the action's own list alone, each file
+# held to its recorded SHA-256. It needs nothing installed, so it is
+# first, and runs where zizmor is not to be had.
 #
 # Offline on purpose. zizmor's online audits (a pinned commit that is
 # not really the action's, actions with known advisories) need a GitHub
@@ -15,6 +20,13 @@
 # Any finding fails the check (zizmor's exit codes 11 to 14).
 set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
+
+# First, that it can fail: an example with eleven known faults must be
+# refused at each, and its two sound steps passed.
+python="$(command -v python || command -v python3)"
+"$python" -I -B "$here/scripts/tool_installs.py" must-fail "$here/scripts/testdata/tool-installs-must-fail.yml"
+"$python" -I -B "$here/scripts/tool_installs.py" "$here/.github"
+
 command -v zizmor >/dev/null || { echo "zizmor is not installed (checks.yml installs it by checksum)" >&2; exit 2; }
 zizmor --version
 
