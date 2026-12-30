@@ -63,3 +63,23 @@ jobs:
           tool: |
             fallback: none
       - { uses: taiki-e/install-action@0000000000000000000000000000000000000000, with: { fallback: none } } # must be refused: a step on one line
+      - uses: taiki-e/install-action@0000000000000000000000000000000000000000 # must be refused: the checksum off, in other letters' case
+        with:
+          tool: cargo-deny@0.20.2
+          fallback: none
+          Checksum: false
+      - uses: taiki-e/install-action@0000000000000000000000000000000000000000 # must be refused: a second fallback, in other letters' case
+        with:
+          tool: cargo-deny@0.20.2
+          fallback: none
+          Fallback: cargo-binstall
+      - uses: taiki-e/install-action@0000000000000000000000000000000000000000 # must be refused: the checksum off, its name written with an escape
+        with:
+          tool: cargo-deny@0.20.2
+          fallback: none
+          "check\u0073um": false
+      - uses: taiki-e/install-action@0000000000000000000000000000000000000000 # must be refused: an input the action does not have
+        with:
+          tool: cargo-deny@0.20.2
+          fallback: none
+          fall-back: cargo-binstall

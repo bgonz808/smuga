@@ -16,7 +16,10 @@ Read by line: Python's own library has no YAML parser, and none is
 installed for this. A step is its `uses:` line and the lines about it
 indented at least as far. What is not understood is refused, not
 passed: inputs written on one line in braces, an input given twice, a
-line that names the action anywhere but in a step's `uses:`.
+line that names the action anywhere but in a step's `uses:`. So is an
+input whose name is not one of the action's three, letter for letter:
+`Checksum: false`, or a name with an escape in it, may well be taken
+by GitHub for `checksum`, and would otherwise not be seen here.
 
 `must-fail` is for scripts/testdata/tool-installs-must-fail.yml: the
 lines refused must be exactly the ones marked "must be refused" there,
@@ -31,6 +34,9 @@ import re
 import sys
 
 ACTION = "taiki-e/install-action"
+# The action's inputs (its action.yml, at 2.91.1). One more in a later
+# release has to be added here before a step can use it.
+INPUTS = ("tool", "fallback", "checksum")
 MARK = "must be refused"
 USES = re.compile(r"^(\s*)(-\s+)?uses:\s*(\S+)")
 KEY = re.compile(r"^(\s*)(-\s+)?([^\s:#][^:]*?):(?:\s+(.*)|\s*)$")
@@ -119,6 +125,8 @@ def faults(lines, i, col):
         if depth < child or not m or m.group(2) or bare(m.group(3)) == "<<":
             return [f"line {k + 1}, under `with:`, is not read as an input"]
         key = bare(m.group(3))
+        if key not in INPUTS:
+            return [f"the input {shown(key)} is not one of the action's, as they are written ({', '.join(INPUTS)}); not read"]
         if key in inputs:
             return [f"the input {shown(key)} is given twice"]
         inputs[key] = bare(m.group(4))

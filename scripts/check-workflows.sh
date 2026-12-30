@@ -21,8 +21,8 @@
 set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
 
-# First, that it can fail: an example with eleven known faults must be
-# refused at each, and its two sound steps passed.
+# First, that it can fail: an example of known faults must be refused
+# at each line marked, and its two sound steps passed.
 python="$(command -v python || command -v python3)"
 "$python" -I -B "$here/scripts/tool_installs.py" must-fail "$here/scripts/testdata/tool-installs-must-fail.yml"
 "$python" -I -B "$here/scripts/tool_installs.py" "$here/.github"
