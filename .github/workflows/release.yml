@@ -101,9 +101,6 @@ jobs:
           # All of the history, and the tags: the package's version is
           # the last release's tag and the commits since it.
           fetch-depth: 0
-      # As in checks.yml: the action below needs `unzip` for a .zip.
-      - run: scripts/ci-unzip.sh
-        shell: bash
       - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: cargo-auditable@0.7.7,cargo-audit@0.22.2
