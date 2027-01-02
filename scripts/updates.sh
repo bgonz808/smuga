@@ -27,6 +27,9 @@
 # commit has been out its 7 days when we take it (decision 0011), so
 # every version it lists has too. Until 2026-12-30 nothing watched
 # these: four of the five were behind, two by about five months.
+# cargo-auditable is among them though no `tool:` line names it: the
+# workflows build it from its source, and scripts/fetch-auditable.sh
+# names the version.
 #
 # Crates from crates.io that have newer versions are counted and do not
 # fail the check: there are always some, and advisories against the
@@ -82,12 +85,19 @@ report "WireGuard-NT" "$have" "$(printf '%s' "$page" | grep -oE 'wireguard-nt-[0
 # tool. Only a version's own letters are taken from the answer.
 python="$(command -v python || command -v python3)"
 pins="$(grep -ohE 'taiki-e/install-action@[0-9a-f]{40}' "$here"/.github/workflows/*.yml | sort -u)"
-tools="$(sed -nE 's/^[[:space:]]*tool:[[:space:]]*([^#]*).*/\1/p' "$here"/.github/workflows/*.yml | tr ', ' '\n\n' | grep -E '^[a-z0-9-]+@[0-9]+(\.[0-9]+)*$' | sort -u)"
-if [ "$(printf '%s\n' "$pins" | grep -c .)" != 1 ] || [ -z "$tools" ]; then
+named="$(sed -nE 's/^[[:space:]]*tool:[[:space:]]*([^#]*).*/\1/p' "$here"/.github/workflows/*.yml | tr ', ' '\n\n' | grep -E '^[a-z0-9-]+@[0-9]+(\.[0-9]+)*$' | sort -u)"
+# The one the workflows build themselves; the action's list still says
+# which version is the newest.
+built="$(sed -nE 's/^version=([0-9]+(\.[0-9]+)*)$/\1/p' "$here/scripts/fetch-auditable.sh")"
+tools="$(printf '%s\n' "$named" "${built:+cargo-auditable@$built}" | grep . | sort -u || true)"
+if [ "$(printf '%s\n' "$pins" | grep -c .)" != 1 ] || [ -z "$named" ]; then
     echo "updates: the tools: the workflows do not name one commit of the action and a version for each tool; not read" >&2
     newer=1
+elif [ "$(printf '%s\n' "$built" | grep -c .)" != 1 ]; then
+    echo "updates: the tools: scripts/fetch-auditable.sh does not name one version of cargo-auditable; not read" >&2
+    newer=1
 elif [ "$(printf '%s\n' "$tools" | cut -d@ -f1 | sort | uniq -d | grep -c .)" != 0 ]; then
-    echo "updates: the tools: one is named at two versions in the workflows: $(printf '%s\n' "$tools" | cut -d@ -f1 | sort | uniq -d | tr '\n' ' ')" >&2
+    echo "updates: the tools: one is named at two versions, in the workflows or in scripts/fetch-auditable.sh: $(printf '%s\n' "$tools" | cut -d@ -f1 | sort | uniq -d | tr '\n' ' ')" >&2
     newer=1
 else
     commit="${pins#*@}"

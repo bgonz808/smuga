@@ -136,9 +136,11 @@ jobs:
       # where there is none.
       - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
         with:
-          # Versions named, as for the other two: the ones the programs
-          # were last built and checked with on the development computer.
-          tool: cargo-auditable@0.7.8,cargo-audit@0.23.0
+          # The version named, as for the other two jobs' tools: the one
+          # the programs were last checked with on the development
+          # computer. cargo-auditable is not taken ready-made; it is
+          # built below.
+          tool: cargo-audit@0.23.0
           fallback: none
       # Preparation only: the inputs that are never committed, the
       # compiler named in rust-toolchain.toml, and the crates in the lock
@@ -153,6 +155,10 @@ jobs:
           # The advisory database, where cargo audit keeps it: the build
           # writes a VEX document that names advisories by crate.
           [ -d ~/.cargo/advisory-db ] || git clone --quiet https://github.com/RustSec/advisory-db.git ~/.cargo/advisory-db
+      # The one tool that stands between cargo and the compiler: built
+      # here from its source at a pinned commit, by the compiler just
+      # installed, as in the release workflow. The script says why.
+      - run: scripts/fetch-auditable.sh
       - run: scripts/check.sh test
       - run: scripts/build.sh winhttp
       - run: scripts/check.sh programs
