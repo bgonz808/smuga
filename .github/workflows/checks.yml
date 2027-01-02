@@ -44,7 +44,7 @@ jobs:
           persist-credentials: false
       - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
         with:
-          tool: cargo-deny@0.22.3,cargo-vet@0.10.4
+          tool: cargo-deny@0.22.3,cargo-vet@0.10.5
           # Only from the action's own list, each file checked against
           # the SHA-256 recorded there. Without this, a tool missing
           # from the list would quietly come from cargo-binstall instead
