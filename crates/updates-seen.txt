@@ -6,3 +6,4 @@
 # The reading itself is in experiments/021-own-glue/README.md (the experiment the product grew in).
 
 wireguard-nt-wrapper  v1.6.0  2026-11-29: one line changed (a newer wireguard-uapi). Staying on v1.5.0, which libtelio v8.1.3 names.
+cargo-vet  0.10.5  2027-01-01: more of what it writes to a debug log is cleaned of git credentials, git hashes are written in small letters, and it asks for Rust 1.86. Nothing we use changes. Staying on 0.10.4, the version on the development computer, until both move together.
