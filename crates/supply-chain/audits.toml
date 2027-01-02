@@ -13,6 +13,30 @@ criteria = "safe-to-deploy"
 delta = "1.2.2 -> 1.2.3"
 notes = "Whole difference read, 2026-12-07. Serializer::for_suffix sets a start position beyond the target's length to that length, where it used to panic; percent-encoding is required at 2.3.2 (already locked). No build script, no unsafe. Read by Claude; taken with url 2.5.9, which requires it."
 
+[[audits.pin-project-lite]]
+who = "Claude Fable 5.2 <noreply@anthropic.com>"
+criteria = "safe-to-deploy"
+delta = "0.2.17 -> 0.2.19"
+notes = "Every changed line outside tests/ read, 2027-01-01 (Cargo.toml and src/lib.rs; there is no build script); the source of 0.2.19 on crates.io is its repository's at the tag, file for file. 0.2.17 and 0.2.18 were withdrawn by their author for what 0.2.19 mends: pin_project! took a project_replace together with a PinnedDrop, a handwritten Drop where the PinnedDrop impl is switched off by a cfg, a PinnedDrop impl for another type, and a trait other than Unpin in #[project(!Unpin)]. 0.2.18's own change comes with it: the check that a type has no Drop of its own now covers unsized types. All of it is in what the macro writes out, and is settled when the crate using the macro is compiled. New unsafe: a marker trait without methods and two impls of it (one for (), one the macro writes); the unsafe block that was there is moved, not changed. A dev-dependency changes; no dependency does. No files, network, processes or environment. Read by Claude; taken after its 7 days (out since 2026-12-02)."
+
+[[audits.serde]]
+who = "Claude Fable 5.2 <noreply@anthropic.com>"
+criteria = "safe-to-deploy"
+delta = "1.0.229 -> 1.0.230"
+notes = "Whole difference read, 2027-01-01; the source of 1.0.230 on crates.io is its repository's at the tag (src/core is serde_core's src, which the repository links there). 1.0.229 was withdrawn by its author the day 1.0.230 came out; no reason is given. The oldest Rust it builds with goes from 1.56 to 1.71, and what was kept for older ones goes: the build script no longer sets no_serde_derive, and src/private is no longer behind it. Besides that, messages are written with inline format arguments, one map_or(false, ..) becomes is_some_and, and the deprecation note on serde_if_integer128 is reworded. The build script is otherwise as it was (it writes private.rs into OUT_DIR and asks rustc for its version). No unsafe added; the one dependency that changes is serde_core, to the same version. Read by Claude; taken after its 7 days (out since 2026-12-08)."
+
+[[audits.serde_core]]
+who = "Claude Fable 5.2 <noreply@anthropic.com>"
+criteria = "safe-to-deploy"
+delta = "1.0.229 -> 1.0.230"
+notes = "Whole difference read, 2027-01-01; source as at the tag. Withdrawn and replaced together with serde. The oldest Rust goes from 1.56 to 1.71: the build script no longer reads TARGET or sets the cfgs kept for Rust older than 1.60, 1.64 and 1.71 (no_target_has_atomic, no_std_atomic, no_std_atomic64, no_core_cstr, no_serde_derive), and the code that stood behind them is there without condition: CStr from core, the atomic types by target_has_atomic alone, the Content type. The never_type attribute under the unstable feature goes. Messages are written with inline format arguments. The build script is otherwise as it was (it writes private.rs into OUT_DIR and asks rustc for its version). No unsafe added, no dependency changed. Read by Claude; taken after its 7 days (out since 2026-12-08)."
+
+[[audits.serde_derive]]
+who = "Claude Fable 5.2 <noreply@anthropic.com>"
+criteria = "safe-to-deploy"
+delta = "1.0.229 -> 1.0.230"
+notes = "Whole difference read, 2027-01-01; source as at the tag. Withdrawn and replaced together with serde. One change: the inherent impl written for #[serde(remote = ..)] no longer carries #[automatically_derived] (de.rs and ser.rs). No build script, no unsafe, no dependency changed. Read by Claude; taken after its 7 days (out since 2026-12-08)."
+
 [[audits.serde_json]]
 who = "Claude Fable 5.2 <noreply@anthropic.com>"
 criteria = "safe-to-deploy"
