@@ -32,8 +32,10 @@
 #
 # Built each time, with nothing kept between runs, as innoextract is
 # (scripts/fetch-innoextract.sh): a program built from the pin just now
-# leaves no stored one to trust. Its SHA-256 is printed, so two runs can
-# be compared.
+# leaves no stored one to trust. Its SHA-256 is printed, to say which
+# file a run built with. Two runs do not give the same file (the first
+# three runs gave three); the programs built through two of them, from
+# one commit, were the same files byte for byte.
 #
 # The version is watched with the other tools' (scripts/updates.sh reads
 # it from the line below).
